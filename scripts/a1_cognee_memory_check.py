@@ -1,7 +1,7 @@
 """A1 proof: persist and retrieve one memory using local Cognee + Ollama.
 
 Run from the repository root:
-    uv run python scripts/a1_cognee_memory_check.py
+    uv run python -u scripts/a1_cognee_memory_check.py
 
 This writes a small, persistent dataset; it does not prune or delete existing data.
 """
@@ -19,6 +19,11 @@ from dotenv import load_dotenv
 # shell variables take precedence, so callers can still override .env explicitly.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+
+def checkpoint(message: str) -> None:
+    """Emit an unbuffered progress marker to locate unexpected early exits."""
+    print(f"[A1] {message}", flush=True)
 
 
 def verify_embedding_dimension() -> int:
@@ -45,8 +50,8 @@ def verify_embedding_dimension() -> int:
         raise RuntimeError(f"Ollama returned no embedding vector: {result!r}")
 
     actual_dimensions = len(vectors[0])
-    print(f"Ollama embedding dimensions: {actual_dimensions}")
-    print(f"Cognee configured dimensions: {configured_dimensions}")
+    print(f"Ollama embedding dimensions: {actual_dimensions}", flush=True)
+    print(f"Cognee configured dimensions: {configured_dimensions}", flush=True)
     if actual_dimensions != configured_dimensions:
         raise RuntimeError(
             "Embedding dimension mismatch. Update EMBEDDING_DIMENSIONS only after "
@@ -56,6 +61,7 @@ def verify_embedding_dimension() -> int:
 
 
 async def main() -> None:
+    checkpoint("starting Cognee memory check")
     required = (
         "LLM_PROVIDER",
         "LLM_MODEL",
@@ -78,18 +84,24 @@ async def main() -> None:
     if os.environ["EMBEDDING_PROVIDER"] != "ollama":
         raise RuntimeError("A1 requires EMBEDDING_PROVIDER=ollama.")
 
+    checkpoint("verifying Ollama embedding dimensions")
     verify_embedding_dimension()
+    checkpoint("embedding dimension verified")
 
     data_root = Path(os.environ.get("ALICE_COGNEE_DATA", "./.local/cognee")).expanduser()
     data_root.mkdir(parents=True, exist_ok=True)
 
+    checkpoint("importing Cognee")
     import cognee
     from cognee.modules.search.types import SearchType
+    checkpoint("Cognee imports completed")
 
+    checkpoint("configuring local graph, vector, and storage providers")
     cognee.config.set_graph_database_provider("ladybug")
     cognee.config.set_vector_db_provider("lancedb")
     cognee.config.data_root_directory(str(data_root / "data"))
     cognee.config.system_root_directory(str(data_root / "system"))
+    checkpoint("Cognee configuration completed")
 
     dataset = os.environ.get("ALICE_COGNEE_DATASET", "alice_a1_smoke")
     fact = (
@@ -97,25 +109,32 @@ async def main() -> None:
         "initial agent model is gemma4:e2b-it-q4_K_M."
     )
 
+    checkpoint(f"calling cognee.remember() for dataset {dataset!r}")
     await cognee.remember(
         fact,
         dataset_name=dataset,
         self_improvement=False,
     )
+    checkpoint("cognee.remember() completed")
+
+    checkpoint("calling cognee.recall()")
     results = await cognee.recall(
         query_text="What is the name of the assistant project?",
         query_type=SearchType.GRAPH_COMPLETION,
         datasets=[dataset],
     )
+    checkpoint("cognee.recall() completed")
 
     if not results:
         raise RuntimeError("Cognee completed ingestion but returned no recall results.")
 
     first = results[0]
-    print(f"Dataset: {dataset}")
-    print(f"Cognee storage: {data_root.resolve()}")
-    print(f"Recall result: {getattr(first, 'text', first)}")
+    print(f"Dataset: {dataset}", flush=True)
+    print(f"Cognee storage: {data_root.resolve()}", flush=True)
+    print(f"Recall result: {getattr(first, 'text', first)}", flush=True)
 
 
 if __name__ == "__main__":
+    checkpoint("entering asyncio event loop")
     asyncio.run(main())
+    checkpoint("script completed normally")
