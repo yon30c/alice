@@ -8,8 +8,44 @@ This writes a small, persistent dataset; it does not prune or delete existing da
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
+from urllib.request import Request, urlopen
+
+
+def verify_embedding_dimension() -> int:
+    endpoint = os.environ["EMBEDDING_ENDPOINT"]
+    model = os.environ["EMBEDDING_MODEL"]
+    configured_dimensions = int(os.environ["EMBEDDING_DIMENSIONS"])
+    payload = json.dumps(
+        {
+            "model": model,
+            "input": "Alice local embedding dimension check",
+        }
+    ).encode("utf-8")
+    request = Request(
+        endpoint,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=60) as response:
+        result = json.load(response)
+
+    vectors = result.get("embeddings")
+    if not vectors or not vectors[0]:
+        raise RuntimeError(f"Ollama returned no embedding vector: {result!r}")
+
+    actual_dimensions = len(vectors[0])
+    print(f"Ollama embedding dimensions: {actual_dimensions}")
+    print(f"Cognee configured dimensions: {configured_dimensions}")
+    if actual_dimensions != configured_dimensions:
+        raise RuntimeError(
+            "Embedding dimension mismatch. Update EMBEDDING_DIMENSIONS only after "
+            "confirming the actual Ollama output and then rerun this check."
+        )
+    return actual_dimensions
 
 
 async def main() -> None:
@@ -34,11 +70,8 @@ async def main() -> None:
         raise RuntimeError("A1 requires LLM_PROVIDER=ollama.")
     if os.environ["EMBEDDING_PROVIDER"] != "ollama":
         raise RuntimeError("A1 requires EMBEDDING_PROVIDER=ollama.")
-    if os.environ["EMBEDDING_DIMENSIONS"] != "512":
-        raise RuntimeError(
-            "Expected 512 dimensions from the host's recorded Ollama model metadata; "
-            "confirm the actual /api/embed vector length before changing this value."
-        )
+
+    verify_embedding_dimension()
 
     data_root = Path(os.environ.get("ALICE_COGNEE_DATA", "./.local/cognee")).expanduser()
     data_root.mkdir(parents=True, exist_ok=True)
