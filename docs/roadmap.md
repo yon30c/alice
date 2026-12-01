@@ -5,23 +5,28 @@
 - [x] Initialize repository on `main`.
 - [x] Record v0.1 architecture and fixed technology choices.
 - [x] Establish security principles and configuration baselines.
-- [ ] Add application package and dependency lockfile after A1 compatibility decisions.
+- [x] Document the A1 dependency and integration approach.
+- [ ] Add the application package and lockfile after A1 host validation.
 - [ ] Add deployment configuration only after inspecting the Debian host's existing Docker networks and service configuration.
 
 **Exit criteria:** the design, scope, decisions and safety boundaries are documented without changing the user's server.
 
 ## A1 — Local integration proof
 
-- [ ] Install/use `uv` for isolated Python environment and dependency management.
-- [ ] Verify current compatible PydanticAI and Cognee releases and pin exact versions.
-- [ ] Configure PydanticAI to call the existing Ollama instance with `gemma4:e2b-it-q4_K_M`.
-- [ ] Verify a real PydanticAI tool execution cycle (not merely model-generated tool-call JSON).
-- [ ] Configure Cognee explicitly for local Ollama inference and `embeddinggemma-2:740m-q8_0`.
-- [ ] Verify embedding dimension (512) and local persistence/retrieval.
-- [ ] Inspect outbound network behavior and disable cloud providers/telemetry where supported.
-- [ ] Document exact environment variables and storage dependencies.
+- [x] Select exact direct dependency pins: `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`.
+- [x] Add a manual PydanticAI tool-cycle script using the selected Ollama model.
+- [x] Add a manual Cognee remember/recall script using local Ollama providers and embedded stores.
+- [x] Document user-level uv installation, environment preparation and manual validation steps.
+- [x] Configure both Cognee LLM and embedding providers explicitly as local in the example environment.
+- [ ] Install/use pinned `uv` on Debian and generate/commit `uv.lock`.
+- [ ] Resolve and install dependencies successfully on Python 3.13.5.
+- [ ] Confirm the actual embedding vector length from Ollama's `/api/embed` endpoint.
+- [ ] Verify a real PydanticAI tool execution cycle on the Debian host.
+- [ ] Verify Cognee local ingestion, graph/vector persistence and recall on the Debian host.
+- [ ] Inspect outbound network behavior and confirm no cloud inference provider is contacted.
+- [ ] Record the user's host output and close any compatibility issues.
 
-**Constraints:** do not download or compare other models; do not alter the existing Ollama service or models; do not change other Docker services.
+**Constraints:** do not download or compare other models; do not alter the existing Ollama service or models; do not change other Docker services. The scripts are not tests that have already passed.
 
 ## A2 — Alice Core
 
