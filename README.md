@@ -1,0 +1,90 @@
+# Alice
+
+Alice is a local-first personal assistant designed to run on the user's own infrastructure. The initial target is **v0.1**, integrated into the existing Open WebUI instance and backed by local Ollama models.
+
+The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
+
+> **Status:** repository bootstrap. The first implementation milestone is A0 (project foundation and architecture). No runtime implementation or tests are claimed yet.
+
+## v0.1 technology decisions
+
+| Concern | Choice |
+|---|---|
+| Existing user interface | Open WebUI |
+| API/backend | FastAPI |
+| Agent orchestration | PydanticAI |
+| Local inference | Ollama |
+| Agent model | `gemma4:e2b-it-q4_K_M` |
+| Embeddings model | `embeddinggemma-2:740m-q8_0` |
+| Long-term memory | Cognee |
+| Conversation/session state | SQLite |
+| Tool interoperability | MCP, plus direct APIs where appropriate |
+| Authorization and approvals | Alice Policy Gateway (project-owned) |
+
+The selected models are fixed for the initial implementation. Model comparisons and additional model downloads are out of scope for v0.1.
+
+## Architecture at a glance
+
+```text
+Browser
+  └── Open WebUI
+       └── Alice Core (FastAPI; OpenAI-compatible API)
+            └── PydanticAI
+                 ├── Ollama (local LLM)
+                 ├── MemoryGateway ── Cognee
+                 └── ToolRegistry / ToolExecutor
+                      └── Policy Gateway
+                           ├── permission checks
+                           ├── approval workflow
+                           └── audit log
+                                └── MCP servers / direct APIs
+```
+
+Open WebUI is the presentation layer. It must not execute privileged tools directly. All tool execution is mediated by Alice Core and the Policy Gateway.
+
+## Core safety principles
+
+- Least privilege: tools receive only the permissions and resources they need.
+- No self-elevation: the model, agent, tool, or skill cannot grant itself permissions.
+- Separate planning from execution.
+- Sensitive operations require explicit human approval.
+- Re-check policy and arguments after approval; approvals are scoped, expiring, and non-reusable.
+- Record tool provenance, actor, arguments, decision, and outcome in an audit trail.
+- Treat tool output, MCP server instructions, retrieved documents, and other external content as untrusted data.
+- Personality and memory preferences cannot override security policy.
+- A memory correction or deletion request does not implicitly change permissions.
+- Preserve existing server services; do not duplicate or reconfigure Ollama or Open WebUI as part of the initial integration.
+
+## Repository map
+
+The initial scaffold and detailed design are maintained in:
+
+- [Architecture](docs/architecture.md)
+- [Roadmap and acceptance criteria](docs/roadmap.md)
+- [Architecture decisions](docs/decisions.md)
+- [Security policy baseline](config/policies.yaml)
+- [Tool catalogue baseline](config/tools.yaml)
+
+## Development approach
+
+Work is organized into milestones:
+
+1. **A0 — Foundation:** repository structure, configuration conventions, architecture and project documentation.
+2. **A1 — Local integration proof:** verify Ollama, PydanticAI and Cognee compatibility with the already-installed local models.
+3. **A2 — Alice Core:** FastAPI service and Open WebUI-compatible chat endpoints.
+4. **A3 — Memory:** persistent conversations and Cognee-backed long-term memory.
+5. **A4 — Tools:** tool registry, MCP integration and constrained execution.
+6. **A5 — Policy Gateway:** permissions, approvals and audit.
+7. **A6 — Integration:** end-to-end acceptance and operational hardening.
+
+Tests and runtime validation are performed on the Debian host. Repository changes do not imply that tests have been run.
+
+## Local infrastructure assumptions
+
+The current target host already provides Debian 13, Docker Compose, Ollama and Open WebUI. Alice must integrate with these existing services rather than deploying duplicate instances. Deployment paths, Docker networks, service URLs and persistent-volume ownership must be verified on the host before deployment instructions are finalized.
+
+## Current state
+
+- Repository initialized on `main`.
+- A0 documentation and configuration baseline is being established.
+- No application runtime, container deployment, or automated test suite is implemented yet.
