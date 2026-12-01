@@ -15,9 +15,9 @@ These scripts are manual host checks, not automated tests. They have **not** bee
 - Ollama 0.40.16, listening on `127.0.0.1:11434`.
 - Agent model: `gemma4:e2b-it-q4_K_M`.
 - Embedding model: `embeddinggemma-2:740m-q8_0`.
-- Earlier Ollama model metadata showed `embedding_length: 512`. That metadata field alone does not establish the final vector length returned by `/api/embed`.
+- The live Ollama `/api/embed` endpoint returns 768 dimensions.
 
-No model downloads or Ollama service changes are part of A1.
+No model downloads or Ollama service changes are part of A1. Cognee may fetch the small tokenizer metadata file identified by `HUGGINGFACE_TOKENIZER`; this is not a model-weight download and does not provide inference.
 
 ## Dependency pins
 
@@ -67,7 +67,7 @@ The `.env` file is ignored by Git. Do not publish it. The lock operation creates
 
 ## Confirm the embedding output dimension
 
-EmbeddingGemma 2's published model card documents a native 768-dimensional output and Matryoshka truncation options that include 512. The earlier `embedding_length: 512` metadata observed on the host is not sufficient to assume the API returns 512-dimensional vectors. Therefore the example configuration starts at 768, but the actual running Ollama endpoint is authoritative.
+EmbeddingGemma 2's published model card documents a native 768-dimensional output and Matryoshka truncation options that include 512. The actual running Ollama endpoint is authoritative.
 
 Before starting Cognee, request one embedding from the already-running Ollama service:
 
@@ -78,7 +78,7 @@ curl -sS http://127.0.0.1:11434/api/embed \
   | python3 -c 'import json,sys; d=json.load(sys.stdin); print("dimensions:", len(d["embeddings"][0]))'
 ```
 
-The Cognee script repeats this check and stops before ingestion if the live vector length differs from `EMBEDDING_DIMENSIONS`. If the endpoint returns 512 rather than 768, update both `ALICE_EMBEDDING_DIMENSIONS` and `EMBEDDING_DIMENSIONS` in your private `.env` to the measured value, then report the output. Do not mix vector dimensions in an existing store.
+The Cognee script repeats this check and stops before ingestion if the live vector length differs from `EMBEDDING_DIMENSIONS`. Do not mix vector dimensions in an existing store.
 
 ## Run the PydanticAI tool-cycle check
 
@@ -95,19 +95,23 @@ The script asks the model to call a Python function with 19 and 23. It records t
 
 ## Run the Cognee memory check
 
-With the same shell environment:
+The Cognee script loads the repository's `.env` automatically; no `source .env` step is needed. Ensure the file contains:
+
+- `LLM_PROVIDER=ollama`, `LLM_MODEL=gemma4:e2b-it-q4_K_M`, and `LLM_ENDPOINT=http://127.0.0.1:11434`.
+- `EMBEDDING_PROVIDER=ollama`, `EMBEDDING_MODEL=embeddinggemma-2:740m-q8_0`, and `EMBEDDING_ENDPOINT=http://127.0.0.1:11434/api/embed`.
+- `EMBEDDING_DIMENSIONS=768`.
+- `HUGGINGFACE_TOKENIZER=google/embeddinggemma-2`.
+- `TELEMETRY_DISABLED=1`.
+
+Cognee treats an Ollama model tag as a Hugging Face repository identifier when it tries to infer a tokenizer. The explicit `HUGGINGFACE_TOKENIZER` points it to the matching EmbeddingGemma 2 tokenizer instead. Cognee downloads tokenizer metadata from Hugging Face on first use; it does not download model weights or change the Ollama service. The tokenizer is used for chunk-size token counting.
+
+Run:
 
 ```bash
 uv run python scripts/a1_cognee_memory_check.py
 ```
 
-This check uses:
-
-- `LLM_PROVIDER=ollama`, with the bare host URL `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
-- `EMBEDDING_PROVIDER=ollama`, with the native endpoint `http://127.0.0.1:11434/api/embed`.
-- `EMBEDDING_DIMENSIONS` equal to the live vector length, checked by the script before ingestion.
-- Embedded Ladybug graph storage and LanceDB vector storage, under `ALICE_COGNEE_DATA`.
-- `TELEMETRY_DISABLED=1`.
+This check uses embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. It stores a small persistent smoke dataset and does not prune or delete existing data.
 
 Cognee's current support matrix does not list the selected Gemma4 tag as a validated graph-extraction model. It may log an advisory warning, and the actual structured extraction/recall must be confirmed on the host. This is not a request to switch or compare models. Do not silently substitute another model.
 
@@ -115,17 +119,7 @@ The smoke dataset is intentionally persistent and is not automatically pruned. I
 
 ## What to send back
 
-Share the output of these commands:
-
-```bash
-uv --version
-uv lock
-uv sync --locked
-uv run python scripts/a1_pydantic_ai_tool_check.py
-uv run python scripts/a1_cognee_memory_check.py
-```
-
-Also include the embedding-dimension output. Redact private paths or other sensitive information if needed.
+Share the output of the two integration checks and the embedding-dimension output. Redact private paths or other sensitive information if needed.
 
 ## A1 completion criteria
 
@@ -136,6 +130,6 @@ Also include the embedding-dimension output. Redact private paths or other sensi
 - [ ] Ollama embedding endpoint returns the configured vector dimension.
 - [ ] Cognee stores and recalls the sample using local LLM and embeddings.
 - [ ] Cognee data is stored under the explicitly configured local directory.
-- [ ] No model downloads, external inference providers, or existing service changes were needed.
+- [ ] No model-weight downloads, external inference providers, or existing service changes were needed.
 
 Do not mark these criteria complete until the user provides the Debian output.
