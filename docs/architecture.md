@@ -25,7 +25,7 @@ Cognee provides long-term knowledge and retrieval. SQLite stores Alice-owned con
 A1 pins Cognee and configures both of its model providers explicitly:
 - LLM: Ollama, selected Gemma4 tag, base endpoint `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
 - Embeddings: Ollama, selected EmbeddingGemma tag, native endpoint `http://127.0.0.1:11434/api/embed`.
-- Embedding dimensions: configured as 512 based on the existing host's reported Ollama model metadata. The live vector length from `/api/embed` must be confirmed before ingestion; stop on a mismatch.
+- Embedding dimensions: `768` is the documented native output for EmbeddingGemma 2; the existing host metadata's `embedding_length: 512` is not by itself the final API vector length. A1 measures the live `/api/embed` response and refuses ingestion on a mismatch. If the host returns a different dimension, align configuration to the measured value before using the vector store.
 - Local persistence: embedded Ladybug graph store and LanceDB vector store, with data and system roots explicitly configured under the Alice Cognee data directory.
 - Telemetry: `TELEMETRY_DISABLED=1`.
 
