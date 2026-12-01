@@ -15,7 +15,7 @@ These scripts are manual host checks, not automated tests. They have **not** bee
 - Ollama 0.40.16, listening on `127.0.0.1:11434`.
 - Agent model: `gemma4:e2b-it-q4_K_M`.
 - Embedding model: `embeddinggemma-2:740m-q8_0`.
-- The existing Ollama model metadata reported an embedding length of 512. The check below keeps that value explicit; the actual vector length must be confirmed against `/api/embed` before Cognee ingestion.
+- Earlier Ollama model metadata showed `embedding_length: 512`. That metadata field alone does not establish the final vector length returned by `/api/embed`.
 
 No model downloads or Ollama service changes are part of A1.
 
@@ -67,7 +67,9 @@ The `.env` file is ignored by Git. Do not publish it. The lock operation creates
 
 ## Confirm the embedding output dimension
 
-Before starting Cognee, ask the already-running Ollama service for one embedding. This does not download a model or change Ollama configuration:
+EmbeddingGemma 2's published model card documents a native 768-dimensional output and Matryoshka truncation options that include 512. The earlier `embedding_length: 512` metadata observed on the host is not sufficient to assume the API returns 512-dimensional vectors. Therefore the example configuration starts at 768, but the actual running Ollama endpoint is authoritative.
+
+Before starting Cognee, request one embedding from the already-running Ollama service:
 
 ```bash
 curl -sS http://127.0.0.1:11434/api/embed \
@@ -76,11 +78,11 @@ curl -sS http://127.0.0.1:11434/api/embed \
   | python3 -c 'import json,sys; d=json.load(sys.stdin); print("dimensions:", len(d["embeddings"][0]))'
 ```
 
-The configured value is 512 because that is what the host's earlier Ollama model metadata reported. The response from the actual embedding endpoint is authoritative. If it reports another dimension, stop here and report the output; do not ingest into a vector store with a mismatched dimension.
+The Cognee script repeats this check and stops before ingestion if the live vector length differs from `EMBEDDING_DIMENSIONS`. If the endpoint returns 512 rather than 768, update both `ALICE_EMBEDDING_DIMENSIONS` and `EMBEDDING_DIMENSIONS` in your private `.env` to the measured value, then report the output. Do not mix vector dimensions in an existing store.
 
 ## Run the PydanticAI tool-cycle check
 
-Load only the non-secret local configuration variables from `.env` into the current shell:
+Load the local configuration from `.env` into the current shell:
 
 ```bash
 set -a
@@ -103,7 +105,7 @@ This check uses:
 
 - `LLM_PROVIDER=ollama`, with the bare host URL `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
 - `EMBEDDING_PROVIDER=ollama`, with the native endpoint `http://127.0.0.1:11434/api/embed`.
-- `EMBEDDING_DIMENSIONS=512`, subject to the preceding live dimension check.
+- `EMBEDDING_DIMENSIONS` equal to the live vector length, checked by the script before ingestion.
 - Embedded Ladybug graph storage and LanceDB vector storage, under `ALICE_COGNEE_DATA`.
 - `TELEMETRY_DISABLED=1`.
 
@@ -131,7 +133,7 @@ Also include the embedding-dimension output. Redact private paths or other sensi
 - [ ] `uv.lock` generated and committed.
 - [ ] Dependencies install successfully on Python 3.13.5.
 - [ ] PydanticAI executes the Python tool through the selected Ollama model.
-- [ ] Ollama embedding endpoint returns the expected vector dimension.
+- [ ] Ollama embedding endpoint returns the configured vector dimension.
 - [ ] Cognee stores and recalls the sample using local LLM and embeddings.
 - [ ] Cognee data is stored under the explicitly configured local directory.
 - [ ] No model downloads, external inference providers, or existing service changes were needed.
