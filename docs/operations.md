@@ -2,7 +2,7 @@
 
 ## Current deployment status
 
-Alice is not deployed. This repository currently contains documentation and configuration baselines only. Do not infer that a service, port, container, database, or host directory already exists.
+Alice is not deployed. This repository contains documentation, configuration baselines and A1 manual integration scripts. No service, port, container, database or host directory should be inferred to exist. The A1 scripts have not been executed on the user's Debian host.
 
 ## Host safety requirements
 
@@ -35,6 +35,14 @@ This is a proposal, not an instruction to create it yet:
 ```
 
 Source code remains in the Git repository and must not be mixed with mutable runtime data.
+
+## A1 local development
+
+A1 uses a user-level uv installation and a project-local `.venv`. Runtime memory created by the A1 Cognee check defaults to `.local/cognee` in the checkout; that directory is ignored by Git. It is a disposable development location, not the final production data path.
+
+Cognee's LLM and embedding providers must both be explicitly configured to the existing local Ollama instance. Its graph/vector stores are embedded (Ladybug and LanceDB); do not add a Postgres or vector database container for A1. The actual Ollama embedding vector length must be checked before writing data.
+
+Follow [A1 local integration](a1-local-integration.md) for the commands and expected evidence.
 
 ## Test and validation policy
 
