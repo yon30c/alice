@@ -25,8 +25,13 @@ The project pins the direct dependencies:
 
 - `pydantic-ai-slim[openai]==2.77.0` — PydanticAI's OpenAI-compatible/Ollama provider.
 - `cognee==1.6.11` — local memory engine.
+- `lancedb-compat==0.41.0` — upstream CPU-compatible LanceDB build for the server's Intel Ivy Bridge processor.
 
-Both releases declare support compatible with Python 3.13. Transitive dependencies are resolved into `uv.lock` on the Debian host and should then be committed. Do not invent a lockfile by hand.
+The server's i7-3770 predates Haswell and does not support AVX2. The default LanceDB wheel is compiled for Haswell (AVX2 + FMA + F16C), and the observed `_lancedb.abi3.so` invalid-opcode crash confirms that wheel cannot run on this CPU. The upstream `lancedb-compat` wheel provides the same `import lancedb` API with a lower x86-64-v2 baseline and runtime SIMD dispatch.
+
+Cognee declares the standard `lancedb` distribution as a dependency. The project therefore uses uv's package-scoped `exclude-dependencies` setting to exclude only Cognee's standard LanceDB dependency, while installing `lancedb-compat` explicitly. Do not install both distributions: they provide the same Python namespace and conflict.
+
+Transitive dependencies are resolved into `uv.lock` on the Debian host and should then be committed. Do not invent a lockfile by hand.
 
 ## Install uv safely
 
@@ -113,7 +118,7 @@ uv run python -u scripts/a1_cognee_memory_check.py
 
 The script emits `[A1]` checkpoints around imports, configuration, `cognee.remember()`, and `cognee.recall()`. Share the complete output, including the last checkpoint and the shell exit code, if execution stops before the final dataset and recall lines. The last checkpoint identifies the operation that had started but had not reported completion; do not infer that memory was stored or recalled merely because the process returned exit code zero.
 
-This check uses embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. It stores a small persistent smoke dataset and does not prune or delete existing data.
+This check uses embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. On this host, the vector backend is provided by `lancedb-compat` while retaining Cognee's `lancedb` provider setting and import API. The script imports LanceDB explicitly before Cognee and prints its module path, so an unsupported native wheel fails at a clearly identified checkpoint. It stores a small persistent smoke dataset and does not prune or delete existing data.
 
 Cognee's current support matrix does not list the selected Gemma4 tag as a validated graph-extraction model. It may log an advisory warning, and the actual structured extraction/recall must be confirmed on the host. This is not a request to switch or compare models. Do not silently substitute another model.
 
