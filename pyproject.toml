@@ -8,7 +8,16 @@ license = { text = "Proprietary" }
 authors = [{ name = "Alice Project" }]
 dependencies = [
     "cognee==1.6.11",
+    "lancedb-compat==0.41.0",
     "pydantic-ai-slim[openai]==2.77.0",
+]
+
+# Cognee declares the standard lancedb distribution. On this Ivy Bridge host,
+# replace that wheel with the upstream lancedb-compat build, which exposes the
+# same import namespace without requiring AVX2.
+[tool.uv]
+exclude-dependencies = [
+    { package = { name = "cognee", version = "1.6.11" }, dependencies = ["lancedb"] },
 ]
 
 [tool.ruff]
