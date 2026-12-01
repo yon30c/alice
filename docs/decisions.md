@@ -59,3 +59,11 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 **Reason:** preserve existing services and avoid premature infrastructure.
 
 **Constraint:** no Kubernetes, no duplicate Ollama/Open WebUI, and no additional database service without demonstrated need.
+
+## ADR-009 — Reproducible local A1 integration
+
+**Decision:** pin `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11` as direct A1 dependencies. Use uv for the isolated environment and generate the transitive lockfile on the target Debian host.
+
+**Reason:** the selected versions are current published releases and declare compatibility with Python 3.13. PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee supports local Ollama providers for both generation and embeddings, plus embedded graph/vector stores.
+
+**Constraints:** configure both Cognee providers explicitly to prevent default OpenAI routing; keep the existing models and Ollama service unchanged; verify the live embedding dimension before ingesting; do not claim A1 complete until the user supplies host output.
