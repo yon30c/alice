@@ -105,11 +105,13 @@ The Cognee script loads the repository's `.env` automatically; no `source .env` 
 
 Cognee treats an Ollama model tag as a Hugging Face repository identifier when it tries to infer a tokenizer. The explicit `HUGGINGFACE_TOKENIZER` points it to the matching EmbeddingGemma 2 tokenizer instead. Cognee downloads tokenizer metadata from Hugging Face on first use; it does not download model weights or change the Ollama service. The tokenizer is used for chunk-size token counting.
 
-Run:
+Run the check in unbuffered mode so progress messages remain visible even if a library terminates execution unexpectedly:
 
 ```bash
-uv run python scripts/a1_cognee_memory_check.py
+uv run python -u scripts/a1_cognee_memory_check.py
 ```
+
+The script emits `[A1]` checkpoints around imports, configuration, `cognee.remember()`, and `cognee.recall()`. Share the complete output, including the last checkpoint and the shell exit code, if execution stops before the final dataset and recall lines. The last checkpoint identifies the operation that had started but had not reported completion; do not infer that memory was stored or recalled merely because the process returned exit code zero.
 
 This check uses embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. It stores a small persistent smoke dataset and does not prune or delete existing data.
 
@@ -119,7 +121,7 @@ The smoke dataset is intentionally persistent and is not automatically pruned. I
 
 ## What to send back
 
-Share the output of the two integration checks and the embedding-dimension output. Redact private paths or other sensitive information if needed.
+Share the complete output of the Cognee integration check, including its final `[A1]` checkpoint and shell exit code, plus the output of the PydanticAI check and embedding-dimension output. Redact private paths or other sensitive information if needed.
 
 ## A1 completion criteria
 
