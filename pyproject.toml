@@ -6,11 +6,10 @@ readme = "README.md"
 requires-python = ">=3.13"
 license = { text = "Proprietary" }
 authors = [{ name = "Alice Project" }]
-dependencies = []
-
-[project.optional-dependencies]
-# Runtime dependencies will be pinned after A1 compatibility verification.
-# Keep this placeholder empty rather than silently selecting unverified versions.
+dependencies = [
+    "cognee==1.6.11",
+    "pydantic-ai-slim[openai]==2.77.0",
+]
 
 [tool.ruff]
 line-length = 100
