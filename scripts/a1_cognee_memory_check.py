@@ -1,6 +1,6 @@
 """A1 proof: persist and retrieve one memory using local Cognee + Ollama.
 
-Run after exporting the variables from .env:
+Run from the repository root:
     uv run python scripts/a1_cognee_memory_check.py
 
 This writes a small, persistent dataset; it does not prune or delete existing data.
@@ -12,6 +12,13 @@ import json
 import os
 from pathlib import Path
 from urllib.request import Request, urlopen
+
+from dotenv import load_dotenv
+
+# Load the project configuration before validating required variables. Existing
+# shell variables take precedence, so callers can still override .env explicitly.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
 def verify_embedding_dimension() -> int:
@@ -63,7 +70,7 @@ async def main() -> None:
     if missing:
         raise RuntimeError(
             "Missing Cognee configuration: " + ", ".join(missing)
-            + ". Load the project's .env before running this script."
+            + ". Add the missing values to the project's .env file."
         )
 
     if os.environ["LLM_PROVIDER"] != "ollama":
