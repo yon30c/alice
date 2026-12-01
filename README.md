@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Status:** repository bootstrap. The first implementation milestone is A0 (project foundation and architecture). No runtime implementation or tests are claimed yet.
+> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.**
 
 ## v0.1 technology decisions
 
@@ -57,17 +57,14 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 
 ## Repository map
 
-The initial scaffold and detailed design are maintained in:
-
 - [Architecture](docs/architecture.md)
 - [Roadmap and acceptance criteria](docs/roadmap.md)
 - [Architecture decisions](docs/decisions.md)
+- [A1 local integration procedure](docs/a1-local-integration.md)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
 ## Development approach
-
-Work is organized into milestones:
 
 1. **A0 — Foundation:** repository structure, configuration conventions, architecture and project documentation.
 2. **A1 — Local integration proof:** verify Ollama, PydanticAI and Cognee compatibility with the already-installed local models.
@@ -77,7 +74,7 @@ Work is organized into milestones:
 6. **A5 — Policy Gateway:** permissions, approvals and audit.
 7. **A6 — Integration:** end-to-end acceptance and operational hardening.
 
-Tests and runtime validation are performed on the Debian host. Repository changes do not imply that tests have been run.
+Tests and runtime validation are performed by the user on Debian. Repository changes do not imply that tests have been run.
 
 ## Local infrastructure assumptions
 
@@ -86,5 +83,9 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 ## Current state
 
 - Repository initialized on `main`.
-- A0 documentation and configuration baseline is being established.
-- No application runtime, container deployment, or automated test suite is implemented yet.
+- A0 architecture, decisions and security configuration documented.
+- A1 direct dependency pins: `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`.
+- A1 manual scripts added for a real PydanticAI tool cycle and Cognee local memory round trip.
+- Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
+- `uv.lock` must be generated on Debian and committed after dependency resolution.
+- No FastAPI runtime, container deployment, or completed A1 validation is claimed.
