@@ -20,6 +20,7 @@ dist/
 *.egg-info/
 
 # Runtime state and local data
+.local/
 *.db
 *.sqlite
 *.sqlite3
