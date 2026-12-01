@@ -91,11 +91,6 @@ async def main() -> None:
     data_root = Path(os.environ.get("ALICE_COGNEE_DATA", "./.local/cognee")).expanduser()
     data_root.mkdir(parents=True, exist_ok=True)
 
-    checkpoint("checking CPU-compatible LanceDB import")
-    import lancedb
-    print(f"LanceDB module: {lancedb.__file__}", flush=True)
-    checkpoint("LanceDB import completed")
-
     checkpoint("importing Cognee")
     import cognee
     from cognee.modules.search.types import SearchType
