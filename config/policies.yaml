@@ -1,0 +1,51 @@
+# Initial policy baseline. This is a design/configuration artifact, not yet enforced by runtime code.
+version: 1
+
+defaults:
+  decision: deny
+  fail_closed: true
+  require_known_tool: true
+  require_declared_provenance: true
+
+risk_classes:
+  L0:
+    description: Read-only operations with bounded scope.
+    default_decision: require_grant
+    human_approval: false
+  L1:
+    description: Limited, reversible writes within an explicitly granted scope.
+    default_decision: require_grant
+    human_approval: false
+  L2:
+    description: Sensitive, externally visible, destructive, financial, or security-relevant operations.
+    default_decision: deny_without_approval
+    human_approval: true
+
+prohibited:
+  - permission_self_grant
+  - policy_self_modification
+  - approval_replay
+  - execution_without_policy_decision
+  - execution_when_policy_service_unavailable
+  - unrestricted_host_shell
+  - unrestricted_filesystem_access
+  - unrestricted_network_access
+
+approvals:
+  enabled: true
+  single_use: true
+  bind_to_exact_arguments: true
+  require_expiration: true
+  revalidate_policy_on_consumption: true
+  revalidate_arguments_on_consumption: true
+
+audit:
+  enabled: true
+  record_denials: true
+  record_approvals: true
+  record_execution_outcomes: true
+  redact_secrets: true
+
+# No tool grants are enabled by this baseline. Add explicit scoped grants only
+# after the tool's identity, provenance, schema, and risk have been reviewed.
+grants: []

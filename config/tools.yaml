@@ -1,0 +1,11 @@
+# Initial tool catalogue. No tools are enabled by default.
+version: 1
+defaults:
+  enabled: false
+  require_provenance: true
+  require_schema: true
+  require_policy_check: true
+  require_timeout: true
+  require_output_limit: true
+
+tools: []

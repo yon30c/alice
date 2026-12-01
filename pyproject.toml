@@ -1,0 +1,24 @@
+[project]
+name = "alice-assistant"
+version = "0.1.0"
+description = "Local-first personal assistant with policy-governed tool execution"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "Proprietary" }
+authors = [{ name = "Alice Project" }]
+dependencies = []
+
+[project.optional-dependencies]
+# Runtime dependencies will be pinned after A1 compatibility verification.
+# Keep this placeholder empty rather than silently selecting unverified versions.
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
