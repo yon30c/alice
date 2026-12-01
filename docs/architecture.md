@@ -16,13 +16,20 @@ A FastAPI application exposing the chat API and internal service boundaries. It 
 
 ### Agent and model gateway
 
-PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The model is not an authority for permissions.
+PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The A1 integration uses Ollama's OpenAI-compatible `/v1` endpoint through PydanticAI's Ollama provider. The model is not an authority for permissions.
 
 ### Memory gateway
 
 Cognee provides long-term knowledge and retrieval. SQLite stores Alice-owned conversation/session state, approval state and other transactional metadata. The gateway isolates the rest of Alice from Cognee-specific APIs and schemas.
 
-Embedding calls must use the configured local Ollama provider and `embeddinggemma-2:740m-q8_0`. Provider URLs, model names, and any optional services must be explicit. No cloud provider or telemetry endpoint may be silently selected. Verify actual network behavior during A1.
+A1 pins Cognee and configures both of its model providers explicitly:
+- LLM: Ollama, selected Gemma4 tag, base endpoint `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
+- Embeddings: Ollama, selected EmbeddingGemma tag, native endpoint `http://127.0.0.1:11434/api/embed`.
+- Embedding dimensions: configured as 512 based on the existing host's reported Ollama model metadata. The live vector length from `/api/embed` must be confirmed before ingestion; stop on a mismatch.
+- Local persistence: embedded Ladybug graph store and LanceDB vector store, with data and system roots explicitly configured under the Alice Cognee data directory.
+- Telemetry: `TELEMETRY_DISABLED=1`.
+
+Cognee defaults to OpenAI if a provider is omitted; configuring both local providers prevents an accidental cloud fallback. The selected Gemma4 tag is not listed in Cognee's validated model matrix, so Cognee may emit an advisory warning and structured graph extraction must be verified on the host. This is not authorization to substitute another model.
 
 Memory classes to support incrementally:
 - conversational/episodic: events and relevant interaction context;
@@ -81,7 +88,7 @@ Internal API areas, to be added only when needed:
 
 Keep source code separate from persistent data. The proposed host data root is `/srv/docker/alice/`, subject to a read-only inspection of the existing host before creating it. Do not assume Docker network names, container DNS names, volume ownership or Ollama reachability; verify these on Debian before writing deployment configuration.
 
-SQLite is the initial transactional store. Do not add PostgreSQL or a vector database as a separate service unless an evidenced requirement justifies it. Cognee's actual local storage dependencies and configuration must be established during A1.
+SQLite is the initial transactional store. Do not add PostgreSQL or a vector database as a separate service unless an evidenced requirement justifies it. Cognee's A1 local graph/vector stores are embedded and configured under its own data root; verify the actual files and restart persistence on Debian.
 
 ## Failure behavior
 
