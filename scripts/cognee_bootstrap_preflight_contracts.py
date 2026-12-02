@@ -145,3 +145,112 @@ def load_preflight_config(raw_json: str) -> PreflightConfig:
 def serialize_report(report: PreflightReport) -> str:
     """Serialize an already-constructed, validated report as deterministic JSON."""
     return report.model_dump_json(indent=2, exclude_none=False)
+
+
+def evaluate_static_configuration(
+    config: PreflightConfig,
+    *,
+    observed_cognee_version: str,
+    environment: dict[str, str],
+) -> tuple[CheckResult, ...]:
+    """Evaluate safe configuration facts without reading process globals or doing I/O.
+
+    The caller supplies an environment snapshot. Secret values are inspected
+    only for presence/placeholder status and are never copied into results.
+    """
+    checks = [
+        CheckResult(
+            id="runtime.cognee_version",
+            status="PASS" if observed_cognee_version == config.expected_cognee_version else "FAIL",
+            evidence=(
+                "Installed Cognee version matches the reviewed pin."
+                if observed_cognee_version == config.expected_cognee_version
+                else "Installed Cognee version does not match the reviewed pin."
+            ),
+            remediation=None if observed_cognee_version == config.expected_cognee_version else "Install the reviewed Cognee pin.",
+        ),
+        CheckResult(
+            id="config.postgres_target",
+            status="PASS",
+            evidence="Explicit PostgreSQL target and read-only role requirement are valid.",
+            remediation=None,
+        ),
+        CheckResult(
+            id="config.graph_provider",
+            status="PASS",
+            evidence="Graph provider and dataset handler match the reviewed deployment.",
+            remediation=None,
+        ),
+        CheckResult(
+            id="config.local_models",
+            status="PASS",
+            evidence="LLM and embedding providers use the pinned local Ollama models.",
+            remediation=None,
+        ),
+        CheckResult(
+            id="config.backend_acl",
+            status="PASS",
+            evidence="Cognee backend access control is explicitly enabled.",
+            remediation=None,
+        ),
+        CheckResult(
+            id="config.http_auth",
+            status="NOT_APPLICABLE" if config.security.cognee_http_api_exposure == "not_exposed" else "PASS",
+            evidence=(
+                "Cognee HTTP API is declared not exposed."
+                if config.security.cognee_http_api_exposure == "not_exposed"
+                else "Exposed Cognee HTTP API is configured to require authentication."
+            ),
+            remediation=None,
+        ),
+    ]
+
+    key_value = environment.get(config.graph.encryption_key_env_name)
+    normalized_key = key_value.strip().lower() if isinstance(key_value, str) else ""
+    placeholders = {"", "test_key", "changeme", "change_me", "secret", "your_key_here"}
+    key_is_valid = normalized_key not in placeholders
+    checks.append(
+        CheckResult(
+            id="config.neo4j_key",
+            status="PASS" if key_is_valid else "FAIL",
+            evidence=(
+                "Neo4j encryption key is present and is not a known placeholder."
+                if key_is_valid
+                else "Neo4j encryption key is missing, empty or a known placeholder."
+            ),
+            remediation=None if key_is_valid else "Set a strong deployment-specific encryption key.",
+        )
+    )
+    return tuple(sorted(checks, key=lambda item: item.id))
+
+
+def classify_overall_state(
+    checks: tuple[CheckResult, ...],
+    *,
+    bootstrap_records_present: bool,
+    all_expected_invariants_pass: bool,
+    review_required: bool = False,
+) -> Literal["EMPTY", "PARTIAL", "CONSISTENT", "BLOCKED", "REVIEW_REQUIRED"]:
+    """Apply the documented deterministic state precedence to observed facts."""
+    if any(check.status == "FAIL" for check in checks):
+        return "BLOCKED"
+    if review_required:
+        return "REVIEW_REQUIRED"
+    if not bootstrap_records_present:
+        return "EMPTY"
+    if not all_expected_invariants_pass:
+        return "PARTIAL"
+    return "CONSISTENT"
+
+
+def exit_code_for_state(
+    state: Literal["EMPTY", "PARTIAL", "CONSISTENT", "BLOCKED", "REVIEW_REQUIRED"],
+) -> int:
+    """Map a classified report state to the stable CLI exit code."""
+    return {
+        "CONSISTENT": 0,
+        "EMPTY": 2,
+        "PARTIAL": 2,
+        "BLOCKED": 3,
+        "REVIEW_REQUIRED": 4,
+    }[state]
