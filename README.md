@@ -65,6 +65,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
 - [Cognee identity and bootstrap contract](docs/cognee-bootstrap-contract.md)
+- [Cognee read-only bootstrap preflight specification](docs/cognee-bootstrap-preflight.md)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
