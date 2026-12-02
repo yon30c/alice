@@ -46,6 +46,7 @@ _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
     "acls": frozenset({"id", "principal_id", "permission_id", "dataset_id"}),
     "dataset_database": frozenset({
         "dataset_id", "owner_id", "graph_database_provider", "graph_dataset_database_handler",
+        "vector_database_provider", "vector_dataset_database_handler",
     }),
 }
 
