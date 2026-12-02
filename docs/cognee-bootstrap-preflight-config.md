@@ -170,4 +170,4 @@ These tests do not exercise the database inspector or the CLI's real connection 
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
 8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the user reports 16/16 focused adapter tests passing on 2026-12-02.**
 
-**Validation status:** Earlier offline contract tests passed before the latest planner-adapter and report-fingerprint changes. The new/expanded tests await operator execution. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
+**Validation status:** The user ran the focused adapter suite after the planner-adapter and report-fingerprint hardening: 16 tests passed on 2026-12-02. This result does not imply that the full offline contract suite or both JSON Schemas were revalidated. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
