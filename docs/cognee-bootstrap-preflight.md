@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** on 2026-12-02, the user ran the complete offline suite successfully (60 tests), validated both Draft 2020-12 JSON Schemas, and validated the example configuration and saved live preflight report against those schemas. The live read-only CLI reported `EMPTY` (exit code 2, expected for the empty installation); all applicable checks passed, the inspected bootstrap counts were zero, and the report recorded no write operations or mutations. The earlier 19-test adapter, 14-test PostgreSQL catalog and 36-test contract/adapter suites also passed. The Pydantic attributes use `schema_name` internally while preserving the public JSON key `schema`; the CLI no longer emits the prior field-shadow warnings. These results validate the offline suite and the current read-only preflight contract, not memory ingestion, graph persistence, or provisioning. No provisioning has been authorized or performed.
+**Status:** the graph-only preflight revision was validated by the user on 2026-12-02 (60 offline tests and both JSON Schemas, including the example config and saved report). A subsequent hardening adds explicit vector target validation and requires both graph and vector provider/handler metadata in `DatasetDatabase`. The updated config/report schema versions are 1.1/1.2. This revision is not yet user-validated. The database remains empty; no dataset, graph container, volume or other provisioning has been authorized or performed.
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
@@ -120,20 +120,20 @@ A missing service identity or tenant can be a valid EMPTY/PARTIAL setup state. I
 Read only the configured personal dataset and its related metadata:
 
 - dataset ID, owner ID and tenant ID;
-- dataset database metadata identifiers (provider/handler and non-secret status only);
+- dataset database metadata identifiers for both graph and vector provider/handler pairs;
 - ACL rows for the configured dataset and service principal;
 - permission names and duplicate tuple counts.
 
 Check that:
 - the dataset is absent or resolves uniquely;
 - if present, its owner and tenant match the approved service identity and tenant configuration;
-- provider and handler match the expected deployment;
+- graph provider/handler and vector provider/handler each match the exact approved deployment;
 - read and write are the only expected service-principal ACLs for the initial gateway;
 - delete and share are absent;
 - there are no duplicate ACL tuples;
 - there are no unexpected principals with access that would violate the approved personal-dataset policy.
 
-Do not call dataset lookup helpers if they can create a dataset. Do not resolve a missing DatasetDatabase row through a handler that provisions graph/vector storage. A missing metadata row or metadata schema that does not expose the expected graph provider and handler as separately inspectable fields is reported as REVIEW_REQUIRED. The preflight never reads the connection-info JSON or encrypted credentials.
+Do not call dataset lookup helpers if they can create a dataset. Do not resolve a missing DatasetDatabase row through a handler that provisions graph/vector storage. A missing metadata row is reported as REVIEW_REQUIRED. The catalog contract requires the four provider/handler columns to exist; missing columns block inspection. A row with missing or mismatched graph/vector values is REVIEW_REQUIRED. The preflight never reads connection-info JSON, encrypted credentials, container names, ports or volume identifiers.
 
 ## 5. State classification
 
