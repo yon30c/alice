@@ -19,6 +19,7 @@ def valid_constraint_observations() -> dict[tuple[str, str], dict[str, object]]:
             "kind": kind,
             "columns": columns,
             "referenced_table": referenced_table,
+            "referenced_schema": "public" if referenced_table is not None else None,
             "referenced_columns": referenced_columns,
             "delete_action": delete_action or "a",
             "validated": True,
@@ -46,6 +47,11 @@ class ConstraintDefinitionInspectionTests(unittest.TestCase):
     def test_foreign_key_to_wrong_table_is_reported(self) -> None:
         observed = valid_constraint_observations()
         observed[("users", "users_tenant_id_fkey")]["referenced_table"] = "principals"
+        self.assertIn(("users", "users_tenant_id_fkey"), _find_constraint_mismatches(observed))
+
+    def test_foreign_key_to_another_schema_is_reported(self) -> None:
+        observed = valid_constraint_observations()
+        observed[("users", "users_tenant_id_fkey")]["referenced_schema"] = "other_schema"
         self.assertIn(("users", "users_tenant_id_fkey"), _find_constraint_mismatches(observed))
 
     def test_unvalidated_constraint_is_reported(self) -> None:
