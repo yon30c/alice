@@ -2,7 +2,7 @@
 
 Example:
     ALICE_PREFLIGHT_DATABASE_URL='postgresql+psycopg://...' \
-      python scripts/cognee_bootstrap_preflight.py --config /secure/path/preflight.json
+      python -m scripts.cognee_bootstrap_preflight --config /secure/path/preflight.json
 
 The database URL is read only from the process environment and is never printed.
 This command does not import Cognee, initialize its configuration, run migrations,
