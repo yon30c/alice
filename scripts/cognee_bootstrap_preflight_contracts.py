@@ -7,7 +7,7 @@ PostgreSQL connections, inspect environment variables, or invoke Docker.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Literal, Mapping
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -151,7 +151,7 @@ def evaluate_static_configuration(
     config: PreflightConfig,
     *,
     observed_cognee_version: str,
-    environment: dict[str, str],
+    environment: Mapping[str, str],
 ) -> tuple[CheckResult, ...]:
     """Evaluate safe configuration facts without reading process globals or doing I/O.
 
