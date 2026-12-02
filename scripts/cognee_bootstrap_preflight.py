@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
-import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from cognee_bootstrap_preflight_contracts import (
@@ -87,7 +87,7 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
     static_checks = list(evaluate_static_configuration(
         config,
         observed_cognee_version=cognee_version,
-        environment=dict(os.environ),
+        environment=os.environ,
     ))
 
     database_url = os.environ.get("ALICE_PREFLIGHT_DATABASE_URL", "")
@@ -171,11 +171,14 @@ def main() -> int:
         sys.stdout.write(serialize_report(report) + "\n")
         sys.stderr.write(f"Cognee bootstrap preflight: {report.overall_state} (exit {exit_code})\n")
         return exit_code
+    except ValidationError:
+        sys.stderr.write("Cognee bootstrap preflight: BLOCKED: operator configuration is invalid.\n")
+        return 3
     except Exception as exc:
         # Do not serialize arbitrary exceptions: they may contain connection URLs,
         # SQL fragments, file paths, environment values or driver diagnostics.
         if isinstance(exc, (ValueError, OSError, PreflightDatabaseError)):
-            message = "Configuration, file access, or read-only database inspection failed."
+            message = "Configuration file access or read-only database inspection failed."
         else:
             message = "Preflight failed unexpectedly; diagnostic details were redacted."
         sys.stderr.write(f"Cognee bootstrap preflight: ERROR: {message}\n")
