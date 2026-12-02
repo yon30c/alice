@@ -81,8 +81,8 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | config.neo4j_key | Key present and not known placeholder | BLOCKED |
 | db.schema.tables | Required Cognee tables exist | BLOCKED |
 | db.schema.columns | Required reviewed columns exist | BLOCKED |
-| db.schema.constraints | Expected constraint kinds, ordered columns, foreign-key targets/actions and validation state match the reviewed contract | BLOCKED |
-| db.schema.permissions_name_unique | A valid, ready, non-partial unique index covers the complete `permissions.name` column | BLOCKED |
+| db.schema.constraints | Expected constraint kinds, ordered columns, same-schema foreign-key targets and validation state match the reviewed contract | BLOCKED |
+| db.schema.permissions_name_unique | A valid, ready, live, non-partial unique index covers the complete `permissions.name` column | BLOCKED |
 | db.schema.parent_user | `users.parent_user_id` is nullable and uses `ON DELETE SET NULL` | BLOCKED |
 | db.schema.triggers | No unexpected triggers on protected tables | REVIEW_REQUIRED |
 | db.schema.rls | No row-level security policies can filter inspected records | REVIEW_REQUIRED |
@@ -175,4 +175,4 @@ These tests do not exercise the database inspector or the CLI's real connection 
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
 8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the original 16 focused tests passed locally on 2026-12-02. Additional report-state/phase consistency guards and three regression tests have since been added; rerun pending.**
 
-**Validation status:** The user ran the expanded adapter suite: 19 tests passed on 2026-12-02. The database inspector now compares the reviewed constraint definitions (type, ordered columns, foreign-key destination, validation state, and the parent-user delete action) instead of trusting constraint names alone. The permission-name index check now rejects invalid, not-ready, partial, expression-based or composite indexes. Offline regression tests for these catalog helpers have been added and await user execution. The full offline contract suite and both JSON Schemas have not been revalidated. The new catalog SQL has not been exercised against the live host schema. No role, grant, migration, or infrastructure mutation has been performed.
+**Validation status:** The user ran the expanded adapter suite: 19 tests passed on 2026-12-02. The database inspector now compares the reviewed constraint definitions (type, ordered columns, foreign-key destination schema/table, validation state, and the parent-user delete action) instead of trusting constraint names alone. The permission-name index check now rejects invalid, not-ready, non-live, partial, expression-based or composite indexes. Offline regression tests for these catalog helpers have been added and await user execution. The full offline contract suite and both JSON Schemas have not been revalidated. The new catalog SQL has not been exercised against the live host schema. No role, grant, migration, or infrastructure mutation has been performed.
