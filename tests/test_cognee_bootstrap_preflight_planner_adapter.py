@@ -55,10 +55,10 @@ def config(*, complete: bool = True) -> PreflightConfig:
             "api_keys_enabled": False,
         },
         "selectors": {
-            "human_user_id": str(IDS[0]),
-            "tenant_id": str(IDS[1]) if complete else None,
-            "service_user_id": str(IDS[2]) if complete else None,
-            "personal_dataset_id": str(IDS[3]) if complete else None,
+            "human_user_id": IDS[0],
+            "tenant_id": IDS[1] if complete else None,
+            "service_user_id": IDS[2] if complete else None,
+            "personal_dataset_id": IDS[3] if complete else None,
         },
     })
 
