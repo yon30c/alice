@@ -16,7 +16,7 @@ A FastAPI application exposing the chat API and internal service boundaries. It 
 
 ### Agent and model gateway
 
-PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The A1 integration uses Ollama's OpenAI-compatible `/v1` endpoint through PydanticAI's Ollama provider. The model is not an authority for permissions.
+PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The model is not an authority for permissions.
 
 ### Memory gateway
 
@@ -38,7 +38,11 @@ Memory classes to support incrementally:
 
 Memory extraction/consolidation should not block the primary chat response. A failed memory subsystem must degrade gracefully and must not silently fabricate successful writes.
 
-**Authorization boundary:** every MemoryGateway operation must use a trusted, server-created identity context containing the explicit Cognee service-user UUID, expected tenant and allowlisted dataset. The gateway verifies active status, tenant membership/selection, dataset ownership and provider/handler before calling Cognee; it never accepts these identifiers from model-generated arguments and never passes `user=None`. Avoid ambient tenant state unless the relevant Cognee call path is isolated and concurrency-safe. The model-facing tools must not expose Cognee user/tenant management, capability grants, ACL grants/revocation, dataset provisioning or deletion. The operation contract and implementation sequence are in [MemoryGateway contract](memory-gateway-contract.md); source-level Cognee findings are in [Cognee authorization review](cognee-authorization-review.md).
+**Authorization boundary:** every MemoryGateway operation must use a trusted, server-created identity context containing the explicit Cognee service-user UUID, expected tenant and allowlisted dataset. The gateway verifies active status, explicit tenant membership and active tenant selection, dataset owner/tenant and provider/handler before calling Cognee; it never accepts these identifiers from model-generated arguments and never passes `user=None`. The human owns the personal tenant; Alice's separate non-superuser service identity is a member, not owner, has no parent-user inheritance, no `admin` role and no tenant-administration capabilities. Initial dataset ACLs are limited to `read` and `write`; no `delete` or `share`. Avoid ambient tenant state unless the relevant Cognee call path is isolated and concurrency-safe.
+
+Cognee HTTP API keys are unnecessary for the initial in-process Python integration: Alice loads the service User explicitly. If a split-process HTTP topology is introduced later, API-key hashing must be enabled (`HASH_API_KEY=true`) and the key must be handled as a secret. Never expose Cognee's optional-auth default-user fallback.
+
+The model-facing tools must not expose Cognee user/tenant management, capability grants, ACL grants/revocation, dataset provisioning or deletion. Bootstrap is a separate operator-controlled administrative workflow, not a model tool or request-time side effect. Its idempotency, partial-failure recovery and fail-closed invariants are specified in [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md). The operation contract and implementation sequence are in [MemoryGateway contract](memory-gateway-contract.md); source-level Cognee findings are in [Cognee authorization review](cognee-authorization-review.md).
 
 ### Tool subsystem
 
@@ -66,7 +70,7 @@ A project-owned boundary that evaluates every tool invocation independently of m
 Keep these boundaries explicit even if early implementations are small:
 
 - `LLMGateway`: model requests, streaming and provider health.
-- `MemoryGateway`: the sole application boundary for bounded ingest/retrieval. Consolidation and correction/deletion remain unavailable until separately designed and audited.
+- `MemoryGateway`: the sole application boundary for bounded ingest/retrieval. Provisioning is a separate operator-controlled process; consolidation and correction/deletion remain unavailable until separately designed and audited.
 - `ToolRegistry`: discover and describe tools and provenance.
 - `ToolExecutor`: execute an already-authorized invocation.
 - `PolicyEngine`: evaluate a proposed operation.
