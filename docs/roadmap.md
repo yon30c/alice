@@ -69,7 +69,9 @@
 - [x] Rerun the expanded 19-test preflight adapter suite after report-state consistency hardening: 19/19 passed on 2026-12-02.
 - [x] Run the offline PostgreSQL catalog regression suite: 14 tests passed in the user's local environment on 2026-12-02.
 - [x] Review host-specific Cognee constraint definitions and index metadata against the strict catalog contract; the live catalog checks passed on 2026-12-02.
-- [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions (still required before any provisioning design).
+- [x] Review the pinned Cognee 1.6.11 DatasetDatabase model and handler semantics for both graph (`neo4j` / `neo4j_community`) and vector (`pgvector` / `pgvector_shared`) storage; confirm persisted field names and provisioning side effects.
+- [ ] Extend preflight config, report and read-only inspection to validate both graph and vector provider/handler pairs; rerun the full offline suite and validate updated JSON Schemas and a fresh report.
+- [ ] Validate the first persisted DatasetDatabase row against both approved pairs before enabling memory operations or considering further provisioning.
 - [x] Run the read-only preflight on Debian and review the redacted report: `EMPTY`, exit 2; all applicable checks passed, inspected counts were zero, and no mutations were reported.
 - [x] Re-run the CLI and validate the saved report against the report JSON Schema: `EMPTY` (expected exit 2), no warnings, schema validation passed on 2026-12-02.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
