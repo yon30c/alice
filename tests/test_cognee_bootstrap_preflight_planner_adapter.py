@@ -229,6 +229,41 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
+    def test_partial_report_without_established_selected_phase_blocks(self) -> None:
+        partial_empty = report(overall_state="PARTIAL")
+        plan = build_plan_from_preflight(config(), partial_empty)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_partial_report_with_missing_aggregate_count_blocks(self) -> None:
+        original = report(present=True, overall_state="PARTIAL")
+        incomplete_counts = original.counts.model_copy(update={"users": None})
+        incomplete = original.model_copy(update={"counts": incomplete_counts})
+        plan = build_plan_from_preflight(config(), incomplete)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_partial_report_with_counts_below_selected_phase_minimum_blocks(self) -> None:
+        original = report(present=True, overall_state="PARTIAL")
+        contradictory_counts = original.counts.model_copy(update={
+            "principals": 0,
+            "users": 0,
+            "tenants": 0,
+            "memberships": 0,
+        })
+        contradictory = original.model_copy(update={"counts": contradictory_counts})
+        plan = build_plan_from_preflight(config(), contradictory)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_consistent_report_with_counts_below_phase_minimum_blocks(self) -> None:
+        original = report(present=True)
+        contradictory_counts = original.counts.model_copy(update={"acl_rows": 0})
+        contradictory = original.model_copy(update={"counts": contradictory_counts})
+        plan = build_plan_from_preflight(config(), contradictory)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
     def test_review_required_metadata_blocks_planning(self) -> None:
         review = report(present=True, overall_state="REVIEW_REQUIRED")
         plan = build_plan_from_preflight(config(), review)
