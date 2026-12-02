@@ -15,16 +15,18 @@
 
 - [x] Select exact direct dependency pins: `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`.
 - [x] Add a manual PydanticAI tool-cycle script using the selected Ollama model.
-- [x] Add a manual Cognee remember/recall script using local Ollama providers and embedded stores.
+- [x] Add a manual Cognee remember/recall script using local Ollama providers.
 - [x] Document user-level uv installation, environment preparation and manual validation steps.
 - [x] Configure both Cognee LLM and embedding providers explicitly as local in the example environment.
 - [ ] Install/use pinned `uv` on Debian and generate/commit `uv.lock`.
 - [ ] Resolve and install dependencies successfully on Python 3.13.5.
-- [ ] Confirm the actual embedding vector length from Ollama's `/api/embed` endpoint.
+- [x] Confirm the actual embedding vector length from Ollama's `/api/embed` endpoint (768 dimensions).
 - [ ] Verify a real PydanticAI tool execution cycle on the Debian host.
-- [ ] Verify Cognee local ingestion, graph/vector persistence and recall on the Debian host.
-- [ ] Inspect outbound network behavior and confirm no cloud inference provider is contacted.
-- [ ] Record the user's host output and close any compatibility issues.
+- [ ] Verify Cognee ingestion, graph/vector persistence and recall using the current PostgreSQL/PGVector + Neo4j configuration.
+- [ ] Verify no cloud inference provider is contacted.
+- [ ] Record the user's host output and close remaining compatibility issues.
+
+**Current host checkpoint (2026-12-02):** PostgreSQL relational migrations reached `3cb1c5e71f26`; PGVector extension 0.8.0 is present; Cognee tables include `users`, `datasets`, `dataset_database` and `acls`; no datasets or `ds_*` schemas have been created. The local Neo4j image is available, but end-to-end graph persistence and memory ingestion/retrieval are not yet validated. The original embedded LanceDB path is blocked by the i7-3770's lack of AVX2 and is no longer the configured host storage path; do not rerun the old embedded-store smoke check unchanged.
 
 **Constraints:** do not download or compare other models; do not alter the existing Ollama service or models; do not change other Docker services. The scripts are not tests that have already passed.
 
@@ -40,6 +42,11 @@
 
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [ ] MemoryGateway implementation backed by Cognee.
+- [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
+- [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
+- [ ] Provision a non-superuser Alice identity with no tenant-admin capabilities and no `admin` role.
+- [ ] Grant only the dataset ACL permissions required by the implemented memory operations; do not grant `share` or `delete` by default.
+- [ ] Avoid `create_authorized_dataset` until its automatic `read/write/delete/share` grants and `parent_user_id` auto-sharing are explicitly handled.
 - [ ] Retrieval with provenance and relevance boundaries.
 - [ ] User-directed remember, correct and forget flows.
 - [ ] Asynchronous memory consolidation and graceful degradation.
@@ -63,6 +70,8 @@
 - [ ] Fail closed if policy or approval storage is unavailable.
 - [ ] Append-only audit events with actor, tool provenance, decision and outcome.
 - [ ] Explicit deny rules and protected configuration paths.
+- [ ] Keep Cognee user/tenant management, capability grants and dataset ACL grant/revoke operations outside model-accessible tools.
+- [ ] Enforce same-tenant recipient checks in Alice before any Cognee ACL sharing operation.
 
 ## A6 — Integration and release
 
