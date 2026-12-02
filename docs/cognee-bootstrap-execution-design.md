@@ -47,7 +47,18 @@ Use both a process-local single-run guard and a PostgreSQL advisory lock scoped 
 
 Do not call Cognee's `create_tenant()` convenience helper unchanged: in Cognee 1.6.11 it commits tenant/active-tenant changes and user membership separately. A crash between commits leaves partial state.
 
-Before writing code, inspect the exact 1.6.11 ORM constructors, polymorphic `Principal.type` handling, password-hashing helper, and session/transaction decorators. Then implement the smallest reviewed unit-of-work path that can create the Cognee ORM records with configured IDs and one explicit SQLAlchemy transaction per relational phase. Do not bypass model invariants or fabricate discriminator values. If the supported Cognee APIs cannot honor caller-supplied IDs and the required transaction boundaries, stop and document the limitation rather than falling back to raw SQL or convenience methods with hidden commits.
+Initial source inspection on the installed Cognee 1.6.11 package confirmed the following:
+
+- `create_tenant()` creates the tenant, may update the active tenant and commits, then inserts `UserTenant` and commits separately. Do not call it unchanged.
+- `add_user_to_tenant()` resolves user/tenant and checks management permission, then can commit the active-tenant update separately from the membership insert. Do not use it as an atomic bootstrap primitive.
+- `create_authorized_dataset()` calls `create_dataset()` and then grants every `_DATASET_PERMISSIONS` entry; it also grants the same permissions to `parent_user_id` when present. It is unsuitable for Alice's restricted dataset policy.
+- `create_user()` accepts `password=None` and uses `NO_PASSWORD_SENTINEL` instead of a real password hash. This is a candidate for a non-login Cognee service credential, but its persistence, authentication behavior and user-manager transaction semantics still require verification.
+- `create_dataset()` scopes lookup by dataset name, owner and active tenant, obtains its ID through `get_unique_dataset_id()`, and commits internally. Its deterministic-ID algorithm and commit/session behavior remain to be inspected.
+- `give_permission_on_dataset()` checks for an existing ACL tuple, constructs a `Permission` row if missing, creates an ACL and commits. The helper's exact cascade/flush behavior and its race behavior must be verified; it does not provide a database uniqueness guarantee for ACL tuples.
+
+The operator ran the expanded offline preflight contract suite after the latest GitHub update: all 17 tests passed. Pydantic emitted two non-fatal `schema` field-shadowing warnings.
+
+Then implement the smallest reviewed unit-of-work path that can create the Cognee ORM records with configured IDs and one explicit SQLAlchemy transaction per relational phase. Do not bypass model invariants or fabricate discriminator values. If the supported Cognee APIs cannot honor caller-supplied IDs and the required transaction boundaries, stop and document the limitation rather than falling back to raw SQL or convenience methods with hidden commits.
 
 For each phase:
 
@@ -121,10 +132,11 @@ Do not implement `apply` until all of the following are source-verified against 
 1. `Principal` and `User` ORM constructors, discriminator behavior and ID assignment;
 2. password hashing API and the intended unusable-credential policy;
 3. `create_user()` session/commit behavior and whether caller-supplied IDs are supported;
-4. `create_tenant()` exact multi-commit behavior and safe lower-level alternative;
-5. `create_dataset()` deterministic ID algorithm and commit/race behavior;
-6. permission row lookup/creation and ACL grant helper transaction behavior;
-7. all ORM foreign-key and cascade behavior involved in the selected unit of work.
+4. `create_tenant()` and `add_user_to_tenant()` multi-commit behavior and safe lower-level alternative;
+5. `create_dataset()` deterministic ID algorithm, internal commit and session behavior;
+6. `create_user()` `NO_PASSWORD_SENTINEL`, user-manager transaction semantics and caller-supplied ID support;
+7. permission row lookup/creation, ORM cascade and ACL grant helper transaction/race behavior;
+8. all ORM foreign-key and cascade behavior involved in the selected unit of work.
 
 Then add offline tests for the phase planner, selector conflict matrix, transaction boundaries, ambiguous-commit recovery decisions, ACL allowlist and idempotent second-run behavior. Do not run tests on GitHub; the operator runs them locally.
 
