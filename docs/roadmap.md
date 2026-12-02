@@ -49,6 +49,7 @@
 - [x] Specify a strictly read-only Cognee bootstrap preflight, including report states, exit codes, redaction and no-write acceptance criteria.
 - [x] Define typed preflight configuration and report contracts plus JSON Schemas.
 - [x] Add pure immutable Python models for preflight configuration and redacted reports (no I/O).
+- [x] Add pure static configuration checks, deterministic state classification and exit-code mapping (no I/O).
 - [ ] Validate the JSON Schemas and pure models with tests on the user's development environment.
 - [ ] Implement the read-only Cognee bootstrap preflight/report command defined in [preflight specification](cognee-bootstrap-preflight.md).
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
