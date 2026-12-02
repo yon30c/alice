@@ -123,6 +123,8 @@ def _report_target(config, cognee_version: str) -> PreflightTarget:
         schema_name=config.postgres.schema_name,
         graph_provider=config.graph.provider,
         dataset_database_handler=config.graph.dataset_database_handler,
+        vector_provider=config.vector.provider,
+        vector_dataset_database_handler=config.vector.dataset_database_handler,
         llm_provider=config.models.llm_provider,
         embedding_provider=config.models.embedding_provider,
     )
@@ -190,6 +192,8 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
                     config.selectors,
                     expected_graph_provider=config.graph.provider,
                     expected_dataset_database_handler=config.graph.dataset_database_handler,
+                    expected_vector_provider=config.vector.provider,
+                    expected_vector_dataset_database_handler=config.vector.dataset_database_handler,
                 )
                 checks.extend(record_inspection.checks)
                 entities = record_inspection.entities
