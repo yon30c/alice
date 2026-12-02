@@ -439,7 +439,7 @@ def inspect_bootstrap_records(
             if metadata_ok else
             "Dataset database metadata was not inspected because the dataset does not exist."
             if not dataset_exists else
-            "Dataset database metadata is absent, incomplete, or does not prove the expected graph provider and handler."
+            "Dataset database metadata is absent, incomplete, or does not prove the expected graph and vector provider/handler pairs."
         ),
         remediation=None if metadata_ok or not dataset_exists else "Review DatasetDatabase metadata; do not invoke a handler that provisions storage.",
     ))
