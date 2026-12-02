@@ -60,6 +60,28 @@ def _report_phase(
     return PhaseObservation(PhaseState.CONSISTENT)
 
 
+def _report_state_matches_phases(
+    report: PreflightReport,
+    phase_states: tuple[PhaseState, ...],
+) -> bool:
+    """Reject a top-level report state that contradicts selected phase evidence."""
+    entity_states = phase_states[:4]
+    if report.overall_state == "EMPTY":
+        counts_are_zero = all(
+            value == 0 for value in report.counts.model_dump().values()
+        )
+        return counts_are_zero and all(
+            state == PhaseState.ABSENT for state in phase_states
+        )
+    if report.overall_state == "CONSISTENT":
+        return all(state == PhaseState.CONSISTENT for state in phase_states)
+    if report.overall_state == "PARTIAL":
+        # A partial report must identify at least one established selected phase;
+        # otherwise orphaned/unattributed rows must not trigger fresh provisioning.
+        return any(state == PhaseState.CONSISTENT for state in entity_states)
+    return False
+
+
 def build_plan_from_preflight(
     config: PreflightConfig,
     report: PreflightReport,
@@ -173,8 +195,17 @@ def build_plan_from_preflight(
         else:
             acl = PhaseObservation(PhaseState.CONFLICT)
 
+    phase_states = (
+        human.state,
+        tenant.state,
+        service_user.state,
+        personal_dataset.state,
+        acl.state,
+    )
+    report_state_matches_phases = _report_state_matches_phases(report, phase_states)
+
     snapshot = BootstrapSnapshot(
-        preflight_passed=preflight_passed,
+        preflight_passed=preflight_passed and report_state_matches_phases,
         human=human,
         tenant=tenant,
         service_user=service_user,
