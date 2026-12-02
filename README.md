@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.** The Cognee 1.6.11 authorization source review is documented; service-user provisioning and MemoryGateway authorization are not implemented yet.
+> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.** The Cognee 1.6.11 authorization, identity and bootstrap designs are documented; provisioning and MemoryGateway authorization are not implemented yet.
 
 ## v0.1 technology decisions
 
@@ -64,6 +64,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Cognee authorization review](docs/cognee-authorization-review.md)
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
+- [Cognee identity and bootstrap contract](docs/cognee-bootstrap-contract.md)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -92,5 +93,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
 - MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
+- Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
