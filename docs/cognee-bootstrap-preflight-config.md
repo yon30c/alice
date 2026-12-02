@@ -163,7 +163,7 @@ These tests do not exercise the database inspector or the CLI's real connection 
 ## 11. Implementation and validation status
 
 1. Add immutable config/report types and schema validation. **Implemented; runtime validation pending.**
-2. Add pure tests for valid/invalid config, unknown fields, selector nullability, report invariants and redaction. **Pending.**
+2. Add pure tests for valid/invalid config, unknown fields, selector nullability, report invariants, unknown inspection values, and empty-state classification across every bootstrap table. **Implemented; latest additions await user-run execution.**
 3. Add pure configuration inspection without connecting to PostgreSQL or Cognee. **Implemented; not executed.**
 4. Add a dedicated read-only PostgreSQL connection and verify server-side read-only transaction state. **Implemented; not executed.**
 5. Add catalog and narrowly scoped state SELECTs. **Implemented; host schema assumptions still need review.**
