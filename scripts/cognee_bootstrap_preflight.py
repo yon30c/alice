@@ -170,7 +170,7 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
             schema_inspection = inspect_cognee_schema(connection, config.postgres.schema)
             checks.extend(schema_inspection.checks)
             schema_blocked = any(item.status == "FAIL" for item in schema_inspection.checks)
-            review_required = any(
+            review_required = review_required or any(
                 item.status == "WARN"
                 for item in schema_inspection.checks
             )
