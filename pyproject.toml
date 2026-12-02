@@ -7,7 +7,8 @@ requires-python = ">=3.13"
 license = { text = "Proprietary" }
 authors = [{ name = "Alice Project" }]
 dependencies = [
-    "cognee==1.6.11",
+    "cognee[postgres-binary]==1.6.11",
+    "neo4j>=5.28,<6",
     "pydantic>=2.10,<3",
     "pydantic-ai-slim[openai]==2.77.0",
     "psycopg[binary]>=3.2,<4",
