@@ -9,6 +9,8 @@ A1 prepares a reproducible Python environment and provides two manual integratio
 
 These scripts are manual host checks, not automated tests. They have **not** been executed by repository maintenance. The user runs them on Debian and shares the output before A1 is marked complete.
 
+> **Current-host note (2026-12-02):** the original A1 Cognee smoke procedure below describes embedded Ladybug + LanceDB storage. The server has since been configured for PostgreSQL/PGVector and Neo4j, and Cognee's relational migrations have been applied. The old embedded-store smoke script is therefore not an accurate validation of the current host configuration. Do not run it unchanged. The current storage integration still needs a purpose-built, non-destructive verification of PostgreSQL/PGVector and Neo4j persistence. See [architecture](architecture.md), [roadmap](roadmap.md) and the [Cognee authorization review](cognee-authorization-review.md).
+
 ## Host facts already observed
 
 - Debian 13 (trixie), Python 3.13.5.
@@ -16,6 +18,9 @@ These scripts are manual host checks, not automated tests. They have **not** bee
 - Agent model: `gemma4:e2b-it-q4_K_M`.
 - Embedding model: `embeddinggemma-2:740m-q8_0`.
 - The live Ollama `/api/embed` endpoint returns 768 dimensions.
+- Cognee 1.6.11 relational migrations reached `3cb1c5e71f26` on PostgreSQL; PGVector extension 0.8.0 is installed.
+- Cognee relational tables include `users`, `datasets`, `dataset_database` and `acls`; no datasets or `ds_*` schemas have been created yet.
+- The local Neo4j image is available; graph ingestion and persistence have not yet been validated end to end.
 
 No model downloads or Ollama service changes are part of A1. Cognee may fetch the small tokenizer metadata file identified by `HUGGINGFACE_TOKENIZER`; this is not a model-weight download and does not provide inference.
 
@@ -25,11 +30,10 @@ The project pins the direct dependencies:
 
 - `pydantic-ai-slim[openai]==2.77.0` — PydanticAI's OpenAI-compatible/Ollama provider.
 - `cognee==1.6.11` — local memory engine.
-The server's i7-3770 predates Haswell and does not support AVX2. The default LanceDB wheel is compiled for Haswell (AVX2 + FMA + F16C), and the observed `_lancedb.abi3.so` invalid-opcode crash confirms that wheel cannot run on this CPU.
 
-An initial attempt to replace Cognee's pinned LanceDB 0.39.x with `lancedb-compat==0.41.0` was rejected by uv: the compat release requires `lance-namespace>=0.13.0`, while Cognee 1.6.11 pins `pylance>=12.0.0,<12.1.0`, which requires `lance-namespace<0.12`. The attempted override was reverted. Do not force incompatible Lance/Pylance versions: Cognee explicitly requires matching Lance core versions for its compaction path.
+The server's i7-3770 predates Haswell and does not support AVX2. The default LanceDB wheel is compiled for Haswell (AVX2 + FMA + F16C), and the observed `_lancedb.abi3.so` invalid-opcode crash confirms that wheel cannot run on this CPU. An initial attempt to replace Cognee's pinned LanceDB 0.39.x with `lancedb-compat==0.41.0` was rejected by uv because its Lance namespace requirements conflict with Cognee 1.6.11's Pylance pin. Do not force incompatible Lance/Pylance versions.
 
-The next implementation decision is to build a CPU-baseline-compatible wheel for the exact LanceDB 0.39 line from its source, or evaluate a different persistent local vector adapter compatible with Cognee 1.6.11. No alternative has been selected or validated yet.
+This blocker applies to the original embedded LanceDB vector path. The current host configuration uses PostgreSQL/PGVector, so do not spend further effort on a custom LanceDB wheel unless the project deliberately returns to that backend.
 
 Transitive dependencies are resolved into `uv.lock` on the Debian host and should then be committed. Do not invent a lockfile by hand.
 
@@ -98,9 +102,11 @@ uv run python scripts/a1_pydantic_ai_tool_check.py
 
 The script asks the model to call a Python function with 19 and 23. It records the function invocation in Python and fails if the function was not actually executed or received different arguments. This distinguishes a real tool cycle from a model merely returning tool-call-shaped JSON.
 
-## Run the Cognee memory check
+## Cognee memory check — legacy embedded-store procedure
 
-The Cognee script loads the repository's `.env` automatically; no `source .env` step is needed. Ensure the file contains:
+**Do not run this section unchanged on the current host.** It documents the original embedded Ladybug/LanceDB smoke test and is retained as historical setup detail until the script is replaced with a PostgreSQL/PGVector + Neo4j check.
+
+The Cognee script loads the repository's `.env` automatically; no `source .env` step is needed. The legacy embedded-store configuration expected:
 
 - `LLM_PROVIDER=ollama`, `LLM_MODEL=gemma4:e2b-it-q4_K_M`, and `LLM_ENDPOINT=http://127.0.0.1:11434`.
 - `EMBEDDING_PROVIDER=ollama`, `EMBEDDING_MODEL=embeddinggemma-2:740m-q8_0`, and `EMBEDDING_ENDPOINT=http://127.0.0.1:11434/api/embed`.
@@ -110,23 +116,27 @@ The Cognee script loads the repository's `.env` automatically; no `source .env` 
 
 Cognee treats an Ollama model tag as a Hugging Face repository identifier when it tries to infer a tokenizer. The explicit `HUGGINGFACE_TOKENIZER` points it to the matching EmbeddingGemma 2 tokenizer instead. Cognee downloads tokenizer metadata from Hugging Face on first use; it does not download model weights or change the Ollama service. The tokenizer is used for chunk-size token counting.
 
-Run the check in unbuffered mode so progress messages remain visible even if a library terminates execution unexpectedly:
+The legacy command was:
 
 ```bash
 uv run python -u scripts/a1_cognee_memory_check.py
 ```
 
-The script emits `[A1]` checkpoints around imports, configuration, `cognee.remember()`, and `cognee.recall()`. Share the complete output, including the last checkpoint and the shell exit code, if execution stops before the final dataset and recall lines. The last checkpoint identifies the operation that had started but had not reported completion; do not infer that memory was stored or recalled merely because the process returned exit code zero.
-
-This check currently targets embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. It cannot complete on the current i7-3770 because the published LanceDB wheel executes an unsupported CPU instruction. The vector backend compatibility issue remains open; do not run the Cognee check again until a compatible backend has been selected.
+It targeted embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. That vector backend cannot run on the current i7-3770 because the published LanceDB wheel executes an unsupported CPU instruction. This is not the configured host backend now.
 
 Cognee's current support matrix does not list the selected Gemma4 tag as a validated graph-extraction model. It may log an advisory warning, and the actual structured extraction/recall must be confirmed on the host. This is not a request to switch or compare models. Do not silently substitute another model.
 
-The smoke dataset is intentionally persistent and is not automatically pruned. Its default location is `.local/cognee`, ignored by Git. It does not use or modify the proposed production data directory.
+The legacy smoke dataset was intentionally persistent and not automatically pruned. Its default location was `.local/cognee`, ignored by Git. Do not assume it represents or verifies the current PostgreSQL/Neo4j data stores.
 
 ## What to send back
 
-Share the complete output of the Cognee integration check, including its final `[A1]` checkpoint and shell exit code, plus the output of the PydanticAI check and embedding-dimension output. Redact private paths or other sensitive information if needed.
+For the remaining A1 host validation, share:
+- the PydanticAI tool-cycle output and exit code;
+- confirmation that the current PostgreSQL/PGVector and Neo4j services are reachable from the Alice environment;
+- the results of a new purpose-built memory round trip using the current Cognee storage configuration, including the final dataset identity and recall result;
+- confirmation that no cloud inference provider was contacted.
+
+Redact credentials, database URLs, tokens and other secrets.
 
 ## A1 completion criteria
 
@@ -134,9 +144,9 @@ Share the complete output of the Cognee integration check, including its final `
 - [ ] `uv.lock` generated and committed.
 - [ ] Dependencies install successfully on Python 3.13.5.
 - [ ] PydanticAI executes the Python tool through the selected Ollama model.
-- [ ] Ollama embedding endpoint returns the configured vector dimension.
-- [ ] Cognee stores and recalls the sample using local LLM and embeddings.
-- [ ] Cognee data is stored under the explicitly configured local directory.
+- [x] Ollama embedding endpoint returns 768 dimensions.
+- [ ] Cognee stores and recalls a sample using the current PostgreSQL/PGVector + Neo4j configuration.
+- [ ] Cognee data persists across a controlled restart.
 - [ ] No model-weight downloads, external inference providers, or existing service changes were needed.
 
 Do not mark these criteria complete until the user provides the Debian output.
