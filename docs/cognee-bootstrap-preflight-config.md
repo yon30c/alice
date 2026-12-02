@@ -72,6 +72,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 |---|---|---|
 | runtime.cognee_version | Exact installed Cognee version | BLOCKED |
 | db.target.database | Connected database matches the configured database label | BLOCKED |
+| db.target.endpoint | Preflight URL host/port match Cognee's DB_HOST/DB_PORT | BLOCKED / REVIEW_REQUIRED |
 | db.role.read_only | Dedicated role has no admin, inherited-role, schema/table/sequence write privileges | BLOCKED |
 | config.postgres_target | Explicit expected DB/schema target | BLOCKED |
 | config.graph_provider | Reviewed graph provider/handler | BLOCKED |
@@ -144,7 +145,7 @@ python scripts/cognee_bootstrap_preflight.py --config config/cognee-bootstrap-pr
 
 Use the example config with all selectors null only while the Cognee identity store is empty. Once a human or tenant exists, replace the corresponding selectors with their exact UUIDs. Never put credentials in the JSON file or command arguments.
 
-The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
+The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, and explicit `DB_HOST` / `DB_PORT` matching the preflight URL, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
 
 The PostgreSQL role check inspects effective privileges in the selected schema and rejects superuser, role/database administration, role memberships, schema creation, table write privileges and sequence advancement privileges. The transaction is independently marked READ ONLY and verified server-side. Schema inspection runs only if the role and database target checks pass; scoped record inspection runs only if required tables, columns and constraints pass.
 
