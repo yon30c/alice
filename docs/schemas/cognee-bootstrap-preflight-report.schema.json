@@ -72,11 +72,11 @@
       "type": "object", "additionalProperties": false,
       "required": ["exists", "matches_selector", "opaque_id"],
       "properties": {
-        "exists": { "type": "boolean" },
-        "matches_selector": { "type": "boolean" },
+        "exists": { "type": ["boolean", "null"] },
+        "matches_selector": { "type": ["boolean", "null"] },
         "opaque_id": { "type": ["string", "null"], "maxLength": 36 }
       }
     },
-    "nonNegativeCount": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+    "nonNegativeCount": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 1000000 }, { "type": "null" }] }
   }
 }
