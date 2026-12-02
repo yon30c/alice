@@ -35,13 +35,13 @@ class DatabaseInspection:
 
 _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
     "principals": frozenset({"id", "type"}),
-    "users": frozenset({"id", "tenant_id", "parent_user_id", "email", "is_active", "is_superuser", "is_verified"}),
-    "tenants": frozenset({"id", "name", "owner_id"}),
+    "users": frozenset({"id", "tenant_id", "parent_user_id", "is_active", "is_superuser"}),
+    "tenants": frozenset({"id", "owner_id"}),
     "user_tenants": frozenset({"user_id", "tenant_id"}),
     "roles": frozenset({"id", "tenant_id", "name"}),
     "user_roles": frozenset({"user_id", "role_id"}),
-    "principal_capabilities": frozenset({"principal_id", "tenant_id", "capability", "granted_by"}),
-    "datasets": frozenset({"id", "name", "owner_id", "tenant_id"}),
+    "principal_capabilities": frozenset({"principal_id", "tenant_id", "capability"}),
+    "datasets": frozenset({"id", "owner_id", "tenant_id"}),
     "permissions": frozenset({"id", "name"}),
     "acls": frozenset({"id", "principal_id", "permission_id", "dataset_id"}),
     "dataset_database": frozenset({"dataset_id", "owner_id"}),
