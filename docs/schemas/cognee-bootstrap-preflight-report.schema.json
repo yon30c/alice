@@ -50,7 +50,7 @@
     },
     "counts": {
       "type": "object", "additionalProperties": false,
-      "required": ["principals", "users", "tenants", "memberships", "roles", "capability_grants", "datasets", "dataset_database_rows", "acl_rows", "duplicate_acl_tuples"],
+      "required": ["principals", "users", "tenants", "memberships", "roles", "capability_grants", "permissions", "datasets", "dataset_database_rows", "acl_rows", "duplicate_acl_tuples"],
       "properties": {
         "principals": { "$ref": "#/$defs/nonNegativeCount" },
         "users": { "$ref": "#/$defs/nonNegativeCount" },
@@ -58,6 +58,7 @@
         "memberships": { "$ref": "#/$defs/nonNegativeCount" },
         "roles": { "$ref": "#/$defs/nonNegativeCount" },
         "capability_grants": { "$ref": "#/$defs/nonNegativeCount" },
+        "permissions": { "$ref": "#/$defs/nonNegativeCount" },
         "datasets": { "$ref": "#/$defs/nonNegativeCount" },
         "dataset_database_rows": { "$ref": "#/$defs/nonNegativeCount" },
         "acl_rows": { "$ref": "#/$defs/nonNegativeCount" },
