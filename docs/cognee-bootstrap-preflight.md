@@ -42,7 +42,7 @@ Required deployment inputs:
 - a reserved Alice service-principal selector;
 - a stable personal-dataset selector.
 
-The exact typed input contract and selector nullability rules are defined in [configuration and report contract](cognee-bootstrap-preflight-config.md). The JSON schemas are normative for serialized input and output. If any required selector is missing or ambiguous, report BLOCKED_CONFIGURATION. Do not guess an email, choose the first user, adopt the Cognee default user, or create a random identity.
+The exact typed input contract and selector nullability rules are defined in [configuration and report contract](cognee-bootstrap-preflight-config.md). A starter configuration is provided at [config/cognee-bootstrap-preflight.example.json](../config/cognee-bootstrap-preflight.example.json); its null selectors are appropriate only while the Cognee identity store is genuinely empty. The JSON schemas are normative for serialized input and output. If any required selector is missing or ambiguous, report BLOCKED_CONFIGURATION. Do not guess an email, choose the first user, adopt the Cognee default user, or create a random identity.
 
 Selectors should be stable, explicit and unique. Human-readable email/name values are lookup selectors only; reports should use opaque IDs and redacted labels.
 
@@ -151,7 +151,7 @@ EMPTY is not an error and CONSISTENT is not a grant of authority. The report mus
 
 Emit machine-readable JSON to stdout and a concise human summary to stderr (or one explicitly selected format). The output should be deterministic and redact sensitive values.
 
-The exact report structure, bounded fields, stable check IDs and redaction rules are defined in [configuration and report contract](cognee-bootstrap-preflight-config.md) and [report JSON Schema](schemas/cognee-bootstrap-preflight-report.schema.json).
+The exact report structure, bounded fields, stable check IDs and redaction rules are defined in [configuration and report contract](cognee-bootstrap-preflight-config.md) and [report JSON Schema](schemas/cognee-bootstrap-preflight-report.schema.json), [example configuration](../config/cognee-bootstrap-preflight.example.json), and [read-only PostgreSQL role procedure](cognee-bootstrap-preflight-readonly-role.md).
 
 Never include:
 - user email or display name;
