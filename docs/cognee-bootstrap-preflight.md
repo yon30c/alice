@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** implementation added for the read-only PostgreSQL preflight CLI and inspection modules; no runtime validation has been performed.  
+**Status:** read-only CLI executed against the live PostgreSQL database using the dedicated SELECT-only role. Configuration, endpoint, role and table/column checks passed; two schema checks exposed false positives caused by constraint-name assumptions. The inspector contract has been corrected; the operator must rerun the CLI to confirm. No database mutations occurred.  
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
