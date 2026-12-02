@@ -50,8 +50,13 @@
 - [x] Define typed preflight configuration and report contracts plus JSON Schemas.
 - [x] Add pure immutable Python models for preflight configuration and redacted reports (no I/O).
 - [x] Add pure static configuration checks, deterministic state classification and exit-code mapping (no I/O).
-- [ ] Validate the JSON Schemas and pure models with tests on the user's development environment.
-- [ ] Implement the read-only Cognee bootstrap preflight/report command defined in [preflight specification](cognee-bootstrap-preflight.md).
+- [x] Add a PostgreSQL SQLAlchemy connection guarded by a verified server-side read-only transaction.
+- [x] Add effective read-only role privilege and Cognee catalog/constraint/trigger inspection.
+- [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
+- [x] Add operator-only CLI, redacted JSON report and stable exit codes.
+- [ ] Validate JSON Schemas, Pydantic contracts and CLI behavior with tests on the user's development environment.
+- [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions.
+- [ ] Run the preflight on Debian and review the redacted report.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [ ] MemoryGateway implementation backed by Cognee, starting with read-only identity/tenant/dataset validation.
