@@ -1,0 +1,118 @@
+"""Offline tests for PostgreSQL catalog invariant helpers."""
+
+from __future__ import annotations
+
+import unittest
+
+from scripts.cognee_bootstrap_preflight_db import (
+    _EXPECTED_CONSTRAINTS,
+    _find_constraint_mismatches,
+    _has_valid_unique_full_column_index,
+)
+
+
+def valid_constraint_observations() -> dict[tuple[str, str], dict[str, object]]:
+    observations = {}
+    for key, expected in _EXPECTED_CONSTRAINTS.items():
+        kind, columns, referenced_table, referenced_columns, delete_action = expected
+        observations[key] = {
+            "kind": kind,
+            "columns": columns,
+            "referenced_table": referenced_table,
+            "referenced_columns": referenced_columns,
+            "delete_action": delete_action or "a",
+            "validated": True,
+        }
+    return observations
+
+
+class ConstraintDefinitionInspectionTests(unittest.TestCase):
+    def test_exact_reviewed_constraint_definitions_pass(self) -> None:
+        self.assertEqual(_find_constraint_mismatches(valid_constraint_observations()), frozenset())
+
+    def test_missing_constraint_is_reported(self) -> None:
+        observed = valid_constraint_observations()
+        observed.pop(("users", "users_tenant_id_fkey"))
+        self.assertEqual(
+            _find_constraint_mismatches(observed),
+            frozenset({("users", "users_tenant_id_fkey")}),
+        )
+
+    def test_constraint_with_wrong_source_column_is_reported(self) -> None:
+        observed = valid_constraint_observations()
+        observed[("users", "users_tenant_id_fkey")]["columns"] = ("parent_user_id",)
+        self.assertIn(("users", "users_tenant_id_fkey"), _find_constraint_mismatches(observed))
+
+    def test_foreign_key_to_wrong_table_is_reported(self) -> None:
+        observed = valid_constraint_observations()
+        observed[("users", "users_tenant_id_fkey")]["referenced_table"] = "principals"
+        self.assertIn(("users", "users_tenant_id_fkey"), _find_constraint_mismatches(observed))
+
+    def test_unvalidated_constraint_is_reported(self) -> None:
+        observed = valid_constraint_observations()
+        observed[("acls", "acls_dataset_id_fkey")]["validated"] = False
+        self.assertIn(("acls", "acls_dataset_id_fkey"), _find_constraint_mismatches(observed))
+
+    def test_parent_user_foreign_key_requires_set_null(self) -> None:
+        observed = valid_constraint_observations()
+        observed[("users", "fk_users_parent_user_id_users")]["delete_action"] = "c"
+        self.assertIn(
+            ("users", "fk_users_parent_user_id_users"),
+            _find_constraint_mismatches(observed),
+        )
+
+    def test_composite_constraint_column_order_is_enforced(self) -> None:
+        observed = valid_constraint_observations()
+        observed[("user_tenants", "user_tenants_pkey")]["columns"] = ("tenant_id", "user_id")
+        self.assertIn(
+            ("user_tenants", "user_tenants_pkey"),
+            _find_constraint_mismatches(observed),
+        )
+
+
+class PermissionsUniqueIndexInspectionTests(unittest.TestCase):
+    def valid_index(self) -> dict[str, object]:
+        return {
+            "unique": True,
+            "valid": True,
+            "ready": True,
+            "non_partial": True,
+            "no_expressions": True,
+            "key_column_count": 1,
+            "key_columns": ("name",),
+        }
+
+    def test_valid_full_column_unique_index_passes(self) -> None:
+        self.assertTrue(_has_valid_unique_full_column_index([self.valid_index()], "name"))
+
+    def test_partial_unique_index_is_rejected(self) -> None:
+        index = self.valid_index()
+        index["non_partial"] = False
+        self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
+
+    def test_invalid_or_not_ready_index_is_rejected(self) -> None:
+        for field in ("valid", "ready"):
+            with self.subTest(field=field):
+                index = self.valid_index()
+                index[field] = False
+                self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
+
+    def test_expression_index_is_rejected(self) -> None:
+        index = self.valid_index()
+        index["no_expressions"] = False
+        self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
+
+    def test_composite_unique_index_is_rejected(self) -> None:
+        index = self.valid_index()
+        index["key_column_count"] = 2
+        index["key_columns"] = ("name", "id")
+        self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
+
+    def test_unique_index_on_another_column_is_rejected(self) -> None:
+        index = self.valid_index()
+        index["key_columns"] = ("id",)
+        self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
+
+
+if __name__ == "__main__":
+    unittest.main()
