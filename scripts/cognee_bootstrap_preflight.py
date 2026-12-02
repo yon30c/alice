@@ -50,27 +50,27 @@ class PreflightConfigurationError(ValueError):
 
 
 def _empty_entities() -> EntityStates:
-    absent = EntityState(exists=False, matches_selector=False, opaque_id=None)
+    unknown = EntityState(exists=None, matches_selector=None, opaque_id=None)
     return EntityStates(
-        human=absent,
-        tenant=absent,
-        service_user=absent,
-        personal_dataset=absent,
+        human=unknown,
+        tenant=unknown,
+        service_user=unknown,
+        personal_dataset=unknown,
     )
 
 
 def _empty_counts() -> PreflightCounts:
     return PreflightCounts(
-        principals=0,
-        users=0,
-        tenants=0,
-        memberships=0,
-        roles=0,
-        capability_grants=0,
-        datasets=0,
-        dataset_database_rows=0,
-        acl_rows=0,
-        duplicate_acl_tuples=0,
+        principals=None,
+        users=None,
+        tenants=None,
+        memberships=None,
+        roles=None,
+        capability_grants=None,
+        datasets=None,
+        dataset_database_rows=None,
+        acl_rows=None,
+        duplicate_acl_tuples=None,
     )
 
 
@@ -149,6 +149,7 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
     bootstrap_records_present = False
     all_expected_invariants_pass = False
     review_required = False
+    records_inspected = False
 
     with read_only_postgres_connection(database_url) as connection:
         actual_database = str(connection.execute(text("SELECT current_database()")).scalar_one())
@@ -194,6 +195,16 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
                 bootstrap_records_present = record_inspection.bootstrap_records_present
                 all_expected_invariants_pass = record_inspection.all_expected_invariants_pass
                 review_required = review_required or record_inspection.review_required
+                records_inspected = True
+
+        if not records_inspected:
+            checks.append(CheckResult(
+                id="db.records.inspection",
+                status="NOT_CHECKED",
+                evidence="Bootstrap records were not inspected because a prerequisite database, role, or schema check did not pass.",
+                remediation="Resolve prerequisite checks and rerun the read-only preflight.",
+            ))
+            review_required = True
 
     checks = sorted(checks, key=lambda item: item.id)
     state = classify_overall_state(
