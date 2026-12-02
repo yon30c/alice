@@ -184,6 +184,24 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         self.assertEqual(plan.state, BootstrapState.PARTIAL)
         self.assertEqual(plan.operations, (PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,))
 
+    def test_empty_report_with_present_entities_blocks_planning(self) -> None:
+        contradictory = report(present=True, overall_state="EMPTY")
+        plan = build_plan_from_preflight(config(), contradictory)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_consistent_report_with_absent_entities_blocks_planning(self) -> None:
+        contradictory = report(present=False, overall_state="CONSISTENT")
+        plan = build_plan_from_preflight(config(), contradictory)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_partial_report_without_selected_phase_evidence_blocks_planning(self) -> None:
+        contradictory = report(present=False, overall_state="PARTIAL")
+        plan = build_plan_from_preflight(config(), contradictory)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
     def test_failed_preflight_blocks_planning(self) -> None:
         failed = report(present=True, overall_state="BLOCKED")
         plan = build_plan_from_preflight(config(), failed)
