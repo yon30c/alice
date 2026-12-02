@@ -7,6 +7,8 @@ PostgreSQL connections, inspect environment variables, or invoke Docker.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 from typing import Literal, Mapping
 from uuid import UUID
 
@@ -126,7 +128,8 @@ class PreflightTarget(StrictModel):
 
 
 class PreflightReport(StrictModel):
-    schema_version: Literal["1.0"]
+    schema_version: Literal["1.1"]
+    config_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     preflight_version: str = Field(min_length=1, max_length=32)
     observed_at: datetime
     target: PreflightTarget
@@ -153,6 +156,23 @@ class PreflightReport(StrictModel):
 def load_preflight_config(raw_json: str) -> PreflightConfig:
     """Parse and strictly validate operator-supplied JSON without side effects."""
     return PreflightConfig.model_validate_json(raw_json)
+
+
+
+def preflight_config_fingerprint(config: PreflightConfig) -> str:
+    """Return a deterministic, non-secret binding to the exact validated config.
+
+    This is a consistency fingerprint, not a signature or authorization token.
+    It prevents accidentally combining a report with a different selector or
+    target configuration.
+    """
+    canonical = json.dumps(
+        config.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def serialize_report(report: PreflightReport) -> str:
