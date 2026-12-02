@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The operator confirmed 16 offline contract tests passed, including the DatasetDatabase handler-column regression. The live CLI has now run with the dedicated SELECT-only role; two constraint-name false positives were identified and corrected in the inspector. A new offline regression test and a clean live rerun remain pending. No database mutations occurred.  
+**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The operator confirmed 16 offline contract tests passed, including the DatasetDatabase handler-column regression. The live CLI has now run with the dedicated SELECT-only role; two constraint-name false positives were identified and corrected in the inspector. Offline regression coverage now checks the actual constraint names and excludes the permissions-name unique index from the named-constraint set. A clean live rerun remains pending. No database mutations occurred.  
 **Related:** [read-only preflight](cognee-bootstrap-preflight.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 ## 1. Scope
