@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** typed configuration/report contracts, the read-only PostgreSQL inspector and CLI are implemented. On 2026-12-02, the user confirmed 60/60 offline tests passed; both Draft 2020-12 JSON Schemas passed self-validation; and the example configuration plus saved live report validated against their respective schemas. The live CLI classified the empty installation as `EMPTY` (expected exit 2), all applicable checks passed, inspected bootstrap counts were zero, and no writes or mutations were reported. The report contract is version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. The Pydantic models use `schema_name` internally while preserving the external `schema` JSON key, without the previous field-shadow warnings. This is not end-to-end runtime validation: graph persistence, memory ingestion/retrieval and provisioning remain unverified.
+**Status:** the original graph-only preflight contract was validated by the user on 2026-12-02: 60 offline tests passed, and both JSON Schemas plus the example config and saved report validated. A follow-up hardening now pins both halves of Cognee 1.6.11 `DatasetDatabase`: graph `neo4j` / `neo4j_community` and vector `pgvector` / `pgvector_shared`. The configuration schema is now 1.1 and the report schema 1.2; the live record inspector requires all four persisted provider/handler fields. These latest changes have not yet been run by the user. Graph persistence, memory ingestion/retrieval and provisioning remain unverified.
 
 ## 1. Scope
 
@@ -17,6 +17,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | PreflightConfig | schema version, expected Cognee version, PostgreSQL target, graph target, local model identifiers, security flags, selectors | Reject unknown fields and unsupported versions |
 | PostgresTarget | non-secret database label, schema, read_only_role_required | Schema is explicitly public; read-only role is mandatory |
 | GraphTarget | provider, dataset handler, encryption-key environment-variable name | Exact reviewed pair neo4j / neo4j_community; never store key value |
+| VectorTarget | provider and dataset handler | Exact reviewed pair pgvector / pgvector_shared |
 | ModelTarget | LLM provider/model and embedding provider/model | Both providers must be explicitly ollama |
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | optional human user UUID, optional tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; null selectors are allowed only for not-yet-created phases; never infer from first row, email, default user or Cognee state |
@@ -75,6 +76,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | db.role.read_only | Dedicated role has no admin, inherited-role, schema/table/sequence write privileges | BLOCKED |
 | config.postgres_target | Explicit expected DB/schema target | BLOCKED |
 | config.graph_provider | Reviewed graph provider/handler | BLOCKED |
+| config.vector_provider | Reviewed vector provider/handler | BLOCKED |
 | config.local_models | Explicit local LLM and embedding providers | BLOCKED |
 | config.backend_acl | Backend access control enabled | BLOCKED |
 | config.http_auth | Exposed Cognee API requires auth | BLOCKED / NOT_APPLICABLE |
@@ -92,7 +94,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | identity.memberships | Explicit membership and active tenant agree | BLOCKED |
 | identity.capabilities | No service admin capability granted directly or through an assigned role | BLOCKED |
 | dataset.personal | Dataset owner/tenant/provider match | BLOCKED / PARTIAL |
-| dataset.database_metadata | Dataset database metadata is consistent | REVIEW_REQUIRED / PARTIAL |
+| dataset.database_metadata | DatasetDatabase owner, graph provider/handler and vector provider/handler all match the approved target | REVIEW_REQUIRED / PARTIAL |
 | acl.allowlist | Service has only expected read/write ACLs | BLOCKED |
 | acl.duplicates | No duplicate ACL tuples | BLOCKED |
 
@@ -181,4 +183,4 @@ These tests do not exercise the generated catalog SQL against PostgreSQL or the 
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
 8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the 19-test adapter suite passed, and the contract plus planner-adapter suites passed again (36 tests) after the Pydantic alias change on 2026-12-02.**
 
-**Validation status:** The user ran the expanded adapter suite (19 tests), the offline catalog helper suite (14 tests), and, after the Pydantic alias change, the contract plus planner-adapter suites (36 tests); all passed on 2026-12-02. The database inspector now compares the reviewed constraint definitions (type, ordered columns, foreign-key destination schema/table, validation state, and the parent-user delete action) instead of trusting constraint names alone. The permission-name index check now rejects invalid, not-ready, non-live, partial, expression-based or composite indexes. The catalog helper regression tests passed and the new catalog SQL was exercised against the live host schema successfully. The full offline test set (60 tests) and both JSON Schemas plus the example configuration and saved live report were validated successfully on 2026-12-02. No role, grant, migration, or infrastructure mutation has been performed.
+**Validation status:** the user validated the previous preflight revision with 60 offline tests, both JSON Schemas, the example config and the saved report on 2026-12-02. The current revision extends the strict schema contract and read-only DatasetDatabase inspection to include `vector_database_provider` and `vector_dataset_database_handler`, adds an explicit `config.vector_provider` check, and increments the serialized config/report schema versions to 1.1/1.2. The user must rerun the offline suite and validate the updated example config and a newly generated report before this revision is considered validated. No role, grant, migration, dataset, graph container, volume or infrastructure mutation has been performed.
