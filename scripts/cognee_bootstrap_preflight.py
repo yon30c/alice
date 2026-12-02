@@ -67,6 +67,7 @@ def _empty_counts() -> PreflightCounts:
         memberships=None,
         roles=None,
         capability_grants=None,
+        permissions=None,
         datasets=None,
         dataset_database_rows=None,
         acl_rows=None,
