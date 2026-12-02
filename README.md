@@ -99,6 +99,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
 - MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
 - Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
-- Read-only bootstrap preflight now has a detailed specification, typed input contract, machine-readable configuration/report schemas and pure Python contract models; PostgreSQL inspection and the executable CLI are still pending.
+- Read-only bootstrap preflight now has a detailed specification, typed input contract, machine-readable schemas, pure Python contract models, static configuration checks and deterministic state/exit-code helpers; PostgreSQL inspection and the executable CLI are still pending.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
