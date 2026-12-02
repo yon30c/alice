@@ -1,0 +1,137 @@
+# Cognee bootstrap preflight: configuration and report contract
+
+**Status:** interface specification; implementation is not present.  
+**Related:** [read-only preflight](cognee-bootstrap-preflight.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
+
+## 1. Scope
+
+This document freezes the first executable preflight's input and output boundary. It does not authorize database writes, Cognee bootstrap, Docker operations or host changes.
+
+The preflight accepts one validated configuration object, performs read-only checks, and emits one report conforming to the report schema. The configuration is operator-controlled. It is never accepted from chat, an agent, an API request or a tool call.
+
+## 2. Typed configuration model
+
+The implementation should use immutable typed models (for example Pydantic BaseModel with frozen=true, strict validation and extra=forbid). Do not use a mutable global Cognee configuration object as the source of truth.
+
+| Model | Fields | Invariant |
+|---|---|---|
+| PreflightConfig | schema version, expected Cognee version, PostgreSQL target, graph target, local model identifiers, security flags, selectors | Reject unknown fields and unsupported versions |
+| PostgresTarget | non-secret database label, schema, read_only_role_required | Schema is explicitly public; read-only role is mandatory |
+| GraphTarget | provider, dataset handler, encryption-key environment-variable name | Exact reviewed pair neo4j / neo4j_community; never store key value |
+| ModelTarget | LLM provider/model and embedding provider/model | Both providers must be explicitly ollama |
+| SecurityTarget | backend ACL flag, Cognee HTTP auth requirement, API-key topology flag | Backend ACL must be true; initial in-process topology does not use API keys |
+| IdentitySelectors | human user UUID, tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; never infer from first row, email, default user or Cognee state |
+
+The JSON Schema is the language-neutral validation contract. The Python model must enforce equivalent constraints, including UUID parsing and rejection of extra fields.
+
+### Selector semantics
+
+- human_user_id and tenant_id are mandatory, stable operator-supplied UUIDs.
+- service_user_id is null only when the operator intentionally asks the preflight to classify a not-yet-created service identity. A non-null value must resolve to exactly one user if present.
+- personal_dataset_id is null only while classifying a pre-dataset bootstrap phase. A non-null value must resolve to exactly one dataset if present.
+- Null selectors are not permission to create anything.
+- The preflight must not use email/name selectors, get_default_user(), get_authenticated_user() fallback, create_user(), create_tenant(), dataset resolvers or any helper with implicit creation.
+
+## 3. Secret handling and configuration source
+
+The config contains identifiers and non-secret labels, not secret material. The Neo4j key is read only to classify presence/placeholder status; its value must never enter a typed model, exception, report or log.
+
+The implementation must:
+- read the key by the configured environment-variable name without serializing its value;
+- reject missing, empty, whitespace-only and known placeholder values such as test_key;
+- never include environment dumps in diagnostics;
+- avoid logging database URLs, usernames, passwords, API keys, Fernet keys or raw Cognee connection metadata;
+- avoid including email addresses, names or arbitrary operator-supplied selector labels in output;
+- map database connection exceptions to a stable error code and sanitized message.
+
+If the HTTP API is exposed and authentication is not required, classify the target as BLOCKED. If it is not exposed, the config may explicitly mark the HTTP-auth check not applicable; do not infer exposure from an unverified default.
+
+## 4. Report model
+
+The report schema defines:
+- schema_version: version of the JSON report contract;
+- preflight_version: Alice implementation version;
+- observed_at: UTC RFC 3339 timestamp;
+- target: safe, non-secret deployment labels;
+- mode: always read_only;
+- overall_state: exactly one state from the preflight specification;
+- checks: stable check IDs, bounded safe evidence and an optional remediation pointer;
+- entities: existence/selector-match and opaque UUID only;
+- counts: bounded aggregate counts, not row dumps;
+- write_operations: always empty;
+- mutations_performed: always false.
+
+Do not add free-form exception text, SQL, query parameters, principal names, credential data or memory content to the report. Check evidence must be authored from enumerated safe facts, not interpolated from arbitrary database values.
+
+## 5. Stable check identifiers
+
+Use stable IDs so reports can be compared across runs. Initial catalogue:
+
+| ID | What it verifies | Failure classification |
+|---|---|---|
+| runtime.cognee_version | Exact installed Cognee version | BLOCKED |
+| config.postgres_target | Explicit expected DB/schema target | BLOCKED |
+| config.graph_provider | Reviewed graph provider/handler | BLOCKED |
+| config.local_models | Explicit local LLM and embedding providers | BLOCKED |
+| config.backend_acl | Backend access control enabled | BLOCKED |
+| config.http_auth | Exposed Cognee API requires auth | BLOCKED / NOT_APPLICABLE |
+| config.neo4j_key | Key present and not known placeholder | BLOCKED |
+| db.schema.tables | Required Cognee tables exist | BLOCKED |
+| db.schema.columns | Required reviewed columns exist | BLOCKED |
+| db.schema.constraints | Expected keys and foreign keys exist | BLOCKED |
+| db.schema.triggers | No unexpected triggers on protected tables | REVIEW_REQUIRED |
+| identity.human | Human selector resolves uniquely and safely | BLOCKED / PARTIAL |
+| identity.tenant | Tenant owner and human membership match | BLOCKED / PARTIAL |
+| identity.service_user | Service user absent or unique and least-privileged | BLOCKED / PARTIAL |
+| identity.memberships | Explicit membership and active tenant agree | BLOCKED |
+| identity.capabilities | No service admin role/capability | BLOCKED |
+| dataset.personal | Dataset owner/tenant/provider match | BLOCKED / PARTIAL |
+| dataset.database_metadata | Dataset database metadata is consistent | REVIEW_REQUIRED / PARTIAL |
+| acl.allowlist | Service has only expected read/write ACLs | BLOCKED |
+| acl.duplicates | No duplicate ACL tuples | BLOCKED |
+
+The implementation may add checks, but must not silently rename or repurpose an existing ID. A semantic change requires a report schema/version decision.
+
+## 6. Classification precedence
+
+Classification must be deterministic and independent of row order:
+
+1. BLOCKED wins if any hard security/config/schema/identity invariant fails or configuration is ambiguous.
+2. REVIEW_REQUIRED wins over PARTIAL when an unresolved condition prevents proving storage or identity correspondence.
+3. EMPTY is allowed only when no configured bootstrap records exist and all prerequisite config/schema checks pass.
+4. PARTIAL means some expected bootstrap records exist and the remaining phases are absent, with no conflict or uncertainty.
+5. CONSISTENT means every required invariant is proven for the selected profile.
+
+A check failure is not automatically equivalent to an overall state without applying the classification rules. Connection failures and unhandled inspection errors are execution failures (exit 5), not EMPTY.
+
+## 7. Exit codes
+
+| Code | State |
+|---:|---|
+| 0 | CONSISTENT |
+| 2 | EMPTY or PARTIAL |
+| 3 | BLOCKED |
+| 4 | REVIEW_REQUIRED |
+| 5 | Inspection/runtime failure |
+
+## 8. Determinism and redaction rules
+
+- Sort checks by stable check ID and use fixed ordering for entity keys.
+- Use UTC timestamps; exclude timestamps from semantic report comparisons.
+- Use only fixed enumerated evidence strings and bounded aggregate counts.
+- Never expose full connection strings, SQL, environment values, secrets, emails, names, document text or raw exception messages.
+- Do not persist reports to PostgreSQL, Cognee, SQLite, a state file or Docker labels.
+- write_operations must be an empty array and mutations_performed must be false in every emitted report.
+- If report construction or redaction fails, emit a minimal sanitized runtime error to stderr and exit 5; do not emit a partially redacted report.
+
+## 9. Implementation order
+
+1. Add immutable config/report types and schema validation.
+2. Add pure tests for valid/invalid config, unknown fields, selector nullability, report invariants and redaction.
+3. Add pure configuration inspection without connecting to PostgreSQL or Cognee.
+4. Add a dedicated read-only PostgreSQL connection and verify server-side read-only transaction state.
+5. Add catalog and narrowly scoped state SELECTs.
+6. Add classification and exit-code mapping.
+7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered.
+
+**Validation status:** contract only. No executable command, database access, host command or test was run while authoring this document.
