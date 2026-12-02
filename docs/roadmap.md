@@ -60,6 +60,7 @@
 - [x] Add offline unittest coverage for the pure bootstrap planner (execution status tracked separately from implementation).
 - [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
 - [ ] Run the complete offline test set and validate both JSON Schemas on the user's development environment.
+- [x] Remove Pydantic field-shadow warnings while preserving the external `schema` JSON key; user reran the contract and planner-adapter suites (36 tests passed) and the live preflight without those warnings on 2026-12-02.
 - [x] Run the expanded preflight-to-planner adapter suite locally: 19 tests passed on 2026-12-02.
 - [x] Implement a pure read-only adapter that maps complete preflight observations into planner phase states; reject stale fingerprints and incomplete/contradictory evidence.
 - [x] Add fail-closed adapter tests for fingerprint mismatch, selector/entity mismatch, missing critical checks and unknown observations.
