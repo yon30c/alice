@@ -66,6 +66,9 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
 - [Cognee identity and bootstrap contract](docs/cognee-bootstrap-contract.md)
 - [Cognee read-only bootstrap preflight specification](docs/cognee-bootstrap-preflight.md)
+- [Preflight configuration and report contract](docs/cognee-bootstrap-preflight-config.md)
+- [Preflight configuration JSON Schema](docs/schemas/cognee-bootstrap-preflight-config.schema.json)
+- [Preflight report JSON Schema](docs/schemas/cognee-bootstrap-preflight-report.schema.json)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -95,5 +98,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
 - MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
 - Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
+- Read-only bootstrap preflight now has a detailed specification, typed input contract and machine-readable configuration/report schemas; executable inspection is still pending.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
