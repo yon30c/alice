@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI completed successfully with the dedicated SELECT-only role and classified the actual installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is now version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter now maps this report into the Bootstrap Planner; its expanded offline tests have not been run by repository maintenance.
+**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI was run with the dedicated SELECT-only role and classified the inspected installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter maps this report into the Bootstrap Planner. The user ran its focused offline suite on 2026-12-02: all 16 tests passed. This is not end-to-end runtime validation.
 
 ## 1. Scope
 
@@ -21,7 +21,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | optional human user UUID, optional tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; null selectors are allowed only for not-yet-created phases; never infer from first row, email, default user or Cognee state |
 
-The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The contract module deliberately performs no I/O. The CLI and PostgreSQL inspection modules are separate; live PostgreSQL execution remains pending.
+The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The contract module deliberately performs no I/O. The CLI and PostgreSQL inspection modules are separate. The operator has executed the CLI against the host; this single read-only run does not replace repeated-run or broader runtime validation.
 
 ### Selector semantics
 
@@ -168,6 +168,6 @@ These tests do not exercise the database inspector or the CLI's real connection 
 5. Add catalog and narrowly scoped state SELECTs. **Implemented; host schema assumptions still need review.**
 6. Add classification and exit-code mapping. **Implemented; not executed.**
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
-8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; adapter tests await operator execution.**
+8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the user reports 16/16 focused adapter tests passing on 2026-12-02.**
 
 **Validation status:** Earlier offline contract tests passed before the latest planner-adapter and report-fingerprint changes. The new/expanded tests await operator execution. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
