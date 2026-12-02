@@ -29,7 +29,7 @@ class BootstrapRecordInspection:
 
 _BOOTSTRAP_COUNT_KEYS = (
     "principals", "users", "tenants", "memberships", "roles",
-    "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
+    "capability_grants", "permissions", "datasets", "dataset_database_rows", "acl_rows",
 )
 
 
@@ -54,6 +54,7 @@ def inspect_bootstrap_records(
           (SELECT count(user_id) FROM user_tenants)::integer AS memberships,
           (SELECT count(id) FROM roles)::integer AS roles,
           (SELECT count(principal_id) FROM principal_capabilities)::integer AS capability_grants,
+          (SELECT count(id) FROM permissions)::integer AS permissions,
           (SELECT count(id) FROM datasets)::integer AS datasets,
           (SELECT count(dataset_id) FROM dataset_database)::integer AS dataset_database_rows,
           (SELECT count(id) FROM acls)::integer AS acl_rows
@@ -487,6 +488,7 @@ def inspect_bootstrap_records(
         memberships=counts_row["memberships"],
         roles=counts_row["roles"],
         capability_grants=counts_row["capability_grants"],
+        permissions=counts_row["permissions"],
         datasets=counts_row["datasets"],
         dataset_database_rows=counts_row["dataset_database_rows"],
         acl_rows=counts_row["acl_rows"],
