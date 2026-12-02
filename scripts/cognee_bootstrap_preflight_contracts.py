@@ -53,15 +53,19 @@ class SecurityTarget(StrictModel):
 
 
 class IdentitySelectors(StrictModel):
-    human_user_id: UUID
-    tenant_id: UUID
+    human_user_id: UUID | None
+    tenant_id: UUID | None
     service_user_id: UUID | None
     personal_dataset_id: UUID | None
 
     @model_validator(mode="after")
     def validate_selector_relationships(self) -> IdentitySelectors:
-        if self.service_user_id == self.human_user_id:
+        if self.service_user_id is not None and self.service_user_id == self.human_user_id:
             raise ValueError("human and service identities must be different users")
+        if self.tenant_id is not None and self.human_user_id is None:
+            raise ValueError("a tenant selector requires a human-user selector")
+        if self.service_user_id is not None and self.tenant_id is None:
+            raise ValueError("a service-user selector requires a tenant selector")
         if self.personal_dataset_id is not None and self.service_user_id is None:
             raise ValueError("a dataset selector requires an explicit service-user selector")
         return self
