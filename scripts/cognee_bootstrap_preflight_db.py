@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, URL, make_url
 from sqlalchemy.pool import NullPool
 
-from cognee_bootstrap_preflight_contracts import CheckResult
+from scripts.cognee_bootstrap_preflight_contracts import CheckResult
 
 
 class PreflightDatabaseError(RuntimeError):
