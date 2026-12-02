@@ -46,10 +46,11 @@
 - [x] Map ordinary permanent remember/recall to minimum dataset ACLs (`write` / `read`) and exclude session/tool scopes from the initial gateway.
 - [x] Document Cognee authentication fallback, API-key storage posture and explicit service identity requirements.
 - [x] Define operator-controlled, idempotent bootstrap and recovery invariants for human identity, tenant, service identity, dataset and ACLs.
+- [x] Specify a strictly read-only Cognee bootstrap preflight, including report states, exit codes, redaction and no-write acceptance criteria.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [ ] MemoryGateway implementation backed by Cognee, starting with read-only identity/tenant/dataset validation.
-- [ ] Implement a read-only Cognee bootstrap preflight/report command.
+- [ ] Implement the read-only Cognee bootstrap preflight/report command defined in [preflight specification](cognee-bootstrap-preflight.md).
 - [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset.
 - [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
 - [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
