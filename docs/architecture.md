@@ -26,7 +26,7 @@ A1 pins Cognee and configures both of its model providers explicitly:
 - LLM: Ollama, selected Gemma4 tag, base endpoint `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
 - Embeddings: Ollama, selected EmbeddingGemma tag, native endpoint `http://127.0.0.1:11434/api/embed`.
 - Embedding dimensions: `768` is the documented native output for EmbeddingGemma 2; the existing host metadata's `embedding_length: 512` is not by itself the final API vector length. A1 measures the live `/api/embed` response and refuses ingestion on a mismatch. If the host returns a different dimension, align configuration to the measured value before using the vector store.
-- Local persistence: embedded Ladybug graph store and LanceDB vector store, with data and system roots explicitly configured under the Alice Cognee data directory.
+- Current host-side Cognee storage configuration has progressed beyond the original embedded A1 proposal: PostgreSQL/PGVector (extension 0.8.0) is configured for relational/vector storage, and the local Neo4j image is available for graph storage. Relational migrations reached `3cb1c5e71f26`; this does not prove end-to-end ingestion or retrieval. Do not treat the earlier embedded Ladybug/LanceDB smoke path as the current host configuration.
 - Telemetry: `TELEMETRY_DISABLED=1`.
 
 Cognee defaults to OpenAI if a provider is omitted; configuring both local providers prevents an accidental cloud fallback. The selected Gemma4 tag is not listed in Cognee's validated model matrix, so Cognee may emit an advisory warning and structured graph extraction must be verified on the host. This is not authorization to substitute another model.
@@ -37,6 +37,8 @@ Memory classes to support incrementally:
 - preferences: user-approved behavior preferences.
 
 Memory extraction/consolidation should not block the primary chat response. A failed memory subsystem must degrade gracefully and must not silently fabricate successful writes.
+
+**Authorization boundary:** every MemoryGateway operation must supply an explicit Cognee user identity and enforce the intended tenant and dataset scope. A missing identity must fail closed; do not allow Cognee's implicit default-user fallback. Alice's model-facing tools must not expose Cognee user/tenant management, capability grants, ACL grants or ACL revocation. See [Cognee authorization review](cognee-authorization-review.md) for the source-level findings and provisioning constraints.
 
 ### Tool subsystem
 
@@ -88,7 +90,7 @@ Internal API areas, to be added only when needed:
 
 Keep source code separate from persistent data. The proposed host data root is `/srv/docker/alice/`, subject to a read-only inspection of the existing host before creating it. Do not assume Docker network names, container DNS names, volume ownership or Ollama reachability; verify these on Debian before writing deployment configuration.
 
-SQLite is the initial transactional store. Do not add PostgreSQL or a vector database as a separate service unless an evidenced requirement justifies it. Cognee's A1 local graph/vector stores are embedded and configured under its own data root; verify the actual files and restart persistence on Debian.
+SQLite is the initial transactional store for Alice-owned sessions and approvals. Cognee's relational/vector storage is configured against PostgreSQL/PGVector on the current host, with Neo4j available as the graph backend. Verify the actual Neo4j container/service, database connectivity, persistence paths and restart behavior on Debian before finalizing deployment configuration. Do not add another database service.
 
 ## Failure behavior
 
