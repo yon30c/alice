@@ -99,7 +99,11 @@ def _find_constraint_mismatches(observed: dict[tuple[str, str], dict[str, object
             tuple(actual.get("referenced_columns") or ()),
             actual.get("delete_action") if expected[4] is not None else None,
         )
-        if actual_shape != expected or actual.get("validated") is not True:
+        referenced_schema_ok = (
+            expected[2] is None
+            or actual.get("referenced_schema") == "public"
+        )
+        if actual_shape != expected or not referenced_schema_ok or actual.get("validated") is not True:
             mismatches.add(key)
     return frozenset(mismatches)
 
@@ -290,6 +294,7 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
                 ORDER BY key_column.ord
             ) AS columns,
             referenced.relname AS referenced_table,
+            referenced_ns.nspname AS referenced_schema,
             ARRAY(
                 SELECT att.attname
                 FROM unnest(con.confkey) WITH ORDINALITY AS key_column(attnum, ord)
@@ -304,6 +309,7 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         JOIN pg_class rel ON rel.oid = con.conrelid
         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
         LEFT JOIN pg_class referenced ON referenced.oid = con.confrelid
+        LEFT JOIN pg_namespace referenced_ns ON referenced_ns.oid = referenced.relnamespace
         WHERE ns.nspname = :schema
           AND rel.relname = ANY(:tables)
         ORDER BY rel.relname, con.conname
@@ -315,6 +321,7 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
             "kind": str(row["kind"]),
             "columns": tuple(row["columns"] or ()),
             "referenced_table": str(row["referenced_table"]) if row["referenced_table"] is not None else None,
+            "referenced_schema": str(row["referenced_schema"]) if row["referenced_schema"] is not None else None,
             "referenced_columns": tuple(row["referenced_columns"] or ()),
             "delete_action": str(row["delete_action"]),
             "validated": bool(row["validated"]),
