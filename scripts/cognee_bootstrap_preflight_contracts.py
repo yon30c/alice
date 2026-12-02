@@ -248,7 +248,7 @@ def evaluate_static_configuration(
     key_value = environment.get(config.graph.encryption_key_env_name)
     normalized_key = key_value.strip().lower() if isinstance(key_value, str) else ""
     placeholders = {"", "test_key", "changeme", "change_me", "secret", "your_key_here"}
-    key_is_valid = normalized_key not in placeholders
+    key_is_valid = normalized_key not in placeholders and len(normalized_key) >= 32
     checks.append(
         CheckResult(
             id="config.neo4j_key",
@@ -256,7 +256,7 @@ def evaluate_static_configuration(
             evidence=(
                 "Neo4j encryption key is present and is not a known placeholder."
                 if key_is_valid
-                else "Neo4j encryption key is missing, empty or a known placeholder."
+                else "Neo4j encryption key is missing, too short, or a known placeholder."
             ),
             remediation=None if key_is_valid else "Set a strong deployment-specific encryption key.",
         )
