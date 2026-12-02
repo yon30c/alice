@@ -17,9 +17,11 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Mapping
 
 from pydantic import ValidationError
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from cognee_bootstrap_preflight_contracts import (
     CheckResult,
@@ -68,7 +70,7 @@ def _empty_counts() -> PreflightCounts:
     )
 
 
-def _endpoint_check(connection, environment: os._Environ[str]) -> CheckResult:
+def _endpoint_check(connection: Connection, environment: Mapping[str, str]) -> CheckResult:
     """Compare the preflight connection endpoint with Cognee's configured endpoint."""
     url = connection.engine.url
     configured_host = environment.get("DB_HOST", "").strip().lower()
