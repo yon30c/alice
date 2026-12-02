@@ -122,7 +122,7 @@ class PreflightReport(StrictModel):
     checks: tuple[CheckResult, ...]
     entities: EntityStates
     counts: PreflightCounts
-    write_operations: tuple[()] = ()
+    write_operations: tuple[dict[str, object], ...] = Field(default=(), max_length=0)
     mutations_performed: Literal[False]
 
     @model_validator(mode="after")
