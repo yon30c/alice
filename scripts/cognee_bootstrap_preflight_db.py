@@ -156,6 +156,19 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                ) AS can_write_existing_objects,
                EXISTS (
                    SELECT 1
+                   FROM pg_class c
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                   JOIN pg_attribute a ON a.attrelid = c.oid
+                   WHERE n.nspname = :schema
+                     AND c.relkind IN ('r', 'p')
+                     AND a.attnum > 0
+                     AND NOT a.attisdropped
+                     AND has_column_privilege(
+                         current_user, c.oid, a.attnum, 'INSERT,UPDATE,REFERENCES'
+                     )
+               ) AS can_write_column_privileges,
+               EXISTS (
+                   SELECT 1
                    FROM pg_class s
                    JOIN pg_namespace n ON n.oid = s.relnamespace
                    WHERE n.nspname = :schema
@@ -177,7 +190,8 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
     privileged = any(bool(role[key]) for key in (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
         "rolbypassrls", "has_role_memberships", "can_create_schema", "can_create_objects",
-        "can_write_existing_objects", "can_advance_sequences",
+        "can_write_existing_objects", "can_write_column_privileges",
+        "can_advance_sequences",
     ))
     return (CheckResult(
         id="db.role.read_only",
