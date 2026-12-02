@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Status:** A0 documentation baseline and A1 dependency pins, local configuration template and manual integration scripts are in GitHub. A1 compatibility and end-to-end memory validation on Debian remain incomplete. The Cognee 1.6.11 read-only preflight has been implemented and run against the host's empty database; the pure bootstrap planner and its preflight adapter are implemented. The expanded preflight-adapter suite (19 tests), PostgreSQL catalog helper suite (14 tests), and contract/planner-adapter suites (36 tests) passed in the user's local environment on 2026-12-02. The user then ran the complete offline suite: 60 tests passed. Both Draft 2020-12 JSON Schemas passed schema self-validation, and the example configuration plus the saved live report both validated against their respective schemas. The read-only CLI again reported `EMPTY` (exit 2, expected for the empty installation); its report remains read-only with no write operations or mutations. The Pydantic field-shadow warnings are absent and the public JSON key `target.schema` is preserved. This does not validate the runtime memory path, graph persistence, or provisioning. No apply path or MemoryGateway authorization is implemented.
+> **Status:** The graph-only read-only preflight revision was validated on 2026-12-02 (60 offline tests and both JSON Schemas, including example config and saved report). Follow-up hardening now adds explicit vector target validation for the approved `pgvector` / `pgvector_shared` pair and requires all four graph/vector provider/handler fields in each persisted Cognee `DatasetDatabase` row. The config/report schema versions are now 1.1/1.2. These latest changes have not yet been run by the user. No bootstrap apply path, MemoryGateway authorization, graph persistence, or memory ingestion/retrieval is implemented or validated.
 
 ## v0.1 technology decisions
 
@@ -79,6 +79,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Pure preflight-to-planner adapter](scripts/cognee_bootstrap_plan_adapter.py)
 - [Preflight adapter offline tests](tests/test_cognee_bootstrap_preflight_planner_adapter.py)
 - [PostgreSQL catalog inspection offline tests](tests/test_cognee_bootstrap_preflight_db_catalog.py)
+- [DatasetDatabase graph/vector metadata offline tests](tests/test_cognee_bootstrap_preflight_records.py)
 - [Bootstrap planner offline tests](tests/test_cognee_bootstrap_planner.py)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
