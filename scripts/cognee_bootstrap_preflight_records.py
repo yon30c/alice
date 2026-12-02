@@ -265,12 +265,12 @@ def inspect_bootstrap_records(
     elif human is None:
         human_status = "WARN" if users_count == 0 else "FAIL"
         human_evidence = "Configured human UUID is not present in the Cognee users table."
-    elif human["is_user"] and human["is_active"]:
+    elif human["is_user"] and human["is_active"] and not human["is_superuser"]:
         human_status = "PASS"
-        human_evidence = "Configured human selector resolves to one active Cognee user."
+        human_evidence = "Configured human selector resolves to one active, non-superuser Cognee user."
     else:
         human_status = "FAIL"
-        human_evidence = "Configured human is inactive or has an unexpected principal type."
+        human_evidence = "Configured human is inactive, globally superuser, or has an unexpected principal type."
     checks.append(CheckResult(
         id="identity.human",
         status=human_status,
