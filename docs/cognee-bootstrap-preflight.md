@@ -192,7 +192,7 @@ The read-only preflight is acceptable only when:
 
 ## 9. Implementation sequence
 
-1. Define typed configuration and report schema without connecting to services. **Specification complete; executable types pending.**
+1. Define typed configuration and report schema without connecting to services. **Complete:** JSON Schemas and pure Python Pydantic contracts exist; no service I/O is performed by the contract module.
 2. Implement pure configuration checks and redaction tests.
 3. Add a dedicated read-only PostgreSQL connection and catalog inspection.
 4. Add scoped SELECT queries for identity, tenant, dataset and ACL state.
@@ -203,4 +203,4 @@ The read-only preflight is acceptable only when:
 
 ## Validation status
 
-Specification and JSON schemas only. No executable command, database query, server command, migration, credential access, Docker inspection or host mutation was performed while writing this document.
+Specification, JSON Schemas and pure typed contract models exist. No executable preflight CLI, database query, server command, migration, credential access, Docker inspection or host mutation was performed while writing this document. The contract module has not been executed or tested.
