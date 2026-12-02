@@ -55,11 +55,13 @@
 - [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
 - [x] Add operator-only CLI, redacted JSON report and stable exit codes.
 - [x] Add a pure immutable bootstrap planner with fail-closed state classification and fixed phase labels (no I/O or apply path).
-- [x] Add offline unittest coverage for the pure bootstrap planner (not yet run).
+- [x] Add offline unittest coverage for the pure bootstrap planner (execution status tracked separately from implementation).
 - [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
-- [ ] Run the offline tests, including the bootstrap planner suite, and validate both JSON Schemas on the user's development environment.
-- [ ] Implement and review a read-only adapter that maps complete preflight observations into planner phase states.
-- [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions.
+- [ ] Run the complete offline test set and validate both JSON Schemas on the user's development environment.
+- [x] Run the focused preflight-to-planner adapter suite locally: 16 tests passed on 2026-12-02.
+- [x] Implement a pure read-only adapter that maps complete preflight observations into planner phase states; reject stale fingerprints and incomplete/contradictory evidence.
+- [x] Add fail-closed adapter tests for fingerprint mismatch, selector/entity mismatch, missing critical checks and unknown observations.
+- [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions (still required before any provisioning design).
 - [ ] Run the preflight on Debian and review the redacted report.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
