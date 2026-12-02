@@ -68,6 +68,46 @@ def _empty_counts() -> PreflightCounts:
     )
 
 
+def _endpoint_check(connection, environment: os._Environ[str]) -> CheckResult:
+    """Compare the preflight connection endpoint with Cognee's configured endpoint."""
+    url = connection.engine.url
+    configured_host = environment.get("DB_HOST", "").strip().lower()
+    configured_port = environment.get("DB_PORT", "").strip()
+    if not configured_host or not configured_port:
+        return CheckResult(
+            id="db.target.endpoint",
+            status="WARN",
+            evidence="Cognee DB_HOST or DB_PORT is not explicit; endpoint equivalence cannot be proven.",
+            remediation="Set DB_HOST and DB_PORT explicitly to the same PostgreSQL endpoint used by the preflight URL.",
+        )
+    try:
+        expected_port = int(configured_port)
+    except ValueError:
+        return CheckResult(
+            id="db.target.endpoint",
+            status="FAIL",
+            evidence="Cognee DB_PORT is not a valid numeric port.",
+            remediation="Set DB_PORT to the PostgreSQL TCP port.",
+        )
+    actual_host = (url.host or "").strip().lower()
+    actual_port = url.port or 5432
+    loopback_hosts = {"localhost", "127.0.0.1", "::1"}
+    same_host = actual_host == configured_host or (
+        actual_host in loopback_hosts and configured_host in loopback_hosts
+    )
+    matches = same_host and actual_port == expected_port
+    return CheckResult(
+        id="db.target.endpoint",
+        status="PASS" if matches else "FAIL",
+        evidence=(
+            "Preflight URL host/port match Cognee's configured PostgreSQL endpoint."
+            if matches else
+            "Preflight URL host/port differ from Cognee's configured PostgreSQL endpoint."
+        ),
+        remediation=None if matches else "Use a read-only URL for the same host and port configured for Cognee.",
+    )
+
+
 def _report_target(config, cognee_version: str) -> PreflightTarget:
     return PreflightTarget(
         cognee_version=cognee_version,
@@ -115,11 +155,16 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
             remediation=None if database_matches else "Correct the protected preflight target or database URL.",
         ))
 
+        endpoint_check = _endpoint_check(connection, os.environ)
+        checks.append(endpoint_check)
+        if endpoint_check.status == "WARN":
+            review_required = True
+
         role_checks = inspect_read_only_role(connection, config.postgres.schema)
         checks.extend(role_checks)
         role_is_read_only = all(item.status == "PASS" for item in role_checks)
 
-        if role_is_read_only and database_matches:
+        if role_is_read_only and database_matches and endpoint_check.status != "FAIL":
             schema_inspection = inspect_cognee_schema(connection, config.postgres.schema)
             checks.extend(schema_inspection.checks)
             schema_blocked = any(item.status == "FAIL" for item in schema_inspection.checks)
