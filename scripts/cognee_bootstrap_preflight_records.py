@@ -27,25 +27,6 @@ class BootstrapRecordInspection:
     review_required: bool
 
 
-def _check(
-    check_id: str,
-    passed: bool,
-    evidence_pass: str,
-    evidence_fail: str,
-    remediation: str,
-    *,
-    missing_is_partial: bool = False,
-    exists: bool = True,
-) -> CheckResult:
-    status = "PASS" if passed else ("WARN" if missing_is_partial and not exists else "FAIL")
-    return CheckResult(
-        id=check_id,
-        status=status,
-        evidence=evidence_pass if passed else evidence_fail,
-        remediation=None if passed else remediation,
-    )
-
-
 def inspect_bootstrap_records(
     connection: Connection,
     selectors: IdentitySelectors,
@@ -53,30 +34,43 @@ def inspect_bootstrap_records(
     expected_graph_provider: str,
     expected_dataset_database_handler: str,
 ) -> BootstrapRecordInspection:
-    """Inspect only the configured human, tenant, service user, dataset and ACL.
+    """Inspect configured records without selecting PII or credential material."""
+    counts_row = connection.execute(text("""
+        SELECT
+          (SELECT count(*) FROM principals)::integer AS principals,
+          (SELECT count(*) FROM users)::integer AS users,
+          (SELECT count(*) FROM tenants)::integer AS tenants,
+          (SELECT count(*) FROM user_tenants)::integer AS memberships,
+          (SELECT count(*) FROM roles)::integer AS roles,
+          (SELECT count(*) FROM principal_capabilities)::integer AS capability_grants,
+          (SELECT count(*) FROM datasets)::integer AS datasets,
+          (SELECT count(*) FROM dataset_database)::integer AS dataset_database_rows,
+          (SELECT count(*) FROM acls)::integer AS acl_rows
+    """)).mappings().one()
 
-    The function never selects email, password hashes, API keys, dataset names,
-    document content, or graph connection metadata.
-    """
-    human = connection.execute(text("""
-        SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
-               u.tenant_id::text AS tenant_id,
-               u.is_active, u.is_superuser, u.parent_user_id::text AS parent_user_id
-        FROM users u
-        JOIN principals p ON p.id = u.id
-        WHERE u.id = :user_id
-    """), {"user_id": str(selectors.human_user_id)}).mappings().one_or_none()
+    human = None
+    if selectors.human_user_id is not None:
+        human = connection.execute(text("""
+            SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
+                   u.tenant_id::text AS tenant_id, u.is_active,
+                   u.is_superuser, u.parent_user_id::text AS parent_user_id
+            FROM users u
+            JOIN principals p ON p.id = u.id
+            WHERE u.id = :user_id
+        """), {"user_id": str(selectors.human_user_id)}).mappings().one_or_none()
 
-    tenant = connection.execute(text("""
-        SELECT t.id::text AS id, t.owner_id::text AS owner_id,
-               lower(p.type) = 'tenant' AS is_tenant
-        FROM tenants t
-        JOIN principals p ON p.id = t.id
-        WHERE t.id = :tenant_id
-    """), {"tenant_id": str(selectors.tenant_id)}).mappings().one_or_none()
+    tenant = None
+    if selectors.tenant_id is not None:
+        tenant = connection.execute(text("""
+            SELECT t.id::text AS id, t.owner_id::text AS owner_id,
+                   lower(p.type) = 'tenant' AS is_tenant
+            FROM tenants t
+            JOIN principals p ON p.id = t.id
+            WHERE t.id = :tenant_id
+        """), {"tenant_id": str(selectors.tenant_id)}).mappings().one_or_none()
 
     human_membership = False
-    if human is not None:
+    if human is not None and selectors.tenant_id is not None:
         human_membership = bool(connection.execute(text("""
             SELECT EXISTS (
                 SELECT 1 FROM user_tenants
@@ -162,6 +156,7 @@ def inspect_bootstrap_records(
                 "SELECT " + ", ".join(selected_metadata) +
                 " FROM dataset_database WHERE dataset_id = :dataset_id"
             ), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
+
             acl_rows = list(connection.execute(text("""
                 SELECT a.principal_id::text AS principal_id, p.name AS permission_name,
                        count(*)::integer AS row_count
@@ -198,8 +193,16 @@ def inspect_bootstrap_records(
     dataset_exists = dataset is not None
 
     entities = EntityStates(
-        human=EntityState(exists=human_exists, matches_selector=human_exists, opaque_id=human["id"] if human else None),
-        tenant=EntityState(exists=tenant_exists, matches_selector=tenant_exists, opaque_id=tenant["id"] if tenant else None),
+        human=EntityState(
+            exists=human_exists,
+            matches_selector=human_exists,
+            opaque_id=human["id"] if human else None,
+        ),
+        tenant=EntityState(
+            exists=tenant_exists,
+            matches_selector=tenant_exists,
+            opaque_id=tenant["id"] if tenant else None,
+        ),
         service_user=EntityState(
             exists=service_exists,
             matches_selector=service_exists,
@@ -212,70 +215,147 @@ def inspect_bootstrap_records(
         ),
     )
 
+    users_count = counts_row["users"]
+    tenants_count = counts_row["tenants"]
+    records_without_selectors = (
+        selectors.human_user_id is None
+        and selectors.tenant_id is None
+        and selectors.service_user_id is None
+        and selectors.personal_dataset_id is None
+        and any(counts_row[key] > 0 for key in ("principals", "users", "tenants", "datasets"))
+    )
+    missing_human_with_unselected_users = (
+        selectors.human_user_id is None and users_count > 0
+    ) or (
+        selectors.human_user_id is not None and human is None and users_count > 0
+    )
+    missing_tenant_with_unselected_tenants = (
+        selectors.tenant_id is None and tenants_count > 0
+    ) or (
+        selectors.tenant_id is not None and tenant is None and tenants_count > 0
+    )
+    selector_conflict = (
+        records_without_selectors
+        or missing_human_with_unselected_users
+        or missing_tenant_with_unselected_tenants
+    )
+
     checks: list[CheckResult] = []
-    checks.append(_check(
-        "identity.human",
-        bool(human and human["is_user"] and human["is_active"]),
-        "Configured human selector resolves to one active Cognee user.",
-        "Configured human is absent, inactive, or has an unexpected principal type.",
-        "Verify the operator-supplied human UUID and account state.",
-        missing_is_partial=True,
-        exists=human_exists,
+    checks.append(CheckResult(
+        id="identity.selectors",
+        status="FAIL" if selector_conflict else "PASS",
+        evidence=(
+            "Existing Cognee identity records cannot be safely attributed to the configured selectors."
+            if selector_conflict else
+            "Configured selectors are sufficient for the observed empty or selected bootstrap state."
+        ),
+        remediation="Supply exact operator-approved UUID selectors for existing human and tenant records.",
     ))
+
+    if selectors.human_user_id is None:
+        human_status = "NOT_CHECKED"
+        human_evidence = "No human selector was supplied; this is valid only for an empty identity store."
+    elif human is None:
+        human_status = "WARN" if users_count == 0 else "FAIL"
+        human_evidence = "Configured human UUID is not present in the Cognee users table."
+    elif human["is_user"] and human["is_active"]:
+        human_status = "PASS"
+        human_evidence = "Configured human selector resolves to one active Cognee user."
+    else:
+        human_status = "FAIL"
+        human_evidence = "Configured human is inactive or has an unexpected principal type."
+    checks.append(CheckResult(
+        id="identity.human",
+        status=human_status,
+        evidence=human_evidence,
+        remediation=None if human_status in {"PASS", "NOT_CHECKED"} else "Verify the operator-supplied human UUID and account state.",
+    ))
+
     human_tenant_ok = bool(
         human and tenant and tenant["is_tenant"]
         and tenant["owner_id"] == str(selectors.human_user_id)
         and human_membership
         and human["tenant_id"] == str(selectors.tenant_id)
     )
-    checks.append(_check(
-        "identity.tenant",
-        human_tenant_ok,
-        "Configured tenant is owned by the human and has explicit, active-tenant membership.",
-        "Tenant owner, human membership, or active tenant selection does not match.",
-        "Review tenant ownership, user_tenants membership, and users.tenant_id.",
-        missing_is_partial=True,
-        exists=tenant_exists and human_exists,
+    if selectors.tenant_id is None:
+        tenant_status = "WARN" if human_exists else "NOT_CHECKED"
+        tenant_evidence = (
+            "Human identity exists but no tenant selector was supplied yet."
+            if human_exists else "No tenant selector was supplied."
+        )
+    elif tenant is None:
+        tenant_status = "WARN" if tenants_count == 0 else "FAIL"
+        tenant_evidence = "Configured tenant UUID is not present in the Cognee tenants table."
+    elif human_tenant_ok:
+        tenant_status = "PASS"
+        tenant_evidence = "Configured tenant is owned by the human and has explicit active-tenant membership."
+    else:
+        tenant_status = "FAIL"
+        tenant_evidence = "Tenant owner, human membership, or active tenant selection does not match."
+    checks.append(CheckResult(
+        id="identity.tenant",
+        status=tenant_status,
+        evidence=tenant_evidence,
+        remediation=None if tenant_status in {"PASS", "NOT_CHECKED"} else "Review tenant ownership, user_tenants membership, and users.tenant_id.",
     ))
 
     if selectors.service_user_id is None:
         service_ok = False
-        service_evidence = "No service-user selector was supplied; service identity inspection is not configured."
+        service_status = "WARN" if tenant_exists else "NOT_CHECKED"
+        service_evidence = (
+            "Tenant exists but no Alice service-user selector was supplied yet."
+            if tenant_exists else "No service-user selector was supplied."
+        )
+    elif service is None:
+        service_ok = False
         service_status = "WARN"
+        service_evidence = "Configured Alice service-user UUID is not present yet."
     else:
         service_ok = bool(
-            service and service["is_user"] and service["is_active"]
+            service["is_user"] and service["is_active"]
             and not service["is_superuser"] and service["parent_user_id"] is None
             and service["tenant_id"] == str(selectors.tenant_id)
             and service_membership
             and tenant and tenant["owner_id"] != str(selectors.service_user_id)
             and not service_admin_role and service_admin_capabilities == 0
         )
+        service_status = "PASS" if service_ok else "FAIL"
         service_evidence = (
             "Alice service identity is active, non-superuser, non-parented, tenant-member and has no admin role/capabilities."
             if service_ok else
-            "Alice service identity is absent or violates one or more least-privilege identity invariants."
+            "Alice service identity violates one or more least-privilege identity invariants."
         )
-        service_status = "PASS" if service_ok else ("WARN" if service is None else "FAIL")
     checks.append(CheckResult(
         id="identity.service_user",
         status=service_status,
         evidence=service_evidence,
-        remediation=None if service_ok else "Review or explicitly provision the dedicated non-superuser service identity.",
+        remediation=None if service_status in {"PASS", "NOT_CHECKED"} else "Review or explicitly provision the dedicated non-superuser service identity.",
     ))
 
     dataset_ok = bool(
         dataset and service and dataset["owner_id"] == str(selectors.service_user_id)
         and dataset["tenant_id"] == str(selectors.tenant_id)
     )
-    checks.append(_check(
-        "dataset.personal",
-        dataset_ok,
-        "Configured dataset is owned by the Alice service identity in the selected tenant.",
-        "Personal dataset is absent or its owner/tenant does not match the configured identity.",
-        "Review the dataset owner and tenant; do not change them automatically.",
-        missing_is_partial=True,
-        exists=dataset_exists,
+    if selectors.personal_dataset_id is None:
+        dataset_status = "WARN" if service_exists else "NOT_CHECKED"
+        dataset_evidence = (
+            "Service identity exists but no personal-dataset selector was supplied yet."
+            if service_exists else "No personal-dataset selector was supplied."
+        )
+    elif dataset is None:
+        dataset_status = "WARN"
+        dataset_evidence = "Configured personal-dataset UUID is not present yet."
+    elif dataset_ok:
+        dataset_status = "PASS"
+        dataset_evidence = "Configured dataset is owned by the Alice service identity in the selected tenant."
+    else:
+        dataset_status = "FAIL"
+        dataset_evidence = "Personal dataset owner or tenant does not match the configured identity."
+    checks.append(CheckResult(
+        id="dataset.personal",
+        status=dataset_status,
+        evidence=dataset_evidence,
+        remediation=None if dataset_status in {"PASS", "NOT_CHECKED"} else "Review the dataset owner and tenant; do not change them automatically.",
     ))
 
     metadata_ok = bool(
@@ -285,15 +365,19 @@ def inspect_bootstrap_records(
         and dataset_database.get("graph_database_provider") == expected_graph_provider
         and dataset_database.get("graph_database_handler") == expected_dataset_database_handler
     )
+    metadata_status = (
+        "NOT_CHECKED" if not dataset_exists else
+        "PASS" if metadata_ok else "WARN"
+    )
     checks.append(CheckResult(
         id="dataset.database_metadata",
-        status="PASS" if metadata_ok else ("WARN" if dataset_exists else "NOT_CHECKED"),
+        status=metadata_status,
         evidence=(
             "Dataset database metadata owner, graph provider and handler match the approved target."
             if metadata_ok else
             "Dataset database metadata is absent, incomplete, or does not prove the expected graph provider and handler."
         ),
-        remediation=None if metadata_ok else "Review DatasetDatabase metadata; do not invoke a handler that provisions storage.",
+        remediation=None if metadata_ok or not dataset_exists else "Review DatasetDatabase metadata; do not invoke a handler that provisions storage.",
     ))
 
     service_acl = {
@@ -308,47 +392,44 @@ def inspect_bootstrap_records(
         or unexpected_acl_principals > 0
         or duplicate_acl_tuples > 0
     )
-    acl_ok = bool(dataset and service and service_acl_ok and not unsafe_acl)
     acl_incomplete = bool(
         dataset and service and not unsafe_acl
         and set(service_acl).issubset({"read", "write"})
         and not service_acl_ok
     )
+    acl_ok = bool(dataset and service and service_acl_ok and not unsafe_acl)
+    if not dataset_exists:
+        acl_status = "NOT_CHECKED"
+        acl_evidence = "ACL inspection is not applicable until the configured dataset exists."
+    elif acl_ok:
+        acl_status = "PASS"
+        acl_evidence = "Dataset ACL contains exactly one read and one write grant for the service identity, with no other principals."
+    elif acl_incomplete or not acl_rows:
+        acl_status = "WARN"
+        acl_evidence = "Dataset ACL is incomplete and needs only the approved read/write grants."
+    else:
+        acl_status = "FAIL"
+        acl_evidence = "Dataset ACL contains duplicate, elevated, or unexpected principal grants."
     checks.append(CheckResult(
         id="acl.allowlist",
-        status="PASS" if acl_ok else ("WARN" if acl_incomplete or (dataset_exists and not acl_rows) else "FAIL"),
-        evidence=(
-            "Dataset ACL contains exactly one read and one write grant for the service identity, with no other principals."
-            if acl_ok else
-            "Dataset ACL is incomplete and needs the remaining approved read/write grants."
-            if acl_incomplete else
-            "Dataset ACL contains duplicate, elevated, or unexpected principal grants."
-        ),
-        remediation=None if acl_ok else "Review dataset ACL rows; do not grant or revoke permissions automatically.",
+        status=acl_status,
+        evidence=acl_evidence,
+        remediation=None if acl_status in {"PASS", "NOT_CHECKED"} else "Review dataset ACL rows; do not grant or revoke permissions automatically.",
     ))
     checks.append(CheckResult(
         id="acl.duplicates",
-        status="PASS" if duplicate_acl_tuples == 0 else "FAIL",
+        status=(
+            "NOT_CHECKED" if not dataset_exists else
+            "PASS" if duplicate_acl_tuples == 0 else "FAIL"
+        ),
         evidence=(
             "No duplicate ACL tuples exist for the configured dataset."
             if duplicate_acl_tuples == 0 else
             "Duplicate ACL tuples exist for the configured dataset."
         ),
-        remediation=None if duplicate_acl_tuples == 0 else "Resolve duplicate ACL rows under a separately reviewed procedure.",
+        remediation=None if duplicate_acl_tuples == 0 or not dataset_exists else "Resolve duplicate ACL rows under a separately reviewed procedure.",
     ))
 
-    counts_row = connection.execute(text("""
-        SELECT
-          (SELECT count(*) FROM principals)::integer AS principals,
-          (SELECT count(*) FROM users)::integer AS users,
-          (SELECT count(*) FROM tenants)::integer AS tenants,
-          (SELECT count(*) FROM user_tenants)::integer AS memberships,
-          (SELECT count(*) FROM roles)::integer AS roles,
-          (SELECT count(*) FROM principal_capabilities)::integer AS capability_grants,
-          (SELECT count(*) FROM datasets)::integer AS datasets,
-          (SELECT count(*) FROM dataset_database)::integer AS dataset_database_rows,
-          (SELECT count(*) FROM acls)::integer AS acl_rows
-    """)).mappings().one()
     counts = PreflightCounts(
         principals=counts_row["principals"],
         users=counts_row["users"],
@@ -362,9 +443,7 @@ def inspect_bootstrap_records(
         duplicate_acl_tuples=duplicate_acl_tuples,
     )
 
-    bootstrap_records_present = any((
-        human_exists, tenant_exists, service_exists, dataset_exists,
-    ))
+    bootstrap_records_present = any((human_exists, tenant_exists, service_exists, dataset_exists))
     hard_failures = any(check.status == "FAIL" for check in checks)
     review_required = not metadata_ok and dataset_exists
     all_expected = all((
