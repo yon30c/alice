@@ -31,6 +31,11 @@ class GraphTarget(StrictModel):
     encryption_key_env_name: Literal["NEO4J_ENCRYPTION_KEY"]
 
 
+class VectorTarget(StrictModel):
+    provider: Literal["pgvector"]
+    dataset_database_handler: Literal["pgvector_shared"]
+
+
 class ModelTarget(StrictModel):
     llm_provider: Literal["ollama"]
     llm_model: Literal["gemma4:e2b-it-q4_K_M"]
@@ -74,10 +79,11 @@ class IdentitySelectors(StrictModel):
 
 
 class PreflightConfig(StrictModel):
-    schema_version: Literal["1.0"]
+    schema_version: Literal["1.1"]
     expected_cognee_version: Literal["1.6.11"]
     postgres: PostgresTarget
     graph: GraphTarget
+    vector: VectorTarget
     models: ModelTarget
     security: SecurityTarget
     selectors: IdentitySelectors
@@ -123,12 +129,14 @@ class PreflightTarget(StrictModel):
     schema_name: str = Field(max_length=63, validation_alias="schema", serialization_alias="schema")
     graph_provider: str = Field(max_length=64)
     dataset_database_handler: str = Field(max_length=64)
+    vector_provider: str = Field(max_length=64)
+    vector_dataset_database_handler: str = Field(max_length=64)
     llm_provider: str = Field(max_length=32)
     embedding_provider: str = Field(max_length=32)
 
 
 class PreflightReport(StrictModel):
-    schema_version: Literal["1.1"]
+    schema_version: Literal["1.2"]
     config_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     preflight_version: str = Field(min_length=1, max_length=32)
     observed_at: datetime
@@ -239,6 +247,25 @@ def evaluate_static_configuration(
                 environment.get("GRAPH_DATABASE_PROVIDER") == config.graph.provider
                 and environment.get("GRAPH_DATASET_DATABASE_HANDLER") == config.graph.dataset_database_handler
             ) else "Set the reviewed Neo4j Community provider and handler explicitly.",
+        ),
+        CheckResult(
+            id="config.vector_provider",
+            status="PASS" if (
+                environment.get("VECTOR_DB_PROVIDER") == config.vector.provider
+                and environment.get("VECTOR_DATASET_DATABASE_HANDLER") == config.vector.dataset_database_handler
+            ) else "FAIL",
+            evidence=(
+                "Vector provider and dataset handler match the reviewed deployment."
+                if (
+                    environment.get("VECTOR_DB_PROVIDER") == config.vector.provider
+                    and environment.get("VECTOR_DATASET_DATABASE_HANDLER") == config.vector.dataset_database_handler
+                )
+                else "Vector provider or dataset handler is missing or differs from the reviewed deployment."
+            ),
+            remediation=None if (
+                environment.get("VECTOR_DB_PROVIDER") == config.vector.provider
+                and environment.get("VECTOR_DATASET_DATABASE_HANDLER") == config.vector.dataset_database_handler
+            ) else "Set VECTOR_DB_PROVIDER=pgvector and VECTOR_DATASET_DATABASE_HANDLER=pgvector_shared.",
         ),
         CheckResult(
             id="config.local_models",
