@@ -26,6 +26,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     load_preflight_config,
     serialize_report,
 )
+from scripts.cognee_bootstrap_preflight_records import has_bootstrap_records
 
 
 def valid_config_dict() -> dict:
@@ -259,6 +260,35 @@ class ReportTests(unittest.TestCase):
         serialized = serialize_report(report)
         self.assertIn('"write_operations": []', serialized)
         self.assertIn('"mutations_performed": false', serialized)
+
+    def test_uninspected_report_values_are_unknown_not_absent_or_zero(self) -> None:
+        report = self._report(())
+        unknown = EntityState(exists=None, matches_selector=None, opaque_id=None)
+        report = report.model_copy(update={
+            "entities": EntityStates(
+                human=unknown, tenant=unknown, service_user=unknown, personal_dataset=unknown,
+            ),
+            "counts": PreflightCounts(
+                principals=None, users=None, tenants=None, memberships=None, roles=None,
+                capability_grants=None, datasets=None, dataset_database_rows=None,
+                acl_rows=None, duplicate_acl_tuples=None,
+            ),
+        })
+        payload = json.loads(serialize_report(report))
+        self.assertIsNone(payload["entities"]["human"]["exists"])
+        self.assertIsNone(payload["counts"]["users"])
+
+    def test_any_bootstrap_table_row_prevents_empty_classification(self) -> None:
+        keys = (
+            "principals", "users", "tenants", "memberships", "roles",
+            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
+        )
+        for key in keys:
+            counts = {name: 0 for name in keys}
+            counts[key] = 1
+            with self.subTest(table=key):
+                self.assertTrue(has_bootstrap_records(counts))
+        self.assertFalse(has_bootstrap_records({key: 0 for key in keys}))
 
     def test_report_requires_sorted_unique_check_ids(self) -> None:
         checks = (
