@@ -54,14 +54,17 @@
 - [x] Add effective read-only role privilege and Cognee catalog/constraint/trigger inspection.
 - [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
 - [x] Add operator-only CLI, redacted JSON report and stable exit codes.
+- [x] Add a pure immutable bootstrap planner with fail-closed state classification and fixed phase labels (no I/O or apply path).
+- [x] Add offline unittest coverage for the pure bootstrap planner (not yet run).
 - [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
-- [ ] Run the offline tests and validate both JSON Schemas on the user's development environment.
+- [ ] Run the offline tests, including the bootstrap planner suite, and validate both JSON Schemas on the user's development environment.
+- [ ] Implement and review a read-only adapter that maps complete preflight observations into planner phase states.
 - [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions.
 - [ ] Run the preflight on Debian and review the redacted report.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [ ] MemoryGateway implementation backed by Cognee, starting with read-only identity/tenant/dataset validation.
-- [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset.
+- [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset (blocked pending credential policy and ORM unit-of-work verification).
 - [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
 - [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
 - [ ] Provision a non-superuser Alice identity with no tenant-admin capabilities and no `admin` role.
