@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "expected_cognee_version": "1.6.11",
   "postgres": {
     "database_label": "alice",
@@ -28,5 +28,9 @@
     "tenant_id": null,
     "service_user_id": null,
     "personal_dataset_id": null
+  },
+  "vector": {
+    "provider": "pgvector",
+    "dataset_database_handler": "pgvector_shared"
   }
 }
