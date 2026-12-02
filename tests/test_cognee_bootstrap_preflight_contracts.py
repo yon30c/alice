@@ -27,7 +27,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     serialize_report,
 )
 from scripts.cognee_bootstrap_preflight_records import has_bootstrap_records
-from scripts.cognee_bootstrap_preflight_db import _REQUIRED_COLUMNS
+from scripts.cognee_bootstrap_preflight_db import _EXPECTED_CONSTRAINTS, _REQUIRED_COLUMNS
 
 
 def valid_config_dict() -> dict:
@@ -278,6 +278,12 @@ class ReportTests(unittest.TestCase):
             frozenset({"dataset_id", "owner_id", "graph_database_provider", "graph_dataset_database_handler"}),
         )
         self.assertNotIn("graph_database_handler", _REQUIRED_COLUMNS["dataset_database"])
+
+    def test_schema_constraint_contract_matches_cognee_constraint_names(self) -> None:
+        self.assertIn(("users", "fk_users_parent_user_id_users"), _EXPECTED_CONSTRAINTS)
+        self.assertIn(("roles", "uq_roles_tenant_id_name"), _EXPECTED_CONSTRAINTS)
+        self.assertNotIn(("users", "users_parent_user_id_fkey"), _EXPECTED_CONSTRAINTS)
+        self.assertNotIn(("roles", "roles_tenant_id_name_key"), _EXPECTED_CONSTRAINTS)
 
     def test_uninspected_report_values_are_unknown_not_absent_or_zero(self) -> None:
         report = self._report(())
