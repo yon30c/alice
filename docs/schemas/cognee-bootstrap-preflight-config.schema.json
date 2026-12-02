@@ -39,10 +39,11 @@
     },
     "security": {
       "type": "object", "additionalProperties": false,
-      "required": ["backend_access_control_enabled", "cognee_http_api_authentication_required", "api_keys_enabled"],
+      "required": ["backend_access_control_enabled", "cognee_http_api_exposure", "cognee_http_api_authentication_required", "api_keys_enabled"],
       "properties": {
         "backend_access_control_enabled": { "const": true },
-        "cognee_http_api_authentication_required": { "type": "boolean" },
+        "cognee_http_api_exposure": { "enum": ["exposed", "not_exposed"] },
+        "cognee_http_api_authentication_required": { "type": ["boolean", "null"] },
         "api_keys_enabled": { "const": false }
       }
     },
