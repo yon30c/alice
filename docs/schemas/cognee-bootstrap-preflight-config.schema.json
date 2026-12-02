@@ -32,9 +32,9 @@
       "required": ["llm_provider", "llm_model", "embedding_provider", "embedding_model"],
       "properties": {
         "llm_provider": { "const": "ollama" },
-        "llm_model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "llm_model": { "const": "gemma4:e2b-it-q4_K_M" },
         "embedding_provider": { "const": "ollama" },
-        "embedding_model": { "type": "string", "minLength": 1, "maxLength": 128 }
+        "embedding_model": { "const": "embeddinggemma-2:740m-q8_0" }
       }
     },
     "security": {
@@ -58,6 +58,16 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "security": { "properties": { "cognee_http_api_exposure": { "const": "exposed" } }, "required": ["cognee_http_api_exposure"] } }, "required": ["security"] },
+      "then": { "properties": { "security": { "properties": { "cognee_http_api_authentication_required": { "const": true } } } } }
+    },
+    {
+      "if": { "properties": { "security": { "properties": { "cognee_http_api_exposure": { "const": "not_exposed" } }, "required": ["cognee_http_api_exposure"] } }, "required": ["security"] },
+      "then": { "properties": { "security": { "properties": { "cognee_http_api_authentication_required": { "type": "null" } } } } }
+    }
+  ],
   "$defs": {
     "opaqueUuidSelector": { "type": "string", "format": "uuid", "maxLength": 36 }
   }
