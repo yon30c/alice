@@ -38,12 +38,36 @@ def has_bootstrap_records(counts: dict[str, int]) -> bool:
     return any(int(counts.get(key, 0)) > 0 for key in _BOOTSTRAP_COUNT_KEYS)
 
 
+def _dataset_database_metadata_matches(
+    dataset: Any,
+    dataset_database: Any,
+    *,
+    expected_graph_provider: str,
+    expected_graph_dataset_database_handler: str,
+    expected_vector_provider: str,
+    expected_vector_dataset_database_handler: str,
+) -> bool:
+    """Require owner/dataset identity and both graph/vector targets to match."""
+    if dataset is None or dataset_database is None:
+        return False
+    return all((
+        dataset_database.get("dataset_id") == dataset.get("id"),
+        dataset_database.get("owner_id") == dataset.get("owner_id"),
+        dataset_database.get("graph_database_provider") == expected_graph_provider,
+        dataset_database.get("graph_dataset_database_handler") == expected_graph_dataset_database_handler,
+        dataset_database.get("vector_database_provider") == expected_vector_provider,
+        dataset_database.get("vector_dataset_database_handler") == expected_vector_dataset_database_handler,
+    ))
+
+
 def inspect_bootstrap_records(
     connection: Connection,
     selectors: IdentitySelectors,
     *,
     expected_graph_provider: str,
     expected_dataset_database_handler: str,
+    expected_vector_provider: str,
+    expected_vector_dataset_database_handler: str,
 ) -> BootstrapRecordInspection:
     """Inspect configured records without selecting PII or credential material."""
     counts_row = connection.execute(text("""
@@ -164,26 +188,16 @@ def inspect_bootstrap_records(
             WHERE id = :dataset_id
         """), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
         if dataset is not None:
-            metadata_columns = set(connection.execute(text("""
-                SELECT a.attname AS column_name
-                FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-                JOIN pg_attribute a ON a.attrelid = c.oid
-                WHERE n.nspname = 'public'
-                  AND c.relname = 'dataset_database'
-                  AND a.attname IN ('graph_database_provider', 'graph_dataset_database_handler')
-                  AND a.attnum > 0
-                  AND NOT a.attisdropped
-            """)).scalars().all())
-            selected_metadata = ["dataset_id::text AS dataset_id", "owner_id::text AS owner_id"]
-            if "graph_database_provider" in metadata_columns:
-                selected_metadata.append("graph_database_provider")
-            if "graph_dataset_database_handler" in metadata_columns:
-                selected_metadata.append("graph_dataset_database_handler")
-            dataset_database = connection.execute(text(
-                "SELECT " + ", ".join(selected_metadata) +
-                " FROM dataset_database WHERE dataset_id = :dataset_id"
-            ), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
+            dataset_database = connection.execute(text("""
+                SELECT dataset_id::text AS dataset_id,
+                       owner_id::text AS owner_id,
+                       graph_database_provider,
+                       graph_dataset_database_handler,
+                       vector_database_provider,
+                       vector_dataset_database_handler
+                FROM dataset_database
+                WHERE dataset_id = :dataset_id
+            """), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
 
             acl_rows = list(connection.execute(text("""
                 SELECT a.principal_id::text AS principal_id, p.name AS permission_name,
@@ -405,12 +419,13 @@ def inspect_bootstrap_records(
         remediation=None if dataset_status in {"PASS", "NOT_CHECKED"} else "Review the dataset owner and tenant; do not change them automatically.",
     ))
 
-    metadata_ok = bool(
-        dataset_database and dataset
-        and dataset_database["dataset_id"] == dataset["id"]
-        and dataset_database["owner_id"] == dataset["owner_id"]
-        and dataset_database.get("graph_database_provider") == expected_graph_provider
-        and dataset_database.get("graph_dataset_database_handler") == expected_dataset_database_handler
+    metadata_ok = _dataset_database_metadata_matches(
+        dataset,
+        dataset_database,
+        expected_graph_provider=expected_graph_provider,
+        expected_graph_dataset_database_handler=expected_dataset_database_handler,
+        expected_vector_provider=expected_vector_provider,
+        expected_vector_dataset_database_handler=expected_vector_dataset_database_handler,
     )
     metadata_status = (
         "NOT_CHECKED" if not dataset_exists else
@@ -420,7 +435,7 @@ def inspect_bootstrap_records(
         id="dataset.database_metadata",
         status=metadata_status,
         evidence=(
-            "Dataset database metadata owner, graph provider and handler match the approved target."
+            "Dataset database metadata owner, graph and vector providers, and both handlers match the approved target."
             if metadata_ok else
             "Dataset database metadata was not inspected because the dataset does not exist."
             if not dataset_exists else
