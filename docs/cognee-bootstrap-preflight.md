@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** read-only CLI was executed against the live PostgreSQL database using the dedicated SELECT-only role. The report classified the inspected installation as `EMPTY` (exit code 2), with zero rows in every inspected bootstrap table, no identity selectors supplied, no write operations and `mutations_performed=false`. The pure preflight-to-planner adapter is now implemented and its 16 focused offline tests passed in the user's local environment on 2026-12-02. No provisioning has been authorized or performed.
+**Status:** read-only CLI was executed against the live PostgreSQL database using the dedicated SELECT-only role. The report classified the inspected installation as `EMPTY` (exit code 2), with zero rows in every inspected bootstrap table, no identity selectors supplied, no write operations and `mutations_performed=false`. The pure preflight-to-planner adapter is implemented and its expanded 19 focused offline tests passed in the user's local environment on 2026-12-02. PostgreSQL catalog inspection has since been hardened to compare reviewed constraint definitions and validate the full-column `permissions.name` unique index; new catalog regression tests await user execution. No provisioning has been authorized or performed.
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
@@ -80,7 +80,9 @@ Using catalog/metadata SELECTs only, verify that the expected Cognee tables and 
 Verify the reviewed structural facts that affect safety:
 
 - users.tenant_id and user_tenants are separate relationships;
-- users.parent_user_id is nullable and has the expected foreign key;
+- users.parent_user_id is nullable and has the expected foreign key with `ON DELETE SET NULL`;
+- every reviewed primary key, unique constraint and foreign key matches its expected type, ordered source columns, referenced table/columns, and validation state;
+- the `permissions.name` uniqueness index is unique, valid, ready, non-partial, non-expression-based and has exactly one key column (`name`);
 - datasets.owner_id and datasets.tenant_id are not assumed to be protected by foreign keys;
 - acls has no uniqueness guarantee on (principal_id, dataset_id, permission_id) unless a future reviewed migration explicitly adds one;
 - dataset_database.dataset_id is unique/primary-key scoped as expected;
@@ -206,4 +208,4 @@ The read-only preflight is acceptable only when:
 
 ## Validation status
 
-Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. The live read-only CLI was previously run by the operator and reported `EMPTY` without mutations. The user subsequently ran `python -m unittest tests.test_cognee_bootstrap_preflight_planner_adapter -v`: all 16 adapter tests passed on 2026-12-02. This validates the pure report-to-planner mapping cases covered by that suite only; it does not validate PostgreSQL inspection, schema assumptions, provisioning, graph storage, or memory ingestion/retrieval. Repository maintenance did not run tests or access the host.
+Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. The live read-only CLI was previously run by the operator and reported `EMPTY` without mutations. The user ran `python -m unittest tests.test_cognee_bootstrap_preflight_planner_adapter -v`: all 19 adapter tests passed on 2026-12-02. PostgreSQL catalog hardening and its offline regression suite have been added but not yet run by the user. These adapter results do not validate PostgreSQL inspection, live schema assumptions, provisioning, graph storage, or memory ingestion/retrieval. Repository maintenance did not run tests or access the host.
