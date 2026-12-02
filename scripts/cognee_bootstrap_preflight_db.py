@@ -54,7 +54,7 @@ _EXPECTED_CONSTRAINTS = frozenset({
     ("users", "users_pkey"),
     ("users", "users_id_fkey"),
     ("users", "users_tenant_id_fkey"),
-    ("users", "users_parent_user_id_fkey"),
+    ("users", "fk_users_parent_user_id_users"),
     ("tenants", "tenants_pkey"),
     ("tenants", "tenants_id_fkey"),
     ("user_tenants", "user_tenants_pkey"),
@@ -62,7 +62,7 @@ _EXPECTED_CONSTRAINTS = frozenset({
     ("user_tenants", "user_tenants_tenant_id_fkey"),
     ("roles", "roles_pkey"),
     ("roles", "roles_id_fkey"),
-    ("roles", "roles_tenant_id_name_key"),
+    ("roles", "uq_roles_tenant_id_name"),
     ("user_roles", "user_roles_pkey"),
     ("user_roles", "user_roles_user_id_fkey"),
     ("user_roles", "user_roles_role_id_fkey"),
@@ -267,7 +267,7 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
         WHERE ns.nspname = :schema
           AND rel.relname = 'users'
-          AND con.conname = 'users_parent_user_id_fkey'
+          AND con.conname = 'fk_users_parent_user_id_users'
           AND con.contype = 'f'
     """), {"schema": schema}).scalar_one_or_none()
     normalized_parent_fk = "".join(str(parent_user_fk_definition or "").lower().split())
