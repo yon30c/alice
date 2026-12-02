@@ -82,6 +82,7 @@ class PermissionsUniqueIndexInspectionTests(unittest.TestCase):
             "is_unique": True,
             "valid": True,
             "ready": True,
+            "live": True,
             "non_partial": True,
             "no_expressions": True,
             "key_column_count": 1,
@@ -97,7 +98,7 @@ class PermissionsUniqueIndexInspectionTests(unittest.TestCase):
         self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
 
     def test_invalid_or_not_ready_index_is_rejected(self) -> None:
-        for field in ("valid", "ready"):
+        for field in ("valid", "ready", "live"):
             with self.subTest(field=field):
                 index = self.valid_index()
                 index[field] = False
