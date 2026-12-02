@@ -85,7 +85,25 @@ The operator inspected the relevant Cognee 1.6.11 source and ORM declarations:
 - get_unique_dataset_id() preserves a legacy ID if a dataset with that legacy UUID exists; otherwise it uses the modern UUIDv5 including tenant ID. A supplied UUID is returned unchanged. This is a deterministic naming helper, not an authorization check.
 - Neo4jCommunityDatasetDatabaseHandler.create_dataset() creates the Docker container/volume before it returns the metadata to be persisted. A failure after Docker creation can leave an orphaned physical resource. Its cleanup/retry path must be designed and label-verified before any provisioning is approved.
 
-Direct inspection of the installed `SQLAlchemyUserDatabase.create()` and `.update()` establishes that both methods explicitly commit and refresh their ORM objects. The relational `SQLAlchemyAdapter.get_async_session()` context manager yields a session and closes it on normal exit; its comments state that the sessionmaker context rolls back any still-open transaction. The generic `get_async_session(auto_commit=False)` wrapper commits only when explicitly called with `auto_commit=True`. Consequently, Cognee's `create_user()` commits the user independently because its adapter method commits, not because the surrounding context auto-commits. The exact `get_user_db_context` binding and the concrete session lifecycle used by all lower-level bootstrap operations should still be traced before implementation.
+Direct inspection of the installed `SQLAlchemyUserDatabase.create()` and `.update()` establishes that both methods explicitly commit and refresh their ORM objects. The relational `SQLAlchemyAdapter.get_async_session()` context manager yields a session and closes it on normal exit; its comments state that the sessionmaker context rolls back any still-open transaction. The generic `get_async_session(auto_commit=False)` wrapper commits only when explicitly called with `auto_commit=True`. Consequently, Cognee's `create_user()` commits the user independently because its adapter method commits, not because the surrounding context auto-commits. The installed `get_user_db_context` is an `asynccontextmanager` wrapper around the `get_user_db` async generator; it constructs `SQLAlchemyUserDatabase(session, User)` around the supplied session and adds no independent commit. `SQLAlchemyAdapter.get_async_session()` yields an `AsyncSession`; on normal exit its sessionmaker context closes the session and rolls back any still-open transaction. The generic relational `get_async_session(auto_commit=False)` commits only when explicitly requested with `auto_commit=True`. This confirms the session boundary, but not the complete ORM unit-of-work behavior for Alice's proposed multi-table writes.
+
+## 4.2 Verified ORM construction and pure planner boundary
+
+The operator inspected the installed Cognee 1.6.11 model mappings and session helpers:
+
+- `Principal` is the polymorphic base mapped to `principals`, with discriminator column `type` and identity `principal`.
+- `User` inherits from `Principal` and the FastAPI Users UUID user model; its polymorphic identity is `user`. Its `id` is also a foreign key to `principals.id`.
+- `Tenant` inherits from `Principal`, has polymorphic identity `tenant`, and its `id` is also a foreign key to `principals.id`.
+- All three mappings accept an explicitly supplied UUID through their ORM constructor. This makes stable-ID ORM construction plausible, but does not yet prove that the complete principal/user/tenant/membership unit of work satisfies every database constraint and relationship invariant in one transaction.
+- `get_user_db_context` wraps the `get_user_db` async generator and constructs `SQLAlchemyUserDatabase(session, User)` around the supplied session. It does not independently commit.
+- `SQLAlchemyUserDatabase.create()` and `.update()` explicitly commit. The relational adapter's session context closes the session and rolls back any still-open transaction on normal exit. The generic relational session wrapper commits only when `auto_commit=True` is explicitly supplied.
+
+A first **pure Bootstrap Planner** now exists in `scripts/cognee_bootstrap_planner.py`. It accepts immutable selector/observation records and deterministically classifies the snapshot as `ABSENT`, `PARTIAL`, `CONSISTENT` or `CONFLICT`. It can propose only the fixed, ordered identity/tenant/service/dataset-row/read-write-ACL phase labels. It has no database, Cognee, SQLAlchemy, Docker, filesystem, environment or network imports; it exposes no apply method and cannot perform writes.
+
+The planner fails closed for missing UUID selectors, failed preflight, unknown/conflicting observations and child records whose prerequisites are absent. Its plan carries manual gates for the unresolved credential policy, transaction/recovery review and the exclusion of physical graph/vector provisioning. Offline unit tests were added but have **not** been run; the operator runs tests locally.
+
+This planner is an internal deterministic design primitive, not yet wired to the preflight CLI and not an authorization to apply any operation. The caller that maps real preflight observations into planner states must be implemented and reviewed separately.
+
 ## 5. Phase ordering and Cognee-specific hazards
 
 ### Phase A — human principal
@@ -143,12 +161,12 @@ After relational bootstrap is independently verified, a separate plan must valid
 
 Do not implement `apply` until all of the following are source-verified against the exact installed Cognee 1.6.11 package:
 
-1. `Principal` and `User` ORM constructors, discriminator behavior and ID assignment;
+1. `Principal`, `User` and `Tenant` ORM constructors, discriminator behavior and explicit ID assignment (source-inspected; full unit-of-work invariants remain to be verified);
 2. password hashing API and the intended unusable-credential policy;
 3. `create_user()` behavior: `SQLAlchemyUserDatabase.create()` commits independently; caller-supplied ID support and safe lower-level alternatives remain to be verified;
 4. `create_tenant()` and `add_user_to_tenant()` multi-commit behavior and safe lower-level alternative;
 5. `create_dataset()` deterministic ID algorithm (now inspected), internal commit and session behavior;
-6. `create_user()` `NO_PASSWORD_SENTINEL` and independent user DB commit (now confirmed), user-manager transaction semantics, exact `get_user_db_context` binding and caller-supplied ID support;
+6. `create_user()` `NO_PASSWORD_SENTINEL`, independent user DB commit, exact `get_user_db_context` binding and relational session lifecycle (now inspected); user-manager transaction semantics and caller-supplied ID support remain to be verified;
 7. permission row lookup/creation, ORM cascade and ACL grant helper transaction/race behavior; the missing ACL tuple uniqueness constraint is confirmed;
 8. all ORM foreign-key and cascade behavior involved in the selected unit of work.
 
@@ -156,4 +174,4 @@ Then add offline tests for the phase planner, selector conflict matrix, transact
 
 ## 8. Explicitly not authorized
 
-This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, Neo4j provisioning, service restart or host mutation. The next implementation task is source-level verification of the listed Cognee 1.6.11 constructors/helpers and a pure, testable phase planner. The operator must separately approve any future `apply` execution.
+This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, Neo4j provisioning, service restart or host mutation. The next implementation task is to review the ORM unit-of-work invariants and add a read-only mapping from the preflight report into the pure planner; the planner itself is not connected to an apply path. The operator must separately approve any future `apply` execution.
