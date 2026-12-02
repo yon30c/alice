@@ -1,0 +1,5 @@
+FROM neo4j:5-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
+
+ENV NEO4J_server_memory_heap_initial__size=256m
+ENV NEO4J_server_memory_heap_max__size=512m
+ENV NEO4J_server_memory_pagecache__size=256m
