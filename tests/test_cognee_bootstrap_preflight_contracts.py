@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
-from cognee_bootstrap_preflight_contracts import (
+from scripts.cognee_bootstrap_preflight_contracts import (
     CheckResult,
     EntityState,
     EntityStates,
@@ -256,8 +256,8 @@ class ReportTests(unittest.TestCase):
     def test_report_serializes_empty_write_list_and_false_mutation_flag(self) -> None:
         report = self._report(())
         serialized = serialize_report(report)
-        self.assertIn('"write_operations":[]', serialized)
-        self.assertIn('"mutations_performed":false', serialized)
+        self.assertIn('"write_operations": []', serialized)
+        self.assertIn('"mutations_performed": false', serialized)
 
     def test_report_requires_sorted_unique_check_ids(self) -> None:
         checks = (
