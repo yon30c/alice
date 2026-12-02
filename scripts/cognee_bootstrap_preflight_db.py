@@ -104,6 +104,23 @@ def _find_constraint_mismatches(observed: dict[tuple[str, str], dict[str, object
     return frozenset(mismatches)
 
 
+def _has_valid_unique_full_column_index(
+    indexes: list[dict[str, object]],
+    column_name: str,
+) -> bool:
+    """Require a valid, ready, non-partial, non-expression unique index on one key column."""
+    return any(
+        index.get("unique") is True
+        and index.get("valid") is True
+        and index.get("ready") is True
+        and index.get("non_partial") is True
+        and index.get("no_expressions") is True
+        and index.get("key_column_count") == 1
+        and tuple(index.get("key_columns") or ()) == (column_name,)
+        for index in indexes
+    )
+
+
 @contextmanager
 def read_only_postgres_connection(database_url: str) -> Iterator[Connection]:
     """Yield a PostgreSQL connection inside a verified read-only transaction.
@@ -356,20 +373,33 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         ORDER BY c.relname
     """), {"schema": schema, "tables": sorted(required_tables)}).scalars().all()
 
-    unique_permissions_name_index = connection.execute(text("""
-        SELECT EXISTS (
-            SELECT 1
-            FROM pg_index i
-            JOIN pg_class t ON t.oid = i.indrelid
-            JOIN pg_namespace n ON n.oid = t.relnamespace
-            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
-            WHERE n.nspname = :schema
-              AND t.relname = 'permissions'
-              AND i.indisunique
-              AND i.indnkeyatts = 1
-              AND a.attname = 'name'
-        )
-    """), {"schema": schema}).scalar_one()
+    permissions_name_indexes = connection.execute(text("""
+        SELECT
+            i.indisunique AS unique,
+            i.indisvalid AS valid,
+            i.indisready AS ready,
+            i.indpred IS NULL AS non_partial,
+            i.indexprs IS NULL AS no_expressions,
+            i.indnkeyatts AS key_column_count,
+            ARRAY(
+                SELECT att.attname
+                FROM unnest(i.indkey) WITH ORDINALITY AS key_column(attnum, ord)
+                JOIN pg_attribute att
+                  ON att.attrelid = i.indrelid
+                 AND att.attnum = key_column.attnum
+                WHERE key_column.ord <= i.indnkeyatts
+                ORDER BY key_column.ord
+            ) AS key_columns
+        FROM pg_index i
+        JOIN pg_class t ON t.oid = i.indrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = :schema
+          AND t.relname = 'permissions'
+    """), {"schema": schema}).mappings().all()
+    unique_permissions_name_index = _has_valid_unique_full_column_index(
+        [dict(row) for row in permissions_name_indexes],
+        "name",
+    )
 
     unique_acl_index = connection.execute(text("""
         SELECT EXISTS (
