@@ -20,16 +20,17 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | GraphTarget | provider, dataset handler, encryption-key environment-variable name | Exact reviewed pair neo4j / neo4j_community; never store key value |
 | ModelTarget | LLM provider/model and embedding provider/model | Both providers must be explicitly ollama |
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
-| IdentitySelectors | human user UUID, tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; never infer from first row, email, default user or Cognee state |
+| IdentitySelectors | optional human user UUID, optional tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; null selectors are allowed only for not-yet-created phases; never infer from first row, email, default user or Cognee state |
 
 The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The contract module deliberately performs no I/O. The CLI and PostgreSQL inspection modules are separate and have not been executed or tested.
 
 ### Selector semantics
 
-- human_user_id and tenant_id are mandatory, stable operator-supplied UUIDs.
-- service_user_id is null only when the operator intentionally asks the preflight to classify a not-yet-created service identity. A non-null value must resolve to exactly one user if present.
-- personal_dataset_id is null only while classifying a pre-dataset bootstrap phase. A non-null value must resolve to exactly one dataset if present.
-- Null selectors are not permission to create anything.
+- human_user_id and tenant_id may both be null for a genuinely empty Cognee identity store. This permits an EMPTY report without inventing UUIDs. If any user or tenant records already exist, the preflight requires explicit selectors and blocks ambiguous attribution.
+- human_user_id may be set while tenant_id is null to inspect a human-only partial bootstrap. A tenant selector requires a human selector.
+- service_user_id may be null while the human/tenant phase is incomplete. A service selector requires a tenant selector and, if present, must resolve to exactly one user.
+- personal_dataset_id may be null until the service identity exists. A dataset selector requires an explicit service-user selector.
+- Null selectors are not permission to create anything; they classify a not-yet-created phase only.
 - The preflight must not use email/name selectors, get_default_user(), get_authenticated_user() fallback, create_user(), create_tenant(), dataset resolvers or any helper with implicit creation.
 
 ## 3. Secret handling and configuration source
