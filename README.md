@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.** The Cognee 1.6.11 authorization, identity and bootstrap designs are documented; a pure, non-executing bootstrap planner has been added but is not wired to preflight or provisioning. No apply path or MemoryGateway authorization is implemented.
+> **Status:** A0 documentation baseline and A1 dependency pins, local configuration template and manual integration scripts are in GitHub. A1 compatibility and end-to-end memory validation on Debian remain incomplete. The Cognee 1.6.11 read-only preflight has been implemented and run against the host's empty database; the pure bootstrap planner and its preflight adapter are implemented. The adapter's 16 focused offline tests passed in the user's local environment on 2026-12-02. This does not validate the database inspector, runtime memory path, or provisioning. No apply path or MemoryGateway authorization is implemented.
 
 ## v0.1 technology decisions
 
@@ -76,6 +76,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Scoped identity, dataset and ACL inspection](scripts/cognee_bootstrap_preflight_records.py)
 - [Operator-only preflight CLI](scripts/cognee_bootstrap_preflight.py)
 - [Pure non-executing bootstrap planner](scripts/cognee_bootstrap_planner.py)
+- [Pure preflight-to-planner adapter](scripts/cognee_bootstrap_plan_adapter.py)
+- [Preflight adapter offline tests](tests/test_cognee_bootstrap_preflight_planner_adapter.py)
 - [Bootstrap planner offline tests](tests/test_cognee_bootstrap_planner.py)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
@@ -106,6 +108,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
 - MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
 - Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
-- Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. A pure planner now classifies supplied observations and proposes fixed phase labels without an apply capability. Planner-to-preflight mapping, transaction implementation, runtime validation and review of host-specific schema metadata remain pending.
+- Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. A pure planner classifies supplied observations and proposes fixed phase labels without an apply capability. The preflight-to-planner adapter binds reports to the exact configuration fingerprint and rejects incomplete, stale, contradictory or non-read-only evidence. Its 16 focused offline tests passed locally on 2026-12-02. The adapter and planner still do not execute operations. Host-specific schema review and end-to-end runtime validation remain pending.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
