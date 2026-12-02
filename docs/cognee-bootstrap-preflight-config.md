@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** interface specification; implementation is not present.  
+**Status:** interface specification plus a pure typed Pydantic contract module; no database inspection or executable preflight CLI exists.  
 **Related:** [read-only preflight](cognee-bootstrap-preflight.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 ## 1. Scope
@@ -22,7 +22,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | human user UUID, tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; never infer from first row, email, default user or Cognee state |
 
-The JSON Schema is the language-neutral validation contract. The Python model must enforce equivalent constraints, including UUID parsing and rejection of extra fields.
+The JSON Schema is the language-neutral validation contract. The pure Python models in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins and the HTTP-authentication cross-field invariant. The module deliberately performs no I/O and is not yet executed or tested.
 
 ### Selector semantics
 
@@ -134,4 +134,4 @@ A check failure is not automatically equivalent to an overall state without appl
 6. Add classification and exit-code mapping.
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered.
 
-**Validation status:** contract only. No executable command, database access, host command or test was run while authoring this document.
+**Validation status:** schema and pure model source have been added, but neither has been runtime-validated. No database access, host command or test was run while authoring this document.
