@@ -162,7 +162,13 @@ The pure configuration/report/classification tests can be run without PostgreSQL
 python -m unittest discover -s tests -p 'test_cognee_bootstrap_preflight_contracts.py'
 ```
 
-These tests do not exercise the database inspector or the CLI's real connection behavior. The user runs all tests locally; repository maintenance does not execute them.
+The PostgreSQL catalog helper regression tests are also offline: they exercise the deterministic constraint/index classification helpers without opening a database connection:
+
+```bash
+python -m unittest tests.test_cognee_bootstrap_preflight_db_catalog -v
+```
+
+These tests do not exercise the generated catalog SQL against PostgreSQL or the CLI's real connection behavior. The user runs all tests locally; repository maintenance does not execute them.
 
 ## 11. Implementation and validation status
 
