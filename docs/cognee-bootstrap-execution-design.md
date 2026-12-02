@@ -1,0 +1,133 @@
+# Cognee bootstrap execution design
+
+**Status:** design refinement; no provisioning implementation or host/database mutation is authorized.  
+**Target:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community.  
+**Related:** [identity and bootstrap contract](cognee-bootstrap-contract.md), [read-only preflight](cognee-bootstrap-preflight.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md).
+
+## 1. Current verified starting point
+
+The operator ran the read-only preflight against the live `alice` PostgreSQL database using the dedicated SELECT-only role. The result was `EMPTY` (exit code 2):
+
+- all applicable static configuration, PostgreSQL endpoint, read-only role, schema, constraints, unique-index, RLS, trigger and Cognee-version checks passed;
+- every inspected bootstrap table count was zero;
+- no human, tenant, service-user or dataset selector was supplied;
+- `write_operations` was empty and `mutations_performed` was false.
+
+This is evidence that the inspected relational state is empty and structurally compatible with the reviewed Cognee pin. It is not evidence that Neo4j can be provisioned, that graph ingestion works, or that the bootstrap is authorized to write.
+
+## 2. Execution boundary
+
+The bootstrap must be a separate operator-only command. It must not be reachable from chat, model tools, MCP tools, HTTP routes or ordinary MemoryGateway calls.
+
+The command has two explicit modes:
+
+- `plan` is the default and read-only. It repeats the preflight, resolves every configured selector, computes the exact proposed transitions, and emits a redacted plan. It must not import or call mutation helpers.
+- `apply` is a distinct operator action. It requires a fresh successful plan, explicit confirmation bound to that plan (for example, a displayed short digest typed by the operator), and a writable application database role. A stale plan, changed database state, changed config or changed Cognee version invalidates confirmation.
+
+The read-only preflight role must never be reused for `apply`. The writable role must not be a PostgreSQL superuser or database owner and must have only the privileges required by the reviewed Cognee model writes.
+
+## 3. Stable identity and recovery selectors
+
+All IDs required for a phase are explicit UUIDs in protected operator configuration. The command must never invent a replacement selector after a failed or ambiguous operation, and must never adopt the first matching row.
+
+The human, tenant and service identities are separate:
+
+- human: normal Cognee user, `is_superuser=false`, owner of the personal tenant;
+- tenant: stable configured tenant UUID, with `owner_id=human.id`;
+- service: a distinct normal Cognee user, `is_superuser=false`, `parent_user_id=NULL`, not tenant owner, and an explicit member of the same tenant;
+- dataset: stable configured dataset UUID, owned by the service user and associated with the configured tenant.
+
+A selector that already exists with conflicting fields is a hard stop. Bootstrap must not demote users, reassign tenant ownership, detach parent relationships, remove roles, revoke capabilities or rewrite dataset ownership as an automatic repair.
+
+The human's Alice application authentication and the Cognee user's required `hashed_password` are separate concerns. Before implementation, decide whether Cognee credentials are intentionally unusable random credentials (hashed and discarded) or whether a separately designed credential lifecycle is required. Never reuse the human's Alice password, print a password, or place plaintext credentials in the bootstrap report/configuration.
+
+## 4. Serialization and transaction strategy
+
+Use both a process-local single-run guard and a PostgreSQL advisory lock scoped to the Alice bootstrap namespace. Hold the database advisory lock for the complete relational reconciliation so two bootstrap processes cannot interleave phases.
+
+Do not call Cognee's `create_tenant()` convenience helper unchanged: in Cognee 1.6.11 it commits tenant/active-tenant changes and user membership separately. A crash between commits leaves partial state.
+
+Before writing code, inspect the exact 1.6.11 ORM constructors, polymorphic `Principal.type` handling, password-hashing helper, and session/transaction decorators. Then implement the smallest reviewed unit-of-work path that can create the Cognee ORM records with configured IDs and one explicit SQLAlchemy transaction per relational phase. Do not bypass model invariants or fabricate discriminator values. If the supported Cognee APIs cannot honor caller-supplied IDs and the required transaction boundaries, stop and document the limitation rather than falling back to raw SQL or convenience methods with hidden commits.
+
+For each phase:
+
+1. acquire/retain the bootstrap lock;
+2. read the exact configured IDs and all relevant relationships;
+3. classify the phase as absent, already correct, partial or conflicting;
+4. if absent and explicitly approved, perform only that phase's writes in one transaction;
+5. commit once;
+6. open a fresh read and independently verify every postcondition;
+7. report the phase as complete only after verification.
+
+A connection loss during commit is an ambiguous outcome. Do not blindly retry. Release/re-establish the lock, inspect the configured IDs and relationships, and continue only if the persisted state proves whether the phase committed. If the state cannot be determined, stop.
+
+## 5. Phase ordering and Cognee-specific hazards
+
+### Phase A — human principal
+
+Resolve the configured human UUID. If absent, create a normal user with the configured UUID and a safe credential policy. Verify the corresponding `principals` discriminator row and `users` row, active state, non-superuser state, null parent, and no unexpected administrative role/capability.
+
+Do not call `get_default_user()`, `get_authenticated_user()` or any optional-auth path.
+
+### Phase B — personal tenant and human membership
+
+Create the tenant, set its owner to the human, set the human's active `users.tenant_id`, and create the explicit `user_tenants` membership as one transaction. These are three separate invariants and must all be re-read. Do not rely on `users.tenant_id` to imply membership.
+
+### Phase C — Alice service principal and membership
+
+Create the service user separately from the human. In one transaction, establish the service user, its active `tenant_id`, and its explicit `user_tenants` membership. Verify `parent_user_id IS NULL`, `is_superuser=false`, no `admin` role, no tenant capabilities, and that the service user is not tenant owner.
+
+Never set `parent_user_id` to the human as a shortcut for tenant membership; Cognee may inherit dataset access through that relationship.
+
+### Phase D — personal dataset row
+
+Use the reviewed Cognee dataset-creation method only after confirming its exact ID-generation contract. The inspected Cognee 1.6.11 path scopes dataset lookup by name, owner and active tenant and derives a deterministic dataset ID. The configured dataset selector must match the ID that this method would produce; otherwise stop rather than inserting an arbitrary row.
+
+Verify `datasets.owner_id` and `datasets.tenant_id` directly. Those columns are not protected by foreign keys in the inspected schema.
+
+Creating the relational dataset row is not permission to create physical graph/vector stores. Do not call `get_or_create_dataset_database()` during identity bootstrap.
+
+### Phase E — permission names and ACLs
+
+The live EMPTY report showed that the `permissions` table also contains zero rows. Before adding ACLs, inspect the pinned Cognee 1.6.11 permission lookup/creation helpers and their transaction behavior. The bootstrap must establish only the exact `read` and `write` permission records needed by the initial MemoryGateway, then grant those permissions to the service principal for the personal dataset.
+
+Do not call `create_authorized_dataset()` unchanged: it grants `read`, `write`, `delete` and `share`. Do not grant `delete` or `share`.
+
+The schema has no unique constraint on the ACL tuple. Serialize all Alice bootstrap writers with the advisory lock, check for duplicate tuples before and after insertion, and do not enable concurrent ACL writers until an approved database-level uniqueness strategy or equivalent cross-writer serialization is in place.
+
+### Phase F — final verification
+
+Run a fresh read-only verification using the same invariant set as preflight. Require:
+
+- exact human/tenant/service/dataset selector matches;
+- correct tenant owner, active tenant and explicit memberships;
+- service identity is non-superuser, has no parent, admin role or tenant capabilities;
+- dataset owner and tenant are correct;
+- only service-principal `read` and `write` ACLs exist for the dataset, with no duplicates;
+- no unexpected principals or grants violate the personal-dataset policy.
+
+Only then may the relational bootstrap report `CONSISTENT`. Physical graph/vector provisioning and a disposable-dataset integration test remain separate, later operator-approved steps.
+
+## 6. Physical storage boundary
+
+The first identity bootstrap must not start, stop, inspect, remove or create Docker containers or volumes. Cognee's `DatasetDatabase` creation and `get_or_create_dataset_database()` path can provision physical storage; dataset deletion can remove a Neo4j container and its named volume.
+
+After relational bootstrap is independently verified, a separate plan must validate the Neo4j handler, encryption key behavior, container labels/names, loopback-only port binding, resource limits, and recovery behavior. The Docker daemon is a host-administrative trust boundary; Fernet-encrypted relational metadata does not hide the initial container password from privileged Docker inspection.
+
+## 7. Implementation gates
+
+Do not implement `apply` until all of the following are source-verified against the exact installed Cognee 1.6.11 package:
+
+1. `Principal` and `User` ORM constructors, discriminator behavior and ID assignment;
+2. password hashing API and the intended unusable-credential policy;
+3. `create_user()` session/commit behavior and whether caller-supplied IDs are supported;
+4. `create_tenant()` exact multi-commit behavior and safe lower-level alternative;
+5. `create_dataset()` deterministic ID algorithm and commit/race behavior;
+6. permission row lookup/creation and ACL grant helper transaction behavior;
+7. all ORM foreign-key and cascade behavior involved in the selected unit of work.
+
+Then add offline tests for the phase planner, selector conflict matrix, transaction boundaries, ambiguous-commit recovery decisions, ACL allowlist and idempotent second-run behavior. Do not run tests on GitHub; the operator runs them locally.
+
+## 8. Explicitly not authorized
+
+This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, Neo4j provisioning, service restart or host mutation. The next implementation task is source-level verification of the listed Cognee 1.6.11 constructors/helpers and a pure, testable phase planner. The operator must separately approve any future `apply` execution.
