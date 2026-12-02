@@ -75,12 +75,13 @@ Memory correction and forgetting require a separately designed, auditable deleti
 
 Cognee's relational `DatasetDatabase` record is expected to carry graph connection metadata, including provider, URL, handler identifier and encrypted connection information. The gateway must treat that record as sensitive infrastructure state, not as model context.
 
-Before implementing startup recovery, inspect the exact Cognee 1.6.11 create/read/update/delete code paths and verify:
-- how `DatasetDatabase` is created and committed with its dataset;
-- whether `graph_database_connection_info` is JSON-serialized and survives a process restart;
-- which function resolves the handler and decrypts the password;
-- whether tenant scoping is enforced on both dataset and database metadata lookup;
-- what happens when the container exists but the database row is missing, or vice versa;
+Source inspection is recorded in [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md). Confirmed: `DatasetDatabase` is one row per dataset; its lookup is by dataset UUID alone and is not itself tenant authorization. A missing row can provision graph/vector stores. The authorized dataset resolution must therefore precede any database-context call that can provision stores. The review also confirms that ordinary `remember()` defaults to automatic `improve()` and that `recall()` can read session-cache sources outside the ordinary graph ACL path.
+
+Still requiring host/runtime verification:
+- whether `graph_database_connection_info` survives process restart in the actual configured database;
+- which installed handler resolves/decrypts the password and whether its metadata matches the expected deployment;
+- behavior under concurrent tenant-scoped requests and container recovery;
+- what happens when a container exists but its database row is missing, or vice versa;
 - whether deleting a dataset invokes the handler's volume-removal path.
 
 No database row, user, tenant, ACL, Docker container or volume should be created merely to answer these questions.
