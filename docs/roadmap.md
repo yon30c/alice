@@ -53,7 +53,7 @@
 - [x] Add a PostgreSQL SQLAlchemy connection guarded by a verified server-side read-only transaction.
 - [x] Add effective read-only role privilege and Cognee catalog/constraint/trigger inspection.
 - [x] Compare reviewed constraint types, ordered source columns, referenced tables/columns, validation state and the parent-user `ON DELETE SET NULL` action.
-- [x] Require `permissions.name` to have a valid, ready, non-partial, non-expression unique index over the complete column.
+- [x] Require `permissions.name` to have a valid, ready, live, non-partial, non-expression unique index over the complete column.
 - [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
 - [x] Add operator-only CLI, redacted JSON report and stable exit codes.
 - [x] Add a pure immutable bootstrap planner with fail-closed state classification and fixed phase labels (no I/O or apply path).
