@@ -52,17 +52,21 @@
 - [x] Add pure static configuration checks, deterministic state classification and exit-code mapping (no I/O).
 - [x] Add a PostgreSQL SQLAlchemy connection guarded by a verified server-side read-only transaction.
 - [x] Add effective read-only role privilege and Cognee catalog/constraint/trigger inspection.
+- [x] Compare reviewed constraint types, ordered source columns, referenced tables/columns, validation state and the parent-user `ON DELETE SET NULL` action.
+- [x] Require `permissions.name` to have a valid, ready, non-partial, non-expression unique index over the complete column.
 - [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
 - [x] Add operator-only CLI, redacted JSON report and stable exit codes.
 - [x] Add a pure immutable bootstrap planner with fail-closed state classification and fixed phase labels (no I/O or apply path).
 - [x] Add offline unittest coverage for the pure bootstrap planner (execution status tracked separately from implementation).
 - [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
 - [ ] Run the complete offline test set and validate both JSON Schemas on the user's development environment.
-- [x] Run the focused preflight-to-planner adapter suite locally: 16 tests passed on 2026-12-02.
+- [x] Run the expanded preflight-to-planner adapter suite locally: 19 tests passed on 2026-12-02.
 - [x] Implement a pure read-only adapter that maps complete preflight observations into planner phase states; reject stale fingerprints and incomplete/contradictory evidence.
 - [x] Add fail-closed adapter tests for fingerprint mismatch, selector/entity mismatch, missing critical checks and unknown observations.
 - [x] Cross-check top-level EMPTY/PARTIAL/CONSISTENT report state against selected phase observations before planning.
-- [ ] Rerun the expanded 19-test preflight adapter suite after report-state consistency hardening.
+- [x] Rerun the expanded 19-test preflight adapter suite after report-state consistency hardening: 19/19 passed on 2026-12-02.
+- [ ] Run the new offline PostgreSQL catalog regression suite (`tests/test_cognee_bootstrap_preflight_db_catalog.py`).
+- [ ] Review host-specific Cognee constraint definitions and index metadata against the newly strict catalog contract.
 - [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions (still required before any provisioning design).
 - [ ] Run the preflight on Debian and review the redacted report.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
