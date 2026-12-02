@@ -89,8 +89,8 @@ class CheckResult(StrictModel):
 
 
 class EntityState(StrictModel):
-    exists: bool
-    matches_selector: bool
+    exists: bool | None
+    matches_selector: bool | None
     opaque_id: str | None = Field(max_length=36)
 
 
@@ -102,16 +102,16 @@ class EntityStates(StrictModel):
 
 
 class PreflightCounts(StrictModel):
-    principals: int = Field(ge=0, le=1_000_000)
-    users: int = Field(ge=0, le=1_000_000)
-    tenants: int = Field(ge=0, le=1_000_000)
-    memberships: int = Field(ge=0, le=1_000_000)
-    roles: int = Field(ge=0, le=1_000_000)
-    capability_grants: int = Field(ge=0, le=1_000_000)
-    datasets: int = Field(ge=0, le=1_000_000)
-    dataset_database_rows: int = Field(ge=0, le=1_000_000)
-    acl_rows: int = Field(ge=0, le=1_000_000)
-    duplicate_acl_tuples: int = Field(ge=0, le=1_000_000)
+    principals: int | None = Field(default=None, ge=0, le=1_000_000)
+    users: int | None = Field(default=None, ge=0, le=1_000_000)
+    tenants: int | None = Field(default=None, ge=0, le=1_000_000)
+    memberships: int | None = Field(default=None, ge=0, le=1_000_000)
+    roles: int | None = Field(default=None, ge=0, le=1_000_000)
+    capability_grants: int | None = Field(default=None, ge=0, le=1_000_000)
+    datasets: int | None = Field(default=None, ge=0, le=1_000_000)
+    dataset_database_rows: int | None = Field(default=None, ge=0, le=1_000_000)
+    acl_rows: int | None = Field(default=None, ge=0, le=1_000_000)
+    duplicate_acl_tuples: int | None = Field(default=None, ge=0, le=1_000_000)
 
 
 class PreflightTarget(StrictModel):
