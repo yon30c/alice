@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** design specification and machine-readable contracts; no executable preflight command exists yet.  
+**Status:** implementation added for the read-only PostgreSQL preflight CLI and inspection modules; no runtime validation has been performed.  
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
@@ -53,11 +53,14 @@ Selectors should be stable, explicit and unique. Human-readable email/name value
 Check and report:
 
 - installed Cognee version matches the reviewed version;
+- Cognee environment variables explicitly match PostgreSQL, Neo4j Community, backend ACL and the pinned local Ollama models;
+- the configured PostgreSQL database label matches the database actually connected to;
+- the connected role has no superuser/role-management/database-creation privileges and no effective write grants on protected schema objects;
 - expected storage provider/handler configuration is present;
 - backend access control is enabled;
 - any exposed Cognee HTTP API is configured to require authentication;
 - local LLM and embedding providers are explicitly configured (no implicit cloud default);
-- Neo4j encryption key is present, non-empty and not a known placeholder such as test_key;
+- Neo4j encryption key is present, at least 32 characters, and not a known placeholder such as test_key;
 - no required secret is emitted in output or logs.
 
 Do not attempt to repair configuration or decrypt credentials by starting a graph handler. If existing encrypted metadata is present, a future pure cryptographic validation may be added only if it cannot initialize containers, contact a database, or disclose plaintext. Report an unverified key/metadata relationship as REVIEW_REQUIRED, not as success.
@@ -128,7 +131,7 @@ Check that:
 - there are no duplicate ACL tuples;
 - there are no unexpected principals with access that would violate the approved personal-dataset policy.
 
-Do not call dataset lookup helpers if they can create a dataset. Do not resolve a missing DatasetDatabase row through a handler that provisions graph/vector storage. A missing metadata row is reported as a state requiring explicit review.
+Do not call dataset lookup helpers if they can create a dataset. Do not resolve a missing DatasetDatabase row through a handler that provisions graph/vector storage. A missing metadata row or metadata schema that does not expose the expected graph provider and handler as separately inspectable fields is reported as REVIEW_REQUIRED. The preflight never reads the connection-info JSON or encrypted credentials.
 
 ## 5. State classification
 
@@ -194,13 +197,13 @@ The read-only preflight is acceptable only when:
 
 1. Define typed configuration and report schema without connecting to services. **Complete:** JSON Schemas and pure Python Pydantic contracts exist; no service I/O is performed by the contract module.
 2. Implement pure configuration checks and redaction tests. **Pure static checks and deterministic state/exit-code helpers are present; tests remain pending.**
-3. Add a dedicated read-only PostgreSQL connection and catalog inspection.
-4. Add scoped SELECT queries for identity, tenant, dataset and ACL state.
-5. Add deterministic classification and exit codes.
+3. **Implemented, not runtime-validated:** add a SQLAlchemy PostgreSQL connection, server-side read-only transaction, effective role privilege check and catalog inspection.
+4. **Implemented, not runtime-validated:** add scoped SELECT queries for identity, tenant, dataset, DatasetDatabase metadata and ACL state.
+5. **Implemented, not runtime-validated:** add deterministic classification, redacted JSON report and exit codes.
 6. Verify the command's database role cannot write and the transaction is read-only.
 7. Have the user run it on Debian and review the redacted report.
 8. Only after that review, design a separate provisioning plan requiring explicit operator authorization.
 
 ## Validation status
 
-Specification, JSON Schemas, pure typed contract models, static configuration checks and deterministic classification helpers exist. No executable preflight CLI, database query, server command, migration, credential access, Docker inspection or host mutation was performed while writing this document. The contract module has not been executed or tested.
+Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. No tests, CLI execution, database connection, server command, migration, Docker inspection or host mutation was performed while writing this document. The code has not been runtime-validated.
