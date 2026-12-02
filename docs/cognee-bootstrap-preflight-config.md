@@ -131,7 +131,7 @@ A check failure is not automatically equivalent to an overall state without appl
 
 The CLI reads its protected JSON config from `--config` and the PostgreSQL URL from `ALICE_PREFLIGHT_DATABASE_URL`. It does not load a dotenv file, so the operator must explicitly export the required variables in the shell. The database URL must use a PostgreSQL SQLAlchemy driver supported by the installed environment. It is never printed or included in the report.
 
-The environment checks require `DB_PROVIDER=postgres`, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
+The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
 
 The PostgreSQL role check inspects effective privileges in the selected schema and rejects superuser, role/database administration, role memberships, schema creation, table write privileges and sequence advancement privileges. The transaction is independently marked READ ONLY and verified server-side. Schema inspection runs only if the role and database target checks pass; scoped record inspection runs only if required tables, columns and constraints pass.
 
