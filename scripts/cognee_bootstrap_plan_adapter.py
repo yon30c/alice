@@ -82,16 +82,33 @@ def _report_counts_support_phases(
         int(tenant == PhaseState.CONSISTENT)
         + int(service_user == PhaseState.CONSISTENT)
     )
-    minimums = {
+    expected = {
         "principals": principal_minimum,
         "users": user_minimum,
         "tenants": int(tenant == PhaseState.CONSISTENT),
         "memberships": membership_minimum,
         "datasets": int(dataset == PhaseState.CONSISTENT),
         "dataset_database_rows": int(dataset == PhaseState.CONSISTENT),
-        "acl_rows": 2 if acl == PhaseState.CONSISTENT else 0,
+        "roles": 0,
+        "capability_grants": 0,
+        "duplicate_acl_tuples": 0,
     }
-    return all(counts[key] >= minimum for key, minimum in minimums.items())
+    if any(counts[key] != value for key, value in expected.items()):
+        return False
+
+    # The dedicated Alice database must not contain unattributed permission or
+    # ACL rows. A safe partial ACL can contain only the two allowlisted grants.
+    if counts["permissions"] > 2 or counts["acl_rows"] > 2:
+        return False
+    if dataset != PhaseState.CONSISTENT and (
+        counts["permissions"] != 0 or counts["acl_rows"] != 0
+    ):
+        return False
+    if acl == PhaseState.CONSISTENT and (
+        counts["permissions"] != 2 or counts["acl_rows"] != 2
+    ):
+        return False
+    return True
 
 
 def _report_state_matches_phases(
