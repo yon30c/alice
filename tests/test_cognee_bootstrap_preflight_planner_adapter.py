@@ -123,7 +123,7 @@ def report(
         target=PreflightTarget(
             cognee_version="1.6.11",
             database_label="alice",
-            schema="public",
+            schema_name="public",
             graph_provider="neo4j",
             dataset_database_handler="neo4j_community",
             llm_provider="ollama",
