@@ -10,7 +10,7 @@ dependencies = [
     "cognee==1.6.11",
     "pydantic>=2.10,<3",
     "pydantic-ai-slim[openai]==2.77.0",
-    "sqlalchemy>=2.0.25,<3",
+    "sqlalchemy>=2.0.36,<3",
 ]
 
 [tool.ruff]
