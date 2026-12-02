@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** read-only CLI was executed against the live PostgreSQL database using the dedicated SELECT-only role. The report classified the inspected installation as `EMPTY` (exit code 2), with zero rows in every inspected bootstrap table, no identity selectors supplied, no write operations and `mutations_performed=false`. The pure preflight-to-planner adapter is implemented and its expanded 19 focused offline tests passed in the user's local environment on 2026-12-02. PostgreSQL catalog inspection has since been hardened to compare reviewed constraint definitions and validate the full-column `permissions.name` unique index; new catalog regression tests await user execution. No provisioning has been authorized or performed.
+**Status:** read-only CLI was executed against the live PostgreSQL database using the dedicated SELECT-only role. The report classified the inspected installation as `EMPTY` (exit code 2), with zero rows in every inspected bootstrap table, no identity selectors supplied, no write operations and `mutations_performed=false`. The pure preflight-to-planner adapter is implemented and its expanded 19 focused offline tests passed in the user's local environment on 2026-12-02. PostgreSQL catalog inspection has since been hardened to compare reviewed constraint definitions (including same-schema FK targets) and validate the full-column `permissions.name` unique index; new catalog regression tests await user execution. No provisioning has been authorized or performed.
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
@@ -81,8 +81,8 @@ Verify the reviewed structural facts that affect safety:
 
 - users.tenant_id and user_tenants are separate relationships;
 - users.parent_user_id is nullable and has the expected foreign key with `ON DELETE SET NULL`;
-- every reviewed primary key, unique constraint and foreign key matches its expected type, ordered source columns, referenced table/columns, and validation state;
-- the `permissions.name` uniqueness index is unique, valid, ready, non-partial, non-expression-based and has exactly one key column (`name`);
+- every reviewed primary key, unique constraint and foreign key matches its expected type, ordered source columns, referenced table/columns in the configured `public` schema, and validation state; the reviewed parent-user FK must retain `ON DELETE SET NULL`;
+- the `permissions.name` index is unique, valid, ready, live, non-partial, non-expression-based and has exactly one key column (`name`);
 - datasets.owner_id and datasets.tenant_id are not assumed to be protected by foreign keys;
 - acls has no uniqueness guarantee on (principal_id, dataset_id, permission_id) unless a future reviewed migration explicitly adds one;
 - dataset_database.dataset_id is unique/primary-key scoped as expected;
