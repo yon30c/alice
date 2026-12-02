@@ -253,7 +253,10 @@ def inspect_bootstrap_records(
             if selector_conflict else
             "Configured selectors are sufficient for the observed empty or selected bootstrap state."
         ),
-        remediation="Supply exact operator-approved UUID selectors for existing human and tenant records.",
+        remediation=(
+            "Supply exact operator-approved UUID selectors for existing human and tenant records."
+            if selector_conflict else None
+        ),
     ))
 
     if selectors.human_user_id is None:
