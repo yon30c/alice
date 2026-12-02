@@ -22,7 +22,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | optional human user UUID, optional tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; null selectors are allowed only for not-yet-created phases; never infer from first row, email, default user or Cognee state |
 
-The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The contract module deliberately performs no I/O. The CLI and PostgreSQL inspection modules are separate and have not been executed or tested.
+The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The contract module deliberately performs no I/O. The CLI and PostgreSQL inspection modules are separate; live PostgreSQL execution remains pending.
 
 ### Selector semantics
 
