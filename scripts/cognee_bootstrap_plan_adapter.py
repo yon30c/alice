@@ -95,7 +95,7 @@ def build_plan_from_preflight(
     target_matches = all((
         target.cognee_version == config.expected_cognee_version,
         target.database_label == config.postgres.database_label,
-        target.schema == config.postgres.schema,
+        target.schema_name == config.postgres.schema_name,
         target.graph_provider == config.graph.provider,
         target.dataset_database_handler == config.graph.dataset_database_handler,
         target.llm_provider == config.models.llm_provider,
