@@ -81,6 +81,16 @@ class BootstrapPlan:
     reasons: tuple[str, ...]
     selectors: BootstrapSelectors
 
+    @property
+    def execution_authorized(self) -> bool:
+        """Plans are descriptive only; authorization is never encoded here."""
+        return False
+
+    @property
+    def requires_operator_approval(self) -> bool:
+        """Any proposed operation requires a separate explicit operator action."""
+        return bool(self.operations)
+
 
 def _selectors_are_complete(selectors: BootstrapSelectors) -> bool:
     return all((
@@ -190,6 +200,7 @@ def build_bootstrap_plan(
     if snapshot.human.state == PhaseState.ABSENT or snapshot.service_user.state == PhaseState.ABSENT:
         manual_gates.append("Approve a non-login Cognee credential policy before identity creation.")
     if operations:
+        manual_gates.append("This is a proposal only: explicit operator approval and a separate reviewed apply workflow are required; this plan cannot authorize or execute writes.")
         manual_gates.append("Review the explicit transaction implementation and recovery procedure before any apply capability exists.")
     if snapshot.personal_dataset.state == PhaseState.ABSENT:
         manual_gates.append("Dataset planning covers only the relational row; physical graph/vector provisioning is excluded.")
