@@ -69,6 +69,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Preflight configuration and report contract](docs/cognee-bootstrap-preflight-config.md)
 - [Preflight configuration JSON Schema](docs/schemas/cognee-bootstrap-preflight-config.schema.json)
 - [Preflight report JSON Schema](docs/schemas/cognee-bootstrap-preflight-report.schema.json)
+- [Preflight example configuration](config/cognee-bootstrap-preflight.example.json)
+- [Dedicated PostgreSQL read-only role procedure](docs/cognee-bootstrap-preflight-readonly-role.md)
 - [Pure typed preflight contracts](scripts/cognee_bootstrap_preflight_contracts.py)
 - [Read-only PostgreSQL schema inspection](scripts/cognee_bootstrap_preflight_db.py)
 - [Scoped identity, dataset and ACL inspection](scripts/cognee_bootstrap_preflight_records.py)
