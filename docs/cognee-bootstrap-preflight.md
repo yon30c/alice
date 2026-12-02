@@ -55,7 +55,7 @@ Check and report:
 - installed Cognee version matches the reviewed version;
 - Cognee environment variables explicitly match PostgreSQL, Neo4j Community, backend ACL and the pinned local Ollama models;
 - the configured PostgreSQL database label matches the database actually connected to;
-- the connected role has no superuser/role-management/database-creation privileges and no effective write grants on protected schema objects;
+- the connected role has no superuser/role-management/database-creation privileges, inherited or transitive role memberships, or effective table-level/column-level write grants on protected schema objects;
 - expected storage provider/handler configuration is present;
 - backend access control is enabled;
 - any exposed Cognee HTTP API is configured to require authentication;
@@ -108,7 +108,7 @@ Check that:
 - the human has explicit membership and its active tenant selection is consistent;
 - the Alice service identity is either absent or resolves to exactly one user;
 - if present, Alice is active, non-superuser, has parent_user_id=NULL, is not tenant owner, and has explicit membership plus matching active tenant selection;
-- Alice has no admin role and no tenant-administration capabilities;
+- Alice has no admin role and no tenant-administration capabilities, whether granted directly or through assigned roles;
 - there are no duplicate or conflicting membership/capability/role associations.
 
 A missing service identity or tenant can be a valid EMPTY/PARTIAL setup state. It is not permission to create it. Conflicting existing identities or unexpected privilege state are blockers.
@@ -196,7 +196,7 @@ The read-only preflight is acceptable only when:
 ## 9. Implementation sequence
 
 1. Define typed configuration and report schema without connecting to services. **Complete:** JSON Schemas and pure Python Pydantic contracts exist; no service I/O is performed by the contract module.
-2. Implement pure configuration checks and redaction tests. **Pure static checks and deterministic state/exit-code helpers are present; tests remain pending.**
+2. Implement pure configuration checks and redaction tests. **Pure static checks and deterministic state/exit-code helpers are present; 13 original offline tests passed before the latest hardening changes, and two additional tests await execution.**
 3. **Implemented, not runtime-validated:** add a SQLAlchemy PostgreSQL connection, server-side read-only transaction, effective role privilege check and catalog inspection.
 4. **Implemented, not runtime-validated:** add scoped SELECT queries for identity, tenant, dataset, DatasetDatabase metadata and ACL state.
 5. **Implemented, not runtime-validated:** add deterministic classification, redacted JSON report and exit codes.
@@ -206,4 +206,4 @@ The read-only preflight is acceptable only when:
 
 ## Validation status
 
-Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. No tests, CLI execution, database connection, server command, migration, Docker inspection or host mutation was performed while writing this document. The code has not been runtime-validated.
+Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. The user ran the original 13 offline contract tests successfully before the latest hardening changes; the expanded suite has not yet been run. No CLI execution, database connection, server command, migration, Docker inspection or host mutation was performed during the latest GitHub review. The code has not been runtime-validated.
