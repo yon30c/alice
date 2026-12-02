@@ -137,9 +137,10 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
         SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
                r.rolbypassrls,
                EXISTS (
-                   SELECT 1 FROM pg_auth_members m
-                   JOIN pg_roles member_role ON member_role.oid = m.member
-                   WHERE member_role.rolname = current_user
+                   SELECT 1
+                   FROM pg_roles granted_role
+                   WHERE granted_role.oid <> r.oid
+                     AND pg_has_role(current_user, granted_role.oid, 'MEMBER')
                ) AS has_role_memberships,
                has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_schema,
                has_schema_privilege(current_user, :schema, 'CREATE') AS can_create_objects,
