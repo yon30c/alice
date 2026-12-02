@@ -52,7 +52,7 @@ Initial source inspection on the installed Cognee 1.6.11 package confirmed the f
 - `create_tenant()` creates the tenant, may update the active tenant and commits, then inserts `UserTenant` and commits separately. Do not call it unchanged.
 - `add_user_to_tenant()` resolves user/tenant and checks management permission, then can commit the active-tenant update separately from the membership insert. Do not use it as an atomic bootstrap primitive.
 - `create_authorized_dataset()` calls `create_dataset()` and then grants every `_DATASET_PERMISSIONS` entry; it also grants the same permissions to `parent_user_id` when present. It is unsuitable for Alice's restricted dataset policy.
-- `create_user(password=None)` writes `NO_PASSWORD_SENTINEL = "!"` through `user_db.create()`; the sentinel is intentionally not a valid password hash. The inspected function has no explicit `session.commit()`, but the persistence/commit behavior of `user_db.create()` and its adapter remains unresolved. This is a candidate for a non-login Cognee identity, not yet an approved implementation.
+- `create_user(password=None)` writes `NO_PASSWORD_SENTINEL = "!"` through `user_db.create()`; the sentinel is intentionally not a valid password hash. Direct inspection of the installed `fastapi_users.db.SQLAlchemyUserDatabase.create()` confirms it calls `session.add(user)`, `await session.commit()`, then `await session.refresh(user)`. The user row is therefore committed independently inside `create_user()`; it cannot be grouped atomically with tenant or membership creation through that public helper. This remains a candidate for a non-login Cognee identity, not an approved implementation.
 - `get_unique_dataset_id()` returns a supplied UUID unchanged. For names, it derives a modern UUIDv5 from `dataset_name + user.id + user.tenant_id`, but first checks whether the legacy UUIDv5 from `dataset_name + user.id` already exists and preserves that legacy ID. `create_dataset()` then scopes its lookup by name, owner and active tenant and commits internally. Alice must not let the model choose the name or UUID used for authorization.
 - `give_permission_on_dataset()` checks for an existing ACL tuple, creates a `Permission` row if missing, then adds an ACL and commits. The `ACL` ORM relationship cascades from `Dataset` with `all, delete-orphan`; however, the database has no unique constraint on `(principal_id, dataset_id, permission_id)`. The helper's check-then-insert is therefore race-prone across concurrent writers.
 - `create_authorized_dataset()` grants the full `_DATASET_PERMISSIONS = ("read", "write", "delete", "share")` set. It is incompatible with Alice's least-privilege policy.
@@ -85,7 +85,7 @@ The operator inspected the relevant Cognee 1.6.11 source and ORM declarations:
 - get_unique_dataset_id() preserves a legacy ID if a dataset with that legacy UUID exists; otherwise it uses the modern UUIDv5 including tenant ID. A supplied UUID is returned unchanged. This is a deterministic naming helper, not an authorization check.
 - Neo4jCommunityDatasetDatabaseHandler.create_dataset() creates the Docker container/volume before it returns the metadata to be persisted. A failure after Docker creation can leave an orphaned physical resource. Its cleanup/retry path must be designed and label-verified before any provisioning is approved.
 
-The source dump did not establish whether user_db.create() commits or flushes independently, nor whether its surrounding session context commits on exit. It also did not inspect the concrete session-manager implementation. Do not infer transaction semantics from the async with block or from the absence of an explicit commit in create_user(). The next source-inspection target is the concrete get_user_db_context, SQLAlchemyUserDatabase.create, and relational session context implementation.
+Direct inspection of the installed `SQLAlchemyUserDatabase.create()` and `.update()` establishes that both methods explicitly commit and refresh their ORM objects. The relational `SQLAlchemyAdapter.get_async_session()` context manager yields a session and closes it on normal exit; its comments state that the sessionmaker context rolls back any still-open transaction. The generic `get_async_session(auto_commit=False)` wrapper commits only when explicitly called with `auto_commit=True`. Consequently, Cognee's `create_user()` commits the user independently because its adapter method commits, not because the surrounding context auto-commits. The exact `get_user_db_context` binding and the concrete session lifecycle used by all lower-level bootstrap operations should still be traced before implementation.
 ## 5. Phase ordering and Cognee-specific hazards
 
 ### Phase A — human principal
@@ -145,10 +145,10 @@ Do not implement `apply` until all of the following are source-verified against 
 
 1. `Principal` and `User` ORM constructors, discriminator behavior and ID assignment;
 2. password hashing API and the intended unusable-credential policy;
-3. `create_user()` session/commit behavior and whether caller-supplied IDs are supported;
+3. `create_user()` behavior: `SQLAlchemyUserDatabase.create()` commits independently; caller-supplied ID support and safe lower-level alternatives remain to be verified;
 4. `create_tenant()` and `add_user_to_tenant()` multi-commit behavior and safe lower-level alternative;
 5. `create_dataset()` deterministic ID algorithm (now inspected), internal commit and session behavior;
-6. `create_user()` `NO_PASSWORD_SENTINEL` (now inspected), user DB adapter commit behavior, user-manager transaction semantics and caller-supplied ID support;
+6. `create_user()` `NO_PASSWORD_SENTINEL` and independent user DB commit (now confirmed), user-manager transaction semantics, exact `get_user_db_context` binding and caller-supplied ID support;
 7. permission row lookup/creation, ORM cascade and ACL grant helper transaction/race behavior; the missing ACL tuple uniqueness constraint is confirmed;
 8. all ORM foreign-key and cascade behavior involved in the selected unit of work.
 
