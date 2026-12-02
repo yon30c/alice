@@ -108,6 +108,7 @@ class PreflightCounts(StrictModel):
     memberships: int | None = Field(default=None, ge=0, le=1_000_000)
     roles: int | None = Field(default=None, ge=0, le=1_000_000)
     capability_grants: int | None = Field(default=None, ge=0, le=1_000_000)
+    permissions: int | None = Field(default=None, ge=0, le=1_000_000)
     datasets: int | None = Field(default=None, ge=0, le=1_000_000)
     dataset_database_rows: int | None = Field(default=None, ge=0, le=1_000_000)
     acl_rows: int | None = Field(default=None, ge=0, le=1_000_000)
