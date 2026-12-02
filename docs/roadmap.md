@@ -48,6 +48,8 @@
 - [x] Define operator-controlled, idempotent bootstrap and recovery invariants for human identity, tenant, service identity, dataset and ACLs.
 - [x] Specify a strictly read-only Cognee bootstrap preflight, including report states, exit codes, redaction and no-write acceptance criteria.
 - [x] Define typed preflight configuration and report contracts plus JSON Schemas.
+- [x] Add pure immutable Python models for preflight configuration and redacted reports (no I/O).
+- [ ] Validate the JSON Schemas and pure models with tests on the user's development environment.
 - [ ] Implement the read-only Cognee bootstrap preflight/report command defined in [preflight specification](cognee-bootstrap-preflight.md).
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
