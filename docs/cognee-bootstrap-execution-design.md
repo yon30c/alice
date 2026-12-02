@@ -38,7 +38,7 @@ The pure planner adapter accepts only a read-only report bound to the exact conf
 | CONSISTENT | All five phases are verified consistent; aggregate counts support the selected identities, memberships, dataset metadata and ACL | CONSISTENT with no operations |
 | BLOCKED / REVIEW_REQUIRED | Any failed critical check, selector mismatch, stale fingerprint, non-read-only evidence, or unresolvable observation | CONFLICT with zero operations |
 
-For EMPTY, even one row in any inspected count prevents the EMPTY classification. For PARTIAL and CONSISTENT, all count fields must be available. Minimum-count checks are a contradiction detector, not proof that unrelated rows are safe or attributable; the record inspection must continue to reject ambiguous selectors, unexpected principals and privilege violations.
+For EMPTY, even one row in any inspected count prevents the EMPTY classification. For PARTIAL and CONSISTENT, all count fields must be available. The dedicated Alice database must have exact aggregate counts for the selected human, tenant, service identity, memberships and dataset phases; unselected principals, tenants, datasets, roles, capability grants, duplicate ACL tuples, or excess permission/ACL rows block planning. These aggregate checks complement, and do not replace, selector-bound row inspection and ACL allowlist checks.
 
 A PARTIAL report with no verified selected phase, incomplete aggregate counts, counts below the selected-phase minimums, or a child phase present while its prerequisite is absent is rejected. No missing or contradictory evidence is interpreted as permission to create or repair records. A non-empty plan remains descriptive only and requires separate explicit operator approval; it cannot authorize or execute writes.
 
