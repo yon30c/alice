@@ -21,7 +21,7 @@ The preflight reads only these safe columns. Its schema check also verifies the 
 | datasets | id, owner_id, tenant_id |
 | permissions | id, name |
 | acls | id, principal_id, permission_id, dataset_id |
-| dataset_database | dataset_id, owner_id, and graph_database_provider / graph_database_handler only when those columns exist |
+| dataset_database | dataset_id, owner_id, graph_database_provider, graph_dataset_database_handler |
 
 It does not need `users.email`, password hashes, API-key records, graph connection JSON, encrypted passwords, documents, embeddings, or memory content.
 
@@ -71,7 +71,7 @@ GRANT SELECT (id, owner_id, tenant_id) ON TABLE public.datasets TO alice_preflig
 GRANT SELECT (id, name) ON TABLE public.permissions TO alice_preflight_ro;
 GRANT SELECT (id, principal_id, permission_id, dataset_id)
     ON TABLE public.acls TO alice_preflight_ro;
-GRANT SELECT (dataset_id, owner_id)
+GRANT SELECT (dataset_id, owner_id, graph_database_provider, graph_dataset_database_handler)
     ON TABLE public.dataset_database TO alice_preflight_ro;
 ```
 
@@ -85,15 +85,15 @@ WHERE table_schema = 'public'
 ORDER BY ordinal_position;
 ```
 
-If `graph_database_provider` and/or `graph_database_handler` exist as separate columns, grant SELECT on each existing column only:
+The verified Cognee schema has both `graph_database_provider` and `graph_dataset_database_handler` as separate columns. Grant SELECT on those exact columns only:
 
 ```sql
 -- Run only for columns confirmed present by the catalog query above.
-GRANT SELECT (graph_database_provider, graph_database_handler)
+GRANT SELECT (graph_database_provider, graph_dataset_database_handler)
     ON TABLE public.dataset_database TO alice_preflight_ro;
 ```
 
-If only one exists, grant only that one. If they are absent or embedded in connection metadata, do not grant access to the connection JSON to make the check pass; the preflight will report REVIEW_REQUIRED until the metadata contract is reviewed.
+Do not grant access to either connection-info JSON column, database URLs, or database keys. The handler field is named `graph_dataset_database_handler` in the observed Cognee schema; the preflight compares that exact column to the configured expected handler.
 
 Do not grant SELECT on all tables, do not grant sequence privileges, do not grant role membership, and do not add default privileges for future tables. If Cognee migrations or object ownership change, review and reapply only the required column grants.
 
