@@ -1,0 +1,272 @@
+"""Unit tests for the pure Cognee preflight contracts and policy helpers.
+
+These tests require no PostgreSQL connection, Cognee initialization, Docker
+access, network access, or host configuration.
+"""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timezone
+
+from pydantic import ValidationError
+
+from cognee_bootstrap_preflight_contracts import (
+    CheckResult,
+    EntityState,
+    EntityStates,
+    PreflightConfig,
+    PreflightCounts,
+    PreflightReport,
+    PreflightTarget,
+    classify_overall_state,
+    evaluate_static_configuration,
+    exit_code_for_state,
+    load_preflight_config,
+    serialize_report,
+)
+
+
+def valid_config_dict() -> dict:
+    return {
+        "schema_version": "1.0",
+        "expected_cognee_version": "1.6.11",
+        "postgres": {
+            "database_label": "alice",
+            "schema": "public",
+            "read_only_role_required": True,
+        },
+        "graph": {
+            "provider": "neo4j",
+            "dataset_database_handler": "neo4j_community",
+            "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY",
+        },
+        "models": {
+            "llm_provider": "ollama",
+            "llm_model": "gemma4:e2b-it-q4_K_M",
+            "embedding_provider": "ollama",
+            "embedding_model": "embeddinggemma-2:740m-q8_0",
+        },
+        "security": {
+            "backend_access_control_enabled": True,
+            "cognee_http_api_exposure": "not_exposed",
+            "cognee_http_api_authentication_required": None,
+            "api_keys_enabled": False,
+        },
+        "selectors": {
+            "human_user_id": None,
+            "tenant_id": None,
+            "service_user_id": None,
+            "personal_dataset_id": None,
+        },
+    }
+
+
+def valid_environment() -> dict[str, str]:
+    return {
+        "DB_PROVIDER": "postgres",
+        "DB_NAME": "alice",
+        "DB_HOST": "127.0.0.1",
+        "DB_PORT": "5432",
+        "GRAPH_DATABASE_PROVIDER": "neo4j",
+        "GRAPH_DATASET_DATABASE_HANDLER": "neo4j_community",
+        "LLM_PROVIDER": "ollama",
+        "LLM_MODEL": "gemma4:e2b-it-q4_K_M",
+        "EMBEDDING_PROVIDER": "ollama",
+        "EMBEDDING_MODEL": "embeddinggemma-2:740m-q8_0",
+        "ENABLE_BACKEND_ACCESS_CONTROL": "true",
+        "NEO4J_ENCRYPTION_KEY": "Abcdef1234567890!@#$%^&*()_+-=[]{}:;,.?",
+    }
+
+
+class PreflightConfigTests(unittest.TestCase):
+    def test_empty_installation_config_is_valid_without_invented_ids(self) -> None:
+        config = PreflightConfig.model_validate(valid_config_dict())
+        self.assertIsNone(config.selectors.human_user_id)
+        self.assertIsNone(config.selectors.tenant_id)
+
+    def test_unknown_fields_are_rejected(self) -> None:
+        raw = valid_config_dict()
+        raw["unexpected"] = "must fail"
+        with self.assertRaises(ValidationError):
+            PreflightConfig.model_validate(raw)
+
+    def test_tenant_selector_requires_human_selector(self) -> None:
+        raw = valid_config_dict()
+        raw["selectors"]["tenant_id"] = "00000000-0000-0000-0000-000000000001"
+        with self.assertRaises(ValidationError):
+            PreflightConfig.model_validate(raw)
+
+    def test_dataset_selector_requires_service_selector(self) -> None:
+        raw = valid_config_dict()
+        raw["selectors"]["personal_dataset_id"] = "00000000-0000-0000-0000-000000000004"
+        with self.assertRaises(ValidationError):
+            PreflightConfig.model_validate(raw)
+
+    def test_exposed_http_api_requires_authentication(self) -> None:
+        raw = valid_config_dict()
+        raw["security"]["cognee_http_api_exposure"] = "exposed"
+        raw["security"]["cognee_http_api_authentication_required"] = False
+        with self.assertRaises(ValidationError):
+            PreflightConfig.model_validate(raw)
+
+    def test_json_loader_rejects_invalid_json(self) -> None:
+        with self.assertRaises(ValidationError):
+            load_preflight_config("{not-json")
+
+
+class StaticConfigurationTests(unittest.TestCase):
+    def test_valid_local_deployment_configuration_passes(self) -> None:
+        config = PreflightConfig.model_validate(valid_config_dict())
+        checks = evaluate_static_configuration(
+            config,
+            observed_cognee_version="1.6.11",
+            environment=valid_environment(),
+        )
+        by_id = {check.id: check for check in checks}
+        self.assertTrue(all(check.status in {"PASS", "NOT_APPLICABLE"} for check in checks))
+        self.assertEqual(by_id["config.neo4j_key"].status, "PASS")
+        self.assertEqual(by_id["config.http_auth"].status, "NOT_APPLICABLE")
+
+    def test_wrong_cognee_version_is_a_hard_failure(self) -> None:
+        config = PreflightConfig.model_validate(valid_config_dict())
+        checks = evaluate_static_configuration(
+            config,
+            observed_cognee_version="9.9.9",
+            environment=valid_environment(),
+        )
+        version_check = next(check for check in checks if check.id == "runtime.cognee_version")
+        self.assertEqual(version_check.status, "FAIL")
+
+    def test_weak_or_placeholder_neo4j_key_fails_without_disclosing_value(self) -> None:
+        config = PreflightConfig.model_validate(valid_config_dict())
+        env = valid_environment()
+        secret = "test_key"
+        env["NEO4J_ENCRYPTION_KEY"] = secret
+        checks = evaluate_static_configuration(
+            config,
+            observed_cognee_version="1.6.11",
+            environment=env,
+        )
+        key_check = next(check for check in checks if check.id == "config.neo4j_key")
+        self.assertEqual(key_check.status, "FAIL")
+        self.assertNotIn(secret, key_check.model_dump_json())
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_classification_precedence(self) -> None:
+        failed = CheckResult(
+            id="db.schema.tables",
+            status="FAIL",
+            evidence="A required table is missing.",
+            remediation="Review schema.",
+        )
+        self.assertEqual(
+            classify_overall_state(
+                (failed,),
+                bootstrap_records_present=False,
+                all_expected_invariants_pass=False,
+                review_required=True,
+            ),
+            "BLOCKED",
+        )
+        self.assertEqual(
+            classify_overall_state(
+                (),
+                bootstrap_records_present=True,
+                all_expected_invariants_pass=False,
+                review_required=True,
+            ),
+            "REVIEW_REQUIRED",
+        )
+        self.assertEqual(
+            classify_overall_state(
+                (),
+                bootstrap_records_present=False,
+                all_expected_invariants_pass=False,
+            ),
+            "EMPTY",
+        )
+        self.assertEqual(
+            classify_overall_state(
+                (),
+                bootstrap_records_present=True,
+                all_expected_invariants_pass=False,
+            ),
+            "PARTIAL",
+        )
+        self.assertEqual(
+            classify_overall_state(
+                (),
+                bootstrap_records_present=True,
+                all_expected_invariants_pass=True,
+            ),
+            "CONSISTENT",
+        )
+
+    def test_exit_codes_are_stable(self) -> None:
+        self.assertEqual(exit_code_for_state("CONSISTENT"), 0)
+        self.assertEqual(exit_code_for_state("EMPTY"), 2)
+        self.assertEqual(exit_code_for_state("PARTIAL"), 2)
+        self.assertEqual(exit_code_for_state("BLOCKED"), 3)
+        self.assertEqual(exit_code_for_state("REVIEW_REQUIRED"), 4)
+
+
+class ReportTests(unittest.TestCase):
+    def _report(self, checks: tuple[CheckResult, ...]) -> PreflightReport:
+        absent = EntityState(exists=False, matches_selector=False, opaque_id=None)
+        return PreflightReport(
+            schema_version="1.0",
+            preflight_version="0.1.0",
+            observed_at=datetime.now(timezone.utc),
+            target=PreflightTarget(
+                cognee_version="1.6.11",
+                database_label="alice",
+                schema="public",
+                graph_provider="neo4j",
+                dataset_database_handler="neo4j_community",
+                llm_provider="ollama",
+                embedding_provider="ollama",
+            ),
+            mode="read_only",
+            overall_state="EMPTY",
+            checks=checks,
+            entities=EntityStates(
+                human=absent,
+                tenant=absent,
+                service_user=absent,
+                personal_dataset=absent,
+            ),
+            counts=PreflightCounts(
+                principals=0,
+                users=0,
+                tenants=0,
+                memberships=0,
+                roles=0,
+                capability_grants=0,
+                datasets=0,
+                dataset_database_rows=0,
+                acl_rows=0,
+                duplicate_acl_tuples=0,
+            ),
+            write_operations=(),
+            mutations_performed=False,
+        )
+
+    def test_report_serializes_empty_write_list_and_false_mutation_flag(self) -> None:
+        report = self._report(())
+        serialized = serialize_report(report)
+        self.assertIn('"write_operations":[]', serialized)
+        self.assertIn('"mutations_performed":false', serialized)
+
+    def test_report_requires_sorted_unique_check_ids(self) -> None:
+        checks = (
+            CheckResult(id="z.last", status="PASS", evidence="ok", remediation=None),
+            CheckResult(id="a.first", status="PASS", evidence="ok", remediation=None),
+        )
+        with self.assertRaises(ValidationError):
+            self._report(checks)
+
+
+if __name__ == "__main__":
+    unittest.main()
