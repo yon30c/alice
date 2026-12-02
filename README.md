@@ -63,6 +63,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [A1 local integration procedure](docs/a1-local-integration.md)
 - [Cognee authorization review](docs/cognee-authorization-review.md)
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
+- [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
