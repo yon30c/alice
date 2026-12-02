@@ -132,6 +132,18 @@ A check failure is not automatically equivalent to an overall state without appl
 
 The CLI reads its protected JSON config from `--config` and the PostgreSQL URL from `ALICE_PREFLIGHT_DATABASE_URL`. Start from [the example config](../config/cognee-bootstrap-preflight.example.json), and follow the [dedicated read-only role procedure](cognee-bootstrap-preflight-readonly-role.md) rather than connecting as `alice_app`. It does not load a dotenv file, so the operator must explicitly export the required variables in the shell. The database URL must use a PostgreSQL SQLAlchemy driver supported by the installed environment. It is never printed or included in the report. The role procedure uses column-level SELECT grants so the inspector does not need access to email addresses, password hashes, API keys, or graph connection JSON.
 
+Example invocation from the repository root (after creating the dedicated role and password file):
+
+```bash
+set -a
+. ./.env
+set +a
+export ALICE_PREFLIGHT_DATABASE_URL='postgresql+psycopg://alice_preflight_ro@127.0.0.1:5432/alice'
+python scripts/cognee_bootstrap_preflight.py --config config/cognee-bootstrap-preflight.example.json
+```
+
+Use the example config with all selectors null only while the Cognee identity store is empty. Once a human or tenant exists, replace the corresponding selectors with their exact UUIDs. Never put credentials in the JSON file or command arguments.
+
 The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
 
 The PostgreSQL role check inspects effective privileges in the selected schema and rejects superuser, role/database administration, role memberships, schema creation, table write privileges and sequence advancement privileges. The transaction is independently marked READ ONLY and verified server-side. Schema inspection runs only if the role and database target checks pass; scoped record inspection runs only if required tables, columns and constraints pass.
