@@ -129,6 +129,11 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
     role = connection.execute(text("""
         SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
                r.rolbypassrls,
+               EXISTS (
+                   SELECT 1 FROM pg_auth_members m
+                   JOIN pg_roles member_role ON member_role.oid = m.member
+                   WHERE member_role.rolname = current_user
+               ) AS has_role_memberships,
                has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_schema,
                has_schema_privilege(current_user, :schema, 'CREATE') AS can_create_objects,
                EXISTS (
@@ -141,7 +146,15 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                          current_user, c.oid,
                          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
                      )
-               ) AS can_write_existing_objects
+               ) AS can_write_existing_objects,
+               EXISTS (
+                   SELECT 1
+                   FROM pg_class s
+                   JOIN pg_namespace n ON n.oid = s.relnamespace
+                   WHERE n.nspname = :schema
+                     AND s.relkind = 'S'
+                     AND has_sequence_privilege(current_user, s.oid, 'USAGE,UPDATE')
+               ) AS can_advance_sequences
         FROM pg_roles r
         WHERE r.rolname = current_user
     """), {"schema": schema}).mappings().one_or_none()
@@ -156,8 +169,8 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
 
     privileged = any(bool(role[key]) for key in (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
-        "rolbypassrls", "can_create_schema", "can_create_objects",
-        "can_write_existing_objects",
+        "rolbypassrls", "has_role_memberships", "can_create_schema", "can_create_objects",
+        "can_write_existing_objects", "can_advance_sequences",
     ))
     return (CheckResult(
         id="db.role.read_only",
