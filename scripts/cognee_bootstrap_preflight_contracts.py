@@ -16,12 +16,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, populate_by_name=True)
 
 
 class PostgresTarget(StrictModel):
     database_label: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-    schema: Literal["public"]
+    schema_name: Literal["public"] = Field(validation_alias="schema", serialization_alias="schema")
     read_only_role_required: Literal[True]
 
 
@@ -120,7 +120,7 @@ class PreflightCounts(StrictModel):
 class PreflightTarget(StrictModel):
     cognee_version: str = Field(max_length=32)
     database_label: str = Field(max_length=64)
-    schema: str = Field(max_length=63)
+    schema_name: str = Field(max_length=63, validation_alias="schema", serialization_alias="schema")
     graph_provider: str = Field(max_length=64)
     dataset_database_handler: str = Field(max_length=64)
     llm_provider: str = Field(max_length=32)
@@ -167,7 +167,7 @@ def preflight_config_fingerprint(config: PreflightConfig) -> str:
     target configuration.
     """
     canonical = json.dumps(
-        config.model_dump(mode="json"),
+        config.model_dump(mode="json", by_alias=True),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
@@ -177,7 +177,7 @@ def preflight_config_fingerprint(config: PreflightConfig) -> str:
 
 def serialize_report(report: PreflightReport) -> str:
     """Serialize an already-constructed, validated report as deterministic JSON."""
-    return report.model_dump_json(indent=2, exclude_none=False)
+    return report.model_dump_json(indent=2, exclude_none=False, by_alias=True)
 
 
 def evaluate_static_configuration(
