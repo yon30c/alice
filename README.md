@@ -58,7 +58,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 ## Repository map
 
 - [Alice v0.1 scope and priorities](docs/v0.1-scope.md)
-
+- [Alice Core local API guide](docs/alice-core.md)
 - [Architecture](docs/architecture.md)
 - [Roadmap and acceptance criteria](docs/roadmap.md)
 - [Architecture decisions](docs/decisions.md)
@@ -106,7 +106,7 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 
 - Repository initialized on `main`.
 - A0 architecture, decisions and security configuration documented.
-- A1 direct dependencies: `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`; the preflight also declares `pydantic>=2.10,<3`, `psycopg[binary]>=3.2,<4` and `sqlalchemy>=2.0.36,<3`.
+- Direct dependencies include `fastapi>=0.115,<1` and `uvicorn>=0.34,<1` for the initial API, `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`; the preflight also declares `pydantic>=2.10,<3`, `psycopg[binary]>=3.2,<4` and `sqlalchemy>=2.0.36,<3`.
 - A1 manual scripts added for a real PydanticAI tool cycle and Cognee local memory round trip.
 - Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
@@ -114,4 +114,4 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
 - Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. A pure planner and preflight adapter fail closed on stale or contradictory evidence. The previous graph-only revision passed the complete 60-test offline suite and its schemas/config/report validation on 2026-12-02. The current revision pins and inspects both graph and vector `DatasetDatabase` provider/handler pairs; this vector-metadata expansion has not yet been run by the user. The adapter and planner still have no apply capability. End-to-end runtime validation, graph persistence and memory ingestion/retrieval remain pending.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
-- No FastAPI runtime, container deployment, or completed A1 validation is claimed.
+- A minimal FastAPI app now exposes `/health`, `/v1/models` and non-streaming `/v1/chat/completions` through the selected local Ollama model. This code has not yet been run on Debian; streaming, authentication, session persistence, Open WebUI network integration and Cognee memory remain pending. Regenerate `uv.lock` after the FastAPI/Uvicorn dependency addition. No container deployment or completed A1 validation is claimed.
