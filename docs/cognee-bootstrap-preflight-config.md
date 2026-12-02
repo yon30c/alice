@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** interface specification plus a pure typed Pydantic contract module; no database inspection or executable preflight CLI exists.  
+**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. Offline contract tests were run before the latest hardening changes; rerun is pending. No live database execution has been performed.  
 **Related:** [read-only preflight](cognee-bootstrap-preflight.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 ## 1. Scope
