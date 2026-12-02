@@ -5,9 +5,10 @@
   "description": "Deterministic, redacted result of a strictly read-only preflight. This report is evidence, not authorization to provision.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "preflight_version", "observed_at", "target", "mode", "overall_state", "checks", "entities", "counts", "write_operations", "mutations_performed"],
+  "required": ["schema_version", "config_fingerprint", "preflight_version", "observed_at", "target", "mode", "overall_state", "checks", "entities", "counts", "write_operations", "mutations_performed"],
   "properties": {
-    "schema_version": { "const": "1.0" },
+    "schema_version": { "const": "1.1" },
+    "config_fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "preflight_version": { "type": "string", "minLength": 1, "maxLength": 32 },
     "observed_at": { "type": "string", "format": "date-time" },
     "target": {
