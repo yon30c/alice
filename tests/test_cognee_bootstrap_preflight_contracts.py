@@ -246,6 +246,7 @@ class ReportTests(unittest.TestCase):
                 memberships=0,
                 roles=0,
                 capability_grants=0,
+                permissions=0,
                 datasets=0,
                 dataset_database_rows=0,
                 acl_rows=0,
@@ -270,7 +271,7 @@ class ReportTests(unittest.TestCase):
             ),
             "counts": PreflightCounts(
                 principals=None, users=None, tenants=None, memberships=None, roles=None,
-                capability_grants=None, datasets=None, dataset_database_rows=None,
+                capability_grants=None, permissions=None, datasets=None, dataset_database_rows=None,
                 acl_rows=None, duplicate_acl_tuples=None,
             ),
         })
@@ -281,7 +282,7 @@ class ReportTests(unittest.TestCase):
     def test_any_bootstrap_table_row_prevents_empty_classification(self) -> None:
         keys = (
             "principals", "users", "tenants", "memberships", "roles",
-            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
+            "capability_grants", "permissions", "datasets", "dataset_database_rows", "acl_rows",
         )
         for key in keys:
             counts = {name: 0 for name in keys}
