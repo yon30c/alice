@@ -24,6 +24,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     evaluate_static_configuration,
     exit_code_for_state,
     load_preflight_config,
+    preflight_config_fingerprint,
     serialize_report,
 )
 from scripts.cognee_bootstrap_preflight_records import has_bootstrap_records
@@ -219,7 +220,8 @@ class ReportTests(unittest.TestCase):
     def _report(self, checks: tuple[CheckResult, ...]) -> PreflightReport:
         absent = EntityState(exists=False, matches_selector=False, opaque_id=None)
         return PreflightReport(
-            schema_version="1.0",
+            schema_version="1.1",
+            config_fingerprint=preflight_config_fingerprint(PreflightConfig.model_validate(valid_config_dict())),
             preflight_version="0.1.0",
             observed_at=datetime.now(timezone.utc),
             target=PreflightTarget(
