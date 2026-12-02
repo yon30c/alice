@@ -37,15 +37,15 @@ def inspect_bootstrap_records(
     """Inspect configured records without selecting PII or credential material."""
     counts_row = connection.execute(text("""
         SELECT
-          (SELECT count(*) FROM principals)::integer AS principals,
-          (SELECT count(*) FROM users)::integer AS users,
-          (SELECT count(*) FROM tenants)::integer AS tenants,
-          (SELECT count(*) FROM user_tenants)::integer AS memberships,
-          (SELECT count(*) FROM roles)::integer AS roles,
-          (SELECT count(*) FROM principal_capabilities)::integer AS capability_grants,
-          (SELECT count(*) FROM datasets)::integer AS datasets,
-          (SELECT count(*) FROM dataset_database)::integer AS dataset_database_rows,
-          (SELECT count(*) FROM acls)::integer AS acl_rows
+          (SELECT count(id) FROM principals)::integer AS principals,
+          (SELECT count(id) FROM users)::integer AS users,
+          (SELECT count(id) FROM tenants)::integer AS tenants,
+          (SELECT count(user_id) FROM user_tenants)::integer AS memberships,
+          (SELECT count(id) FROM roles)::integer AS roles,
+          (SELECT count(principal_id) FROM principal_capabilities)::integer AS capability_grants,
+          (SELECT count(id) FROM datasets)::integer AS datasets,
+          (SELECT count(dataset_id) FROM dataset_database)::integer AS dataset_database_rows,
+          (SELECT count(id) FROM acls)::integer AS acl_rows
     """)).mappings().one()
 
     human = None
