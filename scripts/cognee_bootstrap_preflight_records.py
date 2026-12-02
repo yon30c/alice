@@ -50,6 +50,9 @@ def _check(
 def inspect_bootstrap_records(
     connection: Connection,
     selectors: IdentitySelectors,
+    *,
+    expected_graph_provider: str,
+    expected_dataset_database_handler: str,
 ) -> BootstrapRecordInspection:
     """Inspect only the configured human, tenant, service user, dataset and ACL.
 
@@ -144,11 +147,22 @@ def inspect_bootstrap_records(
             WHERE id = :dataset_id
         """), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
         if dataset is not None:
-            dataset_database = connection.execute(text("""
-                SELECT dataset_id::text AS dataset_id, owner_id::text AS owner_id
-                FROM dataset_database
-                WHERE dataset_id = :dataset_id
-            """), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
+            metadata_columns = set(connection.execute(text("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'dataset_database'
+                  AND column_name IN ('graph_database_provider', 'graph_database_handler')
+            """)).scalars().all())
+            selected_metadata = ["dataset_id::text AS dataset_id", "owner_id::text AS owner_id"]
+            if "graph_database_provider" in metadata_columns:
+                selected_metadata.append("graph_database_provider")
+            if "graph_database_handler" in metadata_columns:
+                selected_metadata.append("graph_database_handler")
+            dataset_database = connection.execute(text(
+                "SELECT " + ", ".join(selected_metadata) +
+                " FROM dataset_database WHERE dataset_id = :dataset_id"
+            ), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
             acl_rows = list(connection.execute(text("""
                 SELECT a.principal_id::text AS principal_id, p.name AS permission_name,
                        count(*)::integer AS row_count
@@ -269,14 +283,16 @@ def inspect_bootstrap_records(
         dataset_database and dataset
         and dataset_database["dataset_id"] == dataset["id"]
         and dataset_database["owner_id"] == dataset["owner_id"]
+        and dataset_database.get("graph_database_provider") == expected_graph_provider
+        and dataset_database.get("graph_database_handler") == expected_dataset_database_handler
     )
     checks.append(CheckResult(
         id="dataset.database_metadata",
         status="PASS" if metadata_ok else ("WARN" if dataset_exists else "NOT_CHECKED"),
         evidence=(
-            "Dataset database metadata exists and its owner matches the dataset."
+            "Dataset database metadata owner, graph provider and handler match the approved target."
             if metadata_ok else
-            "Dataset database metadata is absent or cannot yet be associated with the configured dataset."
+            "Dataset database metadata is absent, incomplete, or does not prove the expected graph provider and handler."
         ),
         remediation=None if metadata_ok else "Review DatasetDatabase metadata; do not invoke a handler that provisions storage.",
     ))
