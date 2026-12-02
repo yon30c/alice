@@ -73,7 +73,7 @@ class ConstraintDefinitionInspectionTests(unittest.TestCase):
 class PermissionsUniqueIndexInspectionTests(unittest.TestCase):
     def valid_index(self) -> dict[str, object]:
         return {
-            "unique": True,
+            "is_unique": True,
             "valid": True,
             "ready": True,
             "non_partial": True,
