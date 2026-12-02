@@ -284,6 +284,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn(("roles", "uq_roles_tenant_id_name"), _EXPECTED_CONSTRAINTS)
         self.assertNotIn(("users", "users_parent_user_id_fkey"), _EXPECTED_CONSTRAINTS)
         self.assertNotIn(("roles", "roles_tenant_id_name_key"), _EXPECTED_CONSTRAINTS)
+        self.assertNotIn(("permissions", "permissions_name_key"), _EXPECTED_CONSTRAINTS)
 
     def test_uninspected_report_values_are_unknown_not_absent_or_zero(self) -> None:
         report = self._report(())
