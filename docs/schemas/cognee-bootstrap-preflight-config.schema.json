@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alice.local/schemas/cognee-bootstrap-preflight-config.schema.json",
+  "title": "Alice Cognee bootstrap preflight configuration",
+  "description": "Operator-only, non-secret configuration contract. Identity selectors are opaque stable identifiers supplied at runtime and must never be copied into reports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "expected_cognee_version", "postgres", "graph", "models", "security", "selectors"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "expected_cognee_version": { "const": "1.6.11" },
+    "postgres": {
+      "type": "object", "additionalProperties": false,
+      "required": ["database_label", "schema", "read_only_role_required"],
+      "properties": {
+        "database_label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "schema": { "const": "public" },
+        "read_only_role_required": { "const": true }
+      }
+    },
+    "graph": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "dataset_database_handler", "encryption_key_env_name"],
+      "properties": {
+        "provider": { "const": "neo4j" },
+        "dataset_database_handler": { "const": "neo4j_community" },
+        "encryption_key_env_name": { "const": "NEO4J_ENCRYPTION_KEY" }
+      }
+    },
+    "models": {
+      "type": "object", "additionalProperties": false,
+      "required": ["llm_provider", "llm_model", "embedding_provider", "embedding_model"],
+      "properties": {
+        "llm_provider": { "const": "ollama" },
+        "llm_model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "embedding_provider": { "const": "ollama" },
+        "embedding_model": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "security": {
+      "type": "object", "additionalProperties": false,
+      "required": ["backend_access_control_enabled", "cognee_http_api_authentication_required", "api_keys_enabled"],
+      "properties": {
+        "backend_access_control_enabled": { "const": true },
+        "cognee_http_api_authentication_required": { "type": "boolean" },
+        "api_keys_enabled": { "const": false }
+      }
+    },
+    "selectors": {
+      "type": "object", "additionalProperties": false,
+      "required": ["human_user_id", "tenant_id", "service_user_id", "personal_dataset_id"],
+      "properties": {
+        "human_user_id": { "$ref": "#/$defs/opaqueUuidSelector" },
+        "tenant_id": { "$ref": "#/$defs/opaqueUuidSelector" },
+        "service_user_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
+        "personal_dataset_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] }
+      }
+    }
+  },
+  "$defs": {
+    "opaqueUuidSelector": { "type": "string", "format": "uuid", "maxLength": 36 }
+  }
+}
