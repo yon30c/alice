@@ -225,4 +225,4 @@ Then add offline tests for the phase planner, selector conflict matrix, transact
 
 ## 8. Explicitly not authorized
 
-This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, Neo4j provisioning, service restart or host mutation. The next implementation task is to review the ORM unit-of-work invariants and add a read-only mapping from the preflight report into the pure planner; the planner itself is not connected to an apply path. The operator must separately approve any future `apply` execution.
+This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, Neo4j provisioning, service restart or host mutation. The read-only preflight-to-planner mapping and per-operation design contracts now exist, but no apply path exists. Before implementation, complete the ORM unit-of-work feasibility review for each operation, resolve the credential policy, and decide whether physical graph/vector storage is a separate operator-controlled workflow. The operator must separately approve any future `apply` execution.
