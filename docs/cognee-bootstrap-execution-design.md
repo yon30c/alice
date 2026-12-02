@@ -52,9 +52,11 @@ Initial source inspection on the installed Cognee 1.6.11 package confirmed the f
 - `create_tenant()` creates the tenant, may update the active tenant and commits, then inserts `UserTenant` and commits separately. Do not call it unchanged.
 - `add_user_to_tenant()` resolves user/tenant and checks management permission, then can commit the active-tenant update separately from the membership insert. Do not use it as an atomic bootstrap primitive.
 - `create_authorized_dataset()` calls `create_dataset()` and then grants every `_DATASET_PERMISSIONS` entry; it also grants the same permissions to `parent_user_id` when present. It is unsuitable for Alice's restricted dataset policy.
-- `create_user()` accepts `password=None` and uses `NO_PASSWORD_SENTINEL` instead of a real password hash. This is a candidate for a non-login Cognee service credential, but its persistence, authentication behavior and user-manager transaction semantics still require verification.
-- `create_dataset()` scopes lookup by dataset name, owner and active tenant, obtains its ID through `get_unique_dataset_id()`, and commits internally. Its deterministic-ID algorithm and commit/session behavior remain to be inspected.
-- `give_permission_on_dataset()` checks for an existing ACL tuple, constructs a `Permission` row if missing, creates an ACL and commits. The helper's exact cascade/flush behavior and its race behavior must be verified; it does not provide a database uniqueness guarantee for ACL tuples.
+- `create_user(password=None)` writes `NO_PASSWORD_SENTINEL = "!"` through `user_db.create()`; the sentinel is intentionally not a valid password hash. The inspected function has no explicit `session.commit()`, but the persistence/commit behavior of `user_db.create()` and its adapter remains unresolved. This is a candidate for a non-login Cognee identity, not yet an approved implementation.
+- `get_unique_dataset_id()` returns a supplied UUID unchanged. For names, it derives a modern UUIDv5 from `dataset_name + user.id + user.tenant_id`, but first checks whether the legacy UUIDv5 from `dataset_name + user.id` already exists and preserves that legacy ID. `create_dataset()` then scopes its lookup by name, owner and active tenant and commits internally. Alice must not let the model choose the name or UUID used for authorization.
+- `give_permission_on_dataset()` checks for an existing ACL tuple, creates a `Permission` row if missing, then adds an ACL and commits. The `ACL` ORM relationship cascades from `Dataset` with `all, delete-orphan`; however, the database has no unique constraint on `(principal_id, dataset_id, permission_id)`. The helper's check-then-insert is therefore race-prone across concurrent writers.
+- `create_authorized_dataset()` grants the full `_DATASET_PERMISSIONS = ("read", "write", "delete", "share")` set. It is incompatible with Alice's least-privilege policy.
+- The Neo4j Community `create_dataset()` handler performs Docker container creation before returning connection metadata. A later relational failure can therefore leave a container/volume without a committed `dataset_database` row. Physical provisioning must be a separate, recoverable phase, not part of relational identity bootstrap.
 
 The operator ran the expanded offline preflight contract suite after the latest GitHub update: all 17 tests passed. Pydantic emitted two non-fatal `schema` field-shadowing warnings.
 
@@ -72,6 +74,18 @@ For each phase:
 
 A connection loss during commit is an ambiguous outcome. Do not blindly retry. Release/re-establish the lock, inspect the configured IDs and relationships, and continue only if the persisted state proves whether the phase committed. If the state cannot be determined, stop.
 
+## 4.1 Additional source findings from the installed package
+
+The operator inspected the relevant Cognee 1.6.11 source and ORM declarations:
+
+- Principal is the polymorphic base with discriminator column type; User inherits from SQLAlchemyBaseUserTableUUID and Principal, while Tenant inherits from Principal. Any lower-level construction must preserve the ORM polymorphic identity and the principal row.
+- User.tenant_id and the UserTenant association are distinct invariants. User.parent_user_id has ON DELETE SET NULL; the user ACL relationship cascades deletes. Never use parent-user inheritance as a substitute for explicit tenant membership.
+- Tenant.owner_id is an indexed UUID column, not a foreign key. Dataset.owner_id and Dataset.tenant_id are also plain indexed UUID columns. Alice must verify referenced principals and tenant membership itself.
+- Dataset.acls has ORM cascade all, delete-orphan, and ACL.dataset_id has database ON DELETE CASCADE. Dataset deletion is therefore destructive to ACL records and must remain outside automatic reconciliation.
+- get_unique_dataset_id() preserves a legacy ID if a dataset with that legacy UUID exists; otherwise it uses the modern UUIDv5 including tenant ID. A supplied UUID is returned unchanged. This is a deterministic naming helper, not an authorization check.
+- Neo4jCommunityDatasetDatabaseHandler.create_dataset() creates the Docker container/volume before it returns the metadata to be persisted. A failure after Docker creation can leave an orphaned physical resource. Its cleanup/retry path must be designed and label-verified before any provisioning is approved.
+
+The source dump did not establish whether user_db.create() commits or flushes independently, nor whether its surrounding session context commits on exit. It also did not inspect the concrete session-manager implementation. Do not infer transaction semantics from the async with block or from the absence of an explicit commit in create_user(). The next source-inspection target is the concrete get_user_db_context, SQLAlchemyUserDatabase.create, and relational session context implementation.
 ## 5. Phase ordering and Cognee-specific hazards
 
 ### Phase A — human principal
@@ -133,9 +147,9 @@ Do not implement `apply` until all of the following are source-verified against 
 2. password hashing API and the intended unusable-credential policy;
 3. `create_user()` session/commit behavior and whether caller-supplied IDs are supported;
 4. `create_tenant()` and `add_user_to_tenant()` multi-commit behavior and safe lower-level alternative;
-5. `create_dataset()` deterministic ID algorithm, internal commit and session behavior;
-6. `create_user()` `NO_PASSWORD_SENTINEL`, user-manager transaction semantics and caller-supplied ID support;
-7. permission row lookup/creation, ORM cascade and ACL grant helper transaction/race behavior;
+5. `create_dataset()` deterministic ID algorithm (now inspected), internal commit and session behavior;
+6. `create_user()` `NO_PASSWORD_SENTINEL` (now inspected), user DB adapter commit behavior, user-manager transaction semantics and caller-supplied ID support;
+7. permission row lookup/creation, ORM cascade and ACL grant helper transaction/race behavior; the missing ACL tuple uniqueness constraint is confirmed;
 8. all ORM foreign-key and cascade behavior involved in the selected unit of work.
 
 Then add offline tests for the phase planner, selector conflict matrix, transaction boundaries, ambiguous-commit recovery decisions, ACL allowlist and idempotent second-run behavior. Do not run tests on GitHub; the operator runs them locally.
