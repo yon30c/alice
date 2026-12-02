@@ -59,7 +59,8 @@
 - [x] Add a pure immutable bootstrap planner with fail-closed state classification and fixed phase labels (no I/O or apply path).
 - [x] Add offline unittest coverage for the pure bootstrap planner (execution status tracked separately from implementation).
 - [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
-- [ ] Run the complete offline test set and validate both JSON Schemas on the user's development environment.
+- [x] Run the complete offline test set on the user's development environment: 60 tests passed on 2026-12-02.
+- [x] Validate both Draft 2020-12 JSON Schemas, the example configuration and the saved live preflight report on the user's development environment (2026-12-02).
 - [x] Remove Pydantic field-shadow warnings while preserving the external `schema` JSON key; user reran the contract and planner-adapter suites (36 tests passed) and the live preflight without those warnings on 2026-12-02.
 - [x] Run the expanded preflight-to-planner adapter suite locally: 19 tests passed on 2026-12-02.
 - [x] Implement a pure read-only adapter that maps complete preflight observations into planner phase states; reject stale fingerprints and incomplete/contradictory evidence.
@@ -70,6 +71,7 @@
 - [x] Review host-specific Cognee constraint definitions and index metadata against the strict catalog contract; the live catalog checks passed on 2026-12-02.
 - [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions (still required before any provisioning design).
 - [x] Run the read-only preflight on Debian and review the redacted report: `EMPTY`, exit 2; all applicable checks passed, inspected counts were zero, and no mutations were reported.
+- [x] Re-run the CLI and validate the saved report against the report JSON Schema: `EMPTY` (expected exit 2), no warnings, schema validation passed on 2026-12-02.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [ ] MemoryGateway implementation backed by Cognee, starting with read-only identity/tenant/dataset validation.
