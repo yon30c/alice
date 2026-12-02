@@ -252,10 +252,11 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
           AND con.conname = 'users_parent_user_id_fkey'
           AND con.contype = 'f'
     """), {"schema": schema}).scalar_one_or_none()
+    normalized_parent_fk = "".join(str(parent_user_fk_definition or "").lower().split())
     parent_user_fk_ok = bool(
-        parent_user_fk_definition
-        and "REFERENCES users(id)" in str(parent_user_fk_definition).replace(" ", "")
-        and "ON DELETE SET NULL" in str(parent_user_fk_definition).upper()
+        ("referencesusers(id)" in normalized_parent_fk
+         or "referencespublic.users(id)" in normalized_parent_fk)
+        and "ondeletesetnull" in normalized_parent_fk
     )
 
     triggers = connection.execute(text("""
