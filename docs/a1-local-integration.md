@@ -116,13 +116,7 @@ The Cognee script loads the repository's `.env` automatically; no `source .env` 
 
 Cognee treats an Ollama model tag as a Hugging Face repository identifier when it tries to infer a tokenizer. The explicit `HUGGINGFACE_TOKENIZER` points it to the matching EmbeddingGemma 2 tokenizer instead. Cognee downloads tokenizer metadata from Hugging Face on first use; it does not download model weights or change the Ollama service. The tokenizer is used for chunk-size token counting.
 
-The legacy command was:
-
-```bash
-uv run python -u scripts/a1_cognee_memory_check.py
-```
-
-It targeted embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. That vector backend cannot run on the current i7-3770 because the published LanceDB wheel executes an unsupported CPU instruction. This is not the configured host backend now.
+The legacy command `uv run python -u scripts/a1_cognee_memory_check.py` is now deliberately disabled. The script selected embedded Ladybug/LanceDB and called `cognee.remember()` / `cognee.recall()` without an explicit Cognee identity, so it could trigger Cognee's implicit default-user fallback. Do not bypass the guard or run the old code. A replacement must go through the MemoryGateway contract in [memory-gateway-contract.md](memory-gateway-contract.md), use an explicit service identity and tenant/dataset scope, and be approved before it provisions a disposable dataset. The old embedded-store procedure is retained here only as historical context.
 
 Cognee's current support matrix does not list the selected Gemma4 tag as a validated graph-extraction model. It may log an advisory warning, and the actual structured extraction/recall must be confirmed on the host. This is not a request to switch or compare models. Do not silently substitute another model.
 
