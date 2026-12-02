@@ -45,6 +45,10 @@ from scripts.cognee_bootstrap_preflight_db import (
 from scripts.cognee_bootstrap_preflight_records import inspect_bootstrap_records
 
 
+class PreflightConfigurationError(ValueError):
+    """Invalid operator JSON configuration; no database work was attempted."""
+
+
 def _empty_entities() -> EntityStates:
     absent = EntityState(exists=False, matches_selector=False, opaque_id=None)
     return EntityStates(
@@ -124,7 +128,10 @@ def _report_target(config, cognee_version: str) -> PreflightTarget:
 
 def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
     raw_config = config_path.read_text(encoding="utf-8")
-    config = load_preflight_config(raw_config)
+    try:
+        config = load_preflight_config(raw_config)
+    except ValidationError:
+        raise PreflightConfigurationError("Operator configuration is invalid.") from None
     cognee_version = importlib.metadata.version("cognee")
     static_checks = list(evaluate_static_configuration(
         config,
@@ -223,7 +230,7 @@ def main() -> int:
         sys.stdout.write(serialize_report(report) + "\n")
         sys.stderr.write(f"Cognee bootstrap preflight: {report.overall_state} (exit {exit_code})\n")
         return exit_code
-    except ValidationError:
+    except PreflightConfigurationError:
         sys.stderr.write("Cognee bootstrap preflight: BLOCKED: operator configuration is invalid.\n")
         return 3
     except Exception as exc:
