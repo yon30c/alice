@@ -171,27 +171,67 @@ def evaluate_static_configuration(
         ),
         CheckResult(
             id="config.postgres_target",
-            status="PASS",
-            evidence="Explicit PostgreSQL target and read-only role requirement are valid.",
-            remediation=None,
+            status="PASS" if environment.get("DB_PROVIDER", "").lower() == "postgres" else "FAIL",
+            evidence=(
+                "Cognee relational provider is explicitly PostgreSQL."
+                if environment.get("DB_PROVIDER", "").lower() == "postgres"
+                else "Cognee relational provider is missing or is not PostgreSQL."
+            ),
+            remediation=None if environment.get("DB_PROVIDER", "").lower() == "postgres" else "Set DB_PROVIDER=postgres for this deployment.",
         ),
         CheckResult(
             id="config.graph_provider",
-            status="PASS",
-            evidence="Graph provider and dataset handler match the reviewed deployment.",
-            remediation=None,
+            status="PASS" if (
+                environment.get("GRAPH_DATABASE_PROVIDER") == config.graph.provider
+                and environment.get("GRAPH_DATASET_DATABASE_HANDLER") == config.graph.dataset_database_handler
+            ) else "FAIL",
+            evidence=(
+                "Graph provider and dataset handler match the reviewed deployment."
+                if (
+                    environment.get("GRAPH_DATABASE_PROVIDER") == config.graph.provider
+                    and environment.get("GRAPH_DATASET_DATABASE_HANDLER") == config.graph.dataset_database_handler
+                )
+                else "Graph provider or dataset database handler is missing or differs from the reviewed deployment."
+            ),
+            remediation=None if (
+                environment.get("GRAPH_DATABASE_PROVIDER") == config.graph.provider
+                and environment.get("GRAPH_DATASET_DATABASE_HANDLER") == config.graph.dataset_database_handler
+            ) else "Set the reviewed Neo4j Community provider and handler explicitly.",
         ),
         CheckResult(
             id="config.local_models",
-            status="PASS",
-            evidence="LLM and embedding providers use the pinned local Ollama models.",
-            remediation=None,
+            status="PASS" if (
+                environment.get("LLM_PROVIDER") == config.models.llm_provider
+                and environment.get("LLM_MODEL") == config.models.llm_model
+                and environment.get("EMBEDDING_PROVIDER") == config.models.embedding_provider
+                and environment.get("EMBEDDING_MODEL") == config.models.embedding_model
+            ) else "FAIL",
+            evidence=(
+                "LLM and embedding providers use the pinned local Ollama models."
+                if (
+                    environment.get("LLM_PROVIDER") == config.models.llm_provider
+                    and environment.get("LLM_MODEL") == config.models.llm_model
+                    and environment.get("EMBEDDING_PROVIDER") == config.models.embedding_provider
+                    and environment.get("EMBEDDING_MODEL") == config.models.embedding_model
+                )
+                else "LLM or embedding configuration is missing or differs from the pinned local models."
+            ),
+            remediation=None if (
+                environment.get("LLM_PROVIDER") == config.models.llm_provider
+                and environment.get("LLM_MODEL") == config.models.llm_model
+                and environment.get("EMBEDDING_PROVIDER") == config.models.embedding_provider
+                and environment.get("EMBEDDING_MODEL") == config.models.embedding_model
+            ) else "Set the explicit local Ollama provider and pinned model identifiers.",
         ),
         CheckResult(
             id="config.backend_acl",
-            status="PASS",
-            evidence="Cognee backend access control is explicitly enabled.",
-            remediation=None,
+            status="PASS" if environment.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() == "true" else "FAIL",
+            evidence=(
+                "Cognee backend access control is explicitly enabled."
+                if environment.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() == "true"
+                else "Cognee backend access control is missing or disabled."
+            ),
+            remediation=None if environment.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() == "true" else "Set ENABLE_BACKEND_ACCESS_CONTROL=true.",
         ),
         CheckResult(
             id="config.http_auth",
