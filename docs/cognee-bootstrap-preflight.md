@@ -102,7 +102,7 @@ Read only the minimum columns required to classify the configured human and serv
 Do not select password hashes, API key material or unrelated profile fields.
 
 Check that:
-- the configured human resolves to exactly one user;
+- the configured human resolves to exactly one active, non-superuser user;
 - the configured tenant resolves to exactly one tenant;
 - the tenant owner is the configured human;
 - the human has explicit membership and its active tenant selection is consistent;
