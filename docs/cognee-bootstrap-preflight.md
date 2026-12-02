@@ -33,7 +33,7 @@ Required deployment inputs:
 
 - expected Cognee package version (exactly 1.6.11 for this review);
 - expected PostgreSQL database/schema identity;
-- expected graph provider and dataset database handler;
+- expected graph provider/handler and vector provider/handler pairs;
 - required local LLM and embedding provider identifiers;
 - whether backend access control is enabled;
 - expected Neo4j encryption-key source/presence (never its value);
@@ -56,7 +56,7 @@ Check and report:
 - Cognee environment variables explicitly match PostgreSQL, Neo4j Community, backend ACL and the pinned local Ollama models;
 - the configured PostgreSQL database label matches the database actually connected to;
 - the connected role has no superuser/role-management/database-creation privileges, inherited or transitive role memberships, or effective table-level/column-level write grants on protected schema objects;
-- expected storage provider/handler configuration is present;
+- expected graph and vector provider/handler configuration is explicitly present and matches the approved deployment;
 - backend access control is enabled;
 - any exposed Cognee HTTP API is configured to require authentication;
 - local LLM and embedding providers are explicitly configured (no implicit cloud default);
