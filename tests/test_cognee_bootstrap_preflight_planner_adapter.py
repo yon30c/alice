@@ -6,11 +6,8 @@ import unittest
 from datetime import datetime, timezone
 from uuid import UUID
 
-from scripts.cognee_bootstrap_planner import (
-    BootstrapState,
-    PlannedOperation,
-    build_bootstrap_plan_from_preflight,
-)
+from scripts.cognee_bootstrap_planner import BootstrapState, PlannedOperation
+from scripts.cognee_bootstrap_plan_adapter import build_plan_from_preflight
 from scripts.cognee_bootstrap_preflight_contracts import (
     CheckResult,
     EntityState,
@@ -161,7 +158,7 @@ def report(
 
 class PreflightPlannerAdapterTests(unittest.TestCase):
     def test_empty_preflight_maps_to_ordered_plan(self) -> None:
-        plan = build_bootstrap_plan_from_preflight(config(), report())
+        plan = build_plan_from_preflight(config(), report())
         self.assertEqual(plan.state, BootstrapState.ABSENT)
         self.assertEqual(
             plan.operations,
@@ -175,12 +172,12 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         )
 
     def test_consistent_preflight_maps_to_no_op(self) -> None:
-        plan = build_bootstrap_plan_from_preflight(config(), report(present=True))
+        plan = build_plan_from_preflight(config(), report(present=True))
         self.assertEqual(plan.state, BootstrapState.CONSISTENT)
         self.assertEqual(plan.operations, ())
 
     def test_safe_incomplete_acl_maps_to_only_acl_operation(self) -> None:
-        plan = build_bootstrap_plan_from_preflight(
+        plan = build_plan_from_preflight(
             config(),
             report(present=True, acl_status="WARN", overall_state="PARTIAL"),
         )
@@ -189,13 +186,13 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
 
     def test_failed_preflight_blocks_planning(self) -> None:
         failed = report(present=True, overall_state="BLOCKED")
-        plan = build_bootstrap_plan_from_preflight(config(), failed)
+        plan = build_plan_from_preflight(config(), failed)
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
     def test_review_required_metadata_blocks_planning(self) -> None:
         review = report(present=True, overall_state="REVIEW_REQUIRED")
-        plan = build_bootstrap_plan_from_preflight(config(), review)
+        plan = build_plan_from_preflight(config(), review)
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
@@ -203,12 +200,12 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         mismatched = report().model_copy(update={
             "config_fingerprint": preflight_config_fingerprint(config(complete=False)),
         })
-        plan = build_bootstrap_plan_from_preflight(config(), mismatched)
+        plan = build_plan_from_preflight(config(), mismatched)
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
     def test_missing_selectors_block_planning(self) -> None:
-        plan = build_bootstrap_plan_from_preflight(
+        plan = build_plan_from_preflight(
             config(complete=False),
             report(),
         )
@@ -225,13 +222,13 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
             "overall_state": "BLOCKED",
             "checks": duplicate_checks,
         })
-        plan = build_bootstrap_plan_from_preflight(config(), failed)
+        plan = build_plan_from_preflight(config(), failed)
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
     def test_non_read_only_report_blocks_planning(self) -> None:
         non_read_only = report().model_copy(update={"mutations_performed": True})
-        plan = build_bootstrap_plan_from_preflight(config(), non_read_only)
+        plan = build_plan_from_preflight(config(), non_read_only)
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
