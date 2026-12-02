@@ -62,7 +62,7 @@ class BootstrapPlannerTests(unittest.TestCase):
     def test_partial_snapshot_only_plans_missing_and_partial_phases(self) -> None:
         absent = PhaseObservation(PhaseState.ABSENT)
         consistent = PhaseObservation(PhaseState.CONSISTENT)
-        partial = PhaseObservation(PhaseState.PARTIAL)
+        partial = PhaseObservation(PhaseState.PARTIAL, safe_to_complete=True)
         observed = BootstrapSnapshot(
             preflight_passed=True,
             human=consistent,
@@ -94,6 +94,37 @@ class BootstrapPlannerTests(unittest.TestCase):
                 PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,
             ),
         )
+
+    def test_partial_identity_phase_fails_closed(self) -> None:
+        partial = PhaseObservation(PhaseState.PARTIAL)
+        consistent = PhaseObservation(PhaseState.CONSISTENT)
+        absent = PhaseObservation(PhaseState.ABSENT)
+        observed = BootstrapSnapshot(
+            preflight_passed=True,
+            human=consistent,
+            tenant=partial,
+            service_user=absent,
+            personal_dataset=absent,
+            acl=absent,
+        )
+        plan = build_bootstrap_plan(SELECTORS, observed)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_partial_acl_without_safe_completion_proof_fails_closed(self) -> None:
+        consistent = PhaseObservation(PhaseState.CONSISTENT)
+        partial_acl = PhaseObservation(PhaseState.PARTIAL)
+        observed = BootstrapSnapshot(
+            preflight_passed=True,
+            human=consistent,
+            tenant=consistent,
+            service_user=consistent,
+            personal_dataset=consistent,
+            acl=partial_acl,
+        )
+        plan = build_bootstrap_plan(SELECTORS, observed)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
 
     def test_missing_selector_fails_closed(self) -> None:
         selectors = BootstrapSelectors(
