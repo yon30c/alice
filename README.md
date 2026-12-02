@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.**
+> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.** The Cognee 1.6.11 authorization source review is documented; service-user provisioning and MemoryGateway authorization are not implemented yet.
 
 ## v0.1 technology decisions
 
@@ -61,6 +61,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Roadmap and acceptance criteria](docs/roadmap.md)
 - [Architecture decisions](docs/decisions.md)
 - [A1 local integration procedure](docs/a1-local-integration.md)
+- [Cognee authorization review](docs/cognee-authorization-review.md)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -87,5 +88,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - A1 direct dependency pins: `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`.
 - A1 manual scripts added for a real PydanticAI tool cycle and Cognee local memory round trip.
 - Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
+- Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
