@@ -82,4 +82,4 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 - Enforce same-tenant recipient checks in Alice before any ACL sharing operation.
 - Do not provision users, tenants, datasets or ACLs until the required memory operations and exact permissions have been verified.
 
-See [Cognee authorization review](cognee-authorization-review.md) for source references and implementation notes.
+See [Cognee authorization review](cognee-authorization-review.md) for source references and [MemoryGateway contract](memory-gateway-contract.md) for the trusted identity context, initial operation surface, failure behavior and implementation sequence.
