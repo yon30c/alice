@@ -85,6 +85,7 @@ def inspect_bootstrap_records(
     service_membership = False
     service_admin_role = False
     service_admin_capabilities = 0
+    service_role_admin_capabilities = 0
     if selectors.service_user_id is not None:
         service = connection.execute(text("""
             SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
@@ -123,6 +124,17 @@ def inspect_bootstrap_records(
                 WHERE principal_id = :user_id
                   AND tenant_id = :tenant_id
                   AND capability IN ('manage_users', 'grant_capabilities', 'revoke_capabilities')
+            """), {
+                "user_id": str(selectors.service_user_id),
+                "tenant_id": str(selectors.tenant_id),
+            }).scalar_one())
+            service_role_admin_capabilities = int(connection.execute(text("""
+                SELECT count(*)
+                FROM user_roles ur
+                JOIN principal_capabilities pc ON pc.principal_id = ur.role_id
+                WHERE ur.user_id = :user_id
+                  AND pc.tenant_id = :tenant_id
+                  AND pc.capability IN ('manage_users', 'grant_capabilities', 'revoke_capabilities')
             """), {
                 "user_id": str(selectors.service_user_id),
                 "tenant_id": str(selectors.tenant_id),
@@ -226,7 +238,10 @@ def inspect_bootstrap_records(
         and selectors.tenant_id is None
         and selectors.service_user_id is None
         and selectors.personal_dataset_id is None
-        and any(counts_row[key] > 0 for key in ("principals", "users", "tenants", "datasets"))
+        and any(counts_row[key] > 0 for key in (
+            "principals", "users", "tenants", "memberships", "roles",
+            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
+        ))
     )
     missing_human_with_unselected_users = (
         selectors.human_user_id is None and users_count > 0
@@ -325,6 +340,7 @@ def inspect_bootstrap_records(
             and service_membership
             and tenant and tenant["owner_id"] != str(selectors.service_user_id)
             and not service_admin_role and service_admin_capabilities == 0
+            and service_role_admin_capabilities == 0
         )
         service_status = "PASS" if service_ok else "FAIL"
         service_evidence = (
@@ -332,6 +348,21 @@ def inspect_bootstrap_records(
             if service_ok else
             "Alice service identity violates one or more least-privilege identity invariants."
         )
+    checks.append(CheckResult(
+        id="identity.capabilities",
+        status=(
+            "NOT_CHECKED" if service is None else
+            "FAIL" if service_admin_capabilities + service_role_admin_capabilities > 0 else "PASS"
+        ),
+        evidence=(
+            "Service identity does not resolve; effective administrative capabilities were not checked."
+            if service is None else
+            "Administrative capabilities are assigned directly or through one or more roles."
+            if service_admin_capabilities + service_role_admin_capabilities > 0 else
+            "No tenant-administration capabilities are assigned directly or through roles."
+        ),
+        remediation=None if service is None or service_admin_capabilities + service_role_admin_capabilities == 0 else "Remove administrative capability grants from the service user and its assigned roles under operator review.",
+    ))
     checks.append(CheckResult(
         id="identity.service_user",
         status=service_status,
@@ -454,7 +485,12 @@ def inspect_bootstrap_records(
         duplicate_acl_tuples=duplicate_acl_tuples,
     )
 
-    bootstrap_records_present = any((human_exists, tenant_exists, service_exists, dataset_exists))
+    bootstrap_records_present = any(
+        int(counts_row[key]) > 0 for key in (
+            "principals", "users", "tenants", "memberships", "roles",
+            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
+        )
+    )
     hard_failures = any(check.status == "FAIL" for check in checks)
     review_required = not metadata_ok and dataset_exists
     all_expected = all((
