@@ -7,7 +7,7 @@
 
 Do not use the `alice_app` application role, a database owner, or a PostgreSQL superuser for the preflight. The CLI independently sets a READ ONLY transaction, but the connection role must also lack write and administration privileges.
 
-The preflight reads only these safe columns:
+The preflight reads only these safe columns. Its schema check also verifies the presence of the columns it actually queries; it does not require unrelated fields such as email addresses, password-verification state, tenant names, dataset names or capability grantor IDs.
 
 | Table | Columns read |
 |---|---|
@@ -21,7 +21,7 @@ The preflight reads only these safe columns:
 | datasets | id, owner_id, tenant_id |
 | permissions | id, name |
 | acls | id, principal_id, permission_id, dataset_id |
-| dataset_database | dataset_id, owner_id, and provider/handler columns only if they exist |
+| dataset_database | dataset_id, owner_id, and graph_database_provider / graph_database_handler only when those columns exist |
 
 It does not need `users.email`, password hashes, API-key records, graph connection JSON, encrypted passwords, documents, embeddings, or memory content.
 
@@ -85,7 +85,15 @@ WHERE table_schema = 'public'
 ORDER BY ordinal_position;
 ```
 
-If `graph_database_provider` and `graph_database_handler` are separate columns, grant SELECT on those two columns only. If they are absent or embedded in connection metadata, do not grant access to the connection JSON to make the check pass; the preflight will report REVIEW_REQUIRED until the metadata contract is reviewed.
+If `graph_database_provider` and/or `graph_database_handler` exist as separate columns, grant SELECT on each existing column only:
+
+```sql
+-- Run only for columns confirmed present by the catalog query above.
+GRANT SELECT (graph_database_provider, graph_database_handler)
+    ON TABLE public.dataset_database TO alice_preflight_ro;
+```
+
+If only one exists, grant only that one. If they are absent or embedded in connection metadata, do not grant access to the connection JSON to make the check pass; the preflight will report REVIEW_REQUIRED until the metadata contract is reviewed.
 
 Do not grant SELECT on all tables, do not grant sequence privileges, do not grant role membership, and do not add default privileges for future tables. If Cognee migrations or object ownership change, review and reapply only the required column grants.
 
