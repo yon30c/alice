@@ -140,7 +140,7 @@ set -a
 . ./.env
 set +a
 export ALICE_PREFLIGHT_DATABASE_URL='postgresql+psycopg://alice_preflight_ro@127.0.0.1:5432/alice'
-python scripts/cognee_bootstrap_preflight.py --config config/cognee-bootstrap-preflight.example.json
+python -m scripts.cognee_bootstrap_preflight --config config/cognee-bootstrap-preflight.example.json
 ```
 
 Use the example config with all selectors null only while the Cognee identity store is empty. Once a human or tenant exists, replace the corresponding selectors with their exact UUIDs. Never put credentials in the JSON file or command arguments.
