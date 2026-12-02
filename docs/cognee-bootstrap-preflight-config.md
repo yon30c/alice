@@ -19,7 +19,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | PostgresTarget | non-secret database label, schema, read_only_role_required | Schema is explicitly public; read-only role is mandatory |
 | GraphTarget | provider, dataset handler, encryption-key environment-variable name | Exact reviewed pair neo4j / neo4j_community; never store key value |
 | ModelTarget | LLM provider/model and embedding provider/model | Both providers must be explicitly ollama |
-| SecurityTarget | backend ACL flag, Cognee HTTP auth requirement, API-key topology flag | Backend ACL must be true; initial in-process topology does not use API keys |
+| SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | human user UUID, tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; never infer from first row, email, default user or Cognee state |
 
 The JSON Schema is the language-neutral validation contract. The Python model must enforce equivalent constraints, including UUID parsing and rejection of extra fields.
@@ -44,7 +44,7 @@ The implementation must:
 - avoid including email addresses, names or arbitrary operator-supplied selector labels in output;
 - map database connection exceptions to a stable error code and sanitized message.
 
-If the HTTP API is exposed and authentication is not required, classify the target as BLOCKED. If it is not exposed, the config may explicitly mark the HTTP-auth check not applicable; do not infer exposure from an unverified default.
+The operator must explicitly declare whether the Cognee HTTP API is exposed. If exposed, authentication-required must be true or the target is BLOCKED. If not exposed, authentication-required must be null and the check is NOT_APPLICABLE. Reject inconsistent combinations; do not infer exposure from an unverified default.
 
 ## 4. Report model
 
