@@ -30,7 +30,7 @@ IDS = (
 
 def config(*, complete: bool = True) -> PreflightConfig:
     return PreflightConfig.model_validate({
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "expected_cognee_version": "1.6.11",
         "postgres": {
             "database_label": "alice",
@@ -41,6 +41,10 @@ def config(*, complete: bool = True) -> PreflightConfig:
             "provider": "neo4j",
             "dataset_database_handler": "neo4j_community",
             "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY",
+        },
+        "vector": {
+            "provider": "pgvector",
+            "dataset_database_handler": "pgvector_shared",
         },
         "models": {
             "llm_provider": "ollama",
@@ -79,6 +83,7 @@ def report(
     statuses = {
         "config.backend_acl": "PASS",
         "config.graph_provider": "PASS",
+        "config.vector_provider": "PASS",
         "config.http_auth": "NOT_APPLICABLE",
         "config.local_models": "PASS",
         "config.neo4j_key": "PASS",
@@ -116,7 +121,7 @@ def report(
         for check_id, status in sorted(statuses.items())
     )
     return PreflightReport(
-        schema_version="1.1",
+        schema_version="1.2",
         config_fingerprint=preflight_config_fingerprint(config()),
         preflight_version="0.1.0",
         observed_at=datetime.now(timezone.utc),
@@ -126,6 +131,8 @@ def report(
             schema_name="public",
             graph_provider="neo4j",
             dataset_database_handler="neo4j_community",
+            vector_provider="pgvector",
+            vector_dataset_database_handler="pgvector_shared",
             llm_provider="ollama",
             embedding_provider="ollama",
         ),
@@ -170,6 +177,14 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
                 PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,
             ),
         )
+
+    def test_vector_target_mismatch_blocks_planning(self) -> None:
+        original = report(present=True)
+        mismatched_target = original.target.model_copy(update={"vector_dataset_database_handler": "pgvector"})
+        mismatched = original.model_copy(update={"target": mismatched_target})
+        plan = build_plan_from_preflight(config(), mismatched)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
 
     def test_consistent_preflight_maps_to_no_op(self) -> None:
         plan = build_plan_from_preflight(config(), report(present=True))
