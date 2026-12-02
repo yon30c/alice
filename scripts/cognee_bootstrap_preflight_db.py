@@ -49,35 +49,59 @@ _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
     }),
 }
 
-_EXPECTED_CONSTRAINTS = frozenset({
-    ("principals", "principals_pkey"),
-    ("users", "users_pkey"),
-    ("users", "users_id_fkey"),
-    ("users", "users_tenant_id_fkey"),
-    ("users", "fk_users_parent_user_id_users"),
-    ("tenants", "tenants_pkey"),
-    ("tenants", "tenants_id_fkey"),
-    ("user_tenants", "user_tenants_pkey"),
-    ("user_tenants", "user_tenants_user_id_fkey"),
-    ("user_tenants", "user_tenants_tenant_id_fkey"),
-    ("roles", "roles_pkey"),
-    ("roles", "roles_id_fkey"),
-    ("roles", "uq_roles_tenant_id_name"),
-    ("user_roles", "user_roles_pkey"),
-    ("user_roles", "user_roles_user_id_fkey"),
-    ("user_roles", "user_roles_role_id_fkey"),
-    ("principal_capabilities", "principal_capabilities_pkey"),
-    ("principal_capabilities", "principal_capabilities_principal_id_fkey"),
-    ("principal_capabilities", "principal_capabilities_tenant_id_fkey"),
-    ("permissions", "permissions_pkey"),
-    ("acls", "acls_pkey"),
-    ("acls", "acls_permission_id_fkey"),
-    ("acls", "acls_dataset_id_fkey"),
-    ("datasets", "datasets_pkey"),
-    ("dataset_database", "dataset_database_pkey"),
-    ("dataset_database", "dataset_database_dataset_id_fkey"),
-    ("dataset_database", "dataset_database_owner_id_fkey"),
-})
+# Each entry freezes the structural meaning of a reviewed constraint:
+# (kind, source columns, referenced table, referenced columns, delete action).
+# PostgreSQL pg_constraint codes: p=primary key, u=unique, f=foreign key;
+# delete action n=SET NULL. None means the action is not part of this contract.
+_EXPECTED_CONSTRAINTS = {
+    ("principals", "principals_pkey"): ("p", ("id",), None, (), None),
+    ("users", "users_pkey"): ("p", ("id",), None, (), None),
+    ("users", "users_id_fkey"): ("f", ("id",), "principals", ("id",), None),
+    ("users", "users_tenant_id_fkey"): ("f", ("tenant_id",), "tenants", ("id",), None),
+    ("users", "fk_users_parent_user_id_users"): ("f", ("parent_user_id",), "users", ("id",), "n"),
+    ("tenants", "tenants_pkey"): ("p", ("id",), None, (), None),
+    ("tenants", "tenants_id_fkey"): ("f", ("id",), "principals", ("id",), None),
+    ("user_tenants", "user_tenants_pkey"): ("p", ("user_id", "tenant_id"), None, (), None),
+    ("user_tenants", "user_tenants_user_id_fkey"): ("f", ("user_id",), "users", ("id",), None),
+    ("user_tenants", "user_tenants_tenant_id_fkey"): ("f", ("tenant_id",), "tenants", ("id",), None),
+    ("roles", "roles_pkey"): ("p", ("id",), None, (), None),
+    ("roles", "roles_id_fkey"): ("f", ("id",), "principals", ("id",), None),
+    ("roles", "uq_roles_tenant_id_name"): ("u", ("tenant_id", "name"), None, (), None),
+    ("user_roles", "user_roles_pkey"): ("p", ("user_id", "role_id"), None, (), None),
+    ("user_roles", "user_roles_user_id_fkey"): ("f", ("user_id",), "users", ("id",), None),
+    ("user_roles", "user_roles_role_id_fkey"): ("f", ("role_id",), "roles", ("id",), None),
+    ("principal_capabilities", "principal_capabilities_pkey"): ("p", ("principal_id", "tenant_id", "capability"), None, (), None),
+    ("principal_capabilities", "principal_capabilities_principal_id_fkey"): ("f", ("principal_id",), "principals", ("id",), None),
+    ("principal_capabilities", "principal_capabilities_tenant_id_fkey"): ("f", ("tenant_id",), "tenants", ("id",), None),
+    ("permissions", "permissions_pkey"): ("p", ("id",), None, (), None),
+    ("acls", "acls_pkey"): ("p", ("id",), None, (), None),
+    ("acls", "acls_permission_id_fkey"): ("f", ("permission_id",), "permissions", ("id",), None),
+    ("acls", "acls_dataset_id_fkey"): ("f", ("dataset_id",), "datasets", ("id",), None),
+    ("datasets", "datasets_pkey"): ("p", ("id",), None, (), None),
+    ("dataset_database", "dataset_database_pkey"): ("p", ("dataset_id",), None, (), None),
+    ("dataset_database", "dataset_database_dataset_id_fkey"): ("f", ("dataset_id",), "datasets", ("id",), None),
+    ("dataset_database", "dataset_database_owner_id_fkey"): ("f", ("owner_id",), "principals", ("id",), None),
+}
+
+
+def _find_constraint_mismatches(observed: dict[tuple[str, str], dict[str, object]]) -> frozenset[tuple[str, str]]:
+    """Return missing, unvalidated or structurally divergent reviewed constraints."""
+    mismatches: set[tuple[str, str]] = set()
+    for key, expected in _EXPECTED_CONSTRAINTS.items():
+        actual = observed.get(key)
+        if actual is None:
+            mismatches.add(key)
+            continue
+        actual_shape = (
+            actual.get("kind"),
+            tuple(actual.get("columns") or ()),
+            actual.get("referenced_table"),
+            tuple(actual.get("referenced_columns") or ()),
+            actual.get("delete_action") if expected[4] is not None else None,
+        )
+        if actual_shape != expected or actual.get("validated") is not True:
+            mismatches.add(key)
+    return frozenset(mismatches)
 
 
 @contextmanager
@@ -235,18 +259,52 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         for column in required - observed.get(table, set())
     ))
 
-    constraints = connection.execute(text("""
-        SELECT rel.relname, con.conname
+    constraint_rows = connection.execute(text("""
+        SELECT
+            rel.relname AS table_name,
+            con.conname AS constraint_name,
+            con.contype AS kind,
+            ARRAY(
+                SELECT att.attname
+                FROM unnest(con.conkey) WITH ORDINALITY AS key_column(attnum, ord)
+                JOIN pg_attribute att
+                  ON att.attrelid = con.conrelid
+                 AND att.attnum = key_column.attnum
+                ORDER BY key_column.ord
+            ) AS columns,
+            referenced.relname AS referenced_table,
+            ARRAY(
+                SELECT att.attname
+                FROM unnest(con.confkey) WITH ORDINALITY AS key_column(attnum, ord)
+                JOIN pg_attribute att
+                  ON att.attrelid = con.confrelid
+                 AND att.attnum = key_column.attnum
+                ORDER BY key_column.ord
+            ) AS referenced_columns,
+            con.confdeltype AS delete_action,
+            con.convalidated AS validated
         FROM pg_constraint con
         JOIN pg_class rel ON rel.oid = con.conrelid
         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+        LEFT JOIN pg_class referenced ON referenced.oid = con.confrelid
         WHERE ns.nspname = :schema
           AND rel.relname = ANY(:tables)
         ORDER BY rel.relname, con.conname
-    """), {"schema": schema, "tables": sorted(required_tables)}).all()
-    constraint_pairs = frozenset((str(table), str(name)) for table, name in constraints)
+    """), {"schema": schema, "tables": sorted(required_tables)}).mappings().all()
+    observed_constraints: dict[tuple[str, str], dict[str, object]] = {}
+    for row in constraint_rows:
+        key = (str(row["table_name"]), str(row["constraint_name"]))
+        observed_constraints[key] = {
+            "kind": str(row["kind"]),
+            "columns": tuple(row["columns"] or ()),
+            "referenced_table": str(row["referenced_table"]) if row["referenced_table"] is not None else None,
+            "referenced_columns": tuple(row["referenced_columns"] or ()),
+            "delete_action": str(row["delete_action"]),
+            "validated": bool(row["validated"]),
+        }
+    constraint_pairs = frozenset(observed_constraints)
     constraint_names = frozenset(name for _, name in constraint_pairs)
-    missing_constraints = _EXPECTED_CONSTRAINTS - constraint_pairs
+    missing_constraints = _find_constraint_mismatches(observed_constraints)
 
     parent_user_nullable = connection.execute(text("""
         SELECT NOT a.attnotnull
@@ -357,8 +415,8 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         id="db.schema.constraints",
         status="FAIL" if missing_constraints else "PASS",
         evidence=(
-            "One or more expected Cognee keys or foreign keys are missing."
-            if missing_constraints else "Expected primary, foreign and unique constraints are present."
+            "One or more expected Cognee constraints are missing, unvalidated, or structurally different."
+            if missing_constraints else "Expected primary, foreign and unique constraints match their reviewed columns and references."
         ),
         remediation="Review constraint drift manually before proceeding."
         if missing_constraints else None,
