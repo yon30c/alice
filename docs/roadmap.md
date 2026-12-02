@@ -13,7 +13,7 @@
 
 ## A1 — Local integration proof
 
-- [x] Select exact direct dependency pins: `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11`.
+- [x] Select direct dependencies: exact pins `pydantic-ai-slim[openai]==2.77.0`, `cognee==1.6.11`; compatible ranges `pydantic>=2.10,<3`, `sqlalchemy>=2.0.25,<3` for preflight.
 - [x] Add a manual PydanticAI tool-cycle script using the selected Ollama model.
 - [x] Add a manual Cognee remember/recall script using local Ollama providers.
 - [x] Document user-level uv installation, environment preparation and manual validation steps.
