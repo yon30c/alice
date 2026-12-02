@@ -32,7 +32,7 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 
 **Reason:** separate knowledge/memory processing from reliable session and approval records.
 
-**Open item:** verify Cognee's current local provider configuration, persistence dependencies and network behavior during A1. Do not assume defaults are local.
+**Open item:** verify the current PostgreSQL/PGVector + Neo4j storage configuration end to end, including persistence and local-only inference. Do not assume defaults are local.
 
 ## ADR-005 — API and tool interoperability
 
@@ -64,6 +64,22 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 
 **Decision:** pin `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11` as direct A1 dependencies. Use uv for the isolated environment and generate the transitive lockfile on the target Debian host.
 
-**Reason:** the selected versions are current published releases and declare compatibility with Python 3.13. PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee supports local Ollama providers for both generation and embeddings, plus embedded graph/vector stores.
+**Reason:** PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee is configured to use local Ollama for both generation and embeddings. The current host storage configuration uses PostgreSQL/PGVector for relational/vector data and Neo4j for graph storage; it supersedes the original embedded Ladybug/LanceDB proposal.
 
 **Constraints:** configure both Cognee providers explicitly to prevent default OpenAI routing; keep the existing models and Ollama service unchanged; verify the live embedding dimension before ingesting; do not claim A1 complete until the user supplies host output.
+
+## ADR-010 — Explicit Cognee service identity and least-privilege memory access
+
+**Decision:** all Alice MemoryGateway operations must use an explicit, non-superuser Cognee service identity. The human user owns the personal tenant; the Alice service identity is only a tenant member. The service receives no tenant-administration capabilities and no role named `admin`. Dataset access is explicitly provisioned for the operations Alice actually needs.
+
+**Reason:** Cognee 1.6.11 falls back to a lazily created default superuser when some permission checks receive `user=None`. Its `create_authorized_dataset` helper grants `read`, `write`, `delete` and `share` to the user, and also grants all four to `parent_user_id` when configured. Its authorized dataset-sharing helper checks the sharer's `share` permission but does not enforce that the recipient belongs to the same tenant. These defaults are broader than Alice's security model.
+
+**Constraints:**
+- Missing Cognee identity must fail closed; never use the implicit default user.
+- Do not set `parent_user_id` merely to associate Alice with the human owner.
+- Do not expose Cognee user/tenant management, capability grants, or ACL grant/revoke APIs to the model.
+- Alice must not receive `share` or `delete` by default.
+- Enforce same-tenant recipient checks in Alice before any ACL sharing operation.
+- Do not provision users, tenants, datasets or ACLs until the required memory operations and exact permissions have been verified.
+
+See [Cognee authorization review](cognee-authorization-review.md) for source references and implementation notes.
