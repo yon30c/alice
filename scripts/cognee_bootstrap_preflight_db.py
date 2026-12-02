@@ -231,6 +231,33 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
     constraint_names = frozenset(str(name) for name in constraints)
     missing_constraints = _EXPECTED_CONSTRAINTS - constraint_names
 
+    parent_user_nullable = connection.execute(text("""
+        SELECT NOT a.attnotnull
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema
+          AND c.relname = 'users'
+          AND a.attname = 'parent_user_id'
+          AND a.attnum > 0
+          AND NOT a.attisdropped
+    """), {"schema": schema}).scalar_one_or_none()
+    parent_user_fk_definition = connection.execute(text("""
+        SELECT pg_get_constraintdef(con.oid)
+        FROM pg_constraint con
+        JOIN pg_class rel ON rel.oid = con.conrelid
+        JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+        WHERE ns.nspname = :schema
+          AND rel.relname = 'users'
+          AND con.conname = 'users_parent_user_id_fkey'
+          AND con.contype = 'f'
+    """), {"schema": schema}).scalar_one_or_none()
+    parent_user_fk_ok = bool(
+        parent_user_fk_definition
+        and "REFERENCES users(id)" in str(parent_user_fk_definition).replace(" ", "")
+        and "ON DELETE SET NULL" in str(parent_user_fk_definition).upper()
+    )
+
     triggers = connection.execute(text("""
         SELECT c.relname, t.tgname
         FROM pg_trigger t
@@ -302,6 +329,16 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         ),
         remediation="Review constraint drift manually before proceeding."
         if missing_constraints else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.parent_user",
+        status="PASS" if parent_user_nullable is True and parent_user_fk_ok else "FAIL",
+        evidence=(
+            "users.parent_user_id is nullable and its foreign key uses ON DELETE SET NULL."
+            if parent_user_nullable is True and parent_user_fk_ok else
+            "users.parent_user_id nullability or its reviewed ON DELETE SET NULL foreign key differs."
+        ),
+        remediation="Review the users.parent_user_id column and foreign key definition against the pinned Cognee schema.",
     ))
     checks.append(CheckResult(
         id="db.schema.triggers",
