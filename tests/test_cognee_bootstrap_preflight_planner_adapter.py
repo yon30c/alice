@@ -177,6 +177,9 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
                 PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,
             ),
         )
+        self.assertTrue(plan.requires_operator_approval)
+        self.assertFalse(plan.execution_authorized)
+        self.assertTrue(any("proposal only" in gate for gate in plan.manual_gates))
 
     def test_vector_target_mismatch_blocks_planning(self) -> None:
         original = report(present=True)
@@ -198,6 +201,9 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         )
         self.assertEqual(plan.state, BootstrapState.PARTIAL)
         self.assertEqual(plan.operations, (PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,))
+        self.assertTrue(plan.requires_operator_approval)
+        self.assertFalse(plan.execution_authorized)
+        self.assertTrue(any("proposal only" in gate for gate in plan.manual_gates))
 
     def test_empty_report_with_present_entities_blocks_planning(self) -> None:
         contradictory = report(present=True, overall_state="EMPTY")
@@ -244,6 +250,9 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         )
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
+
+        self.assertFalse(plan.requires_operator_approval)
+        self.assertFalse(plan.execution_authorized)
 
     def test_acl_duplicate_failure_blocks_planning(self) -> None:
         duplicate_checks = tuple(
