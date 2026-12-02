@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from cognee_bootstrap_preflight_contracts import (
+from scripts.cognee_bootstrap_preflight_contracts import (
     CheckResult,
     EntityState,
     EntityStates,
