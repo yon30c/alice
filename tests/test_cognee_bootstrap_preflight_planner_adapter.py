@@ -229,6 +229,12 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
+    def test_partial_report_with_all_phases_consistent_blocks(self) -> None:
+        contradictory = report(present=True, overall_state="PARTIAL")
+        plan = build_plan_from_preflight(config(), contradictory)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
     def test_partial_report_without_established_selected_phase_blocks(self) -> None:
         partial_empty = report(overall_state="PARTIAL")
         plan = build_plan_from_preflight(config(), partial_empty)
