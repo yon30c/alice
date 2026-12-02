@@ -142,6 +142,23 @@ class StaticConfigurationTests(unittest.TestCase):
         self.assertEqual(by_id["config.vector_provider"].status, "PASS")
         self.assertEqual(by_id["config.http_auth"].status, "NOT_APPLICABLE")
 
+    def test_wrong_vector_provider_or_handler_is_a_hard_failure(self) -> None:
+        config = PreflightConfig.model_validate(valid_config_dict())
+        for key, value in (
+            ("VECTOR_DB_PROVIDER", "lancedb"),
+            ("VECTOR_DATASET_DATABASE_HANDLER", "pgvector"),
+        ):
+            with self.subTest(key=key):
+                env = valid_environment()
+                env[key] = value
+                checks = evaluate_static_configuration(
+                    config,
+                    observed_cognee_version="1.6.11",
+                    environment=env,
+                )
+                vector_check = next(check for check in checks if check.id == "config.vector_provider")
+                self.assertEqual(vector_check.status, "FAIL")
+
     def test_wrong_cognee_version_is_a_hard_failure(self) -> None:
         config = PreflightConfig.model_validate(valid_config_dict())
         checks = evaluate_static_configuration(
