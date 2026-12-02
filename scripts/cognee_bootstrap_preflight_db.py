@@ -1,0 +1,296 @@
+"""Read-only PostgreSQL connection and Cognee schema inspection.
+
+No Cognee modules, ORM models, migration helpers, or Docker APIs are imported.
+Every inspection statement is a fixed SELECT and the connection is placed in a
+server-enforced read-only transaction before any query is executed.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Iterator
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Connection, URL, make_url
+from sqlalchemy.pool import NullPool
+
+from cognee_bootstrap_preflight_contracts import CheckResult
+
+
+class PreflightDatabaseError(RuntimeError):
+    """Sanitized database failure; deliberately excludes driver exception text."""
+
+
+@dataclass(frozen=True)
+class DatabaseInspection:
+    checks: tuple[CheckResult, ...]
+    present_tables: frozenset[str]
+    missing_tables: frozenset[str]
+    missing_columns: tuple[tuple[str, str], ...]
+    constraint_names: frozenset[str]
+    unexpected_triggers: tuple[tuple[str, str], ...]
+    acl_unique_index_present: bool
+
+
+_REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
+    "principals": frozenset({"id", "type"}),
+    "users": frozenset({"id", "tenant_id", "parent_user_id", "email", "is_active", "is_superuser", "is_verified"}),
+    "tenants": frozenset({"id", "name", "owner_id"}),
+    "user_tenants": frozenset({"user_id", "tenant_id"}),
+    "roles": frozenset({"id", "tenant_id", "name"}),
+    "user_roles": frozenset({"user_id", "role_id"}),
+    "principal_capabilities": frozenset({"principal_id", "tenant_id", "capability", "granted_by"}),
+    "datasets": frozenset({"id", "name", "owner_id", "tenant_id"}),
+    "permissions": frozenset({"id", "name"}),
+    "acls": frozenset({"id", "principal_id", "permission_id", "dataset_id"}),
+    "dataset_database": frozenset({"dataset_id", "owner_id"}),
+}
+
+_EXPECTED_CONSTRAINTS = frozenset({
+    "principals_pkey",
+    "users_pkey",
+    "users_tenant_id_fkey",
+    "users_parent_user_id_fkey",
+    "tenants_pkey",
+    "user_tenants_pkey",
+    "user_tenants_user_id_fkey",
+    "user_tenants_tenant_id_fkey",
+    "roles_pkey",
+    "roles_tenant_id_name_key",
+    "user_roles_pkey",
+    "user_roles_user_id_fkey",
+    "user_roles_role_id_fkey",
+    "principal_capabilities_pkey",
+    "permissions_pkey",
+    "permissions_name_key",
+    "acls_pkey",
+    "acls_permission_id_fkey",
+    "acls_principal_id_fkey",
+    "acls_dataset_id_fkey",
+    "datasets_pkey",
+    "dataset_database_pkey",
+    "dataset_database_dataset_id_fkey",
+    "dataset_database_owner_id_fkey",
+})
+
+
+@contextmanager
+def read_only_postgres_connection(database_url: str) -> Iterator[Connection]:
+    """Yield a PostgreSQL connection inside a verified read-only transaction.
+
+    The URL is accepted only from a protected operator environment variable by
+    the future CLI. It is never included in errors, reports, or log messages.
+    """
+    engine = None
+    connection = None
+    transaction = None
+    try:
+        parsed: URL = make_url(database_url)
+        if not parsed.drivername.startswith("postgresql"):
+            raise PreflightDatabaseError("The preflight database URL must use PostgreSQL.")
+        engine = create_engine(
+            parsed,
+            echo=False,
+            hide_parameters=True,
+            poolclass=NullPool,
+            pool_pre_ping=False,
+            connect_args={"connect_timeout": 5, "application_name": "alice-cognee-preflight"},
+        )
+        connection = engine.connect()
+        transaction = connection.begin()
+        connection.execute(text("SET TRANSACTION READ ONLY"))
+        read_only = connection.execute(
+            text("SELECT current_setting('transaction_read_only') = 'on'")
+        ).scalar_one()
+        if read_only is not True:
+            raise PreflightDatabaseError("PostgreSQL did not confirm a read-only transaction.")
+        yield connection
+    except PreflightDatabaseError:
+        raise
+    except Exception:
+        raise PreflightDatabaseError(
+            "PostgreSQL preflight connection or read-only inspection failed; details were redacted."
+        ) from None
+    finally:
+        if transaction is not None and transaction.is_active:
+            transaction.rollback()
+        if connection is not None:
+            connection.close()
+        if engine is not None:
+            engine.dispose()
+
+
+def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckResult, ...]:
+    """Verify role attributes and effective write privileges for the target schema."""
+    role = connection.execute(text("""
+        SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
+               r.rolbypassrls,
+               has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_schema,
+               has_schema_privilege(current_user, :schema, 'CREATE') AS can_create_objects,
+               EXISTS (
+                   SELECT 1
+                   FROM pg_class c
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE n.nspname = :schema
+                     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                     AND has_table_privilege(
+                         current_user, c.oid,
+                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
+                     )
+               ) AS can_write_existing_objects
+        FROM pg_roles r
+        WHERE r.rolname = current_user
+    """), {"schema": schema}).mappings().one_or_none()
+
+    if role is None:
+        return (CheckResult(
+            id="db.role.read_only",
+            status="FAIL",
+            evidence="The connected PostgreSQL role could not be classified.",
+            remediation="Use a dedicated least-privilege PostgreSQL role.",
+        ),)
+
+    privileged = any(bool(role[key]) for key in (
+        "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
+        "rolbypassrls", "can_create_schema", "can_create_objects",
+        "can_write_existing_objects",
+    ))
+    return (CheckResult(
+        id="db.role.read_only",
+        status="FAIL" if privileged else "PASS",
+        evidence=(
+            "The connected role has elevated or effective write privileges."
+            if privileged
+            else "The connected role has no detected elevated or effective write privileges in the target schema."
+        ),
+        remediation="Use a dedicated SELECT-only role with no inherited write grants." if privileged else None,
+    ),)
+
+
+def inspect_cognee_schema(connection: Connection, schema: str = "public") -> DatabaseInspection:
+    """Inspect required Cognee tables, columns, constraints and triggers via SELECT."""
+    columns = connection.execute(text("""
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = :schema
+        ORDER BY table_name, ordinal_position
+    """), {"schema": schema}).all()
+
+    observed: dict[str, set[str]] = {}
+    for table_name, column_name in columns:
+        observed.setdefault(str(table_name), set()).add(str(column_name))
+
+    required_tables = frozenset(_REQUIRED_COLUMNS)
+    present_tables = frozenset(required_tables.intersection(observed))
+    missing_tables = required_tables - present_tables
+    missing_columns = tuple(sorted(
+        (table, column)
+        for table, required in _REQUIRED_COLUMNS.items()
+        for column in required - observed.get(table, set())
+    ))
+
+    constraints = connection.execute(text("""
+        SELECT con.conname
+        FROM pg_constraint con
+        JOIN pg_class rel ON rel.oid = con.conrelid
+        JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+        WHERE ns.nspname = :schema
+          AND rel.relname = ANY(:tables)
+        ORDER BY con.conname
+    """), {"schema": schema, "tables": sorted(required_tables)}).scalars().all()
+    constraint_names = frozenset(str(name) for name in constraints)
+    missing_constraints = _EXPECTED_CONSTRAINTS - constraint_names
+
+    triggers = connection.execute(text("""
+        SELECT c.relname, t.tgname
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema
+          AND c.relname = ANY(:tables)
+          AND NOT t.tgisinternal
+        ORDER BY c.relname, t.tgname
+    """), {"schema": schema, "tables": sorted(required_tables)}).all()
+    unexpected_triggers = tuple((str(table), str(trigger)) for table, trigger in triggers)
+
+    unique_acl_index = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_index i
+            JOIN pg_class t ON t.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = :schema
+              AND t.relname = 'acls'
+              AND i.indisunique
+              AND i.indnkeyatts = 3
+              AND (
+                  SELECT array_agg(a.attname ORDER BY a.attname)
+                  FROM unnest(i.indkey) WITH ORDINALITY k(attnum, ord)
+                  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+                  WHERE k.ord <= i.indnkeyatts
+              ) = ARRAY['dataset_id', 'permission_id', 'principal_id']::name[]
+        )
+    """), {"schema": schema}).scalar_one()
+
+    checks: list[CheckResult] = []
+    checks.append(CheckResult(
+        id="db.schema.tables",
+        status="FAIL" if missing_tables else "PASS",
+        evidence=(
+            "One or more required Cognee tables are missing."
+            if missing_tables else "All required Cognee authorization and dataset tables exist."
+        ),
+        remediation="Review the installed Cognee schema and migration history; do not auto-migrate."
+        if missing_tables else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.columns",
+        status="FAIL" if missing_columns else "PASS",
+        evidence=(
+            "One or more required Cognee columns are missing."
+            if missing_columns else "All required security-relevant Cognee columns exist."
+        ),
+        remediation="Review schema drift against the pinned Cognee version; do not auto-migrate."
+        if missing_columns else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.constraints",
+        status="FAIL" if missing_constraints else "PASS",
+        evidence=(
+            "One or more expected Cognee keys or foreign keys are missing."
+            if missing_constraints else "Expected primary, foreign and unique constraints are present."
+        ),
+        remediation="Review constraint drift manually before proceeding."
+        if missing_constraints else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.triggers",
+        status="WARN" if unexpected_triggers else "PASS",
+        evidence=(
+            "Non-internal triggers exist on protected Cognee tables; their behavior was not executed or trusted."
+            if unexpected_triggers else "No non-internal triggers exist on protected Cognee tables."
+        ),
+        remediation="Review every trigger definition before treating the database as consistent."
+        if unexpected_triggers else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.acl_unique_index",
+        status="WARN" if unique_acl_index else "PASS",
+        evidence=(
+            "A unique ACL tuple index exists; this differs from the reviewed baseline and needs review."
+            if unique_acl_index else "No unique ACL tuple index exists; duplicate detection remains an application responsibility."
+        ),
+        remediation="Review the index migration and update the approved schema contract if intentional."
+        if unique_acl_index else None,
+    ))
+
+    return DatabaseInspection(
+        checks=tuple(sorted(checks, key=lambda item: item.id)),
+        present_tables=present_tables,
+        missing_tables=frozenset(missing_tables),
+        missing_columns=missing_columns,
+        constraint_names=constraint_names,
+        unexpected_triggers=unexpected_triggers,
+        acl_unique_index_present=bool(unique_acl_index),
+    )
