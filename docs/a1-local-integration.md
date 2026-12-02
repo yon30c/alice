@@ -26,7 +26,7 @@ No model downloads or Ollama service changes are part of A1. Cognee may fetch th
 
 ## Dependency pins
 
-The project pins the direct dependencies:
+The project declares these direct dependencies:
 
 - `pydantic-ai-slim[openai]==2.77.0` — PydanticAI's OpenAI-compatible/Ollama provider.
 - `cognee==1.6.11` — local memory engine.
