@@ -27,6 +27,17 @@ class BootstrapRecordInspection:
     review_required: bool
 
 
+_BOOTSTRAP_COUNT_KEYS = (
+    "principals", "users", "tenants", "memberships", "roles",
+    "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
+)
+
+
+def has_bootstrap_records(counts: dict[str, int]) -> bool:
+    """Treat any Cognee bootstrap-table row, including orphaned rows, as non-empty."""
+    return any(int(counts.get(key, 0)) > 0 for key in _BOOTSTRAP_COUNT_KEYS)
+
+
 def inspect_bootstrap_records(
     connection: Connection,
     selectors: IdentitySelectors,
@@ -238,10 +249,7 @@ def inspect_bootstrap_records(
         and selectors.tenant_id is None
         and selectors.service_user_id is None
         and selectors.personal_dataset_id is None
-        and any(counts_row[key] > 0 for key in (
-            "principals", "users", "tenants", "memberships", "roles",
-            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
-        ))
+        and has_bootstrap_records(dict(counts_row))
     )
     missing_human_with_unselected_users = (
         selectors.human_user_id is None and users_count > 0
@@ -485,12 +493,7 @@ def inspect_bootstrap_records(
         duplicate_acl_tuples=duplicate_acl_tuples,
     )
 
-    bootstrap_records_present = any(
-        int(counts_row[key]) > 0 for key in (
-            "principals", "users", "tenants", "memberships", "roles",
-            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
-        )
-    )
+    bootstrap_records_present = has_bootstrap_records(dict(counts_row))
     hard_failures = any(check.status == "FAIL" for check in checks)
     review_required = not metadata_ok and dataset_exists
     all_expected = all((
