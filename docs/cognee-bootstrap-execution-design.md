@@ -11,6 +11,7 @@ The operator ran the read-only preflight against the live `alice` PostgreSQL dat
 - all applicable static configuration, PostgreSQL endpoint, read-only role, schema, constraints, unique-index, RLS, trigger and Cognee-version checks passed;
 - every inspected bootstrap table count was zero;
 - no human, tenant, service-user or dataset selector was supplied;
+- consequently, adapting this live `EMPTY` report with the current example configuration must fail closed with `CONFLICT` and zero proposed operations until all four stable UUID selectors are explicitly configured;
 - `write_operations` was empty and `mutations_performed` was false.
 
 This is evidence that the inspected relational state is empty and structurally compatible with the reviewed Cognee pin. It is not evidence that Neo4j can be provisioned, that graph ingestion works, or that the bootstrap is authorized to write.
