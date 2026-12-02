@@ -98,6 +98,8 @@ def build_plan_from_preflight(
         target.schema_name == config.postgres.schema_name,
         target.graph_provider == config.graph.provider,
         target.dataset_database_handler == config.graph.dataset_database_handler,
+        target.vector_provider == config.vector.provider,
+        target.vector_dataset_database_handler == config.vector.dataset_database_handler,
         target.llm_provider == config.models.llm_provider,
         target.embedding_provider == config.models.embedding_provider,
     ))
@@ -113,6 +115,7 @@ def build_plan_from_preflight(
         "runtime.cognee_version",
         "config.postgres_target",
         "config.graph_provider",
+        "config.vector_provider",
         "config.local_models",
         "config.backend_acl",
         "config.neo4j_key",
