@@ -70,7 +70,6 @@ _EXPECTED_CONSTRAINTS = frozenset({
     ("principal_capabilities", "principal_capabilities_principal_id_fkey"),
     ("principal_capabilities", "principal_capabilities_tenant_id_fkey"),
     ("permissions", "permissions_pkey"),
-    ("permissions", "permissions_name_key"),
     ("acls", "acls_pkey"),
     ("acls", "acls_permission_id_fkey"),
     ("acls", "acls_dataset_id_fkey"),
@@ -299,6 +298,21 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         ORDER BY c.relname
     """), {"schema": schema, "tables": sorted(required_tables)}).scalars().all()
 
+    unique_permissions_name_index = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_index i
+            JOIN pg_class t ON t.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
+            WHERE n.nspname = :schema
+              AND t.relname = 'permissions'
+              AND i.indisunique
+              AND i.indnkeyatts = 1
+              AND a.attname = 'name'
+        )
+    """), {"schema": schema}).scalar_one()
+
     unique_acl_index = connection.execute(text("""
         SELECT EXISTS (
             SELECT 1
@@ -378,6 +392,17 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         ),
         remediation="Review RLS policies and prove that the preflight role can see every relevant row."
         if rls_tables else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.permissions_name_unique",
+        status="PASS" if unique_permissions_name_index else "FAIL",
+        evidence=(
+            "The permissions.name column has a unique index."
+            if unique_permissions_name_index else
+            "The permissions.name column is missing its expected unique index."
+        ),
+        remediation="Review the permissions.name uniqueness invariant against the pinned Cognee schema."
+        if not unique_permissions_name_index else None,
     ))
     checks.append(CheckResult(
         id="db.schema.acl_unique_index",
