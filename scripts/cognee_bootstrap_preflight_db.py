@@ -110,7 +110,7 @@ def _has_valid_unique_full_column_index(
 ) -> bool:
     """Require a valid, ready, non-partial, non-expression unique index on one key column."""
     return any(
-        index.get("unique") is True
+        index.get("is_unique") is True
         and index.get("valid") is True
         and index.get("ready") is True
         and index.get("non_partial") is True
@@ -375,7 +375,7 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
 
     permissions_name_indexes = connection.execute(text("""
         SELECT
-            i.indisunique AS unique,
+            i.indisunique AS is_unique,
             i.indisvalid AS valid,
             i.indisready AS ready,
             i.indpred IS NULL AS non_partial,
