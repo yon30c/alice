@@ -54,7 +54,8 @@
 - [x] Add effective read-only role privilege and Cognee catalog/constraint/trigger inspection.
 - [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
 - [x] Add operator-only CLI, redacted JSON report and stable exit codes.
-- [ ] Validate JSON Schemas, Pydantic contracts and CLI behavior with tests on the user's development environment.
+- [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
+- [ ] Run the offline tests and validate both JSON Schemas on the user's development environment.
 - [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions.
 - [ ] Run the preflight on Debian and review the redacted report.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
