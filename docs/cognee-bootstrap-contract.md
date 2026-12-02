@@ -2,7 +2,7 @@
 
 **Status:** design contract; provisioning code is not implemented.  
 **Target:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community.  
-**Related:** [MemoryGateway contract](memory-gateway-contract.md), [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md), [read-only preflight specification](cognee-bootstrap-preflight.md).
+**Related:** [Bootstrap execution design](cognee-bootstrap-execution-design.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md), [read-only preflight specification](cognee-bootstrap-preflight.md).
 
 ## Purpose
 
@@ -199,6 +199,8 @@ Stop without further writes when any of the following occurs:
 - the bootstrap cannot establish whether a prior write committed.
 
 A failure report must identify the failed invariant and safe next inspection step without printing secrets.
+
+The concrete execution boundary, plan/apply separation, advisory-lock strategy, credential decision, permission-row bootstrap requirement and source-verification gates are detailed in [Bootstrap execution design](cognee-bootstrap-execution-design.md).
 
 ## Implementation and acceptance sequence
 
