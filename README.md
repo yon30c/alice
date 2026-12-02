@@ -57,6 +57,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 
 ## Repository map
 
+- [Alice v0.1 scope and priorities](docs/v0.1-scope.md)
+
 - [Architecture](docs/architecture.md)
 - [Roadmap and acceptance criteria](docs/roadmap.md)
 - [Architecture decisions](docs/decisions.md)
