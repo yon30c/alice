@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The operator previously confirmed 16 offline contract tests passed. The expanded test suite has not yet been run after the latest schema-name/index regression changes. The live CLI has now completed successfully with the dedicated SELECT-only role and classified the actual installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred.
+**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI completed successfully with the dedicated SELECT-only role and classified the actual installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is now version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter now maps this report into the Bootstrap Planner; its expanded offline tests have not been run by repository maintenance.
 
 ## 1. Scope
 
@@ -167,6 +167,7 @@ These tests do not exercise the database inspector or the CLI's real connection 
 4. Add a dedicated read-only PostgreSQL connection and verify server-side read-only transaction state. **Implemented; not executed.**
 5. Add catalog and narrowly scoped state SELECTs. **Implemented; host schema assumptions still need review.**
 6. Add classification and exit-code mapping. **Implemented; not executed.**
-7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Pending.**
+7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
+8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; adapter tests await operator execution.**
 
-**Validation status:** 16 offline contract tests passed before the latest metadata-column regression test; that new test awaits execution. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
+**Validation status:** Earlier offline contract tests passed before the latest planner-adapter and report-fingerprint changes. The new/expanded tests await operator execution. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
