@@ -43,7 +43,7 @@ Do not infer that these are the only internal effects of every optional Cognee f
 
 ### DatasetDatabase persistence and scope
 
-The Cognee 1.6.11 `DatasetDatabase` ORM model has `dataset_id` as its primary key and stores graph/vector provider, handler, URL, key and JSON connection-info fields. The row is one per dataset and is shared by the owner and ACL-granted users.
+The Cognee 1.6.11 `DatasetDatabase` ORM model has `dataset_id` as its primary key and stores separate graph and vector provider, handler, URL, key and JSON connection-info fields: `graph_database_provider`, `graph_dataset_database_handler`, `vector_database_provider` and `vector_dataset_database_handler` are all persisted independently. The row is one per dataset and is shared by the owner and ACL-granted users. The preflight must compare all four fields; checking only the graph pair is insufficient.
 
 `get_or_create_dataset_database(dataset_id, owner)`:
 - looks up the row by `dataset_id` alone, not by owner;
@@ -53,7 +53,9 @@ The Cognee 1.6.11 `DatasetDatabase` ORM model has `dataset_id` as its primary ke
 
 This lookup is intentionally not tenant- or owner-scoped itself. The security boundary is expected to have resolved and authorized the dataset before entering database context. Alice must therefore validate dataset ownership/tenant and ACL before calling any path that can trigger database-context provisioning; never treat the DatasetDatabase row lookup as authorization.
 
-The existing graph handler's encrypted connection metadata and Docker lifecycle remain separate concerns. A missing row can trigger physical provisioning; dataset deletion can remove the underlying named volume. Neither operation belongs in the request-time MemoryGateway surface.
+The selected graph handler `neo4j_community` provisions one Docker container and named volume per dataset, encrypts the generated per-dataset password, auto-starts a stopped container when resolving connection information, and removes the container and volume on dataset deletion. It requires Docker access from Cognee. The selected vector handler `pgvector_shared` creates a `ds_<dataset UUID>` schema in the shared relational database and ensures the pgvector extension exists; it avoids `CREATE DATABASE` but requires schema-creation privilege. A missing DatasetDatabase row can therefore trigger both Docker/container/volume provisioning and PostgreSQL schema creation. Neither operation belongs in the read-only preflight or request-time MemoryGateway surface.
+
+**Approved deployment target for the initial host:** graph provider/handler `neo4j` / `neo4j_community`; vector provider/handler `pgvector` / `pgvector_shared`. The read-only preflight must verify these exact pairs in environment configuration and in every selected DatasetDatabase row. No row currently exists in the empty host, so live persisted metadata cannot yet be compared.
 
 ## Gateway decisions
 
