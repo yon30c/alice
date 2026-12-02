@@ -129,7 +129,7 @@ A check failure is not automatically equivalent to an overall state without appl
 
 ## 9. Operator execution contract
 
-The CLI reads its protected JSON config from `--config` and the PostgreSQL URL from `ALICE_PREFLIGHT_DATABASE_URL`. It does not load a dotenv file, so the operator must explicitly export the required variables in the shell. The database URL must use a PostgreSQL SQLAlchemy driver supported by the installed environment. It is never printed or included in the report.
+The CLI reads its protected JSON config from `--config` and the PostgreSQL URL from `ALICE_PREFLIGHT_DATABASE_URL`. Start from [the example config](../config/cognee-bootstrap-preflight.example.json), and follow the [dedicated read-only role procedure](cognee-bootstrap-preflight-readonly-role.md) rather than connecting as `alice_app`. It does not load a dotenv file, so the operator must explicitly export the required variables in the shell. The database URL must use a PostgreSQL SQLAlchemy driver supported by the installed environment. It is never printed or included in the report. The role procedure uses column-level SELECT grants so the inspector does not need access to email addresses, password hashes, API keys, or graph connection JSON.
 
 The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
 
