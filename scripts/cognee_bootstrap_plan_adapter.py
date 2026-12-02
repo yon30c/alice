@@ -1,10 +1,12 @@
 """Pure adapter from a read-only Cognee preflight report to the bootstrap planner.
 
-No I/O is performed. The adapter accepts already-validated contracts and
-rejects reports that do not prove the exact configured target and selectors.
+No I/O is performed. Reports are bound to the exact validated configuration,
+and every critical observation must be present and internally coherent.
 """
 
 from __future__ import annotations
+
+from uuid import UUID
 
 from scripts.cognee_bootstrap_planner import (
     BootstrapPlan,
@@ -15,145 +17,164 @@ from scripts.cognee_bootstrap_planner import (
     build_bootstrap_plan,
 )
 from scripts.cognee_bootstrap_preflight_contracts import (
-    CheckResult,
+    EntityState,
     PreflightConfig,
     PreflightReport,
+    preflight_config_fingerprint,
 )
 
 
-_ALLOWED_PREFLIGHT_STATES = {"EMPTY", "PARTIAL", "CONSISTENT"}
+def _report_check_status(report: PreflightReport, check_id: str) -> str | None:
+    for check in report.checks:
+        if check.id == check_id:
+            return check.status
+    return None
 
 
-def _check_map(report: PreflightReport) -> dict[str, CheckResult]:
-    return {check.id: check for check in report.checks}
-
-
-def _phase_from_entity_check(
-    checks: dict[str, CheckResult],
-    *,
+def _report_phase(
+    entity: EntityState,
+    selector: UUID | None,
+    report: PreflightReport,
     check_id: str,
-    entity_exists: bool | None,
-    entity_matches_selector: bool | None,
-    opaque_id: str | None,
-    selector_id: object | None,
+    *,
+    additional_checks: tuple[str, ...] = (),
 ) -> PhaseObservation:
-    check = checks.get(check_id)
-    if check is None or selector_id is None:
+    """Translate one selector-bound entity and its invariant checks fail-closed."""
+    if entity.exists is None or entity.matches_selector is None:
         return PhaseObservation(PhaseState.UNKNOWN)
 
-    if check.status == "PASS":
-        if (
-            entity_exists is True
-            and entity_matches_selector is True
-            and opaque_id == str(selector_id)
-        ):
-            return PhaseObservation(PhaseState.CONSISTENT)
-        return PhaseObservation(PhaseState.CONFLICT)
-
-    if check.status == "WARN" and entity_exists is False:
+    status = _report_check_status(report, check_id)
+    if entity.exists is False:
+        if entity.matches_selector is not False or entity.opaque_id is not None:
+            return PhaseObservation(PhaseState.CONFLICT)
+        if status != "WARN":
+            return PhaseObservation(PhaseState.CONFLICT)
         return PhaseObservation(PhaseState.ABSENT)
 
-    if check.status == "FAIL":
+    if selector is None or entity.matches_selector is not True:
         return PhaseObservation(PhaseState.CONFLICT)
-
-    return PhaseObservation(PhaseState.UNKNOWN)
-
-
-def _preflight_target_matches(config: PreflightConfig, report: PreflightReport) -> bool:
-    return all((
-        report.mode == "read_only",
-        report.mutations_performed is False,
-        report.write_operations == (),
-        report.overall_state in _ALLOWED_PREFLIGHT_STATES,
-        report.target.cognee_version == config.expected_cognee_version,
-        report.target.database_label == config.postgres.database_label,
-        report.target.schema == config.postgres.schema,
-        report.target.graph_provider == config.graph.provider,
-        report.target.dataset_database_handler == config.graph.dataset_database_handler,
-        report.target.llm_provider == config.models.llm_provider,
-        report.target.embedding_provider == config.models.embedding_provider,
-        all(check.status != "FAIL" for check in report.checks),
-    ))
+    if entity.opaque_id != str(selector) or status != "PASS":
+        return PhaseObservation(PhaseState.CONFLICT)
+    if any(_report_check_status(report, item) != "PASS" for item in additional_checks):
+        return PhaseObservation(PhaseState.CONFLICT)
+    return PhaseObservation(PhaseState.CONSISTENT)
 
 
 def build_plan_from_preflight(
     config: PreflightConfig,
     report: PreflightReport,
 ) -> BootstrapPlan:
-    """Map validated read-only evidence into a deterministic, non-executing plan.
+    """Adapt a typed read-only preflight report into the pure phase planner.
 
-    The preflight report does not carry credentials or mutation capabilities.
-    Missing checks, unselected identities, target drift, and uninspected ACLs
-    become UNKNOWN/CONFLICT and are rejected by the planner.
+    This mapping layer performs no I/O. Missing, stale, contradictory,
+    incomplete, or non-read-only evidence fails closed.
     """
+    target = report.target
+    target_matches = all((
+        target.cognee_version == config.expected_cognee_version,
+        target.database_label == config.postgres.database_label,
+        target.schema == config.postgres.schema,
+        target.graph_provider == config.graph.provider,
+        target.dataset_database_handler == config.graph.dataset_database_handler,
+        target.llm_provider == config.models.llm_provider,
+        target.embedding_provider == config.models.embedding_provider,
+    ))
+    report_is_read_only = (
+        report.mode == "read_only"
+        and report.mutations_performed is False
+        and not report.write_operations
+    )
+    report_state_usable = report.overall_state in {"EMPTY", "PARTIAL", "CONSISTENT"}
+    no_failed_checks = all(check.status != "FAIL" for check in report.checks)
+    selector_check_passed = _report_check_status(report, "identity.selectors") == "PASS"
+    required_checks = (
+        "runtime.cognee_version",
+        "config.postgres_target",
+        "config.graph_provider",
+        "config.local_models",
+        "config.backend_acl",
+        "config.neo4j_key",
+        "config.http_auth",
+        "db.target.database",
+        "db.target.endpoint",
+        "db.role.read_only",
+        "db.schema.tables",
+        "db.schema.columns",
+        "db.schema.constraints",
+        "db.schema.acl_unique_index",
+        "db.schema.permissions_name_unique",
+        "db.schema.rls",
+        "db.schema.triggers",
+        "db.schema.parent_user",
+        "db.records.inspection",
+    )
+    required_checks_pass = all(
+        _report_check_status(report, check_id) == "PASS"
+        or (
+            check_id == "config.http_auth"
+            and _report_check_status(report, check_id) == "NOT_APPLICABLE"
+        )
+        for check_id in required_checks
+    )
+    config_is_bound = report.config_fingerprint == preflight_config_fingerprint(config)
+    preflight_passed = all((
+        target_matches,
+        config_is_bound,
+        report_is_read_only,
+        report_state_usable,
+        no_failed_checks,
+        selector_check_passed,
+        required_checks_pass,
+    ))
+
     selectors = BootstrapSelectors(
         human_user_id=config.selectors.human_user_id,
         tenant_id=config.selectors.tenant_id,
         service_user_id=config.selectors.service_user_id,
         personal_dataset_id=config.selectors.personal_dataset_id,
     )
-    checks = _check_map(report)
-    target_ok = _preflight_target_matches(config, report)
 
-    human = _phase_from_entity_check(
-        checks,
-        check_id="identity.human",
-        entity_exists=report.entities.human.exists,
-        entity_matches_selector=report.entities.human.matches_selector,
-        opaque_id=report.entities.human.opaque_id,
-        selector_id=selectors.human_user_id,
+    human = _report_phase(
+        report.entities.human, selectors.human_user_id, report, "identity.human",
     )
-    tenant = _phase_from_entity_check(
-        checks,
-        check_id="identity.tenant",
-        entity_exists=report.entities.tenant.exists,
-        entity_matches_selector=report.entities.tenant.matches_selector,
-        opaque_id=report.entities.tenant.opaque_id,
-        selector_id=selectors.tenant_id,
+    tenant = _report_phase(
+        report.entities.tenant, selectors.tenant_id, report, "identity.tenant",
     )
-    service_user = _phase_from_entity_check(
-        checks,
-        check_id="identity.service_user",
-        entity_exists=report.entities.service_user.exists,
-        entity_matches_selector=report.entities.service_user.matches_selector,
-        opaque_id=report.entities.service_user.opaque_id,
-        selector_id=selectors.service_user_id,
+    service_user = _report_phase(
+        report.entities.service_user,
+        selectors.service_user_id,
+        report,
+        "identity.service_user",
+        additional_checks=("identity.capabilities",),
     )
-    personal_dataset = _phase_from_entity_check(
-        checks,
-        check_id="dataset.personal",
-        entity_exists=report.entities.personal_dataset.exists,
-        entity_matches_selector=report.entities.personal_dataset.matches_selector,
-        opaque_id=report.entities.personal_dataset.opaque_id,
-        selector_id=selectors.personal_dataset_id,
+    personal_dataset = _report_phase(
+        report.entities.personal_dataset,
+        selectors.personal_dataset_id,
+        report,
+        "dataset.personal",
+        additional_checks=("dataset.database_metadata",),
     )
 
     if personal_dataset.state == PhaseState.ABSENT:
         acl = PhaseObservation(PhaseState.ABSENT)
+    elif personal_dataset.state != PhaseState.CONSISTENT:
+        acl = PhaseObservation(PhaseState.UNKNOWN)
     else:
-        acl_check = checks.get("acl.allowlist")
-        duplicate_check = checks.get("acl.duplicates")
-        if (
-            acl_check is not None
-            and duplicate_check is not None
-            and acl_check.status == "PASS"
-            and duplicate_check.status == "PASS"
-        ):
+        acl_status = _report_check_status(report, "acl.allowlist")
+        duplicate_status = _report_check_status(report, "acl.duplicates")
+        if duplicate_status != "PASS":
+            acl = PhaseObservation(PhaseState.CONFLICT)
+        elif acl_status == "PASS":
             acl = PhaseObservation(PhaseState.CONSISTENT)
-        elif (
-            acl_check is not None
-            and duplicate_check is not None
-            and acl_check.status == "WARN"
-            and duplicate_check.status == "PASS"
-        ):
-            # The record inspector emits WARN only when grants are a subset of
-            # read/write and no unexpected principal or duplicate is detected.
+        elif acl_status == "WARN":
+            # WARN is safe only when duplicates and unexpected/elevated grants
+            # have been ruled out by the read-only record inspection.
             acl = PhaseObservation(PhaseState.PARTIAL, safe_to_complete=True)
         else:
-            acl = PhaseObservation(PhaseState.UNKNOWN)
+            acl = PhaseObservation(PhaseState.CONFLICT)
 
     snapshot = BootstrapSnapshot(
-        preflight_passed=target_ok,
+        preflight_passed=preflight_passed,
         human=human,
         tenant=tenant,
         service_user=service_user,
