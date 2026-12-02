@@ -170,4 +170,4 @@ These tests do not exercise the database inspector or the CLI's real connection 
 6. Add classification and exit-code mapping. **Implemented; not executed.**
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Pending.**
 
-**Validation status:** 15 offline contract tests passed after the earlier hardening changes. A further schema-column alignment and least-privilege regression test were added afterward and await user execution. No live database access, migration or infrastructure mutation has been performed. No live database access, host command, migration, or infrastructure mutation has been performed.
+**Validation status:** 16 offline contract tests passed after the schema-column alignment and least-privilege regression test. No live database access, migration or infrastructure mutation has been performed. No live database access, host command, migration, or infrastructure mutation has been performed.
