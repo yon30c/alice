@@ -90,7 +90,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | identity.tenant | Tenant owner and human membership match | BLOCKED / PARTIAL |
 | identity.service_user | Service user absent or unique and least-privileged | BLOCKED / PARTIAL |
 | identity.memberships | Explicit membership and active tenant agree | BLOCKED |
-| identity.capabilities | No service admin role/capability | BLOCKED |
+| identity.capabilities | No service admin capability granted directly or through an assigned role | BLOCKED |
 | dataset.personal | Dataset owner/tenant/provider match | BLOCKED / PARTIAL |
 | dataset.database_metadata | Dataset database metadata is consistent | REVIEW_REQUIRED / PARTIAL |
 | acl.allowlist | Service has only expected read/write ACLs | BLOCKED |
