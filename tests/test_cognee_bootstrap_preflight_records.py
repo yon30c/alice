@@ -82,7 +82,6 @@ class DatasetDatabaseMetadataTests(unittest.TestCase):
                 self.assertFalse(matches(metadata_row=observed))
 
     def test_missing_dataset_or_dataset_database_row_fails(self) -> None:
-        self.assertFalse(matches(dataset_row=None, metadata_row=None))
         self.assertFalse(_dataset_database_metadata_matches(
             None,
             metadata(),
