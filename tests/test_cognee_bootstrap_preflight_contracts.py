@@ -27,6 +27,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     serialize_report,
 )
 from scripts.cognee_bootstrap_preflight_records import has_bootstrap_records
+from scripts.cognee_bootstrap_preflight_db import _REQUIRED_COLUMNS
 
 
 def valid_config_dict() -> dict:
@@ -261,6 +262,17 @@ class ReportTests(unittest.TestCase):
         serialized = serialize_report(report)
         self.assertIn('"write_operations": []', serialized)
         self.assertIn('"mutations_performed": false', serialized)
+
+    def test_schema_contract_requires_only_non_sensitive_inspected_columns(self) -> None:
+        self.assertEqual(
+            _REQUIRED_COLUMNS["users"],
+            frozenset({"id", "tenant_id", "parent_user_id", "is_active", "is_superuser"}),
+        )
+        self.assertNotIn("email", _REQUIRED_COLUMNS["users"])
+        self.assertNotIn("hashed_password", _REQUIRED_COLUMNS["users"])
+        self.assertNotIn("is_verified", _REQUIRED_COLUMNS["users"])
+        self.assertNotIn("name", _REQUIRED_COLUMNS["datasets"])
+        self.assertNotIn("granted_by", _REQUIRED_COLUMNS["principal_capabilities"])
 
     def test_uninspected_report_values_are_unknown_not_absent_or_zero(self) -> None:
         report = self._report(())
