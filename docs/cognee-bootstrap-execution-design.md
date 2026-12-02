@@ -42,6 +42,41 @@ For EMPTY, even one row in any inspected count prevents the EMPTY classification
 
 A PARTIAL report with no verified selected phase, incomplete aggregate counts, counts below the selected-phase minimums, or a child phase present while its prerequisite is absent is rejected. No missing or contradictory evidence is interpreted as permission to create or repair records. A non-empty plan remains descriptive only and requires separate explicit operator approval; it cannot authorize or execute writes.
 
+## 2.2 Per-operation contract (design only)
+
+The planner's five operation identifiers are proposals, not executable commands. Each future implementation must satisfy the preconditions and postconditions below, use the configured UUIDs verbatim, and stop on any mismatch. A phase is complete only after a fresh read on a new transaction proves every postcondition.
+
+| Proposed operation | Preconditions | Required postconditions | Safe recovery after ambiguous commit |
+|---|---|---|---|
+| CREATE_HUMAN_IDENTITY | Fresh read confirms the configured human UUID is absent; identity selector and target are unchanged; credential policy has separate approval | Exactly one Principal/User at the configured UUID; normal active user; is_superuser=false; no unexpected parent or administrative relationship | Re-read the configured UUID and principal/user discriminator. Continue only if exactly one row exists and every postcondition matches; otherwise stop |
+| CREATE_PERSONAL_TENANT_AND_HUMAN_MEMBERSHIP | Human identity is freshly verified; configured tenant UUID is absent; no conflicting tenant or membership rows | Exactly one Tenant at configured UUID; owner_id=human UUID; explicit human user_tenants membership; human users.tenant_id=tenant UUID | Re-read tenant, membership and active-tenant selection independently. If any are missing or contradictory, stop for manual review; never call multi-commit create_tenant() to retry |
+| CREATE_SERVICE_IDENTITY_AND_MEMBERSHIP | Human and tenant postconditions freshly verified; configured service UUID absent; non-login credential policy approved | Exactly one Principal/User at configured UUID; active, non-superuser, parent_user_id=NULL; not tenant owner; explicit membership; users.tenant_id=tenant UUID; no admin role or tenant-admin capabilities | Re-read principal, user, membership, active tenant and effective capabilities. Continue only if all postconditions match exactly; otherwise stop |
+| CREATE_PERSONAL_DATASET_ROW | Human/tenant/service invariants freshly verified; configured dataset UUID absent; dataset owner and tenant selectors unchanged | Exactly one relational Dataset row at configured UUID with owner_id=service UUID and tenant_id=tenant UUID; no implicit graph/vector handler invocation | Re-read Dataset by configured UUID and verify owner/tenant. Do not retry if outcome remains ambiguous |
+
+GRANT_SERVICE_READ_WRITE_ACL is a separate final relational phase, not a generic permission reconciler:
+
+- Preconditions: the configured Dataset row, service identity and tenant are freshly verified; no duplicate ACL tuples or unexpected principals exist; the only permitted grants are read and write; the reviewed transaction/serialization strategy is active.
+- Postconditions: exactly one read and one write ACL for the service principal on the configured dataset; no delete, share, other permission, or other principal grant; permission-name rows are the expected read and write entries only.
+- Recovery: re-read permission rows and ACL tuples. If the exact allowlist is present, classify the phase as complete. If it is a proven strict subset with no duplicates or unexpected principals, it may be re-planned as a safe ACL-only proposal. Any excess, duplicate, or unattributed row is a hard stop. Never blindly repeat a check-then-insert grant.
+
+### Dataset storage is a separate, currently unsupported transition
+
+CREATE_PERSONAL_DATASET_ROW creates only the relational Dataset row. It must not create a DatasetDatabase row by invoking a graph/vector handler, start a Neo4j container, create a volume, or provision PGVector storage. Those actions can have external side effects and require their own design, approval, recovery and verification contract.
+
+Consequently, a dataset row without matching graph/vector DatasetDatabase metadata is not a completed usable dataset. Under the current preflight contract it becomes REVIEW_REQUIRED, and the planner must remain blocked rather than pretending that the five relational operations complete storage provisioning. No storage-provisioning operation is currently defined or authorized. Before any apply implementation, decide whether storage provisioning is a separate operator-controlled workflow or whether the bootstrap's completion criteria are intentionally limited to relational identity state.
+
+### Transaction and retry rules common to every operation
+
+1. Re-run read-only preflight and selector-bound inspection immediately before the phase; bind the plan to the exact config fingerprint, target and observed state.
+2. Acquire and retain the process guard and database advisory lock for the entire relational reconciliation.
+3. Use one explicit transaction for one phase; do not call Cognee convenience helpers with hidden commits.
+4. Commit once, then verify postconditions in a fresh transaction.
+5. On connection loss or timeout during commit, classify the result as ambiguous. Reconnect and inspect only the configured IDs and their required relationships; do not retry until the committed outcome is proven.
+6. Never repair a partial identity, tenant, ownership or dataset phase automatically. Ambiguous or incomplete state requires operator review.
+7. Release the lock on every exit path. Lock loss invalidates the in-flight plan and requires a new preflight.
+
+These rules describe acceptance criteria only. They do not authorize writes, define SQL statements, or establish that the required Cognee ORM unit-of-work implementation is feasible.
+
 ## 3. Stable identity and recovery selectors
 
 All IDs required for a phase are explicit UUIDs in protected operator configuration. The command must never invent a replacement selector after a failed or ambiguous operation, and must never adopt the first matching row.
