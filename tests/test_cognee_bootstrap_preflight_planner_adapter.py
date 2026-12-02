@@ -19,6 +19,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     PreflightCounts,
     PreflightReport,
     PreflightTarget,
+    preflight_config_fingerprint,
 )
 
 
@@ -72,11 +73,12 @@ def report(
     overall_state: str | None = None,
 ) -> PreflightReport:
     entity_ids = IDS if present else (None, None, None, None)
-    entity = lambda value: EntityState(
-        exists=value is not None,
-        matches_selector=value is not None,
-        opaque_id=str(value) if value is not None else None,
-    )
+    def entity(value: UUID | None) -> EntityState:
+        return EntityState(
+            exists=value is not None,
+            matches_selector=value is not None,
+            opaque_id=str(value) if value is not None else None,
+        )
     statuses = {
         "config.backend_acl": "PASS",
         "config.graph_provider": "PASS",
@@ -84,6 +86,19 @@ def report(
         "config.local_models": "PASS",
         "config.neo4j_key": "PASS",
         "config.postgres_target": "PASS",
+        "db.records.inspection": "PASS",
+        "db.role.read_only": "PASS",
+        "db.schema.acl_unique_index": "PASS",
+        "db.schema.columns": "PASS",
+        "db.schema.constraints": "PASS",
+        "db.schema.parent_user": "PASS",
+        "db.schema.permissions_name_unique": "PASS",
+        "db.schema.rls": "PASS",
+        "db.schema.tables": "PASS",
+        "db.schema.triggers": "PASS",
+        "db.target.database": "PASS",
+        "db.target.endpoint": "PASS",
+        "runtime.cognee_version": "PASS",
         "identity.capabilities": "PASS" if present else "NOT_CHECKED",
         "identity.human": "PASS" if present else "WARN",
         "identity.selectors": "PASS",
@@ -104,7 +119,8 @@ def report(
         for check_id, status in sorted(statuses.items())
     )
     return PreflightReport(
-        schema_version="1.0",
+        schema_version="1.1",
+        config_fingerprint=preflight_config_fingerprint(config()),
         preflight_version="0.1.0",
         observed_at=datetime.now(timezone.utc),
         target=PreflightTarget(
@@ -180,6 +196,14 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
     def test_review_required_metadata_blocks_planning(self) -> None:
         review = report(present=True, overall_state="REVIEW_REQUIRED")
         plan = build_bootstrap_plan_from_preflight(config(), review)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_report_bound_to_different_selectors_blocks_planning(self) -> None:
+        mismatched = report().model_copy(update={
+            "config_fingerprint": preflight_config_fingerprint(config(complete=False)),
+        })
+        plan = build_bootstrap_plan_from_preflight(config(), mismatched)
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
