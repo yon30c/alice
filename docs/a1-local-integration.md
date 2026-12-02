@@ -30,6 +30,8 @@ The project pins the direct dependencies:
 
 - `pydantic-ai-slim[openai]==2.77.0` — PydanticAI's OpenAI-compatible/Ollama provider.
 - `cognee==1.6.11` — local memory engine.
+- `pydantic>=2.10,<3` — direct typed configuration/report models.
+- `sqlalchemy>=2.0.25,<3` — direct read-only PostgreSQL preflight connection and catalog queries.
 
 The server's i7-3770 predates Haswell and does not support AVX2. The default LanceDB wheel is compiled for Haswell (AVX2 + FMA + F16C), and the observed `_lancedb.abi3.so` invalid-opcode crash confirms that wheel cannot run on this CPU. An initial attempt to replace Cognee's pinned LanceDB 0.39.x with `lancedb-compat==0.41.0` was rejected by uv because its Lance namespace requirements conflict with Cognee 1.6.11's Pylance pin. Do not force incompatible Lance/Pylance versions.
 
