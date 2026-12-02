@@ -288,18 +288,26 @@ def inspect_bootstrap_records(
         and row["principal_id"] == str(selectors.service_user_id)
     }
     service_acl_ok = service_acl == {"read": 1, "write": 1}
-    acl_ok = bool(
-        dataset and service and service_acl_ok
-        and unexpected_acl_principals == 0
-        and duplicate_acl_tuples == 0
+    unsafe_acl = bool(
+        any(permission not in {"read", "write"} or row_count > 1 for permission, row_count in service_acl.items())
+        or unexpected_acl_principals > 0
+        or duplicate_acl_tuples > 0
+    )
+    acl_ok = bool(dataset and service and service_acl_ok and not unsafe_acl)
+    acl_incomplete = bool(
+        dataset and service and not unsafe_acl
+        and set(service_acl).issubset({"read", "write"})
+        and not service_acl_ok
     )
     checks.append(CheckResult(
         id="acl.allowlist",
-        status="PASS" if acl_ok else ("WARN" if dataset_exists and not acl_rows else "FAIL"),
+        status="PASS" if acl_ok else ("WARN" if acl_incomplete or (dataset_exists and not acl_rows) else "FAIL"),
         evidence=(
             "Dataset ACL contains exactly one read and one write grant for the service identity, with no other principals."
             if acl_ok else
-            "Dataset ACL is absent, duplicated, has unexpected permissions, or includes other principals."
+            "Dataset ACL is incomplete and needs the remaining approved read/write grants."
+            if acl_incomplete else
+            "Dataset ACL contains duplicate, elevated, or unexpected principal grants."
         ),
         remediation=None if acl_ok else "Review dataset ACL rows; do not grant or revoke permissions automatically.",
     ))
