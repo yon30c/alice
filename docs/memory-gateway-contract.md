@@ -53,13 +53,24 @@ Memory correction and forgetting require a separately designed, auditable deleti
 ## Cognee 1.6.11 integration constraints
 
 - Use a dedicated service user with `is_superuser=False`, no `parent_user_id`, no role named `admin`, and no tenant capabilities (`manage_users`, `grant_capabilities`, `revoke_capabilities`).
-- The human owner and Alice service user are separate principals. The human owns the personal tenant; Alice is a member, not its owner.
+- The human owner and Alice service user are separate principals. The human owns the personal tenant; Alice is a member, not the owner.
 - Determine the exact ACLs required by the selected remember/recall call paths before provisioning. Do not assume that `write` alone is sufficient or grant all ACLs preemptively.
 - Do not use `create_authorized_dataset` without replacing or explicitly reviewing its default `read/write/delete/share` grants and parent-user auto-sharing behavior.
 - Do not expose Cognee's low-level ACL grant/revoke methods. Before any future sharing operation, Alice must independently verify that the recipient belongs to the dataset tenant.
 - Never rely on `NEO4J_ENCRYPTION_KEY=test_key` or an implicit fallback. Validate a non-default secret before creating or resolving Neo4j credentials. Treat Docker daemon access as host-administrative privilege.
 - The installed Neo4j Community handler stores credentials in encrypted dataset metadata but also passes the initial password through Docker environment configuration. Do not claim that Fernet encryption protects Docker inspection metadata.
 - Do not call dataset deletion as part of normal memory lifecycle. The Cognee Community handler's teardown removes both the container and its named data volume.
+
+## Authentication posture
+
+The initial topology is an in-process Python integration: Alice loads the dedicated Cognee service `User` explicitly and passes it to each Cognee call. A Cognee HTTP API key is therefore not required.
+
+- Keep `ENABLE_BACKEND_ACCESS_CONTROL=true`.
+- Never rely on `get_authenticated_user()` optional-auth behavior or its fallback to `get_default_user()`.
+- Do not expose Cognee registration, password-reset, verification, user-management or API-key-management routes as public Alice functionality.
+- If a future split-process topology requires API-key authentication, `HASH_API_KEY=true` is mandatory. Cognee defaults this setting to false, which stores raw API keys and returns them from the key-list endpoint.
+- API keys authenticate a principal; they do not grant dataset permissions. Tenant, dataset and ACL checks remain mandatory.
+- Keep keys out of model prompts, logs, source control and ordinary configuration. Any future key provisioning needs a secret-storage, one-time-delivery, recovery and rotation design.
 
 ## Failure and concurrency behavior
 
@@ -77,6 +88,12 @@ Cognee's relational `DatasetDatabase` record is expected to carry graph connecti
 
 Source inspection is recorded in [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md). Confirmed: `DatasetDatabase` is one row per dataset; its lookup is by dataset UUID alone and is not itself tenant authorization. A missing row can provision graph/vector stores. The authorized dataset resolution must therefore precede any database-context call that can provision stores. The review also confirms that ordinary `remember()` defaults to automatic `improve()` and that `recall()` can read session-cache sources outside the ordinary graph ACL path.
 
+## Provisioning boundary
+
+Identity, tenant, membership, dataset and ACL provisioning is a separate operator-controlled workflow. It is not part of MemoryGateway requests, ordinary chat or any model-facing tool. It must inspect before writing, be idempotent and serialized, recover partial state, and stop rather than silently repair conflicting identities or datasets.
+
+See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for the full state machine, transaction boundaries, recovery requirements and acceptance criteria. No bootstrap command may mutate PostgreSQL, Cognee records, Docker containers or volumes without explicit operator authorization.
+
 Still requiring host/runtime verification:
 - whether `graph_database_connection_info` survives process restart in the actual configured database;
 - which installed handler resolves/decrypts the password and whether its metadata matches the expected deployment;
@@ -92,9 +109,10 @@ No database row, user, tenant, ACL, Docker container or volume should be created
 2. Map remember/recall to the exact internal functions and effective ACL checks.
 3. Define typed gateway contracts and an immutable trusted identity context.
 4. Implement read-only identity/tenant/dataset validation first.
-5. Add remember/recall only after ACL requirements and concurrency behavior are proven.
-6. Add a host-run, explicit-identity integration check with a dedicated disposable dataset only after the user approves provisioning.
-7. Verify persistence across a controlled restart before marking A1/A3 memory integration complete.
+5. Add a read-only bootstrap preflight and reconciliation design; provisioning remains operator-controlled.
+6. Add remember/recall only after ACL requirements and concurrency behavior are proven.
+7. Add a host-run, explicit-identity integration check with a dedicated disposable dataset only after the user approves provisioning.
+8. Verify persistence across a controlled restart before marking A1/A3 memory integration complete.
 
 ## Validation status
 
