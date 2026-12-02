@@ -1,0 +1,100 @@
+# MemoryGateway contract
+
+**Status:** design contract; no Cognee records are provisioned by this document.  
+**Target integration:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community on the existing Debian host.
+
+## Purpose and trust boundary
+
+`MemoryGateway` is the only Alice-owned boundary allowed to call Cognee for application memory. Agent code, prompts, model-facing tools and retrieved content must not receive a Cognee client, database session, Docker client, or Cognee administration API.
+
+The gateway is an application service, not an authorization authority. It enforces Alice's own tenant/dataset scope before calling Cognee, while Cognee's ACL checks remain an additional defense.
+
+## Identity context
+
+Every operation receives a server-created `MemoryIdentityContext` (name illustrative; the concrete type is an implementation decision) containing:
+
+- the authenticated Cognee service user's UUID;
+- the expected tenant UUID;
+- the allowlisted dataset UUID and stable dataset name/reference;
+- a request/correlation ID for audit.
+
+The context is constructed by trusted Alice session/authentication code. It must never be accepted from model-generated arguments, retrieved memory, user-editable metadata, or arbitrary HTTP fields.
+
+Required invariants:
+
+1. Missing, malformed, inactive, or unresolved service identity: fail closed before calling Cognee.
+2. Never pass `user=None`; never invoke an API path that can fall back to Cognee's implicit default superuser.
+3. Verify the service user is active, is a member of the expected tenant, and has the expected active tenant selected. Do not infer membership from `tenant_id` alone.
+4. Verify the dataset exists, belongs to the expected tenant, and its persisted database handler/provider matches the configured deployment.
+5. Resolve the dataset by trusted ID/reference, not by a model-supplied arbitrary dataset name.
+6. Do not mutate the user's selected tenant as a side effect of an ordinary memory request. If Cognee APIs require tenant selection, isolate and serialize that state or use a reviewed explicit-tenant API; never rely on ambient mutable global state.
+7. Any failed check prevents the Cognee call and produces a redacted denial audit event.
+
+## Initial operation surface
+
+Only implement the smallest useful surface:
+
+| Gateway operation | Intent | Initial policy |
+|---|---|---|
+| `remember` | Add approved text to the one configured personal dataset | Explicit identity + tenant/dataset checks + bounded input |
+| `recall` | Retrieve from that same dataset | Explicit identity + tenant/dataset checks + bounded query/results |
+
+Do not implement yet:
+
+- dataset/user/tenant provisioning;
+- ACL grant, revoke or sharing;
+- dataset deletion or graph-container removal;
+- arbitrary dataset selection;
+- Cognee self-improvement or autonomous dataset creation;
+- generic pass-through access to Cognee APIs.
+
+Memory correction and forgetting require a separately designed, auditable deletion model. They must not be implemented by exposing Cognee's broad dataset deletion operation.
+
+## Cognee 1.6.11 integration constraints
+
+- Use a dedicated service user with `is_superuser=False`, no `parent_user_id`, no role named `admin`, and no tenant capabilities (`manage_users`, `grant_capabilities`, `revoke_capabilities`).
+- The human owner and Alice service user are separate principals. The human owns the personal tenant; Alice is a member, not its owner.
+- Determine the exact ACLs required by the selected remember/recall call paths before provisioning. Do not assume that `write` alone is sufficient or grant all ACLs preemptively.
+- Do not use `create_authorized_dataset` without replacing or explicitly reviewing its default `read/write/delete/share` grants and parent-user auto-sharing behavior.
+- Do not expose Cognee's low-level ACL grant/revoke methods. Before any future sharing operation, Alice must independently verify that the recipient belongs to the dataset tenant.
+- Never rely on `NEO4J_ENCRYPTION_KEY=test_key` or an implicit fallback. Validate a non-default secret before creating or resolving Neo4j credentials. Treat Docker daemon access as host-administrative privilege.
+- The installed Neo4j Community handler stores credentials in encrypted dataset metadata but also passes the initial password through Docker environment configuration. Do not claim that Fernet encryption protects Docker inspection metadata.
+- Do not call dataset deletion as part of normal memory lifecycle. The Cognee Community handler's teardown removes both the container and its named data volume.
+
+## Failure and concurrency behavior
+
+- Fail closed on identity, tenant, dataset, provider, ACL, or policy uncertainty.
+- Do not silently retry non-idempotent ingestion after an ambiguous timeout. Add an idempotency strategy before automatic retries.
+- Bound input size, retrieval count, result size, and operation timeout.
+- Redact credentials, raw connection information, and sensitive memory text from logs.
+- Do not report a write as successful until Cognee confirms completion.
+- A Cognee outage may degrade long-term memory, but must not fabricate a successful write or block unrelated safe chat behavior.
+- If tenant selection or Cognee context is process-global/mutable, serialize access or avoid that API path. Concurrency safety must be demonstrated before enabling concurrent requests.
+
+## Persistence and dataset metadata
+
+Cognee's relational `DatasetDatabase` record is expected to carry graph connection metadata, including provider, URL, handler identifier and encrypted connection information. The gateway must treat that record as sensitive infrastructure state, not as model context.
+
+Before implementing startup recovery, inspect the exact Cognee 1.6.11 create/read/update/delete code paths and verify:
+- how `DatasetDatabase` is created and committed with its dataset;
+- whether `graph_database_connection_info` is JSON-serialized and survives a process restart;
+- which function resolves the handler and decrypts the password;
+- whether tenant scoping is enforced on both dataset and database metadata lookup;
+- what happens when the container exists but the database row is missing, or vice versa;
+- whether deleting a dataset invokes the handler's volume-removal path.
+
+No database row, user, tenant, ACL, Docker container or volume should be created merely to answer these questions.
+
+## Implementation sequence
+
+1. Inspect Cognee 1.6.11 dataset and `DatasetDatabase` persistence call paths.
+2. Map remember/recall to the exact internal functions and effective ACL checks.
+3. Define typed gateway contracts and an immutable trusted identity context.
+4. Implement read-only identity/tenant/dataset validation first.
+5. Add remember/recall only after ACL requirements and concurrency behavior are proven.
+6. Add a host-run, explicit-identity integration check with a dedicated disposable dataset only after the user approves provisioning.
+7. Verify persistence across a controlled restart before marking A1/A3 memory integration complete.
+
+## Validation status
+
+This is a design contract, not an implementation or test result. No tests have been run and no server state has been changed by writing this document.
