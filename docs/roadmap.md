@@ -61,6 +61,8 @@
 - [x] Run the focused preflight-to-planner adapter suite locally: 16 tests passed on 2026-12-02.
 - [x] Implement a pure read-only adapter that maps complete preflight observations into planner phase states; reject stale fingerprints and incomplete/contradictory evidence.
 - [x] Add fail-closed adapter tests for fingerprint mismatch, selector/entity mismatch, missing critical checks and unknown observations.
+- [x] Cross-check top-level EMPTY/PARTIAL/CONSISTENT report state against selected phase observations before planning.
+- [ ] Rerun the expanded 19-test preflight adapter suite after report-state consistency hardening.
 - [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions (still required before any provisioning design).
 - [ ] Run the preflight on Debian and review the redacted report.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
