@@ -27,6 +27,21 @@ The command has two explicit modes:
 
 The read-only preflight role must never be reused for `apply`. The writable role must not be a PostgreSQL superuser or database owner and must have only the privileges required by the reviewed Cognee model writes.
 
+## 2.1 Planner state-evidence matrix
+
+The pure planner adapter accepts only a read-only report bound to the exact configuration and target. Top-level state is not trusted on its own; it must agree with all five selected phases (human, tenant, service identity, dataset and ACL) and the aggregate table counts.
+
+| Preflight state | Required evidence before planning | Planner outcome |
+|---|---|---|
+| EMPTY | Every aggregate count is present and zero; all four selected entities and ACL are absent; all critical checks pass | ABSENT proposal only, and only when all four UUID selectors are explicitly configured |
+| PARTIAL | Every aggregate count is present; at least one selected identity/tenant/service/dataset phase is verified; counts meet the minimum rows implied by every verified phase; dependencies are coherent | PARTIAL proposal only; partial identity/ownership phases, unknown observations, and unsafe ACL states are blocked |
+| CONSISTENT | All five phases are verified consistent; aggregate counts support the selected identities, memberships, dataset metadata and ACL | CONSISTENT with no operations |
+| BLOCKED / REVIEW_REQUIRED | Any failed critical check, selector mismatch, stale fingerprint, non-read-only evidence, or unresolvable observation | CONFLICT with zero operations |
+
+For EMPTY, even one row in any inspected count prevents the EMPTY classification. For PARTIAL and CONSISTENT, all count fields must be available. Minimum-count checks are a contradiction detector, not proof that unrelated rows are safe or attributable; the record inspection must continue to reject ambiguous selectors, unexpected principals and privilege violations.
+
+A PARTIAL report with no verified selected phase, incomplete aggregate counts, counts below the selected-phase minimums, or a child phase present while its prerequisite is absent is rejected. No missing or contradictory evidence is interpreted as permission to create or repair records. A non-empty plan remains descriptive only and requires separate explicit operator approval; it cannot authorize or execute writes.
+
 ## 3. Stable identity and recovery selectors
 
 All IDs required for a phase are explicit UUIDs in protected operator configuration. The command must never invent a replacement selector after a failed or ambiguous operation, and must never adopt the first matching row.
