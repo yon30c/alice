@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "expected_cognee_version": "1.6.11",
+  "postgres": {
+    "database_label": "alice",
+    "schema": "public",
+    "read_only_role_required": true
+  },
+  "graph": {
+    "provider": "neo4j",
+    "dataset_database_handler": "neo4j_community",
+    "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY"
+  },
+  "models": {
+    "llm_provider": "ollama",
+    "llm_model": "gemma4:e2b-it-q4_K_M",
+    "embedding_provider": "ollama",
+    "embedding_model": "embeddinggemma-2:740m-q8_0"
+  },
+  "security": {
+    "backend_access_control_enabled": true,
+    "cognee_http_api_exposure": "not_exposed",
+    "cognee_http_api_authentication_required": null,
+    "api_keys_enabled": false
+  },
+  "selectors": {
+    "human_user_id": null,
+    "tenant_id": null,
+    "service_user_id": null,
+    "personal_dataset_id": null
+  }
+}
