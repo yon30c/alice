@@ -6,7 +6,8 @@
 - [x] Record v0.1 architecture and fixed technology choices.
 - [x] Establish security principles and configuration baselines.
 - [x] Document the A1 dependency and integration approach.
-- [ ] Add the application package and lockfile after A1 host validation.
+- [x] Add the initial Alice application package and minimal FastAPI API scaffold; runtime validation remains pending.
+- [ ] Regenerate and commit `uv.lock` after adding FastAPI/Uvicorn.
 - [ ] Add deployment configuration only after inspecting the Debian host's existing Docker networks and service configuration.
 
 **Exit criteria:** the design, scope, decisions and safety boundaries are documented without changing the user's server.
@@ -32,11 +33,14 @@
 
 ## A2 — Alice Core
 
-- [ ] FastAPI application and health endpoint.
-- [ ] OpenAI-compatible `GET /v1/models`.
-- [ ] `POST /v1/chat/completions` with streaming and non-streaming behavior.
-- [ ] Request/session correlation and bounded context handling.
-- [ ] Clear errors and timeouts for unavailable dependencies.
+- [x] Add FastAPI application and `/health` liveness endpoint (not yet run on Debian).
+- [x] Add OpenAI-compatible `GET /v1/models` for the fixed `alice-local` model ID.
+- [x] Add non-streaming `POST /v1/chat/completions` through PydanticAI and the configured Ollama model.
+- [ ] Add streaming chat responses for Open WebUI.
+- [x] Bound request messages and prompt context; request/session persistence and correlation remain pending.
+- [x] Return bounded errors for model failures and timeouts.
+- [ ] Run the API locally on Debian and validate all three endpoints.
+- [ ] Add API authentication before binding beyond loopback or connecting across an untrusted network.
 
 ## A3 — Memory and persistence
 
