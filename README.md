@@ -62,6 +62,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Architecture decisions](docs/decisions.md)
 - [A1 local integration procedure](docs/a1-local-integration.md)
 - [Cognee authorization review](docs/cognee-authorization-review.md)
+- [MemoryGateway security contract](docs/memory-gateway-contract.md)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -89,5 +90,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - A1 manual scripts added for a real PydanticAI tool cycle and Cognee local memory round trip.
 - Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
+- MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
