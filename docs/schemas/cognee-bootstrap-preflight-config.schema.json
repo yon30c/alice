@@ -5,82 +5,346 @@
   "description": "Operator-only, non-secret configuration contract. Identity selectors are opaque stable identifiers supplied at runtime and must never be copied into reports.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "expected_cognee_version", "postgres", "graph", "models", "security", "selectors"],
+  "required": [
+    "schema_version",
+    "expected_cognee_version",
+    "postgres",
+    "graph",
+    "vector",
+    "models",
+    "security",
+    "selectors"
+  ],
   "properties": {
-    "schema_version": { "const": "1.0" },
-    "expected_cognee_version": { "const": "1.6.11" },
+    "schema_version": {
+      "const": "1.1"
+    },
+    "expected_cognee_version": {
+      "const": "1.6.11"
+    },
     "postgres": {
-      "type": "object", "additionalProperties": false,
-      "required": ["database_label", "schema", "read_only_role_required"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "database_label",
+        "schema",
+        "read_only_role_required"
+      ],
       "properties": {
-        "database_label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
-        "schema": { "const": "public" },
-        "read_only_role_required": { "const": true }
+        "database_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "schema": {
+          "const": "public"
+        },
+        "read_only_role_required": {
+          "const": true
+        }
       }
     },
     "graph": {
-      "type": "object", "additionalProperties": false,
-      "required": ["provider", "dataset_database_handler", "encryption_key_env_name"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "dataset_database_handler",
+        "encryption_key_env_name"
+      ],
       "properties": {
-        "provider": { "const": "neo4j" },
-        "dataset_database_handler": { "const": "neo4j_community" },
-        "encryption_key_env_name": { "const": "NEO4J_ENCRYPTION_KEY" }
+        "provider": {
+          "const": "neo4j"
+        },
+        "dataset_database_handler": {
+          "const": "neo4j_community"
+        },
+        "encryption_key_env_name": {
+          "const": "NEO4J_ENCRYPTION_KEY"
+        }
       }
     },
     "models": {
-      "type": "object", "additionalProperties": false,
-      "required": ["llm_provider", "llm_model", "embedding_provider", "embedding_model"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "llm_provider",
+        "llm_model",
+        "embedding_provider",
+        "embedding_model"
+      ],
       "properties": {
-        "llm_provider": { "const": "ollama" },
-        "llm_model": { "const": "gemma4:e2b-it-q4_K_M" },
-        "embedding_provider": { "const": "ollama" },
-        "embedding_model": { "const": "embeddinggemma-2:740m-q8_0" }
+        "llm_provider": {
+          "const": "ollama"
+        },
+        "llm_model": {
+          "const": "gemma4:e2b-it-q4_K_M"
+        },
+        "embedding_provider": {
+          "const": "ollama"
+        },
+        "embedding_model": {
+          "const": "embeddinggemma-2:740m-q8_0"
+        }
       }
     },
     "security": {
-      "type": "object", "additionalProperties": false,
-      "required": ["backend_access_control_enabled", "cognee_http_api_exposure", "cognee_http_api_authentication_required", "api_keys_enabled"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend_access_control_enabled",
+        "cognee_http_api_exposure",
+        "cognee_http_api_authentication_required",
+        "api_keys_enabled"
+      ],
       "properties": {
-        "backend_access_control_enabled": { "const": true },
-        "cognee_http_api_exposure": { "enum": ["exposed", "not_exposed"] },
-        "cognee_http_api_authentication_required": { "type": ["boolean", "null"] },
-        "api_keys_enabled": { "const": false }
+        "backend_access_control_enabled": {
+          "const": true
+        },
+        "cognee_http_api_exposure": {
+          "enum": [
+            "exposed",
+            "not_exposed"
+          ]
+        },
+        "cognee_http_api_authentication_required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "api_keys_enabled": {
+          "const": false
+        }
       }
     },
     "selectors": {
-      "type": "object", "additionalProperties": false,
-      "required": ["human_user_id", "tenant_id", "service_user_id", "personal_dataset_id"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "human_user_id",
+        "tenant_id",
+        "service_user_id",
+        "personal_dataset_id"
+      ],
       "properties": {
-        "human_user_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
-        "tenant_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
-        "service_user_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
-        "personal_dataset_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] }
+        "human_user_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/opaqueUuidSelector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tenant_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/opaqueUuidSelector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "service_user_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/opaqueUuidSelector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "personal_dataset_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/opaqueUuidSelector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "dataset_database_handler"
+      ],
+      "properties": {
+        "provider": {
+          "const": "pgvector"
+        },
+        "dataset_database_handler": {
+          "const": "pgvector_shared"
+        }
       }
     }
   },
   "allOf": [
     {
-      "if": { "properties": { "security": { "properties": { "cognee_http_api_exposure": { "const": "exposed" } }, "required": ["cognee_http_api_exposure"] } }, "required": ["security"] },
-      "then": { "properties": { "security": { "properties": { "cognee_http_api_authentication_required": { "const": true } } } } }
+      "if": {
+        "properties": {
+          "security": {
+            "properties": {
+              "cognee_http_api_exposure": {
+                "const": "exposed"
+              }
+            },
+            "required": [
+              "cognee_http_api_exposure"
+            ]
+          }
+        },
+        "required": [
+          "security"
+        ]
+      },
+      "then": {
+        "properties": {
+          "security": {
+            "properties": {
+              "cognee_http_api_authentication_required": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "security": { "properties": { "cognee_http_api_exposure": { "const": "not_exposed" } }, "required": ["cognee_http_api_exposure"] } }, "required": ["security"] },
-      "then": { "properties": { "security": { "properties": { "cognee_http_api_authentication_required": { "type": "null" } } } } }
+      "if": {
+        "properties": {
+          "security": {
+            "properties": {
+              "cognee_http_api_exposure": {
+                "const": "not_exposed"
+              }
+            },
+            "required": [
+              "cognee_http_api_exposure"
+            ]
+          }
+        },
+        "required": [
+          "security"
+        ]
+      },
+      "then": {
+        "properties": {
+          "security": {
+            "properties": {
+              "cognee_http_api_authentication_required": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "selectors": { "properties": { "tenant_id": { "type": "string" } }, "required": ["tenant_id"] } }, "required": ["selectors"] },
-      "then": { "properties": { "selectors": { "properties": { "human_user_id": { "type": "string" } } } } }
+      "if": {
+        "properties": {
+          "selectors": {
+            "properties": {
+              "tenant_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tenant_id"
+            ]
+          }
+        },
+        "required": [
+          "selectors"
+        ]
+      },
+      "then": {
+        "properties": {
+          "selectors": {
+            "properties": {
+              "human_user_id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "selectors": { "properties": { "service_user_id": { "type": "string" } }, "required": ["service_user_id"] } }, "required": ["selectors"] },
-      "then": { "properties": { "selectors": { "properties": { "tenant_id": { "type": "string" } } } } }
+      "if": {
+        "properties": {
+          "selectors": {
+            "properties": {
+              "service_user_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "service_user_id"
+            ]
+          }
+        },
+        "required": [
+          "selectors"
+        ]
+      },
+      "then": {
+        "properties": {
+          "selectors": {
+            "properties": {
+              "tenant_id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "selectors": { "properties": { "personal_dataset_id": { "type": "string" } }, "required": ["personal_dataset_id"] } }, "required": ["selectors"] },
-      "then": { "properties": { "selectors": { "properties": { "service_user_id": { "type": "string" } } } } }
+      "if": {
+        "properties": {
+          "selectors": {
+            "properties": {
+              "personal_dataset_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "personal_dataset_id"
+            ]
+          }
+        },
+        "required": [
+          "selectors"
+        ]
+      },
+      "then": {
+        "properties": {
+          "selectors": {
+            "properties": {
+              "service_user_id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
-    "opaqueUuidSelector": { "type": "string", "format": "uuid", "maxLength": 36 }
+    "opaqueUuidSelector": {
+      "type": "string",
+      "format": "uuid",
+      "maxLength": 36
+    }
   }
 }
