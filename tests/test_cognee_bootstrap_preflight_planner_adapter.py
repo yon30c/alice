@@ -233,5 +233,100 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         self.assertEqual(plan.operations, ())
 
 
+    def test_stale_config_fingerprint_blocks_planning(self) -> None:
+        stale = report().model_copy(update={
+            "config_fingerprint": "0" * 64,
+        })
+        plan = build_plan_from_preflight(config(), stale)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_report_with_different_entity_uuid_blocks_planning(self) -> None:
+        original = report(present=True)
+        wrong_human = original.entities.human.model_copy(update={
+            "opaque_id": str(UUID("00000000-0000-4000-8000-000000000099")),
+        })
+        mismatched = original.model_copy(update={
+            "entities": original.entities.model_copy(update={"human": wrong_human}),
+        })
+        plan = build_plan_from_preflight(config(), mismatched)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_missing_critical_check_blocks_planning(self) -> None:
+        original = report()
+        incomplete = original.model_copy(update={
+            "checks": tuple(
+                check for check in original.checks
+                if check.id != "db.records.inspection"
+            ),
+        })
+        plan = build_plan_from_preflight(config(), incomplete)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_missing_selector_check_blocks_planning(self) -> None:
+        original = report()
+        incomplete = original.model_copy(update={
+            "checks": tuple(
+                check for check in original.checks
+                if check.id != "identity.selectors"
+            ),
+        })
+        plan = build_plan_from_preflight(config(), incomplete)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_unknown_entity_observation_blocks_planning(self) -> None:
+        original = report()
+        unknown_human = original.entities.human.model_copy(update={
+            "exists": None,
+        })
+        unknown = original.model_copy(update={
+            "entities": original.entities.model_copy(update={"human": unknown_human}),
+        })
+        plan = build_plan_from_preflight(config(), unknown)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_unknown_selector_match_blocks_planning(self) -> None:
+        original = report()
+        unknown_human = original.entities.human.model_copy(update={
+            "matches_selector": None,
+        })
+        unknown = original.model_copy(update={
+            "entities": original.entities.model_copy(update={"human": unknown_human}),
+        })
+        plan = build_plan_from_preflight(config(), unknown)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_contradictory_entity_observations_block_planning(self) -> None:
+        original = report()
+        contradictory_entities = (
+            original.entities.human.model_copy(update={
+                "exists": False,
+                "matches_selector": True,
+            }),
+            original.entities.human.model_copy(update={
+                "exists": True,
+                "matches_selector": False,
+            }),
+            original.entities.human.model_copy(update={
+                "exists": True,
+                "matches_selector": True,
+                "opaque_id": None,
+            }),
+        )
+        for entity in contradictory_entities:
+            with self.subTest(entity=entity):
+                contradictory = original.model_copy(update={
+                    "entities": original.entities.model_copy(update={"human": entity}),
+                })
+                plan = build_plan_from_preflight(config(), contradictory)
+                self.assertEqual(plan.state, BootstrapState.CONFLICT)
+                self.assertEqual(plan.operations, ())
+
+
 if __name__ == "__main__":
     unittest.main()
