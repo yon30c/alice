@@ -38,7 +38,7 @@ Memory classes to support incrementally:
 
 Memory extraction/consolidation should not block the primary chat response. A failed memory subsystem must degrade gracefully and must not silently fabricate successful writes.
 
-**Authorization boundary:** every MemoryGateway operation must supply an explicit Cognee user identity and enforce the intended tenant and dataset scope. A missing identity must fail closed; do not allow Cognee's implicit default-user fallback. Alice's model-facing tools must not expose Cognee user/tenant management, capability grants, ACL grants or ACL revocation. See [Cognee authorization review](cognee-authorization-review.md) for the source-level findings and provisioning constraints.
+**Authorization boundary:** every MemoryGateway operation must use a trusted, server-created identity context containing the explicit Cognee service-user UUID, expected tenant and allowlisted dataset. The gateway verifies active status, tenant membership/selection, dataset ownership and provider/handler before calling Cognee; it never accepts these identifiers from model-generated arguments and never passes `user=None`. Avoid ambient tenant state unless the relevant Cognee call path is isolated and concurrency-safe. The model-facing tools must not expose Cognee user/tenant management, capability grants, ACL grants/revocation, dataset provisioning or deletion. The operation contract and implementation sequence are in [MemoryGateway contract](memory-gateway-contract.md); source-level Cognee findings are in [Cognee authorization review](cognee-authorization-review.md).
 
 ### Tool subsystem
 
@@ -66,7 +66,7 @@ A project-owned boundary that evaluates every tool invocation independently of m
 Keep these boundaries explicit even if early implementations are small:
 
 - `LLMGateway`: model requests, streaming and provider health.
-- `MemoryGateway`: ingest, retrieve, consolidate and delete/correct memory.
+- `MemoryGateway`: the sole application boundary for bounded ingest/retrieval. Consolidation and correction/deletion remain unavailable until separately designed and audited.
 - `ToolRegistry`: discover and describe tools and provenance.
 - `ToolExecutor`: execute an already-authorized invocation.
 - `PolicyEngine`: evaluate a proposed operation.
