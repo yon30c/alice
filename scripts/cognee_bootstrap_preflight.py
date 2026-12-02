@@ -23,7 +23,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from cognee_bootstrap_preflight_contracts import (
+from scripts.cognee_bootstrap_preflight_contracts import (
     CheckResult,
     EntityState,
     EntityStates,
@@ -36,13 +36,13 @@ from cognee_bootstrap_preflight_contracts import (
     load_preflight_config,
     serialize_report,
 )
-from cognee_bootstrap_preflight_db import (
+from scripts.cognee_bootstrap_preflight_db import (
     PreflightDatabaseError,
     inspect_cognee_schema,
     inspect_read_only_role,
     read_only_postgres_connection,
 )
-from cognee_bootstrap_preflight_records import inspect_bootstrap_records
+from scripts.cognee_bootstrap_preflight_records import inspect_bootstrap_records
 
 
 def _empty_entities() -> EntityStates:
