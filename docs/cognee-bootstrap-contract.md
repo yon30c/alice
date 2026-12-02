@@ -2,7 +2,7 @@
 
 **Status:** design contract; provisioning code is not implemented.  
 **Target:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community.  
-**Related:** [MemoryGateway contract](memory-gateway-contract.md), [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md).
+**Related:** [MemoryGateway contract](memory-gateway-contract.md), [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md), [read-only preflight specification](cognee-bootstrap-preflight.md).
 
 ## Purpose
 
@@ -202,7 +202,7 @@ A failure report must identify the failed invariant and safe next inspection ste
 
 ## Implementation and acceptance sequence
 
-1. Add a read-only preflight/report command.
+1. Implement the read-only preflight/report command specified in [Cognee bootstrap preflight](cognee-bootstrap-preflight.md).
 2. Add typed configuration for human identity, tenant identity, service identity and dataset identity.
 3. Implement a serialized, phase-based reconciler with no destructive operations.
 4. Add controlled creation of missing identities/tenant/dataset only after explicit operator approval.
