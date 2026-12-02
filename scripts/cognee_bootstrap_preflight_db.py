@@ -236,6 +236,16 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
     """), {"schema": schema, "tables": sorted(required_tables)}).all()
     unexpected_triggers = tuple((str(table), str(trigger)) for table, trigger in triggers)
 
+    rls_tables = connection.execute(text("""
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema
+          AND c.relname = ANY(:tables)
+          AND (c.relrowsecurity OR c.relforcerowsecurity)
+        ORDER BY c.relname
+    """), {"schema": schema, "tables": sorted(required_tables)}).scalars().all()
+
     unique_acl_index = connection.execute(text("""
         SELECT EXISTS (
             SELECT 1
@@ -295,6 +305,16 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
         ),
         remediation="Review every trigger definition before treating the database as consistent."
         if unexpected_triggers else None,
+    ))
+    checks.append(CheckResult(
+        id="db.schema.rls",
+        status="WARN" if rls_tables else "PASS",
+        evidence=(
+            "Row-level security is enabled on one or more protected tables; visible rows may be policy-filtered."
+            if rls_tables else "Row-level security is not enabled on the protected Cognee tables."
+        ),
+        remediation="Review RLS policies and prove that the preflight role can see every relevant row."
+        if rls_tables else None,
     ))
     checks.append(CheckResult(
         id="db.schema.acl_unique_index",
