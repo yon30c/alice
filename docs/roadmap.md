@@ -65,10 +65,10 @@
 - [x] Add fail-closed adapter tests for fingerprint mismatch, selector/entity mismatch, missing critical checks and unknown observations.
 - [x] Cross-check top-level EMPTY/PARTIAL/CONSISTENT report state against selected phase observations before planning.
 - [x] Rerun the expanded 19-test preflight adapter suite after report-state consistency hardening: 19/19 passed on 2026-12-02.
-- [ ] Run the new offline PostgreSQL catalog regression suite (`tests/test_cognee_bootstrap_preflight_db_catalog.py`).
-- [ ] Review host-specific Cognee constraint definitions and index metadata against the newly strict catalog contract.
+- [x] Run the offline PostgreSQL catalog regression suite: 14 tests passed in the user's local environment on 2026-12-02.
+- [x] Review host-specific Cognee constraint definitions and index metadata against the strict catalog contract; the live catalog checks passed on 2026-12-02.
 - [ ] Review host-specific DatasetDatabase provider/handler metadata assumptions (still required before any provisioning design).
-- [ ] Run the preflight on Debian and review the redacted report.
+- [x] Run the read-only preflight on Debian and review the redacted report: `EMPTY`, exit 2; all applicable checks passed, inspected counts were zero, and no mutations were reported.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [ ] MemoryGateway implementation backed by Cognee, starting with read-only identity/tenant/dataset validation.
