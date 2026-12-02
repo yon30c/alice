@@ -31,7 +31,7 @@ The public `search()` function also falls back to `get_default_user()` when `use
 
 ### Effective dataset ACL requirements
 
-The ordinary permanent-memory call paths establish the minimum required ACLs:
+The ordinary permanent-memory call paths establish the minimum required ACLs. The source confirms that `cognify()` independently resolves its datasets through `resolve_authorized_user_datasets()`, which checks `write` access before running the indexing and graph-extraction pipelines:
 
 | Operation | Cognee call path | Required dataset ACL |
 |---|---|---|
@@ -80,6 +80,8 @@ All paths below were read at commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, 
 - `cognee/modules/data/methods/get_dataset_ids.py`
 - `cognee/modules/users/models/DatasetDatabase.py`
 - `cognee/infrastructure/databases/utils/get_or_create_dataset_database.py`
+- `cognee/context_global_variables.py`
+- `cognee/modules/cognify/memory_pipelines.py`
 
 ## Remaining verification
 
