@@ -83,6 +83,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | db.schema.tables | Required Cognee tables exist | BLOCKED |
 | db.schema.columns | Required reviewed columns exist | BLOCKED |
 | db.schema.constraints | Expected keys and foreign keys exist | BLOCKED |
+| db.schema.parent_user | `users.parent_user_id` is nullable and uses `ON DELETE SET NULL` | BLOCKED |
 | db.schema.triggers | No unexpected triggers on protected tables | REVIEW_REQUIRED |
 | db.schema.rls | No row-level security policies can filter inspected records | REVIEW_REQUIRED |
 | identity.human | Human selector resolves uniquely and safely | BLOCKED / PARTIAL |
