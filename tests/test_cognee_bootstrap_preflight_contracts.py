@@ -273,6 +273,11 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("is_verified", _REQUIRED_COLUMNS["users"])
         self.assertNotIn("name", _REQUIRED_COLUMNS["datasets"])
         self.assertNotIn("granted_by", _REQUIRED_COLUMNS["principal_capabilities"])
+        self.assertEqual(
+            _REQUIRED_COLUMNS["dataset_database"],
+            frozenset({"dataset_id", "owner_id", "graph_database_provider", "graph_dataset_database_handler"}),
+        )
+        self.assertNotIn("graph_database_handler", _REQUIRED_COLUMNS["dataset_database"])
 
     def test_uninspected_report_values_are_unknown_not_absent_or_zero(self) -> None:
         report = self._report(())
