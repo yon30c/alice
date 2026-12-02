@@ -98,7 +98,7 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 
 - Repository initialized on `main`.
 - A0 architecture, decisions and security configuration documented.
-- A1 direct dependencies: `pydantic-ai-slim[openai]==2.77.0`, `cognee==1.6.11`, plus explicit `pydantic>=2.10,<3` and `sqlalchemy>=2.0.36,<3` for the preflight contracts and PostgreSQL inspector.
+- A1 direct dependencies: `pydantic-ai-slim[openai]==2.77.0`, `cognee==1.6.11`, plus explicit `pydantic>=2.10,<3` and `psycopg[binary]>=3.2,<4`, `sqlalchemy>=2.0.36,<3` for the preflight contracts and PostgreSQL inspector.
 - A1 manual scripts added for a real PydanticAI tool cycle and Cognee local memory round trip.
 - Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
