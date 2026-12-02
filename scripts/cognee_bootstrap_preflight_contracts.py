@@ -58,6 +58,14 @@ class IdentitySelectors(StrictModel):
     service_user_id: UUID | None
     personal_dataset_id: UUID | None
 
+    @model_validator(mode="after")
+    def validate_selector_relationships(self) -> IdentitySelectors:
+        if self.service_user_id == self.human_user_id:
+            raise ValueError("human and service identities must be different users")
+        if self.personal_dataset_id is not None and self.service_user_id is None:
+            raise ValueError("a dataset selector requires an explicit service-user selector")
+        return self
+
 
 class PreflightConfig(StrictModel):
     schema_version: Literal["1.0"]
@@ -248,7 +256,11 @@ def evaluate_static_configuration(
     key_value = environment.get(config.graph.encryption_key_env_name)
     normalized_key = key_value.strip().lower() if isinstance(key_value, str) else ""
     placeholders = {"", "test_key", "changeme", "change_me", "secret", "your_key_here"}
-    key_is_valid = normalized_key not in placeholders and len(normalized_key) >= 32
+    key_is_valid = (
+        normalized_key not in placeholders
+        and len(normalized_key) >= 32
+        and len(set(normalized_key)) >= 8
+    )
     checks.append(
         CheckResult(
             id="config.neo4j_key",
@@ -256,7 +268,7 @@ def evaluate_static_configuration(
             evidence=(
                 "Neo4j encryption key is present and is not a known placeholder."
                 if key_is_valid
-                else "Neo4j encryption key is missing, too short, or a known placeholder."
+                else "Neo4j encryption key is missing, too short, low-diversity, or a known placeholder."
             ),
             remediation=None if key_is_valid else "Set a strong deployment-specific encryption key.",
         )
