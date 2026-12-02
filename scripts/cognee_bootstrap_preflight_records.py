@@ -171,15 +171,15 @@ def inspect_bootstrap_records(
                 JOIN pg_attribute a ON a.attrelid = c.oid
                 WHERE n.nspname = 'public'
                   AND c.relname = 'dataset_database'
-                  AND a.attname IN ('graph_database_provider', 'graph_database_handler')
+                  AND a.attname IN ('graph_database_provider', 'graph_dataset_database_handler')
                   AND a.attnum > 0
                   AND NOT a.attisdropped
             """)).scalars().all())
             selected_metadata = ["dataset_id::text AS dataset_id", "owner_id::text AS owner_id"]
             if "graph_database_provider" in metadata_columns:
                 selected_metadata.append("graph_database_provider")
-            if "graph_database_handler" in metadata_columns:
-                selected_metadata.append("graph_database_handler")
+            if "graph_dataset_database_handler" in metadata_columns:
+                selected_metadata.append("graph_dataset_database_handler")
             dataset_database = connection.execute(text(
                 "SELECT " + ", ".join(selected_metadata) +
                 " FROM dataset_database WHERE dataset_id = :dataset_id"
@@ -410,7 +410,7 @@ def inspect_bootstrap_records(
         and dataset_database["dataset_id"] == dataset["id"]
         and dataset_database["owner_id"] == dataset["owner_id"]
         and dataset_database.get("graph_database_provider") == expected_graph_provider
-        and dataset_database.get("graph_database_handler") == expected_dataset_database_handler
+        and dataset_database.get("graph_dataset_database_handler") == expected_dataset_database_handler
     )
     metadata_status = (
         "NOT_CHECKED" if not dataset_exists else
