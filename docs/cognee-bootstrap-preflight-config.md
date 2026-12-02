@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI was run with the dedicated SELECT-only role and classified the inspected installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter maps this report into the Bootstrap Planner. The user ran its original focused offline suite on 2026-12-02: all 16 tests passed. A subsequent hardening change now rejects contradictions between the report's overall state and selected phase observations (including orphan-only PARTIAL reports); three regression tests were added and await user execution. This is not end-to-end runtime validation.
+**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI was run with the dedicated SELECT-only role and classified the inspected installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter maps this report into the Bootstrap Planner. The user ran the expanded preflight-adapter suite on 2026-12-02: all 19 tests passed. PostgreSQL catalog inspection now validates reviewed constraint definitions and requires the `permissions.name` index to be valid, ready, non-partial, non-expression-based and unique over the complete column. New offline catalog regression tests have been added and await user execution. This is not end-to-end runtime validation.
 
 ## 1. Scope
 
@@ -81,7 +81,8 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | config.neo4j_key | Key present and not known placeholder | BLOCKED |
 | db.schema.tables | Required Cognee tables exist | BLOCKED |
 | db.schema.columns | Required reviewed columns exist | BLOCKED |
-| db.schema.constraints | Expected keys and foreign keys exist | BLOCKED |
+| db.schema.constraints | Expected constraint kinds, ordered columns, foreign-key targets/actions and validation state match the reviewed contract | BLOCKED |
+| db.schema.permissions_name_unique | A valid, ready, non-partial unique index covers the complete `permissions.name` column | BLOCKED |
 | db.schema.parent_user | `users.parent_user_id` is nullable and uses `ON DELETE SET NULL` | BLOCKED |
 | db.schema.triggers | No unexpected triggers on protected tables | REVIEW_REQUIRED |
 | db.schema.rls | No row-level security policies can filter inspected records | REVIEW_REQUIRED |
@@ -174,4 +175,4 @@ These tests do not exercise the database inspector or the CLI's real connection 
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
 8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the original 16 focused tests passed locally on 2026-12-02. Additional report-state/phase consistency guards and three regression tests have since been added; rerun pending.**
 
-**Validation status:** The user ran the focused adapter suite after the planner-adapter and report-fingerprint hardening: 16 tests passed on 2026-12-02. A later review found that top-level EMPTY/PARTIAL/CONSISTENT labels were not cross-checked against selected phase evidence. The adapter now fails closed on contradictory labels and on PARTIAL reports with no established selected phase; three regression tests were added and await user execution. The full offline contract suite and both JSON Schemas have not been revalidated. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
+**Validation status:** The user ran the expanded adapter suite: 19 tests passed on 2026-12-02. The database inspector now compares the reviewed constraint definitions (type, ordered columns, foreign-key destination, validation state, and the parent-user delete action) instead of trusting constraint names alone. The permission-name index check now rejects invalid, not-ready, partial, expression-based or composite indexes. Offline regression tests for these catalog helpers have been added and await user execution. The full offline contract suite and both JSON Schemas have not been revalidated. The new catalog SQL has not been exercised against the live host schema. No role, grant, migration, or infrastructure mutation has been performed.
