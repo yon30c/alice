@@ -256,6 +256,28 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         self.assertEqual(plan.state, BootstrapState.CONFLICT)
         self.assertEqual(plan.operations, ())
 
+    def test_partial_report_with_unattributed_user_rows_blocks(self) -> None:
+        original = report(present=True, overall_state="PARTIAL")
+        extra_rows = original.counts.model_copy(update={
+            "principals": 4,
+            "users": 3,
+        })
+        unexpected = original.model_copy(update={"counts": extra_rows})
+        plan = build_plan_from_preflight(config(), unexpected)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
+    def test_partial_report_with_unexpected_role_or_capability_rows_blocks(self) -> None:
+        original = report(present=True, overall_state="PARTIAL")
+        extra_rows = original.counts.model_copy(update={
+            "roles": 1,
+            "capability_grants": 1,
+        })
+        unexpected = original.model_copy(update={"counts": extra_rows})
+        plan = build_plan_from_preflight(config(), unexpected)
+        self.assertEqual(plan.state, BootstrapState.CONFLICT)
+        self.assertEqual(plan.operations, ())
+
     def test_consistent_report_with_counts_below_phase_minimum_blocks(self) -> None:
         original = report(present=True)
         contradictory_counts = original.counts.model_copy(update={"acl_rows": 0})
