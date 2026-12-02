@@ -14,7 +14,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 
 | Model | Fields | Invariant |
 |---|---|---|
-| PreflightConfig | schema version, expected Cognee version, PostgreSQL target, graph target, local model identifiers, security flags, selectors | Reject unknown fields and unsupported versions |
+| PreflightConfig | schema version, expected Cognee version, PostgreSQL target, graph and vector targets, local model identifiers, security flags, selectors | Reject unknown fields and unsupported versions |
 | PostgresTarget | non-secret database label, schema, read_only_role_required | Schema is explicitly public; read-only role is mandatory |
 | GraphTarget | provider, dataset handler, encryption-key environment-variable name | Exact reviewed pair neo4j / neo4j_community; never store key value |
 | VectorTarget | provider and dataset handler | Exact reviewed pair pgvector / pgvector_shared |
