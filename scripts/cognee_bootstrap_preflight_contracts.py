@@ -183,13 +183,22 @@ def evaluate_static_configuration(
         ),
         CheckResult(
             id="config.postgres_target",
-            status="PASS" if environment.get("DB_PROVIDER", "").lower() == "postgres" else "FAIL",
+            status="PASS" if (
+                environment.get("DB_PROVIDER", "").lower() == "postgres"
+                and environment.get("DB_NAME") == config.postgres.database_label
+            ) else "FAIL",
             evidence=(
-                "Cognee relational provider is explicitly PostgreSQL."
-                if environment.get("DB_PROVIDER", "").lower() == "postgres"
-                else "Cognee relational provider is missing or is not PostgreSQL."
+                "Cognee relational provider and database name match the configured PostgreSQL target."
+                if (
+                    environment.get("DB_PROVIDER", "").lower() == "postgres"
+                    and environment.get("DB_NAME") == config.postgres.database_label
+                )
+                else "Cognee relational provider or database name is missing or differs from the configured target."
             ),
-            remediation=None if environment.get("DB_PROVIDER", "").lower() == "postgres" else "Set DB_PROVIDER=postgres for this deployment.",
+            remediation=None if (
+                environment.get("DB_PROVIDER", "").lower() == "postgres"
+                and environment.get("DB_NAME") == config.postgres.database_label
+            ) else "Set DB_PROVIDER=postgres and DB_NAME to the configured database label.",
         ),
         CheckResult(
             id="config.graph_provider",
