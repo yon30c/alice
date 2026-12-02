@@ -117,6 +117,7 @@ def _has_valid_unique_full_column_index(
         index.get("is_unique") is True
         and index.get("valid") is True
         and index.get("ready") is True
+        and index.get("live") is True
         and index.get("non_partial") is True
         and index.get("no_expressions") is True
         and index.get("key_column_count") == 1
@@ -385,6 +386,7 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
             i.indisunique AS is_unique,
             i.indisvalid AS valid,
             i.indisready AS ready,
+            i.indislive AS live,
             i.indpred IS NULL AS non_partial,
             i.indexprs IS NULL AS no_expressions,
             i.indnkeyatts AS key_column_count,
