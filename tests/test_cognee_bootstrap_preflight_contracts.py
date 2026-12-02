@@ -270,6 +270,8 @@ class ReportTests(unittest.TestCase):
         payload = json.loads(serialized)
         self.assertEqual(payload["target"]["schema"], "public")
         self.assertNotIn("schema_name", payload["target"])
+        round_trip = PreflightReport.model_validate_json(serialized)
+        self.assertEqual(round_trip.target.schema_name, "public")
 
     def test_schema_contract_requires_only_non_sensitive_inspected_columns(self) -> None:
         self.assertEqual(
