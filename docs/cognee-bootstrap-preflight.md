@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** read-only CLI successfully executed against the live PostgreSQL database using the dedicated SELECT-only role. All applicable configuration, endpoint, role, schema, constraint, index and runtime checks passed. The report classified the installation as `EMPTY` (exit code 2), with zero rows in every inspected bootstrap table, no identity selectors supplied, no write operations and `mutations_performed=false`. The operator has not yet rerun the expanded offline test suite; no provisioning has been authorized or performed.
+**Status:** read-only CLI was executed against the live PostgreSQL database using the dedicated SELECT-only role. The report classified the inspected installation as `EMPTY` (exit code 2), with zero rows in every inspected bootstrap table, no identity selectors supplied, no write operations and `mutations_performed=false`. The pure preflight-to-planner adapter is now implemented and its 16 focused offline tests passed in the user's local environment on 2026-12-02. No provisioning has been authorized or performed.
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
@@ -196,7 +196,7 @@ The read-only preflight is acceptable only when:
 ## 9. Implementation sequence
 
 1. Define typed configuration and report schema without connecting to services. **Complete:** JSON Schemas and pure Python Pydantic contracts exist; no service I/O is performed by the contract module.
-2. Implement pure configuration checks and redaction tests. **Pure static checks and deterministic state/exit-code helpers are present; 13 original offline tests passed before the latest hardening changes, and two additional tests await execution.**
+2. Implement pure configuration checks and redaction tests. **Pure static checks and deterministic state/exit-code helpers are present. The separate preflight-adapter suite has 16 tests and passed locally on 2026-12-02; this result does not claim that every offline suite was rerun.**
 3. **Implemented, not runtime-validated:** add a SQLAlchemy PostgreSQL connection, server-side read-only transaction, effective role privilege check and catalog inspection.
 4. **Implemented, not runtime-validated:** add scoped SELECT queries for identity, tenant, dataset, DatasetDatabase metadata and ACL state.
 5. **Implemented, not runtime-validated:** add deterministic classification, redacted JSON report and exit codes.
@@ -206,4 +206,4 @@ The read-only preflight is acceptable only when:
 
 ## Validation status
 
-Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. The user ran the original 13 offline contract tests successfully before the latest hardening changes; the expanded suite has not yet been run. No CLI execution, database connection, server command, migration, Docker inspection or host mutation was performed during the latest GitHub review. The code has not been runtime-validated.
+Read-only CLI, PostgreSQL connection/catalog inspection, scoped identity/dataset/ACL inspection, JSON Schemas and pure typed models have been added to GitHub. The live read-only CLI was previously run by the operator and reported `EMPTY` without mutations. The user subsequently ran `python -m unittest tests.test_cognee_bootstrap_preflight_planner_adapter -v`: all 16 adapter tests passed on 2026-12-02. This validates the pure report-to-planner mapping cases covered by that suite only; it does not validate PostgreSQL inspection, schema assumptions, provisioning, graph storage, or memory ingestion/retrieval. Repository maintenance did not run tests or access the host.
