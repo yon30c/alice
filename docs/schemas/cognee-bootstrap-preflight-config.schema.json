@@ -51,8 +51,8 @@
       "type": "object", "additionalProperties": false,
       "required": ["human_user_id", "tenant_id", "service_user_id", "personal_dataset_id"],
       "properties": {
-        "human_user_id": { "$ref": "#/$defs/opaqueUuidSelector" },
-        "tenant_id": { "$ref": "#/$defs/opaqueUuidSelector" },
+        "human_user_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
+        "tenant_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
         "service_user_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] },
         "personal_dataset_id": { "oneOf": [{ "$ref": "#/$defs/opaqueUuidSelector" }, { "type": "null" }] }
       }
@@ -66,6 +66,18 @@
     {
       "if": { "properties": { "security": { "properties": { "cognee_http_api_exposure": { "const": "not_exposed" } }, "required": ["cognee_http_api_exposure"] } }, "required": ["security"] },
       "then": { "properties": { "security": { "properties": { "cognee_http_api_authentication_required": { "type": "null" } } } } }
+    },
+    {
+      "if": { "properties": { "selectors": { "properties": { "tenant_id": { "type": "string" } }, "required": ["tenant_id"] } }, "required": ["selectors"] },
+      "then": { "properties": { "selectors": { "properties": { "human_user_id": { "type": "string" } } } } }
+    },
+    {
+      "if": { "properties": { "selectors": { "properties": { "service_user_id": { "type": "string" } }, "required": ["service_user_id"] } }, "required": ["selectors"] },
+      "then": { "properties": { "selectors": { "properties": { "tenant_id": { "type": "string" } } } } }
+    },
+    {
+      "if": { "properties": { "selectors": { "properties": { "personal_dataset_id": { "type": "string" } }, "required": ["personal_dataset_id"] } }, "required": ["selectors"] },
+      "then": { "properties": { "selectors": { "properties": { "service_user_id": { "type": "string" } } } } }
     }
   ],
   "$defs": {
