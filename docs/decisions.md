@@ -98,4 +98,4 @@ See [Cognee authorization review](cognee-authorization-review.md) for source ref
 
 **Reason:** source inspection of Cognee 1.6.11 revealed default-user fallback, broad helper ACLs, tenant membership/selection separation, a non-atomic tenant creation sequence, raw API-key storage by default and an incomplete same-tenant sharing check. A repeatable reconciler is safer than a one-shot provisioning script.
 
-See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for state transitions, preflight, recovery and acceptance criteria.
+See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for state transitions, recovery and acceptance criteria, and [Cognee bootstrap preflight](cognee-bootstrap-preflight.md) for the strictly read-only first implementation step.
