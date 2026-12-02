@@ -88,6 +88,9 @@ class PreflightConfigTests(unittest.TestCase):
         config = PreflightConfig.model_validate(valid_config_dict())
         self.assertIsNone(config.selectors.human_user_id)
         self.assertIsNone(config.selectors.tenant_id)
+        self.assertEqual(config.postgres.schema_name, "public")
+        self.assertEqual(config.model_dump(mode="json", by_alias=True)["postgres"]["schema"], "public")
+        self.assertNotIn("schema_name", config.model_dump(mode="json", by_alias=True)["postgres"])
 
     def test_unknown_fields_are_rejected(self) -> None:
         raw = valid_config_dict()
@@ -227,7 +230,7 @@ class ReportTests(unittest.TestCase):
             target=PreflightTarget(
                 cognee_version="1.6.11",
                 database_label="alice",
-                schema="public",
+                schema_name="public",
                 graph_provider="neo4j",
                 dataset_database_handler="neo4j_community",
                 llm_provider="ollama",
@@ -264,6 +267,9 @@ class ReportTests(unittest.TestCase):
         serialized = serialize_report(report)
         self.assertIn('"write_operations": []', serialized)
         self.assertIn('"mutations_performed": false', serialized)
+        payload = json.loads(serialized)
+        self.assertEqual(payload["target"]["schema"], "public")
+        self.assertNotIn("schema_name", payload["target"])
 
     def test_schema_contract_requires_only_non_sensitive_inspected_columns(self) -> None:
         self.assertEqual(
