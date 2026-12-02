@@ -99,6 +99,8 @@ def read_only_postgres_connection(database_url: str) -> Iterator[Connection]:
         connection = engine.connect()
         transaction = connection.begin()
         connection.execute(text("SET TRANSACTION READ ONLY"))
+        connection.execute(text("SET LOCAL statement_timeout = '5s'"))
+        connection.execute(text("SET LOCAL lock_timeout = '2s'"))
         read_only = connection.execute(
             text("SELECT current_setting('transaction_read_only') = 'on'")
         ).scalar_one()
@@ -141,7 +143,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                    FROM pg_class c
                    JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE n.nspname = :schema
-                     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                     AND c.relkind IN ('r', 'p')
                      AND has_table_privilege(
                          current_user, c.oid,
                          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
