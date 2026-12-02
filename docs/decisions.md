@@ -83,3 +83,19 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 - Do not provision users, tenants, datasets or ACLs until the required memory operations and exact permissions have been verified.
 
 See [Cognee authorization review](cognee-authorization-review.md) for source references and [MemoryGateway contract](memory-gateway-contract.md) for the trusted identity context, initial operation surface, failure behavior and implementation sequence.
+
+## ADR-011 — Operator-controlled, recoverable Cognee bootstrap
+
+**Decision:** Cognee identity, tenant, membership, dataset and ACL provisioning is a separate operator-controlled administrative workflow. It is not part of chat, a MemoryGateway request or a model-accessible tool. Bootstrap must be read-before-write, idempotent, serialized, phase-based and fail closed on conflicting or ambiguous state.
+
+**Identity model:** the human is a normal user and owner of the personal tenant. Alice is a distinct active non-superuser service user, an explicit tenant member but not owner, with `parent_user_id=NULL`, no `admin` role and no tenant-administration capabilities. Both explicit membership and active `tenant_id` selection must be verified.
+
+**Dataset policy:** the service identity receives only `read` and `write` on its configured personal dataset. Do not grant `delete` or `share`. Do not use Cognee's broad `create_authorized_dataset` defaults without a reviewed replacement.
+
+**Authentication:** the initial in-process Python integration passes the explicit Cognee service User object and does not require a Cognee API key. Never pass `user=None` or rely on the default-user fallback. If a future HTTP topology requires API keys, `HASH_API_KEY=true` is mandatory and keys must be managed as secrets.
+
+**Recovery constraints:** Cognee's tenant helper spans multiple commits; membership and active tenant are separate; dataset/ACL creation is not one atomic operation; ACL tuples lack a uniqueness constraint; graph-store provisioning/deletion can affect Docker containers and volumes. Bootstrap must reconcile partial state, protect ACL writes from races, never perform destructive cleanup, and stop for operator intervention when physical and relational state disagree.
+
+**Reason:** source inspection of Cognee 1.6.11 revealed default-user fallback, broad helper ACLs, tenant membership/selection separation, a non-atomic tenant creation sequence, raw API-key storage by default and an incomplete same-tenant sharing check. A repeatable reconciler is safer than a one-shot provisioning script.
+
+See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for state transitions, preflight, recovery and acceptance criteria.
