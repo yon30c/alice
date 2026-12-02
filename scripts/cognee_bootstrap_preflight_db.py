@@ -112,12 +112,16 @@ def read_only_postgres_connection(database_url: str) -> Iterator[Connection]:
             "PostgreSQL preflight connection or read-only inspection failed; details were redacted."
         ) from None
     finally:
-        if transaction is not None and transaction.is_active:
-            transaction.rollback()
-        if connection is not None:
-            connection.close()
-        if engine is not None:
-            engine.dispose()
+        try:
+            if transaction is not None and transaction.is_active:
+                transaction.rollback()
+        finally:
+            try:
+                if connection is not None:
+                    connection.close()
+            finally:
+                if engine is not None:
+                    engine.dispose()
 
 
 def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckResult, ...]:
