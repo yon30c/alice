@@ -48,34 +48,34 @@ _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
 }
 
 _EXPECTED_CONSTRAINTS = frozenset({
-    "principals_pkey",
-    "users_pkey",
-    "users_id_fkey",
-    "users_tenant_id_fkey",
-    "users_parent_user_id_fkey",
-    "tenants_pkey",
-    "tenants_id_fkey",
-    "user_tenants_pkey",
-    "user_tenants_user_id_fkey",
-    "user_tenants_tenant_id_fkey",
-    "roles_pkey",
-    "roles_id_fkey",
-    "roles_tenant_id_name_key",
-    "user_roles_pkey",
-    "user_roles_user_id_fkey",
-    "user_roles_role_id_fkey",
-    "principal_capabilities_pkey",
-    "principal_capabilities_principal_id_fkey",
-    "principal_capabilities_tenant_id_fkey",
-    "permissions_pkey",
-    "permissions_name_key",
-    "acls_pkey",
-    "acls_permission_id_fkey",
-    "acls_dataset_id_fkey",
-    "datasets_pkey",
-    "dataset_database_pkey",
-    "dataset_database_dataset_id_fkey",
-    "dataset_database_owner_id_fkey",
+    ("principals", "principals_pkey"),
+    ("users", "users_pkey"),
+    ("users", "users_id_fkey"),
+    ("users", "users_tenant_id_fkey"),
+    ("users", "users_parent_user_id_fkey"),
+    ("tenants", "tenants_pkey"),
+    ("tenants", "tenants_id_fkey"),
+    ("user_tenants", "user_tenants_pkey"),
+    ("user_tenants", "user_tenants_user_id_fkey"),
+    ("user_tenants", "user_tenants_tenant_id_fkey"),
+    ("roles", "roles_pkey"),
+    ("roles", "roles_id_fkey"),
+    ("roles", "roles_tenant_id_name_key"),
+    ("user_roles", "user_roles_pkey"),
+    ("user_roles", "user_roles_user_id_fkey"),
+    ("user_roles", "user_roles_role_id_fkey"),
+    ("principal_capabilities", "principal_capabilities_pkey"),
+    ("principal_capabilities", "principal_capabilities_principal_id_fkey"),
+    ("principal_capabilities", "principal_capabilities_tenant_id_fkey"),
+    ("permissions", "permissions_pkey"),
+    ("permissions", "permissions_name_key"),
+    ("acls", "acls_pkey"),
+    ("acls", "acls_permission_id_fkey"),
+    ("acls", "acls_dataset_id_fkey"),
+    ("datasets", "datasets_pkey"),
+    ("dataset_database", "dataset_database_pkey"),
+    ("dataset_database", "dataset_database_dataset_id_fkey"),
+    ("dataset_database", "dataset_database_owner_id_fkey"),
 })
 
 
@@ -235,16 +235,17 @@ def inspect_cognee_schema(connection: Connection, schema: str = "public") -> Dat
     ))
 
     constraints = connection.execute(text("""
-        SELECT con.conname
+        SELECT rel.relname, con.conname
         FROM pg_constraint con
         JOIN pg_class rel ON rel.oid = con.conrelid
         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
         WHERE ns.nspname = :schema
           AND rel.relname = ANY(:tables)
-        ORDER BY con.conname
-    """), {"schema": schema, "tables": sorted(required_tables)}).scalars().all()
-    constraint_names = frozenset(str(name) for name in constraints)
-    missing_constraints = _EXPECTED_CONSTRAINTS - constraint_names
+        ORDER BY rel.relname, con.conname
+    """), {"schema": schema, "tables": sorted(required_tables)}).all()
+    constraint_pairs = frozenset((str(table), str(name)) for table, name in constraints)
+    constraint_names = frozenset(name for _, name in constraint_pairs)
+    missing_constraints = _EXPECTED_CONSTRAINTS - constraint_pairs
 
     parent_user_nullable = connection.execute(text("""
         SELECT NOT a.attnotnull
