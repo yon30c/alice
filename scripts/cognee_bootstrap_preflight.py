@@ -220,7 +220,7 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
         review_required=review_required,
     )
     report = PreflightReport(
-        schema_version="1.1",
+        schema_version="1.2",
         config_fingerprint=preflight_config_fingerprint(config),
         preflight_version="0.1.0",
         observed_at=datetime.now(timezone.utc),
