@@ -295,6 +295,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn('"mutations_performed": false', serialized)
         payload = json.loads(serialized)
         self.assertEqual(payload["target"]["schema"], "public")
+        self.assertEqual(payload["target"]["vector_provider"], "pgvector")
+        self.assertEqual(payload["target"]["vector_dataset_database_handler"], "pgvector_shared")
         self.assertNotIn("schema_name", payload["target"])
         round_trip = PreflightReport.model_validate_json(serialized)
         self.assertEqual(round_trip.target.schema_name, "public")
