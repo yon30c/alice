@@ -120,7 +120,7 @@ def _report_target(config, cognee_version: str) -> PreflightTarget:
     return PreflightTarget(
         cognee_version=cognee_version,
         database_label=config.postgres.database_label,
-        schema=config.postgres.schema,
+        schema_name=config.postgres.schema_name,
         graph_provider=config.graph.provider,
         dataset_database_handler=config.graph.dataset_database_handler,
         llm_provider=config.models.llm_provider,
@@ -172,12 +172,12 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
         if endpoint_check.status == "WARN":
             review_required = True
 
-        role_checks = inspect_read_only_role(connection, config.postgres.schema)
+        role_checks = inspect_read_only_role(connection, config.postgres.schema_name)
         checks.extend(role_checks)
         role_is_read_only = all(item.status == "PASS" for item in role_checks)
 
         if role_is_read_only and database_matches and endpoint_check.status != "FAIL":
-            schema_inspection = inspect_cognee_schema(connection, config.postgres.schema)
+            schema_inspection = inspect_cognee_schema(connection, config.postgres.schema_name)
             checks.extend(schema_inspection.checks)
             schema_blocked = any(item.status == "FAIL" for item in schema_inspection.checks)
             review_required = review_required or any(
