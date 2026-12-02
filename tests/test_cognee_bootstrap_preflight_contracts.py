@@ -6,6 +6,7 @@ access, network access, or host configuration.
 
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import datetime, timezone
 
@@ -95,13 +96,13 @@ class PreflightConfigTests(unittest.TestCase):
         raw = valid_config_dict()
         raw["selectors"]["tenant_id"] = "00000000-0000-0000-0000-000000000001"
         with self.assertRaises(ValidationError):
-            PreflightConfig.model_validate(raw)
+            PreflightConfig.model_validate_json(json.dumps(raw))
 
     def test_dataset_selector_requires_service_selector(self) -> None:
         raw = valid_config_dict()
         raw["selectors"]["personal_dataset_id"] = "00000000-0000-0000-0000-000000000004"
         with self.assertRaises(ValidationError):
-            PreflightConfig.model_validate(raw)
+            PreflightConfig.model_validate_json(json.dumps(raw))
 
     def test_exposed_http_api_requires_authentication(self) -> None:
         raw = valid_config_dict()
