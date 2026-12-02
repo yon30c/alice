@@ -149,7 +149,17 @@ The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the co
 
 The PostgreSQL role check inspects effective privileges in the selected schema and rejects superuser, role/database administration, role memberships, schema creation, table write privileges and sequence advancement privileges. The transaction is independently marked READ ONLY and verified server-side. Schema inspection runs only if the role and database target checks pass; scoped record inspection runs only if required tables, columns and constraints pass.
 
-## 10. Implementation and validation status
+## 10. Offline contract tests
+
+The pure configuration/report/classification tests can be run without PostgreSQL, Cognee startup, Docker or network access:
+
+```bash
+python -m unittest discover -s tests -p 'test_cognee_bootstrap_preflight_contracts.py'
+```
+
+These tests do not exercise the database inspector or the CLI's real connection behavior. The user runs all tests locally; repository maintenance does not execute them.
+
+## 11. Implementation and validation status
 
 1. Add immutable config/report types and schema validation. **Implemented; runtime validation pending.**
 2. Add pure tests for valid/invalid config, unknown fields, selector nullability, report invariants and redaction. **Pending.**
