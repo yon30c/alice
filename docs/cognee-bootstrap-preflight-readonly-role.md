@@ -107,7 +107,7 @@ The preflight checks that the role:
 - is not superuser and cannot create databases or roles;
 - has no role memberships;
 - cannot create objects in the target database/schema;
-- has no effective table write privileges;
+- has no effective table-level or column-level write privileges, including privileges inherited from PUBLIC or role memberships;
 - has no sequence advancement privileges.
 
 It then independently sets and verifies a PostgreSQL READ ONLY transaction. A role that fails these checks is rejected; do not weaken the checks to accommodate the application role.
