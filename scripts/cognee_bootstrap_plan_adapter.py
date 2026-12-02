@@ -134,6 +134,7 @@ def _report_state_matches_phases(
         # unattributed rows must never be interpreted as missing bootstrap work.
         return (
             any(state == PhaseState.CONSISTENT for state in entity_states)
+            and any(state != PhaseState.CONSISTENT for state in phase_states)
             and _report_counts_support_phases(report, phase_states)
         )
     return False
