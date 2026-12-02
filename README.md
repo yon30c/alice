@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.** The Cognee 1.6.11 authorization, identity and bootstrap designs are documented; provisioning and MemoryGateway authorization are not implemented yet.
+> **Status:** A0 documentation baseline is in place. A1 dependency pins, local configuration template and manual integration scripts have been added to GitHub. **A1 has not been run or validated on Debian yet.** The Cognee 1.6.11 authorization, identity and bootstrap designs are documented; a pure, non-executing bootstrap planner has been added but is not wired to preflight or provisioning. No apply path or MemoryGateway authorization is implemented.
 
 ## v0.1 technology decisions
 
@@ -75,6 +75,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Read-only PostgreSQL schema inspection](scripts/cognee_bootstrap_preflight_db.py)
 - [Scoped identity, dataset and ACL inspection](scripts/cognee_bootstrap_preflight_records.py)
 - [Operator-only preflight CLI](scripts/cognee_bootstrap_preflight.py)
+- [Pure non-executing bootstrap planner](scripts/cognee_bootstrap_planner.py)
+- [Bootstrap planner offline tests](tests/test_cognee_bootstrap_planner.py)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -104,6 +106,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
 - MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
 - Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
-- Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. Runtime validation and review of host-specific schema metadata remain pending.
+- Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. A pure planner now classifies supplied observations and proposes fixed phase labels without an apply capability. Planner-to-preflight mapping, transaction implementation, runtime validation and review of host-specific schema metadata remain pending.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - No FastAPI runtime, container deployment, or completed A1 validation is claimed.
