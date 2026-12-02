@@ -11,6 +11,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from scripts.cognee_bootstrap_preflight_contracts import (
+    EntityState,
+    PreflightConfig,
+    PreflightReport,
+    preflight_config_fingerprint,
+)
+
 
 class BootstrapState(StrEnum):
     ABSENT = "ABSENT"
@@ -210,9 +217,9 @@ def _report_check_status(report, check_id: str) -> str | None:
 
 
 def _report_phase(
-    entity,
+    entity: EntityState,
     selector: UUID | None,
-    report,
+    report: PreflightReport,
     check_id: str,
     *,
     additional_checks: tuple[str, ...] = (),
@@ -236,7 +243,10 @@ def _report_phase(
     return PhaseObservation(PhaseState.CONSISTENT)
 
 
-def build_bootstrap_plan_from_preflight(config, report) -> BootstrapPlan:
+def build_bootstrap_plan_from_preflight(
+    config: PreflightConfig,
+    report: PreflightReport,
+) -> BootstrapPlan:
     """Adapt a typed read-only preflight report into the pure phase planner.
 
     This is a pure mapping layer. It does not connect to PostgreSQL or perform
@@ -244,11 +254,6 @@ def build_bootstrap_plan_from_preflight(config, report) -> BootstrapPlan:
     the report. Missing, failed, stale-by-target, or non-read-only evidence
     fails closed.
     """
-    from scripts.cognee_bootstrap_preflight_contracts import PreflightConfig, PreflightReport
-
-    if not isinstance(config, PreflightConfig) or not isinstance(report, PreflightReport):
-        raise TypeError("config and report must be validated preflight contract objects")
-
     target = report.target
     target_matches = all((
         target.cognee_version == config.expected_cognee_version,
@@ -267,12 +272,44 @@ def build_bootstrap_plan_from_preflight(config, report) -> BootstrapPlan:
     report_state_usable = report.overall_state in {"EMPTY", "PARTIAL", "CONSISTENT"}
     no_failed_checks = all(check.status != "FAIL" for check in report.checks)
     selector_check_passed = _report_check_status(report, "identity.selectors") == "PASS"
+    required_checks = (
+        "runtime.cognee_version",
+        "config.postgres_target",
+        "config.graph_provider",
+        "config.local_models",
+        "config.backend_acl",
+        "config.neo4j_key",
+        "config.http_auth",
+        "db.target.database",
+        "db.target.endpoint",
+        "db.role.read_only",
+        "db.schema.tables",
+        "db.schema.columns",
+        "db.schema.constraints",
+        "db.schema.acl_unique_index",
+        "db.schema.permissions_name_unique",
+        "db.schema.rls",
+        "db.schema.triggers",
+        "db.schema.parent_user",
+        "db.records.inspection",
+    )
+    required_checks_pass = all(
+        _report_check_status(report, check_id) == "PASS"
+        or (
+            check_id == "config.http_auth"
+            and _report_check_status(report, check_id) == "NOT_APPLICABLE"
+        )
+        for check_id in required_checks
+    )
+    config_is_bound = report.config_fingerprint == preflight_config_fingerprint(config)
     preflight_passed = all((
         target_matches,
+        config_is_bound,
         report_is_read_only,
         report_state_usable,
         no_failed_checks,
         selector_check_passed,
+        required_checks_pass,
     ))
 
     selectors = BootstrapSelectors(
