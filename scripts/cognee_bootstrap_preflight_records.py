@@ -375,6 +375,8 @@ def inspect_bootstrap_records(
         evidence=(
             "Dataset database metadata owner, graph provider and handler match the approved target."
             if metadata_ok else
+            "Dataset database metadata was not inspected because the dataset does not exist."
+            if not dataset_exists else
             "Dataset database metadata is absent, incomplete, or does not prove the expected graph provider and handler."
         ),
         remediation=None if metadata_ok or not dataset_exists else "Review DatasetDatabase metadata; do not invoke a handler that provisions storage.",
@@ -423,6 +425,8 @@ def inspect_bootstrap_records(
             "PASS" if duplicate_acl_tuples == 0 else "FAIL"
         ),
         evidence=(
+            "ACL duplicate inspection was not applicable because the dataset does not exist."
+            if not dataset_exists else
             "No duplicate ACL tuples exist for the configured dataset."
             if duplicate_acl_tuples == 0 else
             "Duplicate ACL tuples exist for the configured dataset."
