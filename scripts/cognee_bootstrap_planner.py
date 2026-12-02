@@ -47,9 +47,15 @@ class BootstrapSelectors:
 
 @dataclass(frozen=True, slots=True)
 class PhaseObservation:
-    """Result of a separate read-only verifier for one bootstrap phase."""
+    """Result of a separate read-only verifier for one bootstrap phase.
+
+    safe_to_complete is meaningful only for a PARTIAL ACL observation and may
+    be true only when the verifier proves existing grants are a subset of the
+    exact read/write allowlist with no duplicates or unexpected principals.
+    """
 
     state: PhaseState
+    safe_to_complete: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,11 +140,21 @@ def build_bootstrap_plan(
         ("personal dataset", snapshot.personal_dataset.state),
         ("dataset ACL", snapshot.acl.state),
     )
-    invalid = tuple(
+    invalid_items = [
         f"{name} observation is {state.value}; an explicit, complete inspection is required."
         for name, state in observations
         if state in {PhaseState.CONFLICT, PhaseState.UNKNOWN}
-    )
+    ]
+    for name, state in observations[:-1]:
+        if state == PhaseState.PARTIAL:
+            invalid_items.append(
+                f"{name} is partial; identity and ownership phases require operator review, not automatic repair."
+            )
+    if snapshot.acl.state == PhaseState.PARTIAL and not snapshot.acl.safe_to_complete:
+        invalid_items.append(
+            "ACL is partial but the verifier did not prove that only missing read/write grants need completion."
+        )
+    invalid = tuple(invalid_items)
     dependency_conflicts = _dependency_conflicts(snapshot)
     if invalid or dependency_conflicts:
         return BootstrapPlan(
