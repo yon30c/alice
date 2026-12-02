@@ -22,7 +22,7 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | human user UUID, tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; never infer from first row, email, default user or Cognee state |
 
-The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The module deliberately performs no I/O and is not yet executed or tested.
+The JSON Schema is the language-neutral validation contract. The pure Python models and helpers in [scripts/cognee_bootstrap_preflight_contracts.py](../scripts/cognee_bootstrap_preflight_contracts.py) enforce typed selectors, strict fields, immutable models, fixed deployment pins, the HTTP-authentication cross-field invariant, static configuration checks, deterministic state classification and exit-code mapping. The contract module deliberately performs no I/O. The CLI and PostgreSQL inspection modules are separate and have not been executed or tested.
 
 ### Selector semantics
 
@@ -37,7 +37,7 @@ The JSON Schema is the language-neutral validation contract. The pure Python mod
 The config contains identifiers and non-secret labels, not secret material. The Neo4j key is read only to classify presence/placeholder status; its value must never enter a typed model, exception, report or log.
 
 The implementation must:
-- read the key by the configured environment-variable name without serializing its value;
+- read the key by the configured environment-variable name without serializing its value; require at least 32 non-whitespace characters;
 - reject missing, empty, whitespace-only and known placeholder values such as test_key;
 - never include environment dumps in diagnostics;
 - avoid logging database URLs, usernames, passwords, API keys, Fernet keys or raw Cognee connection metadata;
@@ -124,14 +124,22 @@ A check failure is not automatically equivalent to an overall state without appl
 - write_operations must be an empty array and mutations_performed must be false in every emitted report.
 - If report construction or redaction fails, emit a minimal sanitized runtime error to stderr and exit 5; do not emit a partially redacted report.
 
-## 9. Implementation order
+## 9. Operator execution contract
 
-1. Add immutable config/report types and schema validation.
-2. Add pure tests for valid/invalid config, unknown fields, selector nullability, report invariants and redaction.
-3. Add pure configuration inspection without connecting to PostgreSQL or Cognee.
-4. Add a dedicated read-only PostgreSQL connection and verify server-side read-only transaction state.
-5. Add catalog and narrowly scoped state SELECTs.
-6. Add classification and exit-code mapping.
-7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered.
+The CLI reads its protected JSON config from `--config` and the PostgreSQL URL from `ALICE_PREFLIGHT_DATABASE_URL`. It does not load a dotenv file, so the operator must explicitly export the required variables in the shell. The database URL must use a PostgreSQL SQLAlchemy driver supported by the installed environment. It is never printed or included in the report.
+
+The environment checks require `DB_PROVIDER=postgres`, `GRAPH_DATABASE_PROVIDER=neo4j`, `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`, `ENABLE_BACKEND_ACCESS_CONTROL=true`, the exact local Ollama model/provider identifiers, and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
+
+The PostgreSQL role check inspects effective privileges in the selected schema and rejects superuser, role/database administration, schema creation and table write privileges. The transaction is independently marked READ ONLY and verified server-side. Schema inspection runs only if the role and database target checks pass; scoped record inspection runs only if required tables, columns and constraints pass.
+
+## 10. Implementation and validation status
+
+1. Add immutable config/report types and schema validation. **Implemented; runtime validation pending.**
+2. Add pure tests for valid/invalid config, unknown fields, selector nullability, report invariants and redaction. **Pending.**
+3. Add pure configuration inspection without connecting to PostgreSQL or Cognee. **Implemented; not executed.**
+4. Add a dedicated read-only PostgreSQL connection and verify server-side read-only transaction state. **Implemented; not executed.**
+5. Add catalog and narrowly scoped state SELECTs. **Implemented; host schema assumptions still need review.**
+6. Add classification and exit-code mapping. **Implemented; not executed.**
+7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Pending.**
 
 **Validation status:** schema and pure model source have been added, but neither has been runtime-validated. No database access, host command or test was run while authoring this document.
