@@ -141,11 +141,15 @@ def inspect_bootstrap_records(
         """), {"dataset_id": str(selectors.personal_dataset_id)}).mappings().one_or_none()
         if dataset is not None:
             metadata_columns = set(connection.execute(text("""
-                SELECT column_name
-                FROM information_schema.columns
-                WHERE table_schema = 'public'
-                  AND table_name = 'dataset_database'
-                  AND column_name IN ('graph_database_provider', 'graph_database_handler')
+                SELECT a.attname AS column_name
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_attribute a ON a.attrelid = c.oid
+                WHERE n.nspname = 'public'
+                  AND c.relname = 'dataset_database'
+                  AND a.attname IN ('graph_database_provider', 'graph_database_handler')
+                  AND a.attnum > 0
+                  AND NOT a.attisdropped
             """)).scalars().all())
             selected_metadata = ["dataset_id::text AS dataset_id", "owner_id::text AS owner_id"]
             if "graph_database_provider" in metadata_columns:
