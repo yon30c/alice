@@ -187,11 +187,17 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
 def inspect_cognee_schema(connection: Connection, schema: str = "public") -> DatabaseInspection:
     """Inspect required Cognee tables, columns, constraints and triggers via SELECT."""
     columns = connection.execute(text("""
-        SELECT table_name, column_name
-        FROM information_schema.columns
-        WHERE table_schema = :schema
-        ORDER BY table_name, ordinal_position
-    """), {"schema": schema}).all()
+        SELECT c.relname AS table_name, a.attname AS column_name
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE n.nspname = :schema
+          AND c.relname = ANY(:tables)
+          AND c.relkind IN ('r', 'p')
+          AND a.attnum > 0
+          AND NOT a.attisdropped
+        ORDER BY c.relname, a.attnum
+    """), {"schema": schema, "tables": sorted(_REQUIRED_COLUMNS)}).all()
 
     observed: dict[str, set[str]] = {}
     for table_name, column_name in columns:
