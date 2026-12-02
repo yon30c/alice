@@ -1,8 +1,8 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** design specification only; no executable preflight command exists yet.  
+**Status:** design specification and machine-readable contracts; no executable preflight command exists yet.  
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
-**Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md).
+**Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 ## 1. Purpose and guarantee
 
@@ -42,7 +42,7 @@ Required deployment inputs:
 - a reserved Alice service-principal selector;
 - a stable personal-dataset selector.
 
-If any required selector is missing or ambiguous, report BLOCKED_CONFIGURATION. Do not guess an email, choose the first user, adopt the Cognee default user, or create a random identity.
+The exact typed input contract and selector nullability rules are defined in [configuration and report contract](cognee-bootstrap-preflight-config.md). The JSON schemas are normative for serialized input and output. If any required selector is missing or ambiguous, report BLOCKED_CONFIGURATION. Do not guess an email, choose the first user, adopt the Cognee default user, or create a random identity.
 
 Selectors should be stable, explicit and unique. Human-readable email/name values are lookup selectors only; reports should use opaque IDs and redacted labels.
 
@@ -148,19 +148,7 @@ EMPTY is not an error and CONSISTENT is not a grant of authority. The report mus
 
 Emit machine-readable JSON to stdout and a concise human summary to stderr (or one explicitly selected format). The output should be deterministic and redact sensitive values.
 
-Suggested fields:
-
-- schema_version: version of the report format;
-- preflight_version: Alice preflight implementation version;
-- observed_at: UTC timestamp;
-- target: Cognee version, database/schema labels, configured provider/handler;
-- mode: always read_only;
-- overall_state: one of the states above;
-- checks: stable check IDs, status (PASS, FAIL, WARN, NOT_APPLICABLE, NOT_CHECKED), short evidence and safe remediation pointer;
-- entities: opaque IDs and existence/uniqueness status only;
-- counts: bounded counts for relevant rows, never raw record dumps;
-- write_operations: always an empty list;
-- mutations_performed: always false.
+The exact report structure, bounded fields, stable check IDs and redaction rules are defined in [configuration and report contract](cognee-bootstrap-preflight-config.md) and [report JSON Schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 Never include:
 - user email or display name;
@@ -204,7 +192,7 @@ The read-only preflight is acceptable only when:
 
 ## 9. Implementation sequence
 
-1. Define typed configuration and report schema without connecting to services.
+1. Define typed configuration and report schema without connecting to services. **Specification complete; executable types pending.**
 2. Implement pure configuration checks and redaction tests.
 3. Add a dedicated read-only PostgreSQL connection and catalog inspection.
 4. Add scoped SELECT queries for identity, tenant, dataset and ACL state.
@@ -215,4 +203,4 @@ The read-only preflight is acceptable only when:
 
 ## Validation status
 
-Specification only. No executable command, database query, server command, migration, credential access, Docker inspection or host mutation was performed while writing this document.
+Specification and JSON schemas only. No executable command, database query, server command, migration, credential access, Docker inspection or host mutation was performed while writing this document.
