@@ -170,4 +170,4 @@ These tests do not exercise the database inspector or the CLI's real connection 
 6. Add classification and exit-code mapping. **Implemented; not executed.**
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Pending.**
 
-**Validation status:** schema and pure model source have been added, but neither has been runtime-validated. No database access, host command or test was run while authoring this document.
+**Validation status:** 13 offline contract tests passed before the latest hardening changes. Two additional offline tests now cover unknown inspection values and non-empty classification across every bootstrap table; the expanded suite has not yet been run. No live database access, host command, migration, or infrastructure mutation has been performed.
