@@ -34,6 +34,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     evaluate_static_configuration,
     exit_code_for_state,
     load_preflight_config,
+    preflight_config_fingerprint,
     serialize_report,
 )
 from scripts.cognee_bootstrap_preflight_db import (
@@ -215,7 +216,8 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
         review_required=review_required,
     )
     report = PreflightReport(
-        schema_version="1.0",
+        schema_version="1.1",
+        config_fingerprint=preflight_config_fingerprint(config),
         preflight_version="0.1.0",
         observed_at=datetime.now(timezone.utc),
         target=_report_target(config, cognee_version),
