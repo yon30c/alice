@@ -128,7 +128,12 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
                 for item in schema_inspection.checks
             )
             if not schema_blocked:
-                record_inspection = inspect_bootstrap_records(connection, config.selectors)
+                record_inspection = inspect_bootstrap_records(
+                    connection,
+                    config.selectors,
+                    expected_graph_provider=config.graph.provider,
+                    expected_dataset_database_handler=config.graph.dataset_database_handler,
+                )
                 checks.extend(record_inspection.checks)
                 entities = record_inspection.entities
                 counts = record_inspection.counts
