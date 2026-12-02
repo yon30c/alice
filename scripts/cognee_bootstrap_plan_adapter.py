@@ -60,25 +60,65 @@ def _report_phase(
     return PhaseObservation(PhaseState.CONSISTENT)
 
 
+def _report_counts_support_phases(
+    report: PreflightReport,
+    phase_states: tuple[PhaseState, ...],
+) -> bool:
+    """Require complete aggregate counts and minimum rows for selected phases."""
+    counts = report.counts.model_dump()
+    if any(value is None for value in counts.values()):
+        return False
+
+    human, tenant, service_user, dataset, acl = phase_states
+    principal_minimum = sum(
+        state == PhaseState.CONSISTENT
+        for state in (human, tenant, service_user)
+    )
+    user_minimum = sum(
+        state == PhaseState.CONSISTENT
+        for state in (human, service_user)
+    )
+    membership_minimum = (
+        int(tenant == PhaseState.CONSISTENT)
+        + int(service_user == PhaseState.CONSISTENT)
+    )
+    minimums = {
+        "principals": principal_minimum,
+        "users": user_minimum,
+        "tenants": int(tenant == PhaseState.CONSISTENT),
+        "memberships": membership_minimum,
+        "datasets": int(dataset == PhaseState.CONSISTENT),
+        "dataset_database_rows": int(dataset == PhaseState.CONSISTENT),
+        "acl_rows": 2 if acl == PhaseState.CONSISTENT else 0,
+    }
+    return all(counts[key] >= minimum for key, minimum in minimums.items())
+
+
 def _report_state_matches_phases(
     report: PreflightReport,
     phase_states: tuple[PhaseState, ...],
 ) -> bool:
-    """Reject a top-level report state that contradicts selected phase evidence."""
+    """Reject top-level state/counts that contradict selected phase evidence."""
     entity_states = phase_states[:4]
+    counts = report.counts.model_dump()
     if report.overall_state == "EMPTY":
-        counts_are_zero = all(
-            value == 0 for value in report.counts.model_dump().values()
-        )
+        counts_are_zero = all(value == 0 for value in counts.values())
         return counts_are_zero and all(
             state == PhaseState.ABSENT for state in phase_states
         )
     if report.overall_state == "CONSISTENT":
-        return all(state == PhaseState.CONSISTENT for state in phase_states)
+        return (
+            all(state == PhaseState.CONSISTENT for state in phase_states)
+            and _report_counts_support_phases(report, phase_states)
+        )
     if report.overall_state == "PARTIAL":
-        # A partial report must identify at least one established selected phase;
-        # otherwise orphaned/unattributed rows must not trigger fresh provisioning.
-        return any(state == PhaseState.CONSISTENT for state in entity_states)
+        # A partial report must identify an established selected phase and
+        # aggregate counts must support every selected observation. Unknown or
+        # unattributed rows must never be interpreted as missing bootstrap work.
+        return (
+            any(state == PhaseState.CONSISTENT for state in entity_states)
+            and _report_counts_support_phases(report, phase_states)
+        )
     return False
 
 
