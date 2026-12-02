@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI was run with the dedicated SELECT-only role and classified the inspected installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter maps this report into the Bootstrap Planner. The user ran its focused offline suite on 2026-12-02: all 16 tests passed. This is not end-to-end runtime validation.
+**Status:** typed configuration/report contracts, read-only PostgreSQL inspector and CLI are implemented. The live CLI was run with the dedicated SELECT-only role and classified the inspected installation as `EMPTY` (exit code 2); all applicable checks passed, all inspected table counts were zero, and no mutations occurred. The report contract is version 1.1 and carries a SHA-256 fingerprint of the exact validated configuration. A pure adapter maps this report into the Bootstrap Planner. The user ran its original focused offline suite on 2026-12-02: all 16 tests passed. A subsequent hardening change now rejects contradictions between the report's overall state and selected phase observations (including orphan-only PARTIAL reports); three regression tests were added and await user execution. This is not end-to-end runtime validation.
 
 ## 1. Scope
 
@@ -109,6 +109,10 @@ Classification must be deterministic and independent of row order:
 
 A check failure is not automatically equivalent to an overall state without applying the classification rules. Connection failures and unhandled inspection errors are execution failures (exit 5), not EMPTY.
 
+### Planner adapter consistency gate
+
+Before passing observations to the pure planner, the adapter cross-checks the report's overall state against the selected phase observations. `EMPTY` requires every selected phase absent and every aggregate count equal to zero; `CONSISTENT` requires every selected phase consistent; `PARTIAL` requires at least one established selected identity/dataset phase. A PARTIAL report containing only orphaned or unattributed rows therefore cannot trigger fresh provisioning. Contradictory reports fail closed.
+
 ## 7. Exit codes
 
 | Code | State |
@@ -168,6 +172,6 @@ These tests do not exercise the database inspector or the CLI's real connection 
 5. Add catalog and narrowly scoped state SELECTs. **Implemented; host schema assumptions still need review.**
 6. Add classification and exit-code mapping. **Implemented; not executed.**
 7. Have the operator run the command on Debian and review the redacted report before any provisioning design is considered. **Completed for the current empty database state.**
-8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the user reports 16/16 focused adapter tests passing on 2026-12-02.**
+8. Bind each report to its exact validated configuration and map it into the pure phase planner. **Implemented; the original 16 focused tests passed locally on 2026-12-02. Additional report-state/phase consistency guards and three regression tests have since been added; rerun pending.**
 
-**Validation status:** The user ran the focused adapter suite after the planner-adapter and report-fingerprint hardening: 16 tests passed on 2026-12-02. This result does not imply that the full offline contract suite or both JSON Schemas were revalidated. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
+**Validation status:** The user ran the focused adapter suite after the planner-adapter and report-fingerprint hardening: 16 tests passed on 2026-12-02. A later review found that top-level EMPTY/PARTIAL/CONSISTENT labels were not cross-checked against selected phase evidence. The adapter now fails closed on contradictory labels and on PARTIAL reports with no established selected phase; three regression tests were added and await user execution. The full offline contract suite and both JSON Schemas have not been revalidated. The host schema/catalog inspection was read-only. No role, grant, migration, or infrastructure mutation has been performed.
