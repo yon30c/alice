@@ -66,7 +66,6 @@ _EXPECTED_CONSTRAINTS = frozenset({
     "permissions_name_key",
     "acls_pkey",
     "acls_permission_id_fkey",
-    "acls_principal_id_fkey",
     "acls_dataset_id_fkey",
     "datasets_pkey",
     "dataset_database_pkey",
