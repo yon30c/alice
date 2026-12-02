@@ -44,7 +44,9 @@ _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
     "datasets": frozenset({"id", "owner_id", "tenant_id"}),
     "permissions": frozenset({"id", "name"}),
     "acls": frozenset({"id", "principal_id", "permission_id", "dataset_id"}),
-    "dataset_database": frozenset({"dataset_id", "owner_id"}),
+    "dataset_database": frozenset({
+        "dataset_id", "owner_id", "graph_database_provider", "graph_dataset_database_handler",
+    }),
 }
 
 _EXPECTED_CONSTRAINTS = frozenset({
