@@ -33,7 +33,7 @@ from scripts.cognee_bootstrap_preflight_db import _EXPECTED_CONSTRAINTS, _REQUIR
 
 def valid_config_dict() -> dict:
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "expected_cognee_version": "1.6.11",
         "postgres": {
             "database_label": "alice",
@@ -44,6 +44,10 @@ def valid_config_dict() -> dict:
             "provider": "neo4j",
             "dataset_database_handler": "neo4j_community",
             "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY",
+        },
+        "vector": {
+            "provider": "pgvector",
+            "dataset_database_handler": "pgvector_shared",
         },
         "models": {
             "llm_provider": "ollama",
@@ -74,6 +78,8 @@ def valid_environment() -> dict[str, str]:
         "DB_PORT": "5432",
         "GRAPH_DATABASE_PROVIDER": "neo4j",
         "GRAPH_DATASET_DATABASE_HANDLER": "neo4j_community",
+        "VECTOR_DB_PROVIDER": "pgvector",
+        "VECTOR_DATASET_DATABASE_HANDLER": "pgvector_shared",
         "LLM_PROVIDER": "ollama",
         "LLM_MODEL": "gemma4:e2b-it-q4_K_M",
         "EMBEDDING_PROVIDER": "ollama",
@@ -133,6 +139,7 @@ class StaticConfigurationTests(unittest.TestCase):
         by_id = {check.id: check for check in checks}
         self.assertTrue(all(check.status in {"PASS", "NOT_APPLICABLE"} for check in checks))
         self.assertEqual(by_id["config.neo4j_key"].status, "PASS")
+        self.assertEqual(by_id["config.vector_provider"].status, "PASS")
         self.assertEqual(by_id["config.http_auth"].status, "NOT_APPLICABLE")
 
     def test_wrong_cognee_version_is_a_hard_failure(self) -> None:
@@ -223,7 +230,7 @@ class ReportTests(unittest.TestCase):
     def _report(self, checks: tuple[CheckResult, ...]) -> PreflightReport:
         absent = EntityState(exists=False, matches_selector=False, opaque_id=None)
         return PreflightReport(
-            schema_version="1.1",
+            schema_version="1.2",
             config_fingerprint=preflight_config_fingerprint(PreflightConfig.model_validate(valid_config_dict())),
             preflight_version="0.1.0",
             observed_at=datetime.now(timezone.utc),
@@ -233,6 +240,8 @@ class ReportTests(unittest.TestCase):
                 schema_name="public",
                 graph_provider="neo4j",
                 dataset_database_handler="neo4j_community",
+                vector_provider="pgvector",
+                vector_dataset_database_handler="pgvector_shared",
                 llm_provider="ollama",
                 embedding_provider="ollama",
             ),
@@ -285,7 +294,7 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("granted_by", _REQUIRED_COLUMNS["principal_capabilities"])
         self.assertEqual(
             _REQUIRED_COLUMNS["dataset_database"],
-            frozenset({"dataset_id", "owner_id", "graph_database_provider", "graph_dataset_database_handler"}),
+            frozenset({"dataset_id", "owner_id", "graph_database_provider", "graph_dataset_database_handler", "vector_database_provider", "vector_dataset_database_handler"}),
         )
         self.assertNotIn("graph_database_handler", _REQUIRED_COLUMNS["dataset_database"])
 
