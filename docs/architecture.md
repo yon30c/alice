@@ -12,7 +12,7 @@ Provides the browser interface, chat experience and user-facing model selection.
 
 ### Alice Core
 
-A FastAPI application exposing the chat API and internal service boundaries. It owns session coordination, request context, and the lifecycle of agent runs.
+A FastAPI application exposing the chat API and internal service boundaries. Alice v0.1 is single-owner: its configured Bearer API key authenticates the one owner, and the server maps that credential to a fixed owner identity. Open WebUI's browser login is not forwarded as a trusted per-user identity. Alice does not accept identity, tenant, service-user or dataset selectors from HTTP request fields or model output. Multi-user sessions are deferred.
 
 ### Agent and model gateway
 
@@ -56,8 +56,8 @@ A project-owned boundary that evaluates every tool invocation independently of m
 
 ## Request flow
 
-1. Open WebUI sends a chat request to Alice Core.
-2. Alice Core loads the session and constructs a bounded context.
+1. The single owner accesses Open WebUI; Open WebUI sends a chat request to Alice Core using its configured Alice Bearer credential.
+2. Alice Core validates the Bearer credential and binds the request to the server-configured owner identity; no client-supplied identity fields are trusted.
 3. PydanticAI runs the agent using the configured Ollama model.
 4. A proposed tool call is normalized and sent to Policy Gateway.
 5. Policy either denies it, authorizes it under a pre-existing grant, or creates an approval request.
