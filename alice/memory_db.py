@@ -16,6 +16,23 @@ from sqlalchemy.engine import Connection, URL, make_url
 from sqlalchemy.pool import NullPool
 
 
+# Closed allowlist matching the tables queried by validate_memory_scope().
+# Update this list whenever the validator's SQL access surface changes.
+_MEMORY_SCOPE_TABLES = (
+    "users",
+    "principals",
+    "tenants",
+    "user_tenants",
+    "user_roles",
+    "roles",
+    "principal_capabilities",
+    "datasets",
+    "dataset_database",
+    "acls",
+    "permissions",
+)
+
+
 class MemoryDatabaseError(RuntimeError):
     """Sanitized failure while opening a read-only memory database connection."""
 
@@ -40,6 +57,8 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                 has_database_privilege(
                     current_user, current_database(), 'CREATE'
                 ) AS can_create_schema,
+                has_schema_privilege(current_user, :schema, 'USAGE')
+                    AS can_use_schema,
                 has_schema_privilege(current_user, :schema, 'CREATE')
                     AS can_create_objects,
                 EXISTS (
@@ -95,6 +114,7 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
         "rolbypassrls",
         "has_role_memberships",
         "can_create_schema",
+        "can_use_schema",
         "can_create_objects",
         "can_write_existing_objects",
         "can_write_column_privileges",
@@ -102,7 +122,48 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
     )
     if any(bool(role[name]) for name in privileged_flags):
         raise MemoryDatabaseError(
-            "The PostgreSQL role has elevated or effective write privileges."
+            "The PostgreSQL role has elevated, write, or missing schema-usage privileges."
+        )
+
+    # Verify effective table-level SELECT on every relation queried by the
+    # authorization validator. Missing relations and non-table relations fail closed.
+    required_select = connection.execute(
+        text(
+            """
+            WITH required(table_name) AS (
+                VALUES
+                    ('users'),
+                    ('principals'),
+                    ('tenants'),
+                    ('user_tenants'),
+                    ('user_roles'),
+                    ('roles'),
+                    ('principal_capabilities'),
+                    ('datasets'),
+                    ('dataset_database'),
+                    ('acls'),
+                    ('permissions')
+            )
+            SELECT
+                count(*) = :expected_count
+                AND bool_and(
+                    c.oid IS NOT NULL
+                    AND c.relkind IN ('r', 'p')
+                    AND has_table_privilege(current_user, c.oid, 'SELECT')
+                ) AS has_required_select
+            FROM required AS required_table
+            LEFT JOIN pg_namespace AS n ON n.nspname = :schema
+            LEFT JOIN pg_class AS c
+                ON c.relnamespace = n.oid
+               AND c.relname = required_table.table_name
+            """
+        ),
+        {"schema": schema, "expected_count": len(_MEMORY_SCOPE_TABLES)},
+    ).scalar_one()
+
+    if required_select is not True:
+        raise MemoryDatabaseError(
+            "The PostgreSQL role lacks required SELECT access to MemoryGateway tables."
         )
 
 
@@ -117,6 +178,8 @@ def read_only_memory_connection(
     The URL must come from trusted server-side configuration. A fresh connection
     is used for each context and is always rolled back, closed and disposed.
     The fixed schema identifier is validated before being placed in search_path.
+    The role must have schema USAGE and effective table-level SELECT on the
+    closed MemoryGateway table allowlist; missing relations fail closed.
     """
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
         raise MemoryDatabaseError("The PostgreSQL schema identifier is invalid.")
