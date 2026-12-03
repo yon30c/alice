@@ -123,6 +123,7 @@ async def list_models() -> dict[str, object]:
 @app.post(
     "/v1/chat/completions",
     dependencies=[Depends(require_api_key)],
+    response_model=None,
 )
 async def create_chat_completion(
     request: ChatCompletionRequest,
