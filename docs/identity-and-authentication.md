@@ -58,10 +58,10 @@ Already present:
 Implemented in source (runtime validation pending):
 - `alice.memory_identity.resolve_memory_identity()` reads the four required UUID selectors and `ALICE_MEMORY_DATABASE_URL` from protected process environment only.
 - The resolver pins the reviewed storage target (`neo4j` / `neo4j_community`, `pgvector` / `pgvector_shared`), creates a fresh immutable `MemoryIdentityContext` with a new request UUID, and fails closed on missing or malformed configuration.
-- The resolver performs no database connection, Cognee call, provisioning or mutation. It must be called only after `require_api_key()` has authenticated the single owner.
+- The resolver performs no database connection, Cognee call, provisioning or mutation. `alice.main.require_memory_authorization()` validates the Bearer credential first, then invokes `authorize_memory_scope()`; this dependency is reserved for future memory endpoints and is not attached to chat.
 
 Still not implemented:
-- Wiring the resolver and read-only scope validator into a MemoryGateway operation.
+- Wiring the authenticated authorization dependency into an actual MemoryGateway operation.
 - Cognee remember/recall calls with explicit service-user context and concurrency-safe tenant handling.
 
 Until those items are implemented and verified, do not connect memory to the chat route. The existing global API key must not be described as multi-user authentication, and the current chat route must not claim to have a human identity context.
