@@ -19,6 +19,10 @@ class CogneeDatabaseIdentityError(RuntimeError):
     """Raised when Cognee's configured relational database cannot be verified."""
 
 
+class CogneeStorageConfigurationError(RuntimeError):
+    """Raised when Cognee's graph/vector runtime differs from the authorized target."""
+
+
 async def verify_cognee_database_identity(
     authorized: AuthorizedMemoryContext,
 ) -> None:
@@ -33,7 +37,28 @@ async def verify_cognee_database_identity(
     try:
         from sqlalchemy import text
 
+        from cognee.infrastructure.databases.graph.config import get_graph_config
         from cognee.infrastructure.databases.relational import get_relational_engine
+        from cognee.infrastructure.databases.vector.config import get_vectordb_config
+
+        graph_config = get_graph_config()
+        vector_config = get_vectordb_config()
+        actual_storage = (
+            graph_config.graph_database_provider,
+            graph_config.graph_dataset_database_handler,
+            vector_config.vector_db_provider,
+            vector_config.vector_dataset_database_handler,
+        )
+        expected_storage = (
+            authorized.storage.graph_provider,
+            authorized.storage.graph_handler,
+            authorized.storage.vector_provider,
+            authorized.storage.vector_handler,
+        )
+        if actual_storage != expected_storage:
+            raise CogneeStorageConfigurationError(
+                "Cognee graph/vector configuration does not match the authorized storage target."
+            )
 
         adapter = get_relational_engine()
         engine = adapter.engine
@@ -70,7 +95,7 @@ async def verify_cognee_database_identity(
             raise CogneeDatabaseIdentityError(
                 "Cognee and Alice authorization databases do not match."
             )
-    except CogneeDatabaseIdentityError:
+    except (CogneeDatabaseIdentityError, CogneeStorageConfigurationError):
         raise
     except Exception:
         # Do not expose Cognee configuration, connection or driver details.
