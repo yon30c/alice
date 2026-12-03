@@ -43,6 +43,14 @@ class MemoryDatabaseIdentity:
     server_address: str
     server_port: int
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.database_name, str) or not self.database_name:
+            raise ValueError("database_name must be a non-empty string")
+        if not isinstance(self.server_address, str) or not self.server_address:
+            raise ValueError("server_address must be a non-empty string")
+        if type(self.server_port) is not int or not 1 <= self.server_port <= 65535:
+            raise ValueError("server_port must be a valid TCP port")
+
 
 @dataclass(frozen=True, slots=True)
 class AuthorizedMemoryContext:
@@ -58,6 +66,8 @@ class AuthorizedMemoryContext:
     database_identity: MemoryDatabaseIdentity
 
     def __post_init__(self) -> None:
+        if not isinstance(self.database_identity, MemoryDatabaseIdentity):
+            raise TypeError("database_identity must be a MemoryDatabaseIdentity")
         expected = (
             self.context.human_user_id,
             self.context.tenant_id,
@@ -143,7 +153,6 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
         storage=_REVIEWED_STORAGE_TARGET,
         database_url=database_url,
     )
-
 
 
 def _read_database_identity(connection) -> MemoryDatabaseIdentity:
