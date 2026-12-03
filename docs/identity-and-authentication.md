@@ -1,6 +1,6 @@
 # Alice v0.1 identity and authentication design
 
-**Status:** selected design; documentation applied. Runtime identity binding is not yet implemented. No users, tenants, datasets, ACLs, sessions, credentials or infrastructure were created or changed.
+**Status:** selected design; initial server-side resolver implemented in `alice/memory_identity.py`. It has not yet been wired to a MemoryGateway operation or runtime-validated. No users, tenants, datasets, ACLs, sessions, credentials or infrastructure were created or changed.
 
 ## Decision
 
@@ -40,7 +40,7 @@ The API key authenticates the one owner; it does not replace Cognee authorizatio
 ## Configuration and lifecycle
 
 - Keep `ALICE_API_KEY` in the existing protected runtime secret configuration. Never commit it, print it, place it in the preflight JSON or pass it as a command-line argument.
-- Keep the four UUID selectors in protected server-side identity configuration, separate from the API key. Do not add them until the operator-controlled bootstrap has produced and verified the records.
+- Keep the four UUID selectors in protected server-side process environment, separate from the API key. The resolver requires `ALICE_MEMORY_HUMAN_USER_ID`, `ALICE_MEMORY_TENANT_ID`, `ALICE_MEMORY_SERVICE_USER_ID` and `ALICE_MEMORY_DATASET_ID`. Do not define them until the operator-controlled bootstrap has produced and verified the records.
 - The preflight configuration's `selectors` are operator-controlled inspection selectors; they are not runtime authorization input and must not be accepted from a chat request.
 - No UUID is inferred from the first database row, Cognee's default user, an email address, a display name or an implicit Cognee helper.
 - Provisioning remains a separate explicit operator workflow. Ordinary chat and memory requests never create or repair users, tenants, memberships, datasets, ACLs or storage.
@@ -55,9 +55,12 @@ Already present:
 - `validate_memory_scope()` verifies the Cognee human, tenant, service user, membership, least privilege, dataset metadata and exact ACL using SELECT-only queries.
 - `read_only_memory_connection()` provides a separate least-privilege database connection boundary.
 
-Not yet implemented:
-- A trusted runtime configuration model for the four UUIDs and storage target.
-- A server-side identity resolver that binds the authenticated single owner to that configuration and creates `MemoryIdentityContext`.
+Implemented in source (runtime validation pending):
+- `alice.memory_identity.resolve_memory_identity()` reads the four required UUID selectors and `ALICE_MEMORY_DATABASE_URL` from protected process environment only.
+- The resolver pins the reviewed storage target (`neo4j` / `neo4j_community`, `pgvector` / `pgvector_shared`), creates a fresh immutable `MemoryIdentityContext` with a new request UUID, and fails closed on missing or malformed configuration.
+- The resolver performs no database connection, Cognee call, provisioning or mutation. It must be called only after `require_api_key()` has authenticated the single owner.
+
+Still not implemented:
 - Wiring the resolver and read-only scope validator into a MemoryGateway operation.
 - Cognee remember/recall calls with explicit service-user context and concurrency-safe tenant handling.
 
