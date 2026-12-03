@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.engine import Connection
 
 
 class MemoryAuthorizationError(RuntimeError):
@@ -70,16 +70,17 @@ class MemoryAuthorization:
 
 
 async def validate_memory_scope(
-    session: AsyncSession,
+    connection: Connection,
     identity: MemoryIdentityContext,
     storage: MemoryStorageTarget,
 ) -> MemoryAuthorization:
     """Prove identity, tenant, dataset, ACL and storage invariants without writes.
 
-    This function only issues SELECT statements. It does not resolve Cognee
-    database handlers, create stores, change tenant selection, or call memory
-    APIs. The supplied session must be configured read-only by its caller.
-    Any missing, ambiguous, or mismatched record fails closed.
+    This function only issues SELECT statements on a caller-supplied SQLAlchemy
+    Connection. The connection must originate from a read-only database role
+    and transaction, following the same protection as the Cognee preflight.
+    It does not resolve Cognee handlers, create stores, change tenant selection,
+    or call memory APIs. Any missing or mismatched evidence fails closed.
     """
     params = {
         "human_id": identity.human_user_id,
@@ -89,11 +90,12 @@ async def validate_memory_scope(
     }
 
     human = (
-        await session.execute(
+        await connection.execute(
             text(
                 """
-                SELECT u.id, lower(p.type) AS principal_type, u.tenant_id,
-                       u.is_active, u.is_superuser, u.parent_user_id
+                SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
+                       u.tenant_id::text AS tenant_id, u.is_active,
+                       u.is_superuser, u.parent_user_id::text AS parent_user_id
                 FROM users AS u
                 JOIN principals AS p ON p.id = u.id
                 WHERE u.id = :human_id
@@ -107,7 +109,8 @@ async def validate_memory_scope(
         await session.execute(
             text(
                 """
-                SELECT t.id, t.owner_id, lower(p.type) AS principal_type
+                SELECT t.id::text AS id, t.owner_id::text AS owner_id,
+                       lower(p.type) = 'tenant' AS is_tenant
                 FROM tenants AS t
                 JOIN principals AS p ON p.id = t.id
                 WHERE t.id = :tenant_id
@@ -136,22 +139,22 @@ async def validate_memory_scope(
         raise MemoryAuthorizationError("Memory identity or tenant could not be resolved.")
 
     if (
-        human["principal_type"] != "user"
+        not human["is_user"]
         or not human["is_active"]
         or human["is_superuser"]
         or human["parent_user_id"] is not None
-        or str(human["tenant_id"]) != str(identity.tenant_id)
-        or str(tenant["owner_id"]) != str(identity.human_user_id)
-        or tenant["principal_type"] != "tenant"
+        or human["tenant_id"] != str(identity.tenant_id)
+        or tenant["owner_id"] != str(identity.human_user_id)
+        or not tenant["is_tenant"]
     ):
         raise MemoryAuthorizationError("Human owner or tenant invariants failed.")
 
     if (
-        service["principal_type"] != "user"
+        not service["is_user"]
         or not service["is_active"]
         or service["is_superuser"]
         or service["parent_user_id"] is not None
-        or str(service["tenant_id"]) != str(identity.tenant_id)
+        or service["tenant_id"] != str(identity.tenant_id)
     ):
         raise MemoryAuthorizationError("Alice service identity violates least privilege.")
 
@@ -159,7 +162,7 @@ async def validate_memory_scope(
         await session.execute(
             text(
                 """
-                SELECT user_id
+                SELECT user_id::text AS user_id
                 FROM user_tenants
                 WHERE tenant_id = :tenant_id
                   AND user_id IN (:human_id, :service_id)
@@ -222,7 +225,8 @@ async def validate_memory_scope(
         await session.execute(
             text(
                 """
-                SELECT id, owner_id, tenant_id
+                SELECT id::text AS id, owner_id::text AS owner_id,
+                       tenant_id::text AS tenant_id
                 FROM datasets
                 WHERE id = :dataset_id
                 """
@@ -232,8 +236,8 @@ async def validate_memory_scope(
     ).mappings().one_or_none()
     if (
         not dataset
-        or str(dataset["owner_id"]) != str(identity.service_user_id)
-        or str(dataset["tenant_id"]) != str(identity.tenant_id)
+        or dataset["owner_id"] != str(identity.service_user_id)
+        or dataset["tenant_id"] != str(identity.tenant_id)
     ):
         raise MemoryAuthorizationError("Personal dataset ownership or tenant scope failed.")
 
@@ -241,7 +245,8 @@ async def validate_memory_scope(
         await session.execute(
             text(
                 """
-                SELECT dataset_id, owner_id, graph_database_provider,
+                SELECT dataset_id::text AS dataset_id, owner_id::text AS owner_id,
+                       graph_database_provider,
                        graph_dataset_database_handler, vector_database_provider,
                        vector_dataset_database_handler
                 FROM dataset_database
@@ -253,8 +258,8 @@ async def validate_memory_scope(
     ).mappings().one_or_none()
     if (
         not database_metadata
-        or str(database_metadata["dataset_id"]) != str(identity.dataset_id)
-        or str(database_metadata["owner_id"]) != str(identity.service_user_id)
+        or database_metadata["dataset_id"] != str(identity.dataset_id)
+        or database_metadata["owner_id"] != str(identity.service_user_id)
         or database_metadata["graph_database_provider"] != storage.graph_provider
         or database_metadata["graph_dataset_database_handler"] != storage.graph_handler
         or database_metadata["vector_database_provider"] != storage.vector_provider
