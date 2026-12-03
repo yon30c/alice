@@ -127,22 +127,14 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
 
     # Verify effective table-level SELECT on every relation queried by the
     # authorization validator. Missing relations and non-table relations fail closed.
+    required_values = ", ".join(
+        f"('{table_name}')" for table_name in _MEMORY_SCOPE_TABLES
+    )
     required_select = connection.execute(
         text(
-            """
+            f"""
             WITH required(table_name) AS (
-                VALUES
-                    ('users'),
-                    ('principals'),
-                    ('tenants'),
-                    ('user_tenants'),
-                    ('user_roles'),
-                    ('roles'),
-                    ('principal_capabilities'),
-                    ('datasets'),
-                    ('dataset_database'),
-                    ('acls'),
-                    ('permissions')
+                VALUES {required_values}
             )
             SELECT
                 count(*) = :expected_count
