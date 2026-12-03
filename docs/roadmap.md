@@ -83,7 +83,8 @@
 - [x] Re-run the CLI and validate the saved report against the report JSON Schema: `EMPTY` (expected exit 2), no warnings, schema validation passed on 2026-12-02.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
-- [ ] Implement the read-only MemoryGateway identity/tenant/dataset validator and connect it to the trusted server-side identity context.
+- [x] Add the initial SELECT-only MemoryGateway scope validator for trusted identity, tenant membership/ownership, service least privilege, exact dataset ACL and storage metadata.
+- [ ] Review validator against installed Cognee 1.6.11 schema and connect it to a trusted server-side identity/session provider.
 - [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset (blocked pending credential policy and ORM unit-of-work verification).
 - [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
 - [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
