@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import os
 import time
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
@@ -73,6 +75,30 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
 
 
+def build_prompt(request: ChatCompletionRequest) -> str:
+    """Validate the conversation shape and return the bounded plain-text prompt."""
+    if request.model != APP_MODEL_ID:
+        raise HTTPException(status_code=404, detail="Unknown Alice model.")
+    if request.messages[-1].role != "user":
+        raise HTTPException(
+            status_code=400,
+            detail="The final message must be from the user.",
+        )
+
+    prompt = "\n".join(
+        f"{message.role}: {message.content}" for message in request.messages
+    )
+    if len(prompt) > 12000:
+        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    return prompt
+
+
+def encode_sse(payload: dict[str, object] | str) -> str:
+    """Encode one Server-Sent Event data frame."""
+    data = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    return f"data: {data}\n\n"
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Liveness endpoint; does not claim that Ollama is reachable."""
@@ -98,25 +124,95 @@ async def list_models() -> dict[str, object]:
     "/v1/chat/completions",
     dependencies=[Depends(require_api_key)],
 )
-async def create_chat_completion(request: ChatCompletionRequest) -> dict[str, object]:
-    if request.model != APP_MODEL_ID:
-        raise HTTPException(status_code=404, detail="Unknown Alice model.")
-    if request.stream:
-        raise HTTPException(
-            status_code=501,
-            detail="Streaming is not implemented yet; send stream=false.",
-        )
-    if request.messages[-1].role != "user":
-        raise HTTPException(
-            status_code=400,
-            detail="The final message must be from the user.",
-        )
+async def create_chat_completion(
+    request: ChatCompletionRequest,
+) -> dict[str, object] | StreamingResponse:
+    prompt = build_prompt(request)
+    completion_id = f"chatcmpl-{uuid4().hex}"
+    created = int(time.time())
 
-    prompt = "\n".join(
-        f"{message.role}: {message.content}" for message in request.messages
-    )
-    if len(prompt) > 12000:
-        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    if request.stream:
+        async def stream_response():
+            base_chunk = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": APP_MODEL_ID,
+            }
+            try:
+                yield encode_sse(
+                    {
+                        **base_chunk,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"role": "assistant"},
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                )
+                async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
+                    async with _agent.run_stream(prompt) as result:
+                        async for delta in result.stream_text(
+                            delta=True,
+                            debounce_by=None,
+                        ):
+                            if delta:
+                                yield encode_sse(
+                                    {
+                                        **base_chunk,
+                                        "choices": [
+                                            {
+                                                "index": 0,
+                                                "delta": {"content": delta},
+                                                "finish_reason": None,
+                                            }
+                                        ],
+                                    }
+                                )
+                yield encode_sse(
+                    {
+                        **base_chunk,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                )
+            except TimeoutError:
+                yield encode_sse(
+                    {
+                        "error": {
+                            "message": "Local model request timed out.",
+                            "type": "server_error",
+                            "code": "timeout",
+                        }
+                    }
+                )
+            except Exception:
+                yield encode_sse(
+                    {
+                        "error": {
+                            "message": "The local model is unavailable or returned an error.",
+                            "type": "server_error",
+                            "code": "model_error",
+                        }
+                    }
+                )
+            yield encode_sse("[DONE]")
+
+        return StreamingResponse(
+            stream_response(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     try:
         result = await asyncio.wait_for(
@@ -132,9 +228,9 @@ async def create_chat_completion(request: ChatCompletionRequest) -> dict[str, ob
         ) from exc
 
     return {
-        "id": f"chatcmpl-{uuid4().hex}",
+        "id": completion_id,
         "object": "chat.completion",
-        "created": int(time.time()),
+        "created": created,
         "model": APP_MODEL_ID,
         "choices": [
             {
