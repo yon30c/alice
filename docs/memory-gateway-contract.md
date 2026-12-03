@@ -11,12 +11,7 @@ The gateway is an application service, not an authorization authority. It enforc
 
 ## Identity context
 
-Every operation receives a server-created `MemoryIdentityContext` (name illustrative; the concrete type is an implementation decision) containing:
-
-- the authenticated Cognee service user's UUID;
-- the expected tenant UUID;
-- the allowlisted dataset UUID and stable dataset name/reference;
-- a request/correlation ID for audit.
+Every operation receives a server-created `MemoryIdentityContext` containing the authenticated human user's UUID, expected tenant UUID, dedicated Cognee service user's UUID, allowlisted dataset UUID, and request/correlation UUID. The initial immutable contract lives in `alice/memory.py`.
 
 The context is constructed by trusted Alice session/authentication code. It must never be accepted from model-generated arguments, retrieved memory, user-editable metadata, or arbitrary HTTP fields.
 
@@ -29,6 +24,12 @@ Required invariants:
 5. Resolve the dataset by trusted ID/reference, not by a model-supplied arbitrary dataset name.
 6. Do not mutate the user's selected tenant as a side effect of an ordinary memory request. If Cognee APIs require tenant selection, isolate and serialize that state or use a reviewed explicit-tenant API; never rely on ambient mutable global state.
 7. Any failed check prevents the Cognee call and produces a redacted denial audit event.
+
+## Read-only scope validator
+
+`alice.memory.validate_memory_scope()` is the first implemented gateway boundary. It accepts a trusted `MemoryIdentityContext`, reviewed storage target identifiers, and a caller-supplied SQLAlchemy `AsyncSession`. It performs SELECT-only checks for active human/service users, distinct principals, tenant ownership and membership, the service user's selected tenant, absence of service administrative roles/capabilities, dataset ownership and tenant, exact service-only `read`/`write` ACL grants, duplicate ACL rows, and exact graph/vector provider-handler metadata.
+
+The validator does not create a connection, commit, mutate tenant selection, resolve a Cognee handler, provision storage, or call `remember()`/`recall()`. It returns only the validated opaque identifiers. The caller must supply a session configured with read-only database access. Any missing or mismatched evidence raises `MemoryAuthorizationError`; no partial authorization is returned. This function is not yet wired to the HTTP chat route or Cognee operations, and no runtime/database validation has been performed.
 
 ## Initial operation surface
 
@@ -108,7 +109,7 @@ No database row, user, tenant, ACL, Docker container or volume should be created
 1. Inspect Cognee 1.6.11 dataset and `DatasetDatabase` persistence call paths. (Complete; source review only.)
 2. Map remember/recall to the exact internal functions and effective ACL checks. (Complete; source review only.)
 3. Define typed gateway contracts and an immutable trusted identity context. (Initial contract added in `alice/memory.py`; not yet connected to authentication or Cognee.)
-4. Implement read-only identity/tenant/dataset validation first. (Next implementation step.)
+4. Implement read-only identity/tenant/dataset validation first. (Initial SELECT-only validator added in `alice/memory.py`; runtime integration and user validation remain pending.)
 5. Keep bootstrap preflight and planning operator-only; provisioning remains a separate approval-gated workflow.
 6. Add remember/recall only after ACL requirements, persistence and concurrency behavior are proven.
 7. Add a host-run, explicit-identity integration check with a dedicated disposable dataset only after the user approves provisioning.
