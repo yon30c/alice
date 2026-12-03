@@ -105,12 +105,12 @@ No database row, user, tenant, ACL, Docker container or volume should be created
 
 ## Implementation sequence
 
-1. Inspect Cognee 1.6.11 dataset and `DatasetDatabase` persistence call paths.
-2. Map remember/recall to the exact internal functions and effective ACL checks.
-3. Define typed gateway contracts and an immutable trusted identity context.
-4. Implement read-only identity/tenant/dataset validation first.
-5. Add a read-only bootstrap preflight and reconciliation design; provisioning remains operator-controlled.
-6. Add remember/recall only after ACL requirements and concurrency behavior are proven.
+1. Inspect Cognee 1.6.11 dataset and `DatasetDatabase` persistence call paths. (Complete; source review only.)
+2. Map remember/recall to the exact internal functions and effective ACL checks. (Complete; source review only.)
+3. Define typed gateway contracts and an immutable trusted identity context. (Initial contract added in `alice/memory.py`; not yet connected to authentication or Cognee.)
+4. Implement read-only identity/tenant/dataset validation first. (Next implementation step.)
+5. Keep bootstrap preflight and planning operator-only; provisioning remains a separate approval-gated workflow.
+6. Add remember/recall only after ACL requirements, persistence and concurrency behavior are proven.
 7. Add a host-run, explicit-identity integration check with a dedicated disposable dataset only after the user approves provisioning.
 8. Verify persistence across a controlled restart before marking A1/A3 memory integration complete.
 
