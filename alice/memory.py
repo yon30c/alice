@@ -121,7 +121,7 @@ def validate_memory_scope(
     ).mappings().one_or_none()
 
     service = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
@@ -160,7 +160,7 @@ def validate_memory_scope(
         raise MemoryAuthorizationError("Alice service identity violates least privilege.")
 
     membership_rows = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT user_id::text AS user_id
@@ -177,7 +177,7 @@ def validate_memory_scope(
         raise MemoryAuthorizationError("Required tenant memberships are missing.")
 
     service_admin_role = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT EXISTS (
@@ -194,7 +194,7 @@ def validate_memory_scope(
         )
     ).scalar_one()
     service_admin_capabilities = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT
@@ -223,7 +223,7 @@ def validate_memory_scope(
         raise MemoryAuthorizationError("Alice service identity has administrative privileges.")
 
     dataset = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT id::text AS id, owner_id::text AS owner_id,
@@ -243,7 +243,7 @@ def validate_memory_scope(
         raise MemoryAuthorizationError("Personal dataset ownership or tenant scope failed.")
 
     database_metadata = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT dataset_id::text AS dataset_id, owner_id::text AS owner_id,
@@ -269,7 +269,7 @@ def validate_memory_scope(
         raise MemoryAuthorizationError("Dataset storage metadata does not match the reviewed target.")
 
     acl_rows = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT a.principal_id, p.name AS permission_name, count(*) AS row_count
@@ -294,7 +294,7 @@ def validate_memory_scope(
         raise MemoryAuthorizationError("Dataset ACL is not the exact service read/write allowlist.")
 
     duplicate_acl_count = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT count(*)
