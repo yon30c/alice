@@ -22,7 +22,7 @@ Set `ALICE_API_KEY` to a private random value of at least 32 characters. Generat
 openssl rand -hex 32
 ```
 
-Do not commit the key or paste it into chat. The API rejects OpenAI-compatible requests when the key is missing or shorter than 32 characters (HTTP 503), and rejects missing or incorrect Bearer tokens (HTTP 401). The health endpoint intentionally remains unauthenticated.
+Do not commit the key or paste it into chat. The API rejects OpenAI-compatible requests when the key is missing or shorter than 32 characters (HTTP 503), and rejects missing or incorrect Bearer tokens (HTTP 401). The health endpoint intentionally remains unauthenticated. Future memory endpoints can use `require_memory_authorization()`, which authenticates first and then performs read-only identity/scope validation; it is not attached to chat.
 
 ## Streaming behavior
 
