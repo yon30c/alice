@@ -17,6 +17,13 @@ from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
+from .memory import MemoryAuthorization, MemoryAuthorizationError
+from .memory_db import MemoryDatabaseError
+from .memory_identity import (
+    MemoryIdentityConfigurationError,
+    authorize_memory_scope,
+)
+
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "gemma4:e2b-it-q4_K_M")
@@ -62,6 +69,34 @@ def require_api_key(authorization: str | None = Header(default=None)) -> None:
             detail="A valid Bearer token is required.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+def require_memory_authorization(
+    authorization: str | None = Header(default=None),
+) -> MemoryAuthorization:
+    """Authenticate the single owner, then validate its configured memory scope.
+
+    Use only as a dependency on future memory endpoints. It is intentionally
+    not attached to chat, so missing memory configuration cannot block chat.
+    """
+    require_api_key(authorization)
+    try:
+        return authorize_memory_scope()
+    except (
+        MemoryIdentityConfigurationError,
+        MemoryAuthorizationError,
+        MemoryDatabaseError,
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Alice memory is not configured or authorized.",
+        ) from None
+    except Exception:
+        # Do not leak database, driver, or infrastructure details to clients.
+        raise HTTPException(
+            status_code=503,
+            detail="Alice memory is temporarily unavailable.",
+        ) from None
 
 
 class ChatMessage(BaseModel):
