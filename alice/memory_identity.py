@@ -1,8 +1,8 @@
-"""Server-side single-owner identity resolution for Alice memory.
+"""Server-side single-owner identity resolution and scope authorization.
 
-This module reads only protected process configuration and never accepts
-identity selectors from request data or model output. It has no database or
-Cognee side effects.
+Identity selectors come only from protected process configuration. The pure
+resolver has no database or Cognee side effects; the explicit authorization
+function opens a separate read-only PostgreSQL transaction.
 """
 
 from __future__ import annotations
