@@ -6,6 +6,7 @@ explicit loader is called. This module does not perform memory reads or writes.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from .memory_identity import AuthorizedMemoryContext
@@ -37,9 +38,19 @@ async def verify_cognee_runtime_configuration(
     try:
         from sqlalchemy import text
 
+        from cognee.context_global_variables import backend_access_control_enabled
         from cognee.infrastructure.databases.graph.config import get_graph_config
         from cognee.infrastructure.databases.relational import get_relational_engine
         from cognee.infrastructure.databases.vector.config import get_vectordb_config
+
+        if os.getenv("ENABLE_AUTO_MIGRATIONS", "true").lower() not in {"false", "0", "no"}:
+            raise CogneeStorageConfigurationError(
+                "Cognee automatic migrations must be explicitly disabled."
+            )
+        if not backend_access_control_enabled():
+            raise CogneeStorageConfigurationError(
+                "Cognee per-dataset backend access control must be enabled."
+            )
 
         graph_config = get_graph_config()
         vector_config = get_vectordb_config()
