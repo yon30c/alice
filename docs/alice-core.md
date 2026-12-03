@@ -1,50 +1,77 @@
 # Alice Core — first local API
 
-**Status:** initial implementation; not yet run or validated on Debian.
+**Status:** initial implementation; local chat was manually validated on Debian. Bearer authentication has now been added to the OpenAI-compatible endpoints; the authenticated version still needs local validation.
 
 ## Included
 
-- `GET /health`: confirms the API process is alive. It does not check Ollama connectivity.
-- `GET /v1/models`: exposes the single configured model as `alice-local`.
-- `POST /v1/chat/completions`: sends a bounded text conversation to the configured local Ollama model through PydanticAI and returns a non-streaming OpenAI-compatible response.
+- `GET /health`: confirms the API process is alive. It does not check Ollama connectivity and remains unauthenticated for local liveness checks.
+- `GET /v1/models`: exposes the single configured model as `alice-local`; requires a Bearer token.
+- `POST /v1/chat/completions`: sends a bounded text conversation to the configured local Ollama model through PydanticAI and returns a non-streaming OpenAI-compatible response; requires a Bearer token.
 
 The API accepts only plain-text `user` and `assistant` messages. It accepts at most 20 messages, each at most 4,000 characters, with a total prompt limit of 12,000 characters. The final message must be from the user. The model is fixed by server configuration; callers cannot select another Ollama model.
 
+## Authentication
+
+Set `ALICE_API_KEY` to a private random value of at least 32 characters. Generate one with:
+
+```bash
+openssl rand -hex 32
+```
+
+Do not commit the key or paste it into chat. The API rejects OpenAI-compatible requests when the key is missing or shorter than 32 characters (HTTP 503), and rejects missing or incorrect Bearer tokens (HTTP 401). The health endpoint intentionally remains unauthenticated.
+
 ## Install and run
 
-After syncing the repository on Debian, regenerate the lockfile because FastAPI and Uvicorn were added:
+After syncing the repository on Debian:
 
 ```bash
 uv lock
 uv sync --locked
-uv run uvicorn alice.main:app --host 127.0.0.1 --port 8000
+ALICE_API_KEY='your-private-key' uv run uvicorn alice.main:app --host 127.0.0.1 --port 8000
 ```
 
-The service binds to loopback by default in this example. Do not change the bind address to `0.0.0.0` or expose port 8000 to the LAN before an authentication and deployment-network review. Open WebUI container connectivity is a separate integration step; do not guess Docker network names or alter existing containers.
+Keep the process bound to loopback until the Docker integration network has been reviewed. Do not change the bind address to `0.0.0.0` or expose port 8000 to the LAN. Open WebUI container connectivity is a separate integration step; use a dedicated Docker bridge gateway and restrict the listener to that interface rather than exposing Alice broadly.
 
 ## Manual smoke check
 
-In another terminal:
+In another terminal, verify liveness:
 
 ```bash
 curl -fsS http://127.0.0.1:8000/health
-curl -fsS http://127.0.0.1:8000/v1/models
-curl -fsS http://127.0.0.1:8000/v1/chat/completions \
+```
+
+Verify that unauthenticated model access is rejected:
+
+```bash
+curl -i http://127.0.0.1:8000/v1/models
+```
+
+Then test with the same private key, without putting the literal key in shell history:
+
+```bash
+read -rsp 'Alice API key: ' ALICE_API_KEY; echo
+curl -fsS http://127.0.0.1:8000/v1/models \
+  -H "Authorization: Bearer $ALICE_API_KEY"
+```
+
+Chat uses the same header:
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/chat/completions \
   -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ALICE_API_KEY" \
   -d '{
     "model": "alice-local",
     "messages": [{"role": "user", "content": "Hola, ¿quién eres?"}],
     "stream": false
   }'
+unset ALICE_API_KEY
 ```
-
-Expected behavior: health returns `{"status":"ok","service":"alice-core"}`; the model list contains `alice-local`; chat returns an assistant message. A missing/unavailable local model produces a bounded service error rather than a fabricated answer.
 
 ## Current limitations
 
 - Streaming is not implemented. Requests with `stream=true` return HTTP 501.
-- There is no API authentication yet. Keep the process on loopback.
-- There is no conversation/session persistence yet.
+- Conversation/session persistence is not implemented.
 - There is no Cognee integration or long-term memory.
 - There are no tools, MCP servers, approvals or autonomous actions.
 - `/health` is a liveness check, not a dependency readiness check.
