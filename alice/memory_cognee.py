@@ -1,0 +1,79 @@
+"""Narrow Cognee identity adapter for authorized Alice memory requests.
+
+Cognee imports and its configured relational engine are touched only when the
+explicit loader is called. This module does not perform memory reads or writes.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .memory_identity import AuthorizedMemoryContext
+
+
+class CogneeServiceIdentityError(RuntimeError):
+    """Raised when Cognee cannot load the exact authorized service principal."""
+
+
+async def load_cognee_service_user(
+    authorized: AuthorizedMemoryContext,
+) -> Any:
+    """Load and verify Cognee's service User after Alice authorization succeeds.
+
+    The explicit UUID lookup avoids Cognee's implicit default-user fallback.
+    Alice's read-only authorization proof remains mandatory and is expected to
+    have been produced immediately before this call. This adapter additionally
+    checks the loaded object's identity, active/privilege state, selected
+    tenant, tenant relationship and eagerly loaded roles. It does not perform
+    remember/recall, provisioning, tenant mutation or ACL changes.
+
+    Runtime equivalence between Cognee's configured relational database and
+    Alice's authorization database must be verified before this loader is used
+    by an enabled MemoryGateway.
+    """
+    if not isinstance(authorized, AuthorizedMemoryContext):
+        raise TypeError("A validated Alice memory context is required.")
+
+    identity = authorized.context
+    try:
+        from cognee.modules.users.methods.get_user import get_user
+
+        user = await get_user(identity.service_user_id)
+    except Exception:
+        # Do not expose Cognee database, driver or lookup details.
+        raise CogneeServiceIdentityError(
+            "The authorized Alice service identity could not be loaded."
+        ) from None
+
+    roles = getattr(user, "roles", None)
+    tenants = getattr(user, "tenants", None)
+    if (
+        getattr(user, "id", None) != identity.service_user_id
+        or getattr(user, "type", "").lower() != "user"
+        or getattr(user, "is_active", None) is not True
+        or getattr(user, "is_superuser", None) is not False
+        or getattr(user, "parent_user_id", None) is not None
+        or getattr(user, "tenant_id", None) != identity.tenant_id
+        or not isinstance(roles, list)
+        or not isinstance(tenants, list)
+    ):
+        raise CogneeServiceIdentityError(
+            "The loaded Alice service identity violates its authorized scope."
+        )
+
+    if any(
+        not isinstance(getattr(role, "name", None), str)
+        or role.name.strip().lower() == "admin"
+        for role in roles
+    ):
+        raise CogneeServiceIdentityError(
+            "The loaded Alice service identity has an unexpected role."
+        )
+
+    tenant_ids = {getattr(tenant, "id", None) for tenant in tenants}
+    if identity.tenant_id not in tenant_ids:
+        raise CogneeServiceIdentityError(
+            "The loaded Alice service identity is not a member of its authorized tenant."
+        )
+
+    return user
