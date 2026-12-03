@@ -17,9 +17,10 @@ from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
-from .memory import MemoryAuthorization, MemoryAuthorizationError
+from .memory import MemoryAuthorizationError
 from .memory_db import MemoryDatabaseError
 from .memory_identity import (
+    AuthorizedMemoryContext,
     MemoryIdentityConfigurationError,
     authorize_memory_scope,
 )
@@ -73,11 +74,13 @@ def require_api_key(authorization: str | None = Header(default=None)) -> None:
 
 def require_memory_authorization(
     authorization: str | None = Header(default=None),
-) -> MemoryAuthorization:
-    """Authenticate the single owner, then validate its configured memory scope.
+) -> AuthorizedMemoryContext:
+    """Authenticate the owner and return its validated, server-resolved scope.
 
-    Use only as a dependency on future memory endpoints. It is intentionally
-    not attached to chat, so missing memory configuration cannot block chat.
+    The result contains the exact immutable identity context checked by the
+    read-only validator, the reviewed storage target, and its matching proof.
+    Use only on future memory endpoints; it is intentionally not attached to
+    chat, so missing memory configuration cannot block chat.
     """
     require_api_key(authorization)
     try:
