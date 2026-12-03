@@ -126,8 +126,14 @@ def read_only_memory_connection(
     transaction = None
     try:
         parsed: URL = make_url(database_url)
-        if not parsed.drivername.startswith("postgresql"):
-            raise MemoryDatabaseError("The memory database URL must use PostgreSQL.")
+        if parsed.drivername not in {
+            "postgresql",
+            "postgresql+psycopg",
+            "postgresql+psycopg2",
+        }:
+            raise MemoryDatabaseError(
+                "The memory database URL must use a synchronous PostgreSQL driver."
+            )
 
         engine = create_engine(
             parsed,
