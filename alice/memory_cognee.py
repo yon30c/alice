@@ -47,9 +47,11 @@ async def load_cognee_service_user(
 
     roles = getattr(user, "roles", None)
     tenants = getattr(user, "tenants", None)
+    user_type = getattr(user, "type", None)
     if (
         getattr(user, "id", None) != identity.service_user_id
-        or getattr(user, "type", "").lower() != "user"
+        or not isinstance(user_type, str)
+        or user_type.lower() != "user"
         or getattr(user, "is_active", None) is not True
         or getattr(user, "is_superuser", None) is not False
         or getattr(user, "parent_user_id", None) is not None
