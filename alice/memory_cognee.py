@@ -23,10 +23,10 @@ class CogneeStorageConfigurationError(RuntimeError):
     """Raised when Cognee's graph/vector runtime differs from the authorized target."""
 
 
-async def verify_cognee_database_identity(
+async def verify_cognee_runtime_configuration(
     authorized: AuthorizedMemoryContext,
 ) -> None:
-    """Require Cognee and Alice authorization to reach the same PostgreSQL server.
+    """Require Cognee runtime storage and relational targets to match Alice's authorization.
 
     The Cognee-side probe is a single read-only transaction. It does not run
     migrations, initialize schemas, or perform any writes.
@@ -123,7 +123,7 @@ async def load_cognee_service_user(
     if not isinstance(authorized, AuthorizedMemoryContext):
         raise TypeError("A validated Alice memory context is required.")
 
-    await verify_cognee_database_identity(authorized)
+    await verify_cognee_runtime_configuration(authorized)
 
     identity = authorized.context
     try:
