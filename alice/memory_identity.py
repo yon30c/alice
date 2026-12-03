@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Mapping
 from uuid import UUID, uuid4
 
 from .memory import MemoryIdentityContext, MemoryStorageTarget
@@ -45,8 +44,8 @@ _REQUIRED_IDENTITY_ENV = (
 )
 
 
-def _read_uuid(environment: Mapping[str, str], name: str) -> UUID:
-    raw_value = environment.get(name)
+def _read_uuid(name: str) -> UUID:
+    raw_value = os.environ.get(name)
     if raw_value is None or not raw_value or raw_value != raw_value.strip():
         raise MemoryIdentityConfigurationError(
             f"Required memory identity setting {name} is missing or invalid."
@@ -59,9 +58,7 @@ def _read_uuid(environment: Mapping[str, str], name: str) -> UUID:
         ) from None
 
 
-def resolve_memory_identity(
-    environment: Mapping[str, str] | None = None,
-) -> ResolvedMemoryIdentity:
+def resolve_memory_identity() -> ResolvedMemoryIdentity:
     """Resolve the one configured owner identity for an already-authenticated request.
 
     Call only after the Alice Bearer credential has been validated. The
@@ -82,7 +79,7 @@ def resolve_memory_identity(
             "Configured human and service identities must be distinct."
         )
 
-    database_url = source.get("ALICE_MEMORY_DATABASE_URL", "")
+    database_url = os.environ.get("ALICE_MEMORY_DATABASE_URL", "")
     if not database_url or database_url != database_url.strip():
         raise MemoryIdentityConfigurationError(
             "The protected memory database URL is missing or invalid."
