@@ -1,13 +1,21 @@
-"""Trusted, immutable identity context for Alice's memory boundary.
+"""Trusted identity context and read-only authorization checks for Alice memory.
 
-This module contains contracts only. It performs no I/O, imports no Cognee
-runtime, and does not authorize a memory operation by itself.
+This module deliberately does not import Cognee or create database connections.
+The caller supplies an existing SQLAlchemy AsyncSession configured for read-only
+access to the Cognee relational database.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+class MemoryAuthorizationError(RuntimeError):
+    """Raised when trusted memory scope cannot be proven."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,3 +46,271 @@ class MemoryIdentityContext:
 
         if self.human_user_id == self.service_user_id:
             raise ValueError("human and service identities must be distinct")
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryStorageTarget:
+    """Reviewed storage identifiers; values must come from trusted config."""
+
+    graph_provider: str
+    graph_handler: str
+    vector_provider: str
+    vector_handler: str
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryAuthorization:
+    """Redacted result of successful read-only scope validation."""
+
+    human_user_id: UUID
+    tenant_id: UUID
+    service_user_id: UUID
+    dataset_id: UUID
+    request_id: UUID
+
+
+async def validate_memory_scope(
+    session: AsyncSession,
+    identity: MemoryIdentityContext,
+    storage: MemoryStorageTarget,
+) -> MemoryAuthorization:
+    """Prove identity, tenant, dataset, ACL and storage invariants without writes.
+
+    This function only issues SELECT statements. It does not resolve Cognee
+    database handlers, create stores, change tenant selection, or call memory
+    APIs. The supplied session must be configured read-only by its caller.
+    Any missing, ambiguous, or mismatched record fails closed.
+    """
+    params = {
+        "human_id": identity.human_user_id,
+        "tenant_id": identity.tenant_id,
+        "service_id": identity.service_user_id,
+        "dataset_id": identity.dataset_id,
+    }
+
+    human = (
+        await session.execute(
+            text(
+                """
+                SELECT u.id, lower(p.type) AS principal_type, u.tenant_id,
+                       u.is_active, u.is_superuser, u.parent_user_id
+                FROM users AS u
+                JOIN principals AS p ON p.id = u.id
+                WHERE u.id = :human_id
+                """
+            ),
+            params,
+        )
+    ).mappings().one_or_none()
+
+    tenant = (
+        await session.execute(
+            text(
+                """
+                SELECT t.id, t.owner_id, lower(p.type) AS principal_type
+                FROM tenants AS t
+                JOIN principals AS p ON p.id = t.id
+                WHERE t.id = :tenant_id
+                """
+            ),
+            params,
+        )
+    ).mappings().one_or_none()
+
+    service = (
+        await session.execute(
+            text(
+                """
+                SELECT u.id, lower(p.type) AS principal_type, u.tenant_id,
+                       u.is_active, u.is_superuser, u.parent_user_id
+                FROM users AS u
+                JOIN principals AS p ON p.id = u.id
+                WHERE u.id = :service_id
+                """
+            ),
+            params,
+        )
+    ).mappings().one_or_none()
+
+    if not human or not tenant or not service:
+        raise MemoryAuthorizationError("Memory identity or tenant could not be resolved.")
+
+    if (
+        human["principal_type"] != "user"
+        or not human["is_active"]
+        or human["is_superuser"]
+        or human["parent_user_id"] is not None
+        or str(human["tenant_id"]) != str(identity.tenant_id)
+        or str(tenant["owner_id"]) != str(identity.human_user_id)
+        or tenant["principal_type"] != "tenant"
+    ):
+        raise MemoryAuthorizationError("Human owner or tenant invariants failed.")
+
+    if (
+        service["principal_type"] != "user"
+        or not service["is_active"]
+        or service["is_superuser"]
+        or service["parent_user_id"] is not None
+        or str(service["tenant_id"]) != str(identity.tenant_id)
+    ):
+        raise MemoryAuthorizationError("Alice service identity violates least privilege.")
+
+    membership_rows = (
+        await session.execute(
+            text(
+                """
+                SELECT user_id
+                FROM user_tenants
+                WHERE tenant_id = :tenant_id
+                  AND user_id IN (:human_id, :service_id)
+                """
+            ),
+            params,
+        )
+    ).mappings().all()
+    memberships = {str(row["user_id"]) for row in membership_rows}
+    if memberships != {str(identity.human_user_id), str(identity.service_user_id)}:
+        raise MemoryAuthorizationError("Required tenant memberships are missing.")
+
+    service_admin_role = (
+        await session.execute(
+            text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM user_roles AS ur
+                    JOIN roles AS r ON r.id = ur.role_id
+                    WHERE ur.user_id = :service_id
+                      AND r.tenant_id = :tenant_id
+                      AND lower(r.name) = 'admin'
+                )
+                """
+            ),
+            params,
+        )
+    ).scalar_one()
+    service_admin_capabilities = (
+        await session.execute(
+            text(
+                """
+                SELECT
+                  (SELECT count(*)
+                   FROM principal_capabilities
+                   WHERE principal_id = :service_id
+                     AND tenant_id = :tenant_id
+                     AND capability IN (
+                       'manage_users', 'grant_capabilities', 'revoke_capabilities'
+                     ))
+                  +
+                  (SELECT count(*)
+                   FROM user_roles AS ur
+                   JOIN principal_capabilities AS pc ON pc.principal_id = ur.role_id
+                   WHERE ur.user_id = :service_id
+                     AND pc.tenant_id = :tenant_id
+                     AND pc.capability IN (
+                       'manage_users', 'grant_capabilities', 'revoke_capabilities'
+                     ))
+                """
+            ),
+            params,
+        )
+    ).scalar_one()
+    if service_admin_role or int(service_admin_capabilities) != 0:
+        raise MemoryAuthorizationError("Alice service identity has administrative privileges.")
+
+    dataset = (
+        await session.execute(
+            text(
+                """
+                SELECT id, owner_id, tenant_id
+                FROM datasets
+                WHERE id = :dataset_id
+                """
+            ),
+            params,
+        )
+    ).mappings().one_or_none()
+    if (
+        not dataset
+        or str(dataset["owner_id"]) != str(identity.service_user_id)
+        or str(dataset["tenant_id"]) != str(identity.tenant_id)
+    ):
+        raise MemoryAuthorizationError("Personal dataset ownership or tenant scope failed.")
+
+    database_metadata = (
+        await session.execute(
+            text(
+                """
+                SELECT dataset_id, owner_id, graph_database_provider,
+                       graph_dataset_database_handler, vector_database_provider,
+                       vector_dataset_database_handler
+                FROM dataset_database
+                WHERE dataset_id = :dataset_id
+                """
+            ),
+            params,
+        )
+    ).mappings().one_or_none()
+    if (
+        not database_metadata
+        or str(database_metadata["dataset_id"]) != str(identity.dataset_id)
+        or str(database_metadata["owner_id"]) != str(identity.service_user_id)
+        or database_metadata["graph_database_provider"] != storage.graph_provider
+        or database_metadata["graph_dataset_database_handler"] != storage.graph_handler
+        or database_metadata["vector_database_provider"] != storage.vector_provider
+        or database_metadata["vector_dataset_database_handler"] != storage.vector_handler
+    ):
+        raise MemoryAuthorizationError("Dataset storage metadata does not match the reviewed target.")
+
+    acl_rows = (
+        await session.execute(
+            text(
+                """
+                SELECT a.principal_id, p.name AS permission_name, count(*) AS row_count
+                FROM acls AS a
+                JOIN permissions AS p ON p.id = a.permission_id
+                WHERE a.dataset_id = :dataset_id
+                GROUP BY a.principal_id, p.name
+                """
+            ),
+            params,
+        )
+    ).mappings().all()
+    acl = {
+        (str(row["principal_id"]), row["permission_name"]): int(row["row_count"])
+        for row in acl_rows
+    }
+    expected_acl = {
+        (str(identity.service_user_id), "read"): 1,
+        (str(identity.service_user_id), "write"): 1,
+    }
+    if acl != expected_acl:
+        raise MemoryAuthorizationError("Dataset ACL is not the exact service read/write allowlist.")
+
+    duplicate_acl_count = (
+        await session.execute(
+            text(
+                """
+                SELECT count(*)
+                FROM (
+                    SELECT principal_id, permission_id
+                    FROM acls
+                    WHERE dataset_id = :dataset_id
+                    GROUP BY principal_id, permission_id
+                    HAVING count(*) > 1
+                ) AS duplicates
+                """
+            ),
+            params,
+        )
+    ).scalar_one()
+    if int(duplicate_acl_count) != 0:
+        raise MemoryAuthorizationError("Dataset ACL contains duplicate grants.")
+
+    return MemoryAuthorization(
+        human_user_id=identity.human_user_id,
+        tenant_id=identity.tenant_id,
+        service_user_id=identity.service_user_id,
+        dataset_id=identity.dataset_id,
+        request_id=identity.request_id,
+    )
