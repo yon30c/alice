@@ -33,14 +33,15 @@
 
 ## A2 — Alice Core
 
-- [x] Add FastAPI application and `/health` liveness endpoint (not yet run on Debian).
+- [x] Add FastAPI application and `/health` liveness endpoint; manually validated on Debian.
 - [x] Add OpenAI-compatible `GET /v1/models` for the fixed `alice-local` model ID.
-- [x] Add non-streaming `POST /v1/chat/completions` through PydanticAI and the configured Ollama model.
-- [ ] Add streaming chat responses for Open WebUI.
+- [x] Add non-streaming `POST /v1/chat/completions` through PydanticAI and the configured Ollama model; manually validated on Debian.
+- [x] Add Bearer authentication to OpenAI-compatible endpoints; user manually verified unauthenticated rejection (401) and authenticated model listing.
+- [x] Implement OpenAI-compatible SSE streaming using PydanticAI `Agent.run_stream()`; local validation pending.
 - [x] Bound request messages and prompt context; request/session persistence and correlation remain pending.
-- [x] Return bounded errors for model failures and timeouts.
-- [ ] Run the API locally on Debian and validate all three endpoints.
-- [ ] Add API authentication before binding beyond loopback or connecting across an untrusted network.
+- [x] Return bounded errors for non-streaming model failures and timeouts; streaming errors are delivered as bounded SSE error frames.
+- [ ] Validate streaming chat locally on Debian with `curl -N`.
+- [ ] Connect existing Open WebUI to Alice Core after reviewing and restricting the Docker bridge connectivity path.
 
 ## A3 — Memory and persistence
 
