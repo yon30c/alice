@@ -50,7 +50,7 @@ The API key authenticates the one owner; it does not replace Cognee authorizatio
 ## Current implementation boundary
 
 Already present:
-- `alice.main.require_api_key()` protects `/v1/models` and `/v1/chat/completions` with a constant-time Bearer comparison.
+- `alice.main.require_api_key()` protects `/v1/models` and `/v1/chat/completions` with a constant-time Bearer comparison; `require_memory_authorization()` is available for future memory endpoints and authenticates before resolving memory scope.
 - `MemoryIdentityContext` is an immutable typed context and rejects non-UUID values and identical human/service IDs.
 - `validate_memory_scope()` verifies the Cognee human, tenant, service user, membership, least privilege, dataset metadata and exact ACL using SELECT-only queries.
 - `read_only_memory_connection()` provides a separate least-privilege database connection boundary.
@@ -58,7 +58,7 @@ Already present:
 Implemented in source (runtime validation pending):
 - `alice.memory_identity.resolve_memory_identity()` reads the four required UUID selectors and `ALICE_MEMORY_DATABASE_URL` from protected process environment only.
 - The resolver pins the reviewed storage target (`neo4j` / `neo4j_community`, `pgvector` / `pgvector_shared`), creates a fresh immutable `MemoryIdentityContext` with a new request UUID, and fails closed on missing or malformed configuration.
-- The resolver performs no database connection, Cognee call, provisioning or mutation. `alice.main.require_memory_authorization()` validates the Bearer credential first, then invokes `authorize_memory_scope()`; this dependency is reserved for future memory endpoints and is not attached to chat.
+- `resolve_memory_identity()` performs no database connection, Cognee call, provisioning or mutation. `alice.main.require_memory_authorization()` validates the Bearer credential first, then invokes `authorize_memory_scope()`, which opens a fresh read-only transaction and runs `validate_memory_scope()`. This dependency is reserved for future memory endpoints and is not attached to chat.
 
 Still not implemented:
 - Wiring the authenticated authorization dependency into an actual MemoryGateway operation.
