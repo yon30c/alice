@@ -11,6 +11,8 @@ import os
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
+from sqlalchemy import text
+
 from .memory import (
     MemoryAuthorization,
     MemoryIdentityContext,
@@ -34,6 +36,15 @@ class ResolvedMemoryIdentity:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryDatabaseIdentity:
+    """Non-secret PostgreSQL server identity used for cross-client verification."""
+
+    database_name: str
+    server_address: str
+    server_port: int
+
+
+@dataclass(frozen=True, slots=True)
 class AuthorizedMemoryContext:
     """Trusted identity and proof bundle for one authorized memory request.
 
@@ -44,6 +55,7 @@ class AuthorizedMemoryContext:
     context: MemoryIdentityContext
     storage: MemoryStorageTarget
     authorization: MemoryAuthorization
+    database_identity: MemoryDatabaseIdentity
 
     def __post_init__(self) -> None:
         expected = (
@@ -134,6 +146,37 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
 
 
 
+def _read_database_identity(connection) -> MemoryDatabaseIdentity:
+    row = connection.execute(
+        text(
+            """
+            SELECT current_database() AS database_name,
+                   inet_server_addr()::text AS server_address,
+                   inet_server_port() AS server_port
+            """
+        )
+    ).mappings().one()
+    database_name = row["database_name"]
+    server_address = row["server_address"]
+    server_port = row["server_port"]
+    if (
+        not isinstance(database_name, str)
+        or not database_name
+        or not isinstance(server_address, str)
+        or not server_address
+        or not isinstance(server_port, int)
+        or server_port < 1
+    ):
+        raise MemoryIdentityConfigurationError(
+            "The authorization database server identity could not be verified."
+        )
+    return MemoryDatabaseIdentity(
+        database_name=database_name,
+        server_address=server_address,
+        server_port=server_port,
+    )
+
+
 def authorize_memory_scope() -> AuthorizedMemoryContext:
     """Resolve once and validate the owner scope in a read-only DB transaction.
 
@@ -144,6 +187,7 @@ def authorize_memory_scope() -> AuthorizedMemoryContext:
     """
     resolved = resolve_memory_identity()
     with read_only_memory_connection(resolved.database_url) as connection:
+        database_identity = _read_database_identity(connection)
         authorization = validate_memory_scope(
             connection,
             resolved.context,
@@ -153,4 +197,5 @@ def authorize_memory_scope() -> AuthorizedMemoryContext:
         context=resolved.context,
         storage=resolved.storage,
         authorization=authorization,
+        database_identity=database_identity,
     )
