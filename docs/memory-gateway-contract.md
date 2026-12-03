@@ -179,3 +179,14 @@ The reviewed `recall()` implementation resolves its default source scope from th
 - `remember()` and `recall()` can enter dataset database context. Existing metadata avoids the missing-row provisioning path, but the Neo4j handler may start a stopped container while resolving it. Physical-storage lifecycle and restart behavior still require a separate operator-approved integration check.
 - Cognee sets user/session context during operations. Concurrency safety and isolation across simultaneous requests have not been demonstrated. Keep gateway operations serialized until that behavior is verified.
 - No MemoryGateway code or HTTP endpoint is enabled by this contract. No user, tenant, dataset, ACL, permission, graph store, vector schema, container or volume has been provisioned.
+
+
+### Additional source-level identity and context findings
+
+A follow-up inspection of the pinned Cognee source confirms that `get_user(user_id)` performs a UUID lookup and eagerly loads role and tenant relationships, but it does not filter for `is_active`, validate the selected `tenant_id`, or independently enforce Alice's intended service-user policy. Alice must inspect the returned object and reject an inactive user, a mismatched selected tenant, or any unexpected privilege before passing it to Cognee. The explicit lookup avoids the default-user fallback; it is not an authorization check.
+
+The reviewed graph-only `recall()` path still calls Cognee's user-context setter before executing the graph search. The explicit `scope=["graph"]` excludes the session search lanes, but does not prove that Cognee's user/context handling is safe under concurrent calls. A process-local async lock would serialize only calls made through this one Alice process; it would not coordinate other processes or direct Cognee callers. Keep the gateway unavailable until the deployment is confirmed to have a single controlled Cognee caller and the context behavior is verified in an approved integration test.
+
+The current Alice FastAPI dependency returns the redacted `MemoryAuthorization`, not the full resolved identity or Cognee `User` object. A future gateway should consume this trusted dependency result, re-resolve the fixed server-side identity (or introduce one typed dependency result containing both resolution and authorization), then explicitly load and validate the Cognee service principal. Never pass a client-provided Cognee user object or selector.
+
+These findings are source inspection only. They do not establish runtime database equivalence, tenant-context isolation, or safe concurrent operation.
