@@ -85,7 +85,8 @@
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
 - [x] Add the initial SELECT-only MemoryGateway scope validator for trusted identity, tenant membership/ownership, service least privilege, exact dataset ACL and storage metadata.
 - [x] Align validator SQL identifiers and selected fields with the existing operator preflight inspection queries (source-level review only).
-- [ ] Review validator against the installed Cognee 1.6.11 schema and provide a trusted read-only connection factory; do not connect it to chat or Cognee memory calls yet.
+- [x] Add an initial trusted read-only PostgreSQL connection factory with `NullPool`, server-enforced read-only transactions, bounded timeouts, schema search-path validation and effective role privilege checks; it is not wired to chat or Cognee memory calls.
+- [ ] Review the validator and connection factory against the installed Cognee 1.6.11 schema and validate them on the host before any integration.
 - [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset (blocked pending credential policy and ORM unit-of-work verification).
 - [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
 - [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
