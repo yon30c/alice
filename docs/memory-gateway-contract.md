@@ -175,7 +175,7 @@ The reviewed `recall()` implementation resolves its default source scope from th
 
 ### Runtime gates still open
 
-- Cognee's `get_user()` and memory operations use Cognee's configured relational engine, not Alice's separate read-only authorization connection. Confirm at runtime that both configurations target the same database before enabling calls.
+- Cognee's `get_user()` and memory operations use Cognee's configured relational engine, not Alice's separate read-only authorization connection. A strict read-only runtime comparison of database name, TCP server address and port is implemented before the service-user lookup; it has not yet been executed on the host.
 - `remember()` and `recall()` can enter dataset database context. Existing metadata avoids the missing-row provisioning path, but the Neo4j handler may start a stopped container while resolving it. Physical-storage lifecycle and restart behavior still require a separate operator-approved integration check.
 - Cognee sets user/session context during operations. Concurrency safety and isolation across simultaneous requests have not been demonstrated. Keep gateway operations serialized until that behavior is verified.
 - No MemoryGateway code or HTTP endpoint is enabled by this contract. No user, tenant, dataset, ACL, permission, graph store, vector schema, container or volume has been provisioned.
@@ -191,4 +191,4 @@ The reviewed graph-only `recall()` path still calls Cognee's user-context setter
 
 The Alice FastAPI dependency now returns an immutable `AuthorizedMemoryContext` containing the exact `MemoryIdentityContext` that was validated, its pinned `MemoryStorageTarget`, and the matching redacted `MemoryAuthorization` proof. The bundle is created after the read-only transaction succeeds and checks that every authorization identifier, including the request UUID, matches the resolved context. It deliberately excludes the database URL and connection. A future gateway can consume this dependency result without resolving selectors a second time or reconstructing identity state; it must still explicitly load and validate the Cognee service principal before any Cognee call. Never pass a client-provided Cognee user object or selector.
 
-These findings are source inspection only. They do not establish runtime database equivalence, tenant-context isolation, or safe concurrent operation.
+The upstream findings are source inspection only. The database-equivalence probe is implemented but has not been executed on the host; tenant-context isolation and safe concurrent operation also remain unverified.
