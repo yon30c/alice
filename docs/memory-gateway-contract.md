@@ -124,3 +124,58 @@ No database row, user, tenant, ACL, Docker container or volume should be created
 ## Validation status
 
 This is a design contract, not an implementation or test result. No tests have been run and no server state has been changed by writing this document.
+
+
+## Pinned Cognee 1.6.11 invocation profile
+
+The exact public function signatures and the explicit-user lookup helper were re-inspected at upstream commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. This is source inspection only; no Cognee call was executed.
+
+### Resolve the service principal
+
+Use Cognee's `cognee.modules.users.methods.get_user.get_user(user_id)` with the server-resolved `service_user_id`. In the reviewed source it performs a direct UUID lookup and eagerly loads roles and tenant relationships. It does not call `get_default_user()`. Treat a missing/inactive/mismatched user as a hard failure. The gateway must still use Alice's preceding read-only scope validation; loading a Cognee User object is not authorization by itself.
+
+### Permanent text write
+
+The only approved first-version call shape is:
+
+```python
+await cognee.remember(
+    bounded_text,
+    dataset_id=trusted_dataset_uuid,
+    user=service_user,
+    self_improvement=False,
+    run_in_background=False,
+)
+```
+
+The user object is supplied through the documented `RememberKwargs.user`. The gateway must not pass a session ID, dataset name selector, typed `MemoryEntry`, `MemorySource`, presort report, file path, URL, code/skills content type, or arbitrary kwargs. The dataset UUID must come only from the server-side identity resolver. Require the call to finish synchronously and inspect the returned `RememberResult`; do not report success for a non-completed or errored result.
+
+The source confirms that ordinary `remember()` defaults to `self_improvement=True`; the gateway must explicitly set it to false. `run_in_background=False` is also explicit. This does not make ingestion side-effect-free: it stores data, chunks it, extracts graph data and creates embeddings. The prior authorization check must prove the existing dataset and its persisted storage metadata before this call, so a missing `DatasetDatabase` row cannot be treated as an ordinary first-use request.
+
+### Permanent graph-only read
+
+The only approved first-version call shape is:
+
+```python
+await cognee.recall(
+    bounded_query,
+    query_type=SearchType.GRAPH_COMPLETION,
+    dataset_ids=[trusted_dataset_uuid],
+    top_k=bounded_top_k,
+    auto_route=False,
+    scope=["graph"],
+    session_id=None,
+    user=service_user,
+)
+```
+
+Pinning `query_type` and `auto_route=False` prevents router-selected search modes. `scope=["graph"]` explicitly excludes session, session-context, trace, tools and code sources. `session_id=None` prevents session-cache lookup. The one-element `dataset_ids` list is server-created, never model-selected. The gateway must cap `top_k` and query length independently of Cognee defaults.
+
+The reviewed `recall()` implementation resolves its default source scope from the presence of session and dataset parameters; explicit `scope=["graph"]` is retained as the narrowest source allowlist. Its graph lane ultimately uses `authorized_search()`, which performs Cognee's read ACL check. Alice's own read-only tenant/dataset/ACL validation remains mandatory before calling it.
+
+### Runtime gates still open
+
+- Cognee's `get_user()` and memory operations use Cognee's configured relational engine, not Alice's separate read-only authorization connection. Confirm at runtime that both configurations target the same database before enabling calls.
+- `remember()` and `recall()` can enter dataset database context. Existing metadata avoids the missing-row provisioning path, but the Neo4j handler may start a stopped container while resolving it. Physical-storage lifecycle and restart behavior still require a separate operator-approved integration check.
+- Cognee sets user/session context during operations. Concurrency safety and isolation across simultaneous requests have not been demonstrated. Keep gateway operations serialized until that behavior is verified.
+- No MemoryGateway code or HTTP endpoint is enabled by this contract. No user, tenant, dataset, ACL, permission, graph store, vector schema, container or volume has been provisioned.
