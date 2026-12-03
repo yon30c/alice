@@ -1,8 +1,8 @@
 """Trusted identity context and read-only authorization checks for Alice memory.
 
 This module deliberately does not import Cognee or create database connections.
-The caller supplies an existing SQLAlchemy AsyncSession configured for read-only
-access to the Cognee relational database.
+The caller supplies an existing SQLAlchemy Connection opened with read-only access
+to the Cognee relational database.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ class MemoryAuthorization:
     request_id: UUID
 
 
-async def validate_memory_scope(
+def validate_memory_scope(
     connection: Connection,
     identity: MemoryIdentityContext,
     storage: MemoryStorageTarget,
@@ -90,7 +90,7 @@ async def validate_memory_scope(
     }
 
     human = (
-        await connection.execute(
+        connection.execute(
             text(
                 """
                 SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
@@ -106,7 +106,7 @@ async def validate_memory_scope(
     ).mappings().one_or_none()
 
     tenant = (
-        await session.execute(
+        connection.execute(
             text(
                 """
                 SELECT t.id::text AS id, t.owner_id::text AS owner_id,
@@ -124,8 +124,9 @@ async def validate_memory_scope(
         await session.execute(
             text(
                 """
-                SELECT u.id, lower(p.type) AS principal_type, u.tenant_id,
-                       u.is_active, u.is_superuser, u.parent_user_id
+                SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
+                       u.tenant_id::text AS tenant_id, u.is_active,
+                       u.is_superuser, u.parent_user_id::text AS parent_user_id
                 FROM users AS u
                 JOIN principals AS p ON p.id = u.id
                 WHERE u.id = :service_id
