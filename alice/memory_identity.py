@@ -33,6 +33,37 @@ class ResolvedMemoryIdentity:
     database_url: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class AuthorizedMemoryContext:
+    """Trusted identity and proof bundle for one authorized memory request.
+
+    This object intentionally excludes the database URL and raw connection.
+    It is created only after the read-only scope validator succeeds.
+    """
+
+    context: MemoryIdentityContext
+    storage: MemoryStorageTarget
+    authorization: MemoryAuthorization
+
+    def __post_init__(self) -> None:
+        expected = (
+            self.context.human_user_id,
+            self.context.tenant_id,
+            self.context.service_user_id,
+            self.context.dataset_id,
+            self.context.request_id,
+        )
+        actual = (
+            self.authorization.human_user_id,
+            self.authorization.tenant_id,
+            self.authorization.service_user_id,
+            self.authorization.dataset_id,
+            self.authorization.request_id,
+        )
+        if actual != expected:
+            raise ValueError("Memory authorization does not match its identity context.")
+
+
 # Pin storage identifiers to the deployment reviewed by the Cognee preflight.
 # Changing these values requires a reviewed deployment/configuration change.
 _REVIEWED_STORAGE_TARGET = MemoryStorageTarget(
@@ -103,18 +134,23 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
 
 
 
-def authorize_memory_scope() -> MemoryAuthorization:
-    """Validate the configured owner scope using a fresh read-only DB transaction.
+def authorize_memory_scope() -> AuthorizedMemoryContext:
+    """Resolve once and validate the owner scope in a read-only DB transaction.
 
-    This function performs no provisioning or Cognee operations. Its caller
-    must authenticate the Alice owner first (for example, through the
-    FastAPI dependency in alice.main). Database access begins only when this
-    function is explicitly called.
+    The returned bundle carries the exact immutable context that was checked,
+    its reviewed storage target, and the matching authorization proof. It
+    excludes the database URL and connection. The caller must authenticate
+    the Alice owner before invoking this function.
     """
     resolved = resolve_memory_identity()
     with read_only_memory_connection(resolved.database_url) as connection:
-        return validate_memory_scope(
+        authorization = validate_memory_scope(
             connection,
             resolved.context,
             resolved.storage,
         )
+    return AuthorizedMemoryContext(
+        context=resolved.context,
+        storage=resolved.storage,
+        authorization=authorization,
+    )
