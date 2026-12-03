@@ -1,8 +1,8 @@
 """Server-side single-owner identity resolution for Alice memory.
 
-This module is deliberately independent of FastAPI, Cognee and SQLAlchemy
-connections. It reads only protected process configuration and never accepts
-identity selectors from request data or model output.
+This module reads only protected process configuration and never accepts
+identity selectors from request data or model output. It has no database or
+Cognee side effects.
 """
 
 from __future__ import annotations
@@ -59,20 +59,17 @@ def _read_uuid(name: str) -> UUID:
 
 
 def resolve_memory_identity() -> ResolvedMemoryIdentity:
-    """Resolve the one configured owner identity for an already-authenticated request.
+    """Resolve the configured owner identity for an already-authenticated request.
 
-    Call only after the Alice Bearer credential has been validated. The
-    environment argument exists for deterministic unit tests; production
-    callers must omit it so selectors come from the process environment.
-    Missing configuration fails closed. No database connection or Cognee
-    operation is performed here.
+    Call only after the Alice Bearer credential has been validated. Selectors
+    are read exclusively from the process environment; no caller-provided
+    mapping or request data can override them. Missing configuration fails
+    closed. No database connection or Cognee operation is performed here.
     """
-    source = os.environ if environment is None else environment
-
-    human_user_id = _read_uuid(source, _REQUIRED_IDENTITY_ENV[0])
-    tenant_id = _read_uuid(source, _REQUIRED_IDENTITY_ENV[1])
-    service_user_id = _read_uuid(source, _REQUIRED_IDENTITY_ENV[2])
-    dataset_id = _read_uuid(source, _REQUIRED_IDENTITY_ENV[3])
+    human_user_id = _read_uuid(_REQUIRED_IDENTITY_ENV[0])
+    tenant_id = _read_uuid(_REQUIRED_IDENTITY_ENV[1])
+    service_user_id = _read_uuid(_REQUIRED_IDENTITY_ENV[2])
+    dataset_id = _read_uuid(_REQUIRED_IDENTITY_ENV[3])
 
     if human_user_id == service_user_id:
         raise MemoryIdentityConfigurationError(
