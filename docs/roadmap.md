@@ -46,6 +46,7 @@
 ## A3 — Memory and persistence
 
 - [x] Define the MemoryGateway least-privilege contract and explicit identity/tenant/dataset invariants.
+- [x] Add the initial immutable, typed `MemoryIdentityContext` contract; it is not yet connected to request authentication or Cognee.
 - [x] Disable the legacy A1 Cognee smoke script that selected Ladybug/LanceDB and omitted explicit identity.
 - [x] Inspect Cognee 1.6.11 DatasetDatabase model, lookup/provisioning path and remember/recall call paths from upstream source.
 - [x] Map ordinary permanent remember/recall to minimum dataset ACLs (`write` / `read`) and exclude session/tool scopes from the initial gateway.
@@ -82,7 +83,7 @@
 - [x] Re-run the CLI and validate the saved report against the report JSON Schema: `EMPTY` (expected exit 2), no warnings, schema validation passed on 2026-12-02.
 - [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
-- [ ] MemoryGateway implementation backed by Cognee, starting with read-only identity/tenant/dataset validation.
+- [ ] Implement the read-only MemoryGateway identity/tenant/dataset validator and connect it to the trusted server-side identity context.
 - [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset (blocked pending credential policy and ORM unit-of-work verification).
 - [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
 - [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
