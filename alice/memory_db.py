@@ -125,50 +125,53 @@ def read_only_memory_connection(
     connection = None
     transaction = None
     try:
-        parsed: URL = make_url(database_url)
-        if parsed.drivername not in {
-            "postgresql",
-            "postgresql+psycopg",
-            "postgresql+psycopg2",
-        }:
-            raise MemoryDatabaseError(
-                "The memory database URL must use a synchronous PostgreSQL driver."
+        try:
+            parsed: URL = make_url(database_url)
+            if parsed.drivername not in {
+                "postgresql",
+                "postgresql+psycopg",
+                "postgresql+psycopg2",
+            }:
+                raise MemoryDatabaseError(
+                    "The memory database URL must use a synchronous PostgreSQL driver."
+                )
+
+            engine = create_engine(
+                parsed,
+                echo=False,
+                hide_parameters=True,
+                poolclass=NullPool,
+                pool_pre_ping=False,
+                connect_args={
+                    "connect_timeout": 5,
+                    "application_name": "alice-memory-gateway",
+                },
             )
+            connection = engine.connect()
+            transaction = connection.begin()
+            connection.execute(text("SET TRANSACTION READ ONLY"))
+            connection.execute(text("SET LOCAL statement_timeout = '5s'"))
+            connection.execute(text("SET LOCAL lock_timeout = '2s'"))
+            connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
 
-        engine = create_engine(
-            parsed,
-            echo=False,
-            hide_parameters=True,
-            poolclass=NullPool,
-            pool_pre_ping=False,
-            connect_args={
-                "connect_timeout": 5,
-                "application_name": "alice-memory-gateway",
-            },
-        )
-        connection = engine.connect()
-        transaction = connection.begin()
-        connection.execute(text("SET TRANSACTION READ ONLY"))
-        connection.execute(text("SET LOCAL statement_timeout = '5s'"))
-        connection.execute(text("SET LOCAL lock_timeout = '2s'"))
-        connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+            is_read_only = connection.execute(
+                text("SELECT current_setting('transaction_read_only') = 'on'")
+            ).scalar_one()
+            if is_read_only is not True:
+                raise MemoryDatabaseError(
+                    "PostgreSQL did not confirm a read-only transaction."
+                )
 
-        is_read_only = connection.execute(
-            text("SELECT current_setting('transaction_read_only') = 'on'")
-        ).scalar_one()
-        if is_read_only is not True:
+            _validate_read_only_role(connection, schema)
+        except MemoryDatabaseError:
+            raise
+        except Exception:
             raise MemoryDatabaseError(
-                "PostgreSQL did not confirm a read-only transaction."
-            )
+                "The read-only memory database connection failed; details were redacted."
+            ) from None
 
-        _validate_read_only_role(connection, schema)
+        # Keep caller exceptions (including MemoryAuthorizationError) intact.
         yield connection
-    except MemoryDatabaseError:
-        raise
-    except Exception:
-        raise MemoryDatabaseError(
-            "The read-only memory database connection failed; details were redacted."
-        ) from None
     finally:
         try:
             if transaction is not None and transaction.is_active:
