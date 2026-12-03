@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 import time
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
@@ -39,6 +40,28 @@ app = FastAPI(
 )
 
 
+def require_api_key(authorization: str | None = Header(default=None)) -> None:
+    """Require a configured Bearer token for all OpenAI-compatible endpoints."""
+    expected = os.getenv("ALICE_API_KEY", "")
+    if len(expected) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="Alice API authentication is not configured.",
+        )
+
+    scheme, separator, supplied = (authorization or "").partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not hmac.compare_digest(supplied, expected)
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="A valid Bearer token is required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=4000)
@@ -56,7 +79,7 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "service": "alice-core"}
 
 
-@app.get("/v1/models")
+@app.get("/v1/models", dependencies=[Depends(require_api_key)])
 async def list_models() -> dict[str, object]:
     return {
         "object": "list",
@@ -71,7 +94,10 @@ async def list_models() -> dict[str, object]:
     }
 
 
-@app.post("/v1/chat/completions")
+@app.post(
+    "/v1/chat/completions",
+    dependencies=[Depends(require_api_key)],
+)
 async def create_chat_completion(request: ChatCompletionRequest) -> dict[str, object]:
     if request.model != APP_MODEL_ID:
         raise HTTPException(status_code=404, detail="Unknown Alice model.")
