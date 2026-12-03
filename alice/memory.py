@@ -83,10 +83,10 @@ def validate_memory_scope(
     or call memory APIs. Any missing or mismatched evidence fails closed.
     """
     params = {
-        "human_id": identity.human_user_id,
-        "tenant_id": identity.tenant_id,
-        "service_id": identity.service_user_id,
-        "dataset_id": identity.dataset_id,
+        "human_id": str(identity.human_user_id),
+        "tenant_id": str(identity.tenant_id),
+        "service_id": str(identity.service_user_id),
+        "dataset_id": str(identity.dataset_id),
     }
 
     human = (
