@@ -100,7 +100,8 @@ unset ALICE_API_KEY
 ## Current limitations
 
 - Conversation/session persistence is not implemented.
-- There is no Cognee integration or long-term memory.
+- There is no enabled Cognee integration or long-term memory. Identity resolution, read-only scope authorization and a lazy Cognee configuration/service-user adapter exist as disconnected building blocks; they are not called by chat or an HTTP memory endpoint.
+- MemoryGateway remains blocked: source review of pinned Cognee 1.6.11 found that Neo4j engine initialization may create a constraint, Neo4j Community resolution may start a stopped container, and PGVector ingestion may create missing extensions/collections/indexes. Disabling automatic migrations does not prevent these paths. See `docs/memory-gateway-contract.md`; no Cognee runtime operation or memory provisioning has been performed.
 - There are no tools, MCP servers, approvals or autonomous actions.
 - `/health` is a liveness check, not a dependency readiness check.
 - Streaming errors occurring after the HTTP response starts are delivered as SSE error frames rather than HTTP error statuses.
