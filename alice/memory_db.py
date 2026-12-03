@@ -114,7 +114,6 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
         "rolbypassrls",
         "has_role_memberships",
         "can_create_schema",
-        "can_use_schema",
         "can_create_objects",
         "can_write_existing_objects",
         "can_write_column_privileges",
@@ -122,7 +121,12 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
     )
     if any(bool(role[name]) for name in privileged_flags):
         raise MemoryDatabaseError(
-            "The PostgreSQL role has elevated, write, or missing schema-usage privileges."
+            "The PostgreSQL role has elevated or effective write privileges."
+        )
+
+    if not bool(role["can_use_schema"]):
+        raise MemoryDatabaseError(
+            "The PostgreSQL role lacks required schema USAGE privileges."
         )
 
     # Verify effective table-level SELECT on every relation queried by the
