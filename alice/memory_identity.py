@@ -11,7 +11,13 @@ import os
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
-from .memory import MemoryIdentityContext, MemoryStorageTarget
+from .memory import (
+    MemoryAuthorization,
+    MemoryIdentityContext,
+    MemoryStorageTarget,
+    validate_memory_scope,
+)
+from .memory_db import read_only_memory_connection
 
 
 class MemoryIdentityConfigurationError(RuntimeError):
@@ -94,3 +100,21 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
         storage=_REVIEWED_STORAGE_TARGET,
         database_url=database_url,
     )
+
+
+
+def authorize_memory_scope() -> MemoryAuthorization:
+    """Validate the configured owner scope using a fresh read-only DB transaction.
+
+    This function performs no provisioning or Cognee operations. Its caller
+    must authenticate the Alice owner first (for example, through the
+    FastAPI dependency in alice.main). Database access begins only when this
+    function is explicitly called.
+    """
+    resolved = resolve_memory_identity()
+    with read_only_memory_connection(resolved.database_url) as connection:
+        return validate_memory_scope(
+            connection,
+            resolved.context,
+            resolved.storage,
+        )
