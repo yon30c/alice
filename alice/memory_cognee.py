@@ -15,6 +15,70 @@ class CogneeServiceIdentityError(RuntimeError):
     """Raised when Cognee cannot load the exact authorized service principal."""
 
 
+class CogneeDatabaseIdentityError(RuntimeError):
+    """Raised when Cognee's configured relational database cannot be verified."""
+
+
+async def verify_cognee_database_identity(
+    authorized: AuthorizedMemoryContext,
+) -> None:
+    """Require Cognee and Alice authorization to reach the same PostgreSQL server.
+
+    The Cognee-side probe is a single read-only transaction. It does not run
+    migrations, initialize schemas, or perform any writes.
+    """
+    if not isinstance(authorized, AuthorizedMemoryContext):
+        raise TypeError("A validated Alice memory context is required.")
+
+    try:
+        from sqlalchemy import text
+
+        from cognee.infrastructure.databases.relational import get_relational_engine
+
+        adapter = get_relational_engine()
+        engine = adapter.engine
+        if engine.dialect.name != "postgresql":
+            raise CogneeDatabaseIdentityError(
+                "Cognee is not configured for the reviewed PostgreSQL database."
+            )
+
+        async with engine.connect() as connection:
+            await connection.execute(text("SET TRANSACTION READ ONLY"))
+            row = (
+                await connection.execute(
+                    text(
+                        """
+                        SELECT current_database() AS database_name,
+                               inet_server_addr()::text AS server_address,
+                               inet_server_port() AS server_port
+                        """
+                    )
+                )
+            ).mappings().one()
+
+        actual = (
+            row["database_name"],
+            row["server_address"],
+            row["server_port"],
+        )
+        expected = (
+            authorized.database_identity.database_name,
+            authorized.database_identity.server_address,
+            authorized.database_identity.server_port,
+        )
+        if actual != expected:
+            raise CogneeDatabaseIdentityError(
+                "Cognee and Alice authorization databases do not match."
+            )
+    except CogneeDatabaseIdentityError:
+        raise
+    except Exception:
+        # Do not expose Cognee configuration, connection or driver details.
+        raise CogneeDatabaseIdentityError(
+            "Cognee's relational database identity could not be verified."
+        ) from None
+
+
 async def load_cognee_service_user(
     authorized: AuthorizedMemoryContext,
 ) -> Any:
@@ -33,6 +97,8 @@ async def load_cognee_service_user(
     """
     if not isinstance(authorized, AuthorizedMemoryContext):
         raise TypeError("A validated Alice memory context is required.")
+
+    await verify_cognee_database_identity(authorized)
 
     identity = authorized.context
     try:
