@@ -67,9 +67,13 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                     JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = :schema
                       AND c.relkind IN ('r', 'p')
-                      AND has_table_privilege(
-                          current_user, c.oid,
-                          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
+                      AND (
+                          has_table_privilege(current_user, c.oid, 'INSERT')
+                          OR has_table_privilege(current_user, c.oid, 'UPDATE')
+                          OR has_table_privilege(current_user, c.oid, 'DELETE')
+                          OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                          OR has_table_privilege(current_user, c.oid, 'REFERENCES')
+                          OR has_table_privilege(current_user, c.oid, 'TRIGGER')
                       )
                 ) AS can_write_existing_objects,
                 EXISTS (
@@ -81,9 +85,16 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                       AND c.relkind IN ('r', 'p')
                       AND a.attnum > 0
                       AND NOT a.attisdropped
-                      AND has_column_privilege(
-                          current_user, c.oid, a.attnum,
-                          'INSERT,UPDATE,REFERENCES'
+                      AND (
+                          has_column_privilege(
+                              current_user, c.oid, a.attnum, 'INSERT'
+                          )
+                          OR has_column_privilege(
+                              current_user, c.oid, a.attnum, 'UPDATE'
+                          )
+                          OR has_column_privilege(
+                              current_user, c.oid, a.attnum, 'REFERENCES'
+                          )
                       )
                 ) AS can_write_column_privileges,
                 EXISTS (
@@ -92,8 +103,9 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                     JOIN pg_namespace n ON n.oid = s.relnamespace
                     WHERE n.nspname = :schema
                       AND s.relkind = 'S'
-                      AND has_sequence_privilege(
-                          current_user, s.oid, 'USAGE,UPDATE'
+                      AND (
+                          has_sequence_privilege(current_user, s.oid, 'USAGE')
+                          OR has_sequence_privilege(current_user, s.oid, 'UPDATE')
                       )
                 ) AS can_advance_sequences
             FROM pg_roles r
