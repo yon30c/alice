@@ -325,9 +325,21 @@ async def verify_cognee_runtime_configuration(
         )
 
     try:
+        from importlib.metadata import PackageNotFoundError, version
         from urllib.parse import urlsplit
 
         from sqlalchemy import text
+
+        try:
+            cognee_version = version("cognee")
+        except PackageNotFoundError:
+            raise CogneeStorageConfigurationError(
+                "The pinned Cognee runtime package is not installed."
+            ) from None
+        if cognee_version != "1.6.11":
+            raise CogneeStorageConfigurationError(
+                "Alice memory operations require the reviewed Cognee 1.6.11 runtime."
+            )
 
         from cognee.context_global_variables import backend_access_control_enabled
         from cognee.infrastructure.databases.cache.config import get_cache_config
