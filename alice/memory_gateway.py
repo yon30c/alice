@@ -645,18 +645,24 @@ class MemoryGateway:
                     "The selected item is not a supported bounded plain-text memory."
                 )
 
-            from urllib.parse import urlsplit
+            from urllib.parse import unquote, urlsplit
             import os
             from cognee.infrastructure.files.storage import get_file_storage
 
             location = str(row.raw_data_location)
             parsed = urlsplit(location)
-            if parsed.scheme != "file" or parsed.netloc:
+            if (
+                parsed.scheme != "file"
+                or parsed.netloc
+                or parsed.query
+                or parsed.fragment
+                or not parsed.path.startswith("/")
+            ):
                 raise MemoryGatewayError(
                     "The selected memory does not use Alice's local managed text storage."
                 )
             root = Path(owner_authorized.storage.data_root_directory).resolve(strict=True)
-            candidate = Path(parsed.path).resolve(strict=True)
+            candidate = Path(unquote(parsed.path)).resolve(strict=True)
             if (
                 candidate == root
                 or root not in candidate.parents
@@ -670,7 +676,7 @@ class MemoryGateway:
             storage = get_file_storage(str(root))
             try:
                 async with storage.open(str(candidate), "rb") as stored_file:
-                    content = await stored_file.read(65537)
+                    content = stored_file.read(65537)
             except Exception:
                 raise MemoryGatewayError(
                     "Alice could not safely read the selected memory item."
