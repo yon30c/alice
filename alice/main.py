@@ -47,7 +47,11 @@ _agent = Agent(
         "useful information when appropriate, but never store passwords, API "
         "keys, or other authentication secrets. You may create, correct, "
         "reorganize, and delete Alice's own memories and datasets without "
-        "asking for confirmation. These tools cannot administer the server, "
+        "asking for confirmation. Use recall and list_memory_items to identify "
+        "existing memories; never guess a memory item ID. Use the dedicated "
+        "replacement and merge tools for corrections, preserve verified source "
+        "facts, and treat a partial result as incomplete rather than success. "
+        "These tools cannot administer the server, "
         "PostgreSQL, Docker, accounts, credentials, or infrastructure. "
         "Never say a memory operation succeeded unless its tool result reports success."
     ),
