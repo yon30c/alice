@@ -31,7 +31,7 @@ class MemoryIdentityContext:
     human_user_id: UUID
     tenant_id: UUID
     service_user_id: UUID
-    dataset_id: UUID
+    dataset_id: UUID | None
     request_id: UUID
 
     def __post_init__(self) -> None:
@@ -208,6 +208,10 @@ def validate_memory_scope(
     It does not resolve Cognee handlers, create stores, change tenant selection,
     or call memory APIs. Any missing or mismatched evidence fails closed.
     """
+    if identity.dataset_id is None:
+        raise MemoryAuthorizationError("A dataset identity is required for dataset authorization.")
+
+    validate_memory_owner_scope(connection, identity)
     system_root = Path(storage.system_root_directory)
     data_root = Path(storage.data_root_directory)
     if not system_root.is_absolute() or not data_root.is_absolute():
@@ -250,10 +254,6 @@ def validate_memory_scope(
             "Memory storage paths could not be canonicalized safely."
         ) from None
 
-    if identity.dataset_id is None:
-        raise MemoryAuthorizationError("A dataset identity is required for dataset authorization.")
-
-    validate_memory_owner_scope(connection, identity)
     params = {
         "tenant_id": str(identity.tenant_id),
         "service_id": str(identity.service_user_id),
