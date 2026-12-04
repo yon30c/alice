@@ -221,3 +221,15 @@ A targeted follow-up inspected the graph-engine handle and the exact adapter ini
 **Implementation decision:** do not add the MemoryGateway yet. The next safe implementation milestone is a source-level adapter/role contract, not an enabled remember/recall method: (1) determine how Alice can supply a read-only/no-DDL Neo4j adapter initialization path; (2) inventory all PostgreSQL tables and DML needed by the exact bounded remember and recall call graphs; (3) establish whether Cognee can use distinct relational and vector DB credentials; and (4) specify a runtime role whose missing-object behavior is fail-closed. Do not alter the host roles, grants, Neo4j users, containers or database schemas during this design work.
 
 These conclusions are source-level only. No DDL, role grant, container lifecycle action, or runtime Cognee operation has been attempted.
+
+## Additional pinned-source gates: recall writes and local-only operation
+
+A further review of Cognee 1.6.11 found that the approved graph-only recall() call is not a strictly read-only PostgreSQL operation. Cognee wraps it in record_operation("recall"), which attempts to insert a pipeline_runs row through the relational engine. It also calls log_search_history(); by default that persists plaintext question/answer rows in queries and results. The history writes are disabled only when COGNEE_LOG_SEARCH_HISTORY=false; this does not disable the operation record.
+
+The GraphCompletion retriever also searches PGVector index collections before projecting graph triplets. Therefore scope=["graph"] restricts Cognee's source scope, not its physical storage to Neo4j: the read path needs existing vector-collection SELECT privileges too.
+
+Cognee's send_telemetry() sends events to a hosted endpoint unless TELEMETRY_DISABLED is set. Alice's local-only boundary must require TELEMETRY_DISABLED=1 and explicitly disabled search history before any Cognee identity or memory operation. These settings are verification gates only; Alice must not mutate process environment at request time.
+
+The current pgvector_shared handler obtains vector-store connection credentials from Cognee's relational configuration. In this selected topology, setting separate vector credential variables does not create an independent least-privilege vector identity. Any future role split needs a reviewed handler/adapter change or a different topology.
+
+The public Cognee recall() path remains blocked until its mandatory pipeline_runs write is handled deliberately: either a reviewed no-operation-record invocation is introduced, or a narrowly scoped insert permission is approved. Do not describe recall as read-only merely because Alice's authorization precheck uses a separate read-only connection.
