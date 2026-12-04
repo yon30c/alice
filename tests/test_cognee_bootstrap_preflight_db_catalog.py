@@ -8,6 +8,7 @@ from scripts.cognee_bootstrap_preflight_db import (
     _EXPECTED_CONSTRAINTS,
     _find_constraint_mismatches,
     _has_valid_unique_full_column_index,
+    _role_has_privileges,
 )
 
 
@@ -119,6 +120,31 @@ class PermissionsUniqueIndexInspectionTests(unittest.TestCase):
         index = self.valid_index()
         index["key_columns"] = ("id",)
         self.assertFalse(_has_valid_unique_full_column_index([index], "name"))
+
+
+
+class EffectivePostgresRolePrivilegeTests(unittest.TestCase):
+    def baseline(self) -> dict[str, object]:
+        return {
+            "rolsuper": False, "rolcreatedb": False, "rolcreaterole": False,
+            "rolreplication": False, "rolbypassrls": False,
+            "has_role_memberships": False, "can_create_schema": False,
+            "can_create_temp_objects": False, "can_create_objects_any_schema": False,
+            "can_write_existing_objects_any_schema": False,
+            "can_write_column_privileges_any_schema": False,
+            "can_advance_sequences_any_schema": False,
+            "can_execute_security_definer": False,
+        }
+
+    def test_select_only_role_passes(self) -> None:
+        self.assertFalse(_role_has_privileges(self.baseline()))
+
+    def test_every_effective_privilege_category_fails_closed(self) -> None:
+        for key in self.baseline():
+            with self.subTest(privilege=key):
+                observed = self.baseline()
+                observed[key] = True
+                self.assertTrue(_role_has_privileges(observed))
 
 
 if __name__ == "__main__":

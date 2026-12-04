@@ -179,78 +179,117 @@ def read_only_postgres_connection(database_url: str) -> Iterator[Connection]:
                     engine.dispose()
 
 
+def _role_has_privileges(role: dict[str, object]) -> bool:
+    """Return true when the preflight login has any reviewed elevation or write path."""
+    return any(bool(role.get(key)) for key in (
+        "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
+        "rolbypassrls", "has_role_memberships", "can_create_schema",
+        "can_create_temp_objects", "can_create_objects_any_schema",
+        "can_write_existing_objects_any_schema", "can_write_column_privileges_any_schema",
+        "can_advance_sequences_any_schema", "can_execute_security_definer",
+    ))
+
+
 def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckResult, ...]:
-    """Verify role attributes and effective write privileges for the target schema."""
+    """Verify effective PostgreSQL privileges across user schemas and callable definer code."""
+    connection.execute(text("""
+        SELECT pg_catalog.set_config(
+            'search_path',
+            'pg_catalog,' || pg_catalog.quote_ident(:schema) || ',pg_temp',
+            true
+        )
+    """), {"schema": schema})
     role = connection.execute(text("""
         SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
                r.rolbypassrls,
                EXISTS (
                    SELECT 1
-                   FROM pg_roles granted_role
+                   FROM pg_catalog.pg_roles granted_role
                    WHERE granted_role.oid <> r.oid
-                     AND pg_has_role(current_user, granted_role.oid, 'MEMBER')
+                     AND pg_catalog.pg_has_role(current_user, granted_role.oid, 'MEMBER')
                ) AS has_role_memberships,
-               has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_schema,
-               has_schema_privilege(current_user, :schema, 'CREATE') AS can_create_objects,
+               pg_catalog.has_database_privilege(
+                   current_user, current_database(), 'CREATE'
+               ) AS can_create_schema,
+               pg_catalog.has_database_privilege(
+                   current_user, current_database(), 'TEMP'
+               ) AS can_create_temp_objects,
                EXISTS (
                    SELECT 1
-                   FROM pg_class c
-                   JOIN pg_namespace n ON n.oid = c.relnamespace
-                   WHERE n.nspname = :schema
-                     AND c.relkind IN ('r', 'p')
-                     AND has_table_privilege(
+                   FROM pg_catalog.pg_namespace n
+                   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.has_schema_privilege(current_user, n.oid, 'CREATE')
+               ) AS can_create_objects_any_schema,
+               EXISTS (
+                   SELECT 1
+                   FROM pg_catalog.pg_class c
+                   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                     AND pg_catalog.has_table_privilege(
                          current_user, c.oid,
                          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
                      )
-               ) AS can_write_existing_objects,
+               ) AS can_write_existing_objects_any_schema,
                EXISTS (
                    SELECT 1
-                   FROM pg_class c
-                   JOIN pg_namespace n ON n.oid = c.relnamespace
-                   JOIN pg_attribute a ON a.attrelid = c.oid
-                   WHERE n.nspname = :schema
-                     AND c.relkind IN ('r', 'p')
+                   FROM pg_catalog.pg_class c
+                   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+                   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                      AND a.attnum > 0
                      AND NOT a.attisdropped
-                     AND has_column_privilege(
+                     AND pg_catalog.has_column_privilege(
                          current_user, c.oid, a.attnum, 'INSERT,UPDATE,REFERENCES'
                      )
-               ) AS can_write_column_privileges,
+               ) AS can_write_column_privileges_any_schema,
                EXISTS (
                    SELECT 1
-                   FROM pg_class s
-                   JOIN pg_namespace n ON n.oid = s.relnamespace
-                   WHERE n.nspname = :schema
+                   FROM pg_catalog.pg_class s
+                   JOIN pg_catalog.pg_namespace n ON n.oid = s.relnamespace
+                   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                     AND n.nspname NOT LIKE 'pg_toast%%'
                      AND s.relkind = 'S'
-                     AND has_sequence_privilege(current_user, s.oid, 'USAGE,UPDATE')
-               ) AS can_advance_sequences
-        FROM pg_roles r
+                     AND pg_catalog.has_sequence_privilege(
+                         current_user, s.oid, 'USAGE,UPDATE'
+                     )
+               ) AS can_advance_sequences_any_schema,
+               EXISTS (
+                   SELECT 1
+                   FROM pg_catalog.pg_proc p
+                   JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                   WHERE p.prosecdef
+                     AND p.prokind IN ('f', 'p')
+                     AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
+               ) AS can_execute_security_definer
+        FROM pg_catalog.pg_roles r
         WHERE r.rolname = current_user
-    """), {"schema": schema}).mappings().one_or_none()
+    """)).mappings().one_or_none()
 
     if role is None:
         return (CheckResult(
             id="db.role.read_only",
             status="FAIL",
             evidence="The connected PostgreSQL role could not be classified.",
-            remediation="Use a dedicated least-privilege PostgreSQL role.",
+            remediation="Use a dedicated SELECT-only role with no memberships or elevated object privileges.",
         ),)
 
-    privileged = any(bool(role[key]) for key in (
-        "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
-        "rolbypassrls", "has_role_memberships", "can_create_schema", "can_create_objects",
-        "can_write_existing_objects", "can_write_column_privileges",
-        "can_advance_sequences",
-    ))
+    privileged = _role_has_privileges(dict(role))
     return (CheckResult(
         id="db.role.read_only",
         status="FAIL" if privileged else "PASS",
         evidence=(
-            "The connected role has elevated or effective write privileges."
+            "The connected role has elevated, inherited, temporary-object, cross-schema write, or executable SECURITY DEFINER privileges."
             if privileged
-            else "The connected role has no detected elevated or effective write privileges in the target schema."
+            else "The connected role has no detected elevated privileges, cross-schema write grants, temporary-object creation, or callable SECURITY DEFINER routines."
         ),
-        remediation="Use a dedicated SELECT-only role with no inherited write grants." if privileged else None,
+        remediation="Use a dedicated SELECT-only role with no memberships, database CREATE/TEMP, cross-schema writes, sequence advancement, or callable SECURITY DEFINER routines." if privileged else None,
     ),)
 
 

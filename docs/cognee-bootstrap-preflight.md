@@ -185,7 +185,7 @@ The command must not map connection errors, schema errors or parsing failures to
 The read-only preflight is acceptable only when:
 
 1. Running it twice against unchanged state produces equivalent check results (timestamps may differ).
-2. Database credentials cannot write, and the transaction is read-only.
+2. Database credentials cannot write or obtain effective privileges through role membership, other schemas, sequences, temporary objects or callable SECURITY DEFINER routines; the transaction is independently enforced as READ ONLY.
 3. No Cognee helper with implicit creation/default-user behavior is called.
 4. No schema migration, user/tenant/dataset/ACL/API-key creation or mutation is attempted.
 5. No Docker command, container lifecycle operation, graph provisioning or volume operation occurs.

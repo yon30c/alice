@@ -113,10 +113,12 @@ Use a SQLAlchemy PostgreSQL driver already installed in the Alice environment. T
 
 The preflight checks that the role:
 - is not superuser and cannot create databases or roles;
-- has no role memberships;
-- cannot create objects in the target database/schema;
-- has no effective table-level or column-level write privileges, including privileges inherited from PUBLIC or role memberships;
-- has no sequence advancement privileges.
+- has no role memberships (including memberships that could later be activated with SET ROLE);
+- cannot create objects in any non-system schema and cannot create temporary objects in the database;
+- has no effective table-level or column-level write privileges on tables, partitions, views, materialized views or foreign tables in any non-system schema, including privileges inherited from PUBLIC;
+- has no sequence USAGE/UPDATE privileges in any non-system schema;
+- cannot execute user-defined SECURITY DEFINER functions or procedures in non-system schemas;
+- uses a transaction-local search_path with pg_catalog first, the explicitly configured Cognee schema second, and pg_temp last, preventing temporary objects from shadowing inspected relations.
 
 It then independently sets and verifies a PostgreSQL READ ONLY transaction. A role that fails these checks is rejected; do not weaken the checks to accommodate the application role.
 
