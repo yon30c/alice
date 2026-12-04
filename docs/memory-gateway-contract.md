@@ -333,3 +333,49 @@ Ladybug's JSON extension loader can fall back to a remote extension download. Th
 PostgreSQL remains Cognee's relational metadata store candidate. The runtime role will need the DML required for normal Cognee memory lifecycle, including the operation ledger and memory metadata, but must not have database/role administration or broad DDL. The exact table/column-level DML matrix is still incomplete; do not alter PostgreSQL grants until every remember/cognify/forget/authorized-search path and rollback path has been inventoried.
 
 **Status:** policy decision accepted; embedded Ladybug/LanceDB is the preferred source-level architecture. No provider selectors, service config, database roles, Cognee data, or host files have been changed. No tests or runtime validation have been performed.
+
+
+## PostgreSQL runtime permission inventory — source-level, partial
+
+This is an operation-to-model inventory from Cognee 1.6.11 at upstream commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. It is deliberately **not** a ready-to-apply GRANT script. The exact statement set still depends on the selected pipeline stages, enabled provenance features, dataset lifecycle calls and rollback behavior. Do not change host PostgreSQL privileges from this table alone.
+
+### Tables and operations found in the pinned models/call paths
+
+| Table | Read path | Normal memory writes | Scope / status |
+|---|---|---|---|
+| `data` | lookup, deduplication, dataset listing, status | INSERT, UPDATE (pipeline status/metadata), DELETE on forget | Core ingestion and forgetting |
+| `datasets` | dataset and ownership lookup | INSERT/UPDATE; DELETE for Alice-owned dataset removal | Required only if Alice can create/delete datasets |
+| `dataset_database` | provider/handler and dataset-store metadata lookup | INSERT/UPDATE; DELETE on dataset removal | Required for Cognee dataset store lifecycle; values are sensitive infrastructure metadata |
+| `acls` | dataset permission checks | INSERT/DELETE for Alice-owned dataset ACL lifecycle | Must never permit sharing or changes to unrelated principals/datasets |
+| `permissions` | permission-name lookup | No runtime writes intended | Seeded by operator/bootstrap; SELECT only |
+| `principals`, `users`, `tenants`, `user_tenants`, `user_roles`, `roles`, `principal_capabilities` | service-user, tenant, role and capability validation | No normal memory-path writes intended | SELECT only; identity and privilege provisioning stays operator-controlled |
+| `pipeline_runs` | operation history/status and run lookup | INSERT and UPDATE; DELETE only if an explicit scoped history-retention path is later selected | `record_operation()` and pipeline execution ledger |
+| `provenance_edge_evidence` | provenance lookup | INSERT; DELETE/cleanup only in a specifically enabled rollback/cleanup path | Conditional on provenance evidence persistence being enabled |
+| `dataset_configurations` | dataset config lookup | INSERT/UPDATE/DELETE only if Alice is allowed to change per-dataset Cognee configuration | Prefer operator-managed immutable configuration in v0.1 |
+| `pipeline_run_sessions` | run/session association lookup | INSERT/DELETE when session-bound operations are enabled | Not required by the initial no-session memory contract |
+| `pipeline_run_shards`, `pipeline_run_shard_items` | distributed run coordination | INSERT/UPDATE/DELETE for worker/shard execution | Conditional; avoid distributed/background execution in v0.1 |
+
+The Cognee SQLAlchemy models confirm the columns and ownership relationships for `data`, `datasets`, `dataset_configurations`, `dataset_database`, `acls`, `pipeline_runs`, `pipeline_run_sessions`, shard tables and `provenance_edge_evidence`. The pinned ingestion path creates/merges `Data` rows and updates processing status; the operation recorder writes `pipeline_runs`; the provenance persistence helper appends `provenance_edge_evidence` rows. Cognee's user/tenant/role/permission tables are required for identity and ACL reads, not for ordinary memory content mutation.
+
+### Recommended permission shape (not yet validated)
+
+Use a dedicated PostgreSQL database (or at minimum a dedicated schema) containing only Alice's Cognee metadata. The Alice runtime role should:
+- have CONNECT to that one database and USAGE on the dedicated schema;
+- have SELECT on the identity, tenant, role, permission, dataset, ACL and storage metadata tables needed for authorization;
+- receive DML only on the Cognee memory/operation tables needed by the enabled features;
+- have no SUPERUSER, CREATEDB, CREATEROLE, REPLICATION, BYPASSRLS, role memberships, schema CREATE, database CREATE, extension installation, ownership, or global privileges;
+- never run Alembic or Cognee migrations. Schema creation, extension installation, indexes, constraints and upgrades remain an operator-controlled step.
+
+Because Cognee's current SQLAlchemy paths do not automatically constrain every SQL statement by Alice's dataset UUID at the PostgreSQL privilege layer, a table-level DML grant is not row-level isolation. The dedicated database/schema must contain only Alice's personal Cognee records, and the MemoryGateway must still pass explicit server-resolved user and dataset IDs. Do not place unrelated application data or another person's Cognee datasets in this runtime's writable database/schema.
+
+### Important open items before exact GRANTs
+
+1. Trace the complete default `remember()` pipeline, including chunk storage, graph extraction, embedding, provenance, automatic status bookkeeping and failure rollback.
+2. Trace `cognify()` and `improve()` separately; do not assume they share the same table set or are needed in Alice v0.1.
+3. Trace `forget()` at both item and dataset scope, including relational cascades, operation ledger and partial-failure recovery.
+4. Determine whether provenance evidence is enabled by default in the selected pipeline and whether rollback deletes evidence.
+5. Confirm whether normal dataset create/delete calls write `acls` and `dataset_database` through the same runtime engine.
+6. Inspect the actual installed Cognee migration head and schema before proposing grants; current server preflight schema may differ from the pinned source model.
+7. Decide whether Alice v0.1 needs dataset create/delete or can begin with one operator-provisioned personal dataset while retaining autonomous item-level forgetting. This is a product-scope choice, not a memory-ownership restriction.
+
+No SQL GRANT/REVOKE, schema, migration, role or database change is authorized or implied by this inventory.
