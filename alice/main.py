@@ -52,10 +52,13 @@ _agent = Agent(
         "a memory item ID or correct content based only on metadata. Use the dedicated "
         "replacement and merge tools for corrections, preserve verified source facts, " 
         "and treat a partial result as incomplete rather than success. " 
-        "Dataset inspection is read-only. Automatic dataset rebuilding is currently unavailable: "
-        "do not call recover_memory_dataset or rebuild_memory_dataset, and never try to "
-        "rebuild by calling other tools. Normal memory creation, recall, correction, "
-        "organization, and forgetting remain autonomous. "
+        "Dataset inspection is read-only. When a dataset's derived graph/vector memory "
+        "is damaged or inconsistent, inspect it and use the dedicated recovery tool when "
+        "the report says rebuilding is available. Recovery may replace only that dataset's "
+        "verified derived stores; it must preserve the original Data records and source files. "
+        "If recovery reports blocked or partial, do not claim success or bypass the boundary "
+        "with another tool. Normal memory creation, recall, correction, organization, and "
+        "forgetting remain autonomous. "
         "These tools cannot administer the server, "
         "PostgreSQL, Docker, accounts, credentials, or infrastructure. "
         "Never say a memory operation succeeded unless its tool result reports success."
@@ -95,7 +98,7 @@ async def inspect_memory_dataset_recovery(dataset_ref: str) -> dict[str, Any]:
 
 @_agent.tool_plain
 async def recover_memory_dataset(dataset_ref: str) -> dict[str, Any]:
-    """Recovery is intentionally blocked until both embedded stores can be checked safely."""
+    """Rebuild one owned dataset from verified original records and source files."""
     try:
         from .memory_recovery import recover_dataset_memory
         return await recover_dataset_memory(dataset_ref)
