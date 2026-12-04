@@ -58,7 +58,8 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
         "can_create_other_schema_objects", "owns_database", "owns_schema",
         "owns_table", "owns_routine", "has_unsafe_table_privileges",
         "has_sequence_access", "has_large_object_access",
-        "can_execute_large_object_functions", "can_execute_security_definer",
+        "can_execute_large_object_functions", "can_execute_user_defined_routines",
+        "has_foreign_server_usage", "can_execute_security_definer",
     )
     return (
         role.get("rolcanlogin") is not True
@@ -87,7 +88,7 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             SELECT r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
                    r.rolreplication, r.rolbypassrls,
                    EXISTS (
-                       SELECT 1 FROM pg_roles granted
+                       SELECT 1 FROM pg_catalog.pg_roles granted
                        WHERE granted.oid <> r.oid
                          AND pg_has_role(current_user, granted.oid, 'MEMBER')
                    ) AS has_role_memberships,
@@ -100,14 +101,14 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    has_schema_privilege(current_user, :schema, 'CREATE')
                        AS can_create_objects,
                    EXISTS (
-                       SELECT 1 FROM pg_namespace n
+                       SELECT 1 FROM pg_catalog.pg_namespace n
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND n.nspname <> :schema
                          AND has_schema_privilege(current_user, n.oid, 'CREATE')
                    ) AS can_create_other_schema_objects,
                    EXISTS (
-                       SELECT 1 FROM pg_database d
+                       SELECT 1 FROM pg_catalog.pg_database d
                        WHERE d.datname = current_database() AND d.datdba = r.oid
                    ) AS owns_database,
                    EXISTS (
@@ -117,15 +118,15 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          AND n.nspowner = r.oid
                    ) AS owns_schema,
                    EXISTS (
-                       SELECT 1 FROM pg_class c
-                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                       SELECT 1 FROM pg_catalog.pg_class c
+                       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND c.relowner = r.oid
                    ) AS owns_table,
                    EXISTS (
-                       SELECT 1 FROM pg_proc p
-                       JOIN pg_namespace n ON n.oid = p.pronamespace
+                       SELECT 1 FROM pg_catalog.pg_proc p
+                       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND p.proowner = r.oid
@@ -154,7 +155,7 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          )
                    ) AS has_unsafe_table_privileges,
                    EXISTS (
-                       SELECT 1 FROM pg_class s
+                       SELECT 1 FROM pg_catalog.pg_class s
                        JOIN pg_namespace n ON n.oid = s.relnamespace
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
@@ -177,13 +178,30 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    EXISTS (
                        SELECT 1
                        FROM pg_catalog.pg_proc p
+                       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                         AND n.nspname <> 'information_schema'
+                         AND pg_catalog.has_function_privilege(
+                             current_user, p.oid, 'EXECUTE'
+                         )
+                   ) AS can_execute_user_defined_routines,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.pg_foreign_server fs
+                       WHERE pg_catalog.has_server_privilege(
+                           current_user, fs.oid, 'USAGE'
+                       )
+                   ) AS has_foreign_server_usage,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.pg_proc p
                        WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
                          AND pg_catalog.left(p.proname, 3) = 'lo_'
                          AND pg_catalog.has_function_privilege(
                              current_user, p.oid, 'EXECUTE'
                          )
                    ) AS can_execute_large_object_functions
-            FROM pg_roles r
+            FROM pg_catalog.pg_roles r
             WHERE r.rolname = current_user
             """
         ),
@@ -226,7 +244,7 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    COALESCE(has_table_privilege(current_user, c.oid, 'TRIGGER'), FALSE)
                        AS can_trigger,
                    EXISTS (
-                       SELECT 1 FROM pg_attribute a
+                       SELECT 1 FROM pg_catalog.pg_attribute a
                        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
                          AND (
                            (has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')

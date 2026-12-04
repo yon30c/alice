@@ -91,6 +91,8 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "has_sequence_access": False,
             "has_large_object_access": False,
             "can_execute_large_object_functions": False,
+            "can_execute_user_defined_routines": False,
+            "has_foreign_server_usage": False,
             "can_execute_security_definer": False,
         }
 
@@ -130,6 +132,10 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("owns_routine", role_query)
         self.assertIn("has_large_object_access", role_query)
         self.assertIn("can_execute_large_object_functions", role_query)
+        self.assertIn("can_execute_user_defined_routines", role_query)
+        self.assertIn("has_foreign_server_usage", role_query)
+        self.assertIn("pg_catalog.pg_foreign_server", role_query)
+        self.assertIn("has_server_privilege", role_query)
         self.assertIn("pg_catalog.regnamespace", role_query)
         self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
         self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
@@ -143,6 +149,13 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         role["can_execute_security_definer"] = True
         with self.assertRaises(CogneeDatabaseIdentityError):
             asyncio.run(_verify_runtime_role_privileges(_AsyncConnection(role), "public"))
+
+    def test_external_server_and_user_routine_privileges_are_rejected(self) -> None:
+        for flag in ("has_foreign_server_usage", "can_execute_user_defined_routines"):
+            with self.subTest(privilege=flag):
+                role = self.baseline()
+                role[flag] = True
+                self.assertTrue(_runtime_role_has_forbidden_privileges(role))
 
     def test_runtime_dml_allowlist_is_explicit_and_unique(self) -> None:
         names = [entry[0] for entry in _RUNTIME_TABLE_PRIVILEGES]
