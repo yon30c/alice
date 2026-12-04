@@ -330,6 +330,7 @@ class MemoryGateway:
                     session_id=None,
                     run_in_background=False,
                     self_improvement=False,
+                    data_cache=False,
                     user=user,
                 )
                 if getattr(result, "status", None) != "completed" or getattr(result, "error", None) is not None:
@@ -463,6 +464,7 @@ class MemoryGateway:
                     user=user,
                     run_in_background=False,
                     raise_on_error=True,
+                    data_cache=False,
                 )
                 return {
                     "status": "rebuilt",
