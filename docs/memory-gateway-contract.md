@@ -29,9 +29,9 @@ Required invariants:
 
 `alice.memory.validate_memory_scope()` is the first implemented gateway boundary. It accepts a trusted `MemoryIdentityContext`, reviewed storage target identifiers, and a caller-supplied SQLAlchemy `Connection`. It performs SELECT-only checks for active human/service users, distinct principals, tenant ownership and membership, the service user's selected tenant, absence of service administrative roles/capabilities, dataset ownership and tenant, exact service-only `read`/`write` ACL grants, duplicate ACL rows, and exact graph/vector provider-handler metadata.
 
-The validator does not create a connection, commit, mutate tenant selection, resolve a Cognee handler, provision storage, or call `remember()`/`recall()`. It returns only the validated opaque identifiers. The caller must supply a connection opened with a read-only database role and transaction; the validator does not create or configure database connections. Any missing or mismatched evidence raises `MemoryAuthorizationError`; no partial authorization is returned. This function is not yet wired to the HTTP chat route or Cognee operations, and no runtime/database validation has been performed. Its SQL identifiers and selected fields have been aligned with the existing read-only preflight inspection queries, but this is source-level alignment only.
+The validator does not create a connection, commit, mutate tenant selection, resolve a Cognee handler, provision storage, or call `remember()`/`recall()`. It returns only the validated opaque identifiers. The caller must supply a connection opened with a read-only database role and transaction; the validator does not create or configure database connections. Any missing or mismatched evidence raises `MemoryAuthorizationError`; no partial authorization is returned. The current code still enforces the earlier `read`/`write` ACL pair and the earlier Neo4j/PGVector provider tuple; both are stale and must be changed to the approved embedded Ladybug/LanceDB target and exact `read`/`write`/`delete` ACL before any memory operation is enabled. This function is not yet wired to the HTTP chat route or Cognee operations, and no runtime/database validation has been performed. Its SQL identifiers and selected fields have been aligned with existing read-only preflight inspection queries, but this is source-level alignment only.
 
-`alice.memory_identity.resolve_memory_identity()` now provides the server-side single-owner binding: after API authentication, it reads the four UUID selectors and `ALICE_MEMORY_DATABASE_URL` from protected process environment, pins the reviewed Neo4j/PGVector provider-handler tuple, and constructs a fresh immutable context with a request UUID. Missing or malformed settings fail closed. The resolver does not open a connection or call Cognee. It is not yet wired to a MemoryGateway operation and has not been runtime-validated.
+`alice.memory_identity.resolve_memory_identity()` provides the server-side single-owner binding: after API authentication, it reads the four UUID selectors and `ALICE_MEMORY_DATABASE_URL` from protected process environment, currently pins the legacy Neo4j/PGVector provider-handler tuple, and constructs a fresh immutable context with a request UUID. That provider tuple is obsolete for the selected local design and must be replaced with Ladybug/LanceDB plus canonical storage-path validation before the resolver can authorize any Cognee operation. Missing or malformed settings fail closed. The resolver does not open a connection or call Cognee. It is not yet wired to a MemoryGateway operation and has not been runtime-validated.
 
 `alice.memory_identity.authorize_memory_scope()` now resolves the server-side identity once and combines it with the read-only scope validator, using a fresh `read_only_memory_connection()` transaction. After successful validation it returns an immutable `AuthorizedMemoryContext` containing the exact context checked, the pinned storage target and a matching authorization proof; it does not expose the database URL or connection. `alice.main.require_memory_authorization()` is the FastAPI dependency that validates the Bearer credential before calling it; it is not attached to chat and is not yet used by a memory endpoint. The helper performs no Cognee operation or provisioning.
 
@@ -43,30 +43,30 @@ Only implement the smallest useful surface:
 
 | Gateway operation | Intent | Initial policy |
 |---|---|---|
-| `remember` | Add approved text to the one configured personal dataset | Explicit identity + tenant/dataset checks + bounded input |
-| `recall` | Retrieve from that same dataset | Explicit identity + tenant/dataset checks + bounded query/results |
+| `remember` | Add bounded literal text to the one configured personal dataset | Explicit identity + tenant/dataset/path checks + bounded input |
+| `recall` | Retrieve from that same dataset | Explicit identity + tenant/dataset/path checks + bounded query/results |
+| `forget_item` | Forget one memory item by trusted Cognee data UUID | Alice may execute autonomously; exact dataset scope, no confirmation |
+| `forget_dataset` | Forget one Alice-owned personal dataset by trusted dataset UUID | Alice may execute autonomously; exact owner/dataset scope, no confirmation |
 
 Do not implement yet:
 
-- dataset/user/tenant provisioning;
-- ACL grant, revoke or sharing;
-- dataset deletion or graph-container removal;
-- arbitrary dataset selection;
-- Cognee self-improvement or autonomous dataset creation;
+- dataset/user/tenant provisioning or identity/ACL administration;
+- sharing, cross-tenant access or arbitrary dataset selection;
+- Cognee self-improvement, background tasks or autonomous dataset creation;
 - generic pass-through access to Cognee APIs.
 
-Memory correction and forgetting require a separately designed, auditable deletion model. They must not be implemented by exposing Cognee's broad dataset deletion operation.
+MemoryGateway may expose the narrowly scoped public `forget()` operations after the complete deletion and rollback paths are validated. It must always pass the server-allowlisted dataset UUID and explicit service User. It must not expose `everything=True`, `prune_system()`, vector `prune()`, arbitrary paths or any unscoped global cleanup. Alice's ordinary management of her own memories and datasets does not require human confirmation.
 
 ## Cognee 1.6.11 integration constraints
 
 - Use a dedicated service user with `is_superuser=False`, no `parent_user_id`, no role named `admin`, and no tenant capabilities (`manage_users`, `grant_capabilities`, `revoke_capabilities`).
 - The human owner and Alice service user are separate principals. The human owns the personal tenant; Alice is a member, not the owner.
 - Determine the exact ACLs required by the selected remember/recall call paths before provisioning. Do not assume that `write` alone is sufficient or grant all ACLs preemptively.
-- Do not use `create_authorized_dataset` without replacing or explicitly reviewing its default `read/write/delete/share` grants and parent-user auto-sharing behavior.
+- Do not use `create_authorized_dataset` without explicitly reviewing its parent-user auto-sharing behavior. The approved runtime ACL on Alice's own dataset is exactly `read`, `write` and `delete`; do not grant `share`.
 - Do not expose Cognee's low-level ACL grant/revoke methods. Before any future sharing operation, Alice must independently verify that the recipient belongs to the dataset tenant.
 - Never rely on `NEO4J_ENCRYPTION_KEY=test_key` or an implicit fallback. Validate a non-default secret before creating or resolving Neo4j credentials. Treat Docker daemon access as host-administrative privilege.
 - The installed Neo4j Community handler stores credentials in encrypted dataset metadata but also passes the initial password through Docker environment configuration. Do not claim that Fernet encryption protects Docker inspection metadata.
-- Do not call dataset deletion as part of normal memory lifecycle. The Cognee Community handler's teardown removes both the container and its named data volume.
+- Dataset forgetting is part of Alice's own memory lifecycle and is allowed without human confirmation once the selected embedded handlers and exact paths are validated. The old Neo4j Community warning about container/volume teardown is obsolete for the selected Ladybug/LanceDB design.
 
 ## Authentication posture
 
@@ -99,7 +99,7 @@ Source inspection is recorded in [Cognee 1.6.11 call-path review](cognee-1.6.11-
 
 Identity, tenant, membership, dataset and ACL provisioning is a separate operator-controlled workflow. It is not part of MemoryGateway requests, ordinary chat or any model-facing tool. It must inspect before writing, be idempotent and serialized, recover partial state, and stop rather than silently repair conflicting identities or datasets.
 
-See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for the full state machine, transaction boundaries, recovery requirements and acceptance criteria. No bootstrap command may mutate PostgreSQL, Cognee records, Docker containers or volumes without explicit operator authorization.
+See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for the full state machine, transaction boundaries, recovery requirements and acceptance criteria. No bootstrap command may mutate PostgreSQL identity/tenant/ACL records, install or upgrade software, change server services, or alter Docker/host infrastructure without explicit operator authorization. This does not restrict Alice's autonomous DML over her own memory records or deletion of her own allowlisted dataset and local stores.
 
 Still requiring host/runtime verification:
 - whether `graph_database_connection_info` survives process restart in the actual configured database;
