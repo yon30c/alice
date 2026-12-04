@@ -172,7 +172,9 @@ async def _verify_active_memory_store(
                 type(graph).__name__ != "LadybugAdapter"
                 or type(graph).__module__ != "cognee.infrastructure.databases.graph.ladybug.adapter"
                 or type(vector).__name__ != "LanceDBAdapter"
-                or type(vector).__module__ != "cognee.infrastructure.databases.vector.lancedb.LanceDBAdapter"
+                or type(vector).__module__ != (
+                    "cognee.infrastructure.databases.vector.lancedb.LanceDBAdapter"
+                )
             ):
                 raise MemoryGatewayError(
                     "The active graph/vector adapters differ from the reviewed embedded backends."
@@ -248,7 +250,10 @@ async def _require_permission_catalog() -> None:
                 )
             )
         ).scalars().all()
-    if len(rows) != len(_ALLOWED_DATASET_PERMISSIONS) or set(rows) != set(_ALLOWED_DATASET_PERMISSIONS):
+    if (
+        len(rows) != len(_ALLOWED_DATASET_PERMISSIONS)
+        or set(rows) != set(_ALLOWED_DATASET_PERMISSIONS)
+    ):
         raise MemoryGatewayError(
             "Cognee's fixed read/write/delete permission catalog must be provisioned "
             "before Alice can create datasets."
@@ -256,7 +261,11 @@ async def _require_permission_catalog() -> None:
 
 
 
-async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | UUID) -> tuple[UUID, str]:
+async def _resolve_owned_dataset(
+    user: Any,
+    tenant_id: UUID,
+    dataset_ref: str | UUID,
+) -> tuple[UUID, str]:
     from sqlalchemy import select
 
     from cognee.infrastructure.databases.relational import get_relational_engine
@@ -293,9 +302,15 @@ async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | 
 
 
 
-async def _create_dataset_locked(owner_authorized: AuthorizedMemoryContext, user: Any, name: str) -> tuple[UUID, str]:
+async def _create_dataset_locked(
+    owner_authorized: AuthorizedMemoryContext,
+    user: Any,
+    name: str,
+) -> tuple[UUID, str]:
     await _require_permission_catalog()
-    from cognee.infrastructure.databases.utils.get_or_create_dataset_database import get_or_create_dataset_database
+    from cognee.infrastructure.databases.utils.get_or_create_dataset_database import (
+        get_or_create_dataset_database,
+    )
     from cognee.modules.data.methods.create_dataset import create_dataset as create_dataset_record
     from cognee.modules.operations import record_operation
 
@@ -449,8 +464,13 @@ class MemoryGateway:
                     data_cache=False,
                     user=user,
                 )
-                if getattr(result, "status", None) != "completed" or getattr(result, "error", None) is not None:
-                    raise MemoryGatewayError("Cognee did not complete the permanent memory ingestion.")
+                if (
+                    getattr(result, "status", None) != "completed"
+                    or getattr(result, "error", None) is not None
+                ):
+                    raise MemoryGatewayError(
+                        "Cognee did not complete the permanent memory ingestion."
+                    )
                 result_items = getattr(result, "items", []) or []
                 item_ids = [
                     str(item["id"])
@@ -468,7 +488,9 @@ class MemoryGateway:
             except MemoryGatewayError:
                 raise
             except Exception:
-                raise MemoryGatewayError("Alice could not store the requested private memory.") from None
+                raise MemoryGatewayError(
+                    "Alice could not store the requested private memory."
+                ) from None
 
     async def recall(
         self, query: str, dataset_ref: str | UUID | None = None, top_k: int = 5
@@ -523,13 +545,19 @@ class MemoryGateway:
                     user=user,
                 )
                 return [
-                    item.model_dump(mode="json") if hasattr(item, "model_dump") else {"text": str(item)}
+                    (
+                        item.model_dump(mode="json")
+                        if hasattr(item, "model_dump")
+                        else {"text": str(item)}
+                    )
                     for item in results[:top_k]
                 ]
             except MemoryGatewayError:
                 raise
             except Exception:
-                raise MemoryGatewayError("Alice could not retrieve the requested private memories.") from None
+                raise MemoryGatewayError(
+                    "Alice could not retrieve the requested private memories."
+                ) from None
 
     async def list_memory_items(
         self, dataset_ref: str | UUID, limit: int = 50
@@ -624,7 +652,9 @@ class MemoryGateway:
                     delete_dataset_if_empty=False,
                 )
             except Exception:
-                raise MemoryGatewayError("Alice could not completely forget the selected memory item.") from None
+                raise MemoryGatewayError(
+                    "Alice could not completely forget the selected memory item."
+                ) from None
 
     async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Clear graph/vector memory but retain raw data for rebuilding."""
@@ -642,7 +672,9 @@ class MemoryGateway:
                     operation.set_dataset(dataset_id)
                     return await _forget_dataset_memory(dataset_id, user)
             except Exception:
-                raise MemoryGatewayError("Alice could not clear the selected dataset's derived memory.") from None
+                raise MemoryGatewayError(
+                    "Alice could not clear the selected dataset's derived memory."
+                ) from None
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
         """Delete exactly one owned dataset and its memory; never delete everything."""
