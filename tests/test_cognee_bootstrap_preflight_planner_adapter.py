@@ -71,6 +71,7 @@ def report(
     present: bool = False,
     acl_status: str | None = None,
     overall_state: str | None = None,
+    permission_rows: int | None = None,
 ) -> PreflightReport:
     entity_ids = IDS if present else (None, None, None, None)
     def entity(value: UUID | None) -> EntityState:
@@ -151,7 +152,11 @@ def report(
             memberships=2 if present else 0,
             roles=0,
             capability_grants=0,
-            permissions=3 if present else 0,
+            permissions=(
+                permission_rows
+                if permission_rows is not None
+                else (3 if present else 0)
+            ),
             datasets=1 if present else 0,
             dataset_database_rows=1 if present else 0,
             acl_rows=3 if present else 0,
@@ -179,6 +184,22 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
         self.assertTrue(plan.requires_operator_approval)
         self.assertFalse(plan.execution_authorized)
         self.assertTrue(any("proposal only" in gate for gate in plan.manual_gates))
+
+    def test_permission_catalog_rows_do_not_prevent_empty_plan(self) -> None:
+        plan = build_plan_from_preflight(
+            config(),
+            report(permission_rows=4),
+        )
+        self.assertEqual(plan.state, BootstrapState.ABSENT)
+        self.assertEqual(len(plan.operations), 5)
+
+    def test_permission_catalog_rows_do_not_change_consistent_acl_plan(self) -> None:
+        plan = build_plan_from_preflight(
+            config(),
+            report(present=True, permission_rows=8),
+        )
+        self.assertEqual(plan.state, BootstrapState.CONSISTENT)
+        self.assertEqual(plan.operations, ())
 
     def test_vector_target_mismatch_blocks_planning(self) -> None:
         original = report(present=True)

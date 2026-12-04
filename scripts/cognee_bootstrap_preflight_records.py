@@ -54,12 +54,12 @@ class BootstrapRecordInspection:
 
 _BOOTSTRAP_COUNT_KEYS = (
     "principals", "users", "tenants", "memberships", "roles",
-    "capability_grants", "permissions", "datasets", "dataset_database_rows", "acl_rows",
+    "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
 )
 
 
 def has_bootstrap_records(counts: dict[str, int]) -> bool:
-    """Treat any Cognee bootstrap-table row, including orphaned rows, as non-empty."""
+    """Treat identity/dataset/ACL rows as bootstrap state; permission names are catalog entries, not grants."""
     return any(int(counts.get(key, 0)) > 0 for key in _BOOTSTRAP_COUNT_KEYS)
 
 

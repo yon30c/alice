@@ -96,17 +96,13 @@ def _report_counts_support_phases(
     if any(counts[key] != value for key, value in expected.items()):
         return False
 
-    # The dedicated Alice database must not contain unattributed permission or
-    # ACL rows. A safe partial ACL can contain only the three allowlisted grants.
-    if counts["permissions"] > 3 or counts["acl_rows"] > 3:
+    # Permission rows define reusable permission names; only ACL rows grant
+    # access. Enforce the exact grant count on the dataset-scoped ACL rows.
+    if counts["acl_rows"] > 3:
         return False
-    if dataset != PhaseState.CONSISTENT and (
-        counts["permissions"] != 0 or counts["acl_rows"] != 0
-    ):
+    if dataset != PhaseState.CONSISTENT and counts["acl_rows"] != 0:
         return False
-    if acl == PhaseState.CONSISTENT and (
-        counts["permissions"] != 3 or counts["acl_rows"] != 3
-    ):
+    if acl == PhaseState.CONSISTENT and counts["acl_rows"] != 3:
         return False
     return True
 
@@ -119,7 +115,10 @@ def _report_state_matches_phases(
     entity_states = phase_states[:4]
     counts = report.counts.model_dump()
     if report.overall_state == "EMPTY":
-        counts_are_zero = all(value == 0 for value in counts.values())
+        # Permission catalog rows are definitions, not grants or bootstrap identities.
+        counts_are_zero = all(
+            value == 0 for key, value in counts.items() if key != "permissions"
+        )
         return counts_are_zero and all(
             state == PhaseState.ABSENT for state in phase_states
         )

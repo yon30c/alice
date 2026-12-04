@@ -122,7 +122,7 @@ Read only the configured personal dataset and its related metadata:
 - dataset ID, owner ID and tenant ID;
 - dataset database metadata identifiers for both graph and vector provider/handler pairs;
 - ACL rows for the configured dataset and service principal;
-- permission names and duplicate tuple counts.
+- permission names, dataset-scoped ACL rows and duplicate tuple counts. Permission catalog rows define reusable permission types; they are not grants unless referenced by an ACL row.
 
 Check that:
 - the dataset is absent or resolves uniquely;
@@ -147,7 +147,7 @@ The report must classify the observed installation into exactly one top-level st
 | BLOCKED | Missing/ambiguous configuration, conflicting records, privilege mismatch, schema drift, duplicate ACLs or uncertain storage state | No provisioning; resolve manually under a separate reviewed procedure |
 | REVIEW_REQUIRED | Read-only checks cannot establish an invariant, e.g. encrypted metadata/key relationship or physical-store correspondence | No provisioning until the uncertainty is resolved |
 
-EMPTY is permitted only when every inspected bootstrap table has zero rows, including memberships, roles, capability grants, permission rows, DatasetDatabase rows and ACLs. Any row in any of these tables prevents EMPTY, even if it is orphaned or cannot be attributed to the configured selectors. EMPTY is not an error and CONSISTENT is not a grant of authority. The report must not claim that provisioning is complete when the state is partial.
+EMPTY is permitted only when every inspected identity, membership, role, capability-grant, dataset, DatasetDatabase and ACL table has zero rows, including orphaned or unattributed rows. Rows in the permissions catalog do not by themselves prevent EMPTY: they define reusable permission names and do not grant access without a corresponding dataset ACL row. ACL rows, including orphaned or unexpected-principal rows, do prevent EMPTY. EMPTY is not an error and CONSISTENT is not a grant of authority. The report must not claim that provisioning is complete when the state is partial.
 
 ## 6. Report contract
 

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from scripts.cognee_bootstrap_preflight_records import _dataset_database_metadata_matches, classify_service_acl
+from scripts.cognee_bootstrap_preflight_records import (
+    _dataset_database_metadata_matches,
+    classify_service_acl,
+    has_bootstrap_records,
+)
 
 
 def dataset() -> dict[str, str]:
@@ -98,6 +102,14 @@ class DatasetDatabaseMetadataTests(unittest.TestCase):
             expected_vector_provider="pgvector",
             expected_vector_dataset_database_handler="pgvector_shared",
         ))
+
+
+class BootstrapRecordPresenceTests(unittest.TestCase):
+    def test_permission_catalog_rows_alone_are_not_bootstrap_records(self) -> None:
+        self.assertFalse(has_bootstrap_records({"permissions": 4}))
+
+    def test_acl_rows_are_bootstrap_records_even_with_permission_catalog(self) -> None:
+        self.assertTrue(has_bootstrap_records({"permissions": 4, "acl_rows": 1}))
 
 
 class ServiceAclClassificationTests(unittest.TestCase):
