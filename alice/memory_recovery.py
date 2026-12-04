@@ -453,7 +453,7 @@ async def _drop_dataset_derived_stores(
         Path(authorized.storage.system_root_directory)
         / "databases"
         / str(expected_owner)
-    ).resolve(strict=True)
+    ).resolve(strict=False)
     expected_vector_path = (owner_root / expected_vector_name).resolve(strict=False)
 
     db_engine = get_relational_engine()
@@ -522,7 +522,7 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
             _verify_active_memory_store,
         )
 
-        owner_authorized, user = await _authorize_owner()
+        _owner_authorized, user = await _authorize_owner()
         dataset_authorized = await _authorize_dataset(dataset_id)
 
         try:
