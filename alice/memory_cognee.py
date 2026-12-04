@@ -25,6 +25,213 @@ class CogneeStorageConfigurationError(RuntimeError):
     """Raised when Cognee's graph/vector runtime differs from the authorized target."""
 
 
+# Minimum effective PostgreSQL DML required by the reviewed Alice memory
+# lifecycle, including autonomous creation and deletion of Alice-owned datasets.
+# SELECT is required on each table; writes are limited to the explicit matrix.
+_RUNTIME_TABLE_PRIVILEGES = (
+    ("users", False, False, False),
+    ("principals", False, False, False),
+    ("tenants", False, False, False),
+    ("user_tenants", False, False, False),
+    ("user_roles", False, False, False),
+    ("roles", False, False, False),
+    ("principal_capabilities", False, False, False),
+    ("datasets", True, False, True),
+    ("dataset_database", True, False, False),
+    ("acls", True, False, True),
+    ("permissions", False, False, False),
+    ("data", True, True, True),
+    ("pipeline_runs", True, True, False),
+    ("provenance_edge_evidence", True, True, True),
+    ("queries", False, False, True),
+    ("results", False, False, True),
+    ("dataset_configurations", False, False, True),
+)
+
+
+def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
+    """Enforce a non-admin runtime role with only reviewed table DML."""
+    role = connection.execute(
+        text(
+            """
+            SELECT r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+                   r.rolreplication, r.rolbypassrls,
+                   EXISTS (
+                       SELECT 1 FROM pg_roles granted
+                       WHERE granted.oid <> r.oid
+                         AND pg_has_role(current_user, granted.oid, 'MEMBER')
+                   ) AS has_role_memberships,
+                   has_database_privilege(current_user, current_database(), 'CREATE')
+                       AS can_create_schema,
+                   has_database_privilege(current_user, current_database(), 'TEMP')
+                       AS can_create_temp,
+                   has_schema_privilege(current_user, :schema, 'CREATE')
+                       AS can_create_objects,
+                   EXISTS (
+                       SELECT 1 FROM pg_database d
+                       WHERE d.datname = current_database() AND d.datdba = r.oid
+                   ) AS owns_database,
+                   EXISTS (
+                       SELECT 1 FROM pg_namespace n
+                       WHERE n.nspname = :schema AND n.nspowner = r.oid
+                   ) AS owns_schema,
+                   EXISTS (
+                       SELECT 1 FROM pg_class c
+                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                       WHERE n.nspname = :schema AND c.relowner = r.oid
+                   ) AS owns_table,
+                   EXISTS (
+                       SELECT 1 FROM pg_class c
+                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                       WHERE n.nspname = :schema AND c.relkind IN ('r', 'p')
+                         AND (
+                           has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                           OR has_table_privilege(current_user, c.oid, 'REFERENCES')
+                           OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                         )
+                   ) AS has_unsafe_table_privileges,
+                   EXISTS (
+                       SELECT 1 FROM pg_class s
+                       JOIN pg_namespace n ON n.oid = s.relnamespace
+                       WHERE n.nspname = :schema AND s.relkind = 'S'
+                         AND (
+                           has_sequence_privilege(current_user, s.oid, 'USAGE')
+                           OR has_sequence_privilege(current_user, s.oid, 'UPDATE')
+                       )
+                   ) AS has_sequence_write
+            FROM pg_roles r
+            WHERE r.rolname = current_user
+            """
+        ),
+        {"schema": schema},
+    ).mappings().one_or_none()
+    if role is None:
+        raise CogneeDatabaseIdentityError("Cognee runtime role could not be classified.")
+
+    denied_flags = (
+        "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
+        "rolbypassrls", "has_role_memberships", "can_create_schema",
+        "can_create_temp", "can_create_objects", "owns_database",
+        "owns_schema", "owns_table", "has_unsafe_table_privileges",
+        "has_sequence_write",
+    )
+    if role["rolcanlogin"] is not True or any(bool(role[name]) for name in denied_flags):
+        raise CogneeDatabaseIdentityError(
+            "Cognee runtime role has administrative, ownership or out-of-scope privileges."
+        )
+
+    values = ", ".join(
+        f"('{name}', TRUE, {'TRUE' if insert else 'FALSE'}, "
+        f"{'TRUE' if update else 'FALSE'}, {'TRUE' if delete else 'FALSE'})"
+        for name, insert, update, delete in _RUNTIME_TABLE_PRIVILEGES
+    )
+    privilege_rows = connection.execute(
+        __import__("sqlalchemy").text(
+            f"""
+            WITH expected(table_name, want_insert, want_update, want_delete) AS (
+                VALUES {values}
+            )
+            SELECT e.table_name, c.oid IS NOT NULL AS relation_exists,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'SELECT'), FALSE)
+                       AS can_select,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'INSERT'), FALSE)
+                       AS can_insert,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'UPDATE'), FALSE)
+                       AS can_update,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'DELETE'), FALSE)
+                       AS can_delete,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'TRUNCATE'), FALSE)
+                       AS can_truncate,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'REFERENCES'), FALSE)
+                       AS can_reference,
+                   COALESCE(has_table_privilege(current_user, c.oid, 'TRIGGER'), FALSE)
+                       AS can_trigger,
+                   EXISTS (
+                       SELECT 1 FROM pg_attribute a
+                       WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                         AND (
+                           (has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
+                             AND NOT has_table_privilege(current_user, c.oid, 'INSERT'))
+                           OR
+                           (has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
+                             AND NOT has_table_privilege(current_user, c.oid, 'UPDATE'))
+                           OR
+                           (has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
+                             AND NOT has_table_privilege(current_user, c.oid, 'REFERENCES'))
+                         )
+                   ) AS has_column_write
+            FROM expected e
+            LEFT JOIN pg_namespace n ON n.nspname = :schema
+            LEFT JOIN pg_class c
+              ON c.relnamespace = n.oid AND c.relname = e.table_name
+            """
+        ),
+        {"schema": schema},
+    ).mappings().all()
+
+    if len(privilege_rows) != len(_RUNTIME_TABLE_PRIVILEGES):
+        raise CogneeDatabaseIdentityError("Cognee runtime table privilege inventory is incomplete.")
+    for row, (_, want_insert, want_update, want_delete) in zip(
+        privilege_rows, _RUNTIME_TABLE_PRIVILEGES, strict=True
+    ):
+        actual = (
+            bool(row["can_select"]),
+            bool(row["can_insert"]),
+            bool(row["can_update"]),
+            bool(row["can_delete"]),
+        )
+        expected = (True, want_insert, want_update, want_delete)
+        if (
+            row["relation_exists"] is not True
+            or actual != expected
+            or bool(row["can_truncate"])
+            or bool(row["can_reference"])
+            or bool(row["can_trigger"])
+            or bool(row["has_column_write"])
+        ):
+            raise CogneeDatabaseIdentityError(
+                "Cognee runtime role does not match the reviewed table DML allowlist."
+            )
+
+    allowed_names = tuple(name for name, *_ in _RUNTIME_TABLE_PRIVILEGES)
+    quoted_names = ", ".join(f"'{name}'" for name in allowed_names)
+    extra_writes = connection.execute(
+        __import__("sqlalchemy").text(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = :schema AND c.relkind IN ('r', 'p')
+                  AND c.relname NOT IN ({quoted_names})
+                  AND (
+                    has_table_privilege(current_user, c.oid, 'INSERT')
+                    OR has_table_privilege(current_user, c.oid, 'UPDATE')
+                    OR has_table_privilege(current_user, c.oid, 'DELETE')
+                    OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                    OR has_table_privilege(current_user, c.oid, 'REFERENCES')
+                    OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                    OR EXISTS (
+                        SELECT 1 FROM pg_attribute a
+                        WHERE a.attrelid = c.oid AND a.attnum > 0
+                          AND NOT a.attisdropped
+                          AND (
+                            has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
+                            OR has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
+                            OR has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
+                          )
+                    )
+                  )
+            )
+            """
+        ),
+        {"schema": schema},
+    ).scalar_one()
+    if extra_writes is True:
+        raise CogneeDatabaseIdentityError(
+            "Cognee runtime role has write access outside the reviewed memory tables."
+        )
+
+
 async def verify_cognee_runtime_configuration(
     authorized: AuthorizedMemoryContext,
 ) -> None:
@@ -252,6 +459,7 @@ async def verify_cognee_runtime_configuration(
                     text(
                         """
                         SELECT current_database() AS database_name,
+                               current_schema() AS schema_name,
                                inet_server_addr()::text AS server_address,
                                inet_server_port() AS server_port,
                                current_user AS current_user,
@@ -263,11 +471,13 @@ async def verify_cognee_runtime_configuration(
 
         actual_database = (
             row["database_name"],
+            row["schema_name"],
             row["server_address"],
             row["server_port"],
         )
         expected_database = (
             authorized.database_identity.database_name,
+            authorized.database_identity.schema_name,
             authorized.database_identity.server_address,
             authorized.database_identity.server_port,
         )
@@ -286,6 +496,12 @@ async def verify_cognee_runtime_configuration(
         }:
             raise CogneeDatabaseIdentityError(
                 "Cognee runtime and read-only authorization roles must be distinct."
+            )
+
+        async with engine.connect() as privilege_connection:
+            await _verify_runtime_role_privileges(
+                privilege_connection,
+                authorized.database_identity.schema_name,
             )
     except (CogneeDatabaseIdentityError, CogneeStorageConfigurationError):
         raise
