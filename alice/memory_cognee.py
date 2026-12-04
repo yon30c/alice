@@ -36,14 +36,13 @@ async def verify_cognee_runtime_configuration(
         raise TypeError("A validated Alice memory context is required.")
 
     if authorized.storage.graph_provider == "neo4j":
+        neo4j_encryption_key = os.getenv("NEO4J_ENCRYPTION_KEY", "").strip()
+        if not neo4j_encryption_key or neo4j_encryption_key == "test_key":
+            raise CogneeStorageConfigurationError(
+                "A non-default Neo4j encryption key must be configured."
+            )
         raise CogneeStorageConfigurationError(
             "Neo4j is blocked until Alice's verified Enterprise no-DDL adapter is installed."
-        )
-
-    neo4j_encryption_key = os.getenv("NEO4J_ENCRYPTION_KEY", "").strip()
-    if not neo4j_encryption_key or neo4j_encryption_key == "test_key":
-        raise CogneeStorageConfigurationError(
-            "A non-default Neo4j encryption key must be configured."
         )
     if os.getenv("ENABLE_AUTO_MIGRATIONS", "true").lower() not in {"false", "0", "no"}:
         raise CogneeStorageConfigurationError(
@@ -87,10 +86,11 @@ async def verify_cognee_runtime_configuration(
         )
 
     try:
+        from urllib.parse import urlsplit
+
         from sqlalchemy import text
 
         from cognee.context_global_variables import backend_access_control_enabled
-        from urllib.parse import urlsplit
 
         from cognee.infrastructure.databases.graph.config import get_graph_config
         from cognee.infrastructure.databases.relational import get_relational_engine
