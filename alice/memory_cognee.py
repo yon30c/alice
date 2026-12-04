@@ -35,6 +35,23 @@ async def verify_cognee_runtime_configuration(
     if not isinstance(authorized, AuthorizedMemoryContext):
         raise TypeError("A validated Alice memory context is required.")
 
+    if os.getenv("ENABLE_AUTO_MIGRATIONS", "true").lower() not in {"false", "0", "no"}:
+        raise CogneeStorageConfigurationError(
+            "Cognee automatic migrations must be explicitly disabled."
+        )
+    if os.getenv("TELEMETRY_DISABLED", "").strip().lower() not in {
+        "1", "true", "yes", "on"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee telemetry must be explicitly disabled."
+        )
+    if os.getenv("COGNEE_LOG_SEARCH_HISTORY", "true").strip().lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee search history must be explicitly disabled."
+        )
+
     try:
         from sqlalchemy import text
 
@@ -43,22 +60,6 @@ async def verify_cognee_runtime_configuration(
         from cognee.infrastructure.databases.relational import get_relational_engine
         from cognee.infrastructure.databases.vector.config import get_vectordb_config
 
-        if os.getenv("ENABLE_AUTO_MIGRATIONS", "true").lower() not in {"false", "0", "no"}:
-            raise CogneeStorageConfigurationError(
-                "Cognee automatic migrations must be explicitly disabled."
-            )
-        if os.getenv("TELEMETRY_DISABLED", "").strip().lower() not in {
-            "1", "true", "yes", "on"
-        }:
-            raise CogneeStorageConfigurationError(
-                "Cognee telemetry must be explicitly disabled."
-            )
-        if os.getenv("COGNEE_LOG_SEARCH_HISTORY", "true").strip().lower() not in {
-            "false", "0", "no"
-        }:
-            raise CogneeStorageConfigurationError(
-                "Cognee search history must be explicitly disabled."
-            )
         if not backend_access_control_enabled():
             raise CogneeStorageConfigurationError(
                 "Cognee per-dataset backend access control must be enabled."
