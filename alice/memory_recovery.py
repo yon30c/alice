@@ -99,7 +99,7 @@ def _inspect_lancedb_read_only(database_path: Path) -> dict[str, Any]:
                     "scanned_tables": len(summaries),
                 }
             expected_rows = table.count_rows()
-            reader = table.query().to_batches(batch_size=128)
+            reader = table.query().to_batches(128)
             scanned_rows = 0
             try:
                 for batch in reader:
