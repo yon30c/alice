@@ -330,6 +330,7 @@ async def verify_cognee_runtime_configuration(
         from sqlalchemy import text
 
         from cognee.context_global_variables import backend_access_control_enabled
+        from cognee.infrastructure.databases.cache.config import get_cache_config
 
         from cognee.base_config import get_base_config
         from cognee.infrastructure.databases.graph.config import get_graph_config
@@ -435,9 +436,9 @@ async def verify_cognee_runtime_configuration(
             raise CogneeStorageConfigurationError(
                 "The embedded Ladybug graph must not use a remote database URL."
             )
-        if graph_config.graph_database_subprocess_enabled:
+        if graph_config.graph_database_subprocess_enabled or get_cache_config().shared_ladybug_lock:
             raise CogneeStorageConfigurationError(
-                "Ladybug subprocess mode is disabled for Alice's local memory."
+                "Ladybug subprocess/shared-lock mode is disabled for Alice's local memory."
             )
 
         actual_storage = (
