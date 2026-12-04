@@ -141,6 +141,46 @@ async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+async def replace_memory_item(
+    dataset_ref: str,
+    data_id: UUID,
+    replacement_text: str,
+) -> dict[str, Any]:
+    """Correct one Alice-owned memory item using verified replacement-first semantics."""
+    try:
+        return await memory_gateway.replace_memory_item(
+            dataset_ref, data_id, replacement_text
+        )
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Alice could not replace the selected memory item.",
+        }
+
+
+@_agent.tool_plain
+async def merge_memory_items(
+    dataset_ref: str,
+    data_ids: list[UUID],
+    merged_text: str,
+) -> dict[str, Any]:
+    """Merge related Alice-owned memory items without deleting sources before replacement succeeds."""
+    try:
+        return await memory_gateway.merge_memory_items(
+            dataset_ref, data_ids, merged_text
+        )
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Alice could not merge the selected memory items.",
+        }
+
+
+@_agent.tool_plain
 async def clear_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Clear derived graph/vector memory while retaining its source data for rebuilding."""
     try:
