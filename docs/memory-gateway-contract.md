@@ -452,7 +452,7 @@ Before opening, writing, compacting, forgetting or deleting a dataset, MemoryGat
 - reject remote URLs, absolute paths outside the expected location, unexpected filenames, path traversal, symlink escapes and inconsistent metadata;
 - fail closed on any mismatch; never let request data, model output or mutable Cognee metadata redirect storage operations.
 
-Ladybug initialization may create its local graph schema, but its upstream initialization also contains WAL deletion/migration recovery and a JSON-extension loader with a remote-install fallback. Alice must verify the exact compatible bundled extension and prevent runtime network fallback; corruption/version recovery must use a separately reviewed controlled path rather than silently mutating a graph during ordinary recall.
+Ladybug initialization may create its local graph schema, but its upstream initialization also contains WAL deletion/migration recovery and a JSON-extension loader with a remote-install fallback. Alice must verify the exact compatible bundled extension and prevent runtime network fallback. WAL repair and graph-file migration are operations on Alice's own memory, so they may run autonomously when strictly confined to the authorized memory root; log them and include them in backup/recovery planning. Updating Cognee itself remains an operator-controlled software change.
 
 LanceDB normal writes may create a missing collection and evolve a collection schema after recognized drift; cognify also performs bounded local compaction. These are allowed only after the exact store path is authorized and remain confined to Alice's memory store. Cognee's broad vector `prune()` wipes every collection and the local store; it is not a MemoryGateway operation and must never be exposed.
 
