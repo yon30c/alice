@@ -120,6 +120,8 @@ class BootstrapRecordPresenceTests(unittest.TestCase):
             "selected_acl_rows": 3,
         }
         self.assertFalse(has_unattributed_bootstrap_records(baseline, **selected))
+        catalog_only_growth = dict(baseline, permissions=1000)
+        self.assertFalse(has_unattributed_bootstrap_records(catalog_only_growth, **selected))
         for key in ("principals", "users", "tenants", "memberships", "datasets", "dataset_database_rows", "acl_rows", "roles", "capability_grants"):
             with self.subTest(key=key):
                 observed = dict(baseline)
