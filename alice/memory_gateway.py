@@ -730,8 +730,11 @@ class MemoryGateway:
                 )
 
             try:
-                await _verify_active_memory_store(dataset_id, user)
-                return await delete_selected_item()
+                from cognee.infrastructure.locks import dataset_lock
+
+                async with dataset_lock(dataset_id):
+                    await _verify_active_memory_store(dataset_id, user)
+                    return await delete_selected_item()
             except Exception:
                 # The first attempt may have failed before or during index
                 # cleanup. Replace only this dataset's derived stores, retry
@@ -742,11 +745,14 @@ class MemoryGateway:
                         rebuild_dataset_from_sources,
                     )
 
-                    await _drop_dataset_derived_stores(
-                        dataset_authorized, dataset_id
-                    )
-                    receipt = await delete_selected_item()
-                    await rebuild_dataset_from_sources(dataset_id, user)
+                    from cognee.infrastructure.locks import dataset_lock
+
+                    async with dataset_lock(dataset_id):
+                        await _drop_dataset_derived_stores(
+                            dataset_authorized, dataset_id
+                        )
+                        receipt = await delete_selected_item()
+                        await rebuild_dataset_from_sources(dataset_id, user)
                     return {**receipt, "recovered_rebuild": True}
                 except Exception:
                     raise MemoryGatewayError(
@@ -765,34 +771,36 @@ class MemoryGateway:
             dataset_authorized = await _authorize_dataset(dataset_id)
 
             from .memory_recovery import _drop_dataset_derived_stores
+            from cognee.infrastructure.locks import dataset_lock
 
-            for attempt in range(2):
-                try:
-                    await _verify_active_memory_store(dataset_id, user)
-                    from cognee.api.v1.forget.forget import _forget_dataset_memory
-                    from cognee.modules.operations import record_operation
+            async with dataset_lock(dataset_id):
+                for attempt in range(2):
+                        try:
+                            await _verify_active_memory_store(dataset_id, user)
+                            from cognee.api.v1.forget.forget import _forget_dataset_memory
+                            from cognee.modules.operations import record_operation
 
-                    async with record_operation("forget", user=user) as operation:
-                        operation.set_dataset(dataset_id)
-                        return await _forget_dataset_memory(dataset_id, user)
-                except Exception:
-                    if attempt == 1:
-                        raise MemoryGatewayError(
-                            "Alice could not completely clear the selected dataset's derived memory. "
-                            "Original data records and source files were preserved."
-                        ) from None
-                    # A failed adapter operation may have left one derived store
-                    # partially changed. Drop only this dataset's exact verified
-                    # stores, then retry the scoped clear against fresh stores.
-                    try:
-                        await _drop_dataset_derived_stores(
-                            dataset_authorized, dataset_id
-                        )
-                    except Exception:
-                        raise MemoryGatewayError(
-                            "Alice could not safely reset the selected dataset's derived stores. "
-                            "Original data records and source files were preserved."
-                        ) from None
+                            async with record_operation("forget", user=user) as operation:
+                                operation.set_dataset(dataset_id)
+                                return await _forget_dataset_memory(dataset_id, user)
+                        except Exception:
+                            if attempt == 1:
+                            raise MemoryGatewayError(
+                                "Alice could not completely clear the selected dataset's derived memory. "
+                                "Original data records and source files were preserved."
+                            ) from None
+                        # A failed adapter operation may have left one derived store
+                        # partially changed. Drop only this dataset's exact verified
+                        # stores, then retry the scoped clear against fresh stores.
+                        try:
+                            await _drop_dataset_derived_stores(
+                                dataset_authorized, dataset_id
+                            )
+                        except Exception:
+                            raise MemoryGatewayError(
+                                "Alice could not safely reset the selected dataset's derived stores. "
+                                "Original data records and source files were preserved."
+                            ) from None
             raise MemoryGatewayError("Alice could not clear the selected dataset's memory.")
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
@@ -870,17 +878,22 @@ class MemoryGateway:
                     invalidate_sessions_for_dataset,
                 )
 
-                await delete_dataset_search_history(dataset_id)
-                try:
-                    await invalidate_sessions_for_dataset(dataset_id)
-                except Exception:
-                    # Session caching is disabled in Alice's reviewed runtime;
-                    # this best-effort cleanup must not block memory deletion.
-                    pass
+                from cognee.infrastructure.locks import dataset_lock
+                from cognee.modules.provenance.edge_evidence import delete_edge_evidence
 
-                async with record_operation("forget", user=user) as operation:
-                    operation.set_dataset(dataset_id)
-                    await cognee_delete_dataset(dataset)
+                async with dataset_lock(dataset_id):
+                    await delete_dataset_search_history(dataset_id)
+                    try:
+                        await invalidate_sessions_for_dataset(dataset_id)
+                    except Exception:
+                        # Session caching is disabled in Alice's reviewed runtime;
+                        # this best-effort cleanup must not block memory deletion.
+                        pass
+                    await delete_edge_evidence(dataset_id)
+
+                    async with record_operation("forget", user=user) as operation:
+                        operation.set_dataset(dataset_id)
+                        await cognee_delete_dataset(dataset)
 
                 return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
             except MemoryGatewayError:
