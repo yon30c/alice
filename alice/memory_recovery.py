@@ -740,6 +740,25 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
             # deletion lifecycle for this exact dataset. Nested Cognee calls
             # use the same re-entrant dataset lock.
             async with dataset_lock(dataset_id):
+                # The first report is advisory only: another operation may have
+                # changed source rows/files while this task waited for Cognee's
+                # dataset lock. Reconcile again under the same lock immediately
+                # before the destructive derived-store replacement.
+                locked_report = await asyncio.to_thread(
+                    _inspect_dataset_recovery_sync, dataset_id
+                )
+                if locked_report.get("recovery") != "rebuild_available":
+                    return {
+                        "status": "blocked",
+                        **locked_report,
+                        "message": (
+                            "La reconstrucción no comenzó porque la verificación "
+                            "cambió antes de adquirir el bloqueo del dataset. "
+                            "Los almacenes derivados y los registros originales "
+                            "permanecen intactos."
+                        ),
+                    }
+                report = locked_report
                 await _drop_dataset_derived_stores(dataset_authorized, dataset_id)
 
                 # Opening fresh, path-verified stores is now an intentional write:
