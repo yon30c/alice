@@ -35,6 +35,11 @@ async def verify_cognee_runtime_configuration(
     if not isinstance(authorized, AuthorizedMemoryContext):
         raise TypeError("A validated Alice memory context is required.")
 
+    neo4j_encryption_key = os.getenv("NEO4J_ENCRYPTION_KEY", "").strip()
+    if not neo4j_encryption_key or neo4j_encryption_key == "test_key":
+        raise CogneeStorageConfigurationError(
+            "A non-default Neo4j encryption key must be configured."
+        )
     if os.getenv("ENABLE_AUTO_MIGRATIONS", "true").lower() not in {"false", "0", "no"}:
         raise CogneeStorageConfigurationError(
             "Cognee automatic migrations must be explicitly disabled."
