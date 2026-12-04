@@ -775,16 +775,16 @@ class MemoryGateway:
 
             async with dataset_lock(dataset_id):
                 for attempt in range(2):
-                        try:
-                            await _verify_active_memory_store(dataset_id, user)
-                            from cognee.api.v1.forget.forget import _forget_dataset_memory
-                            from cognee.modules.operations import record_operation
+                    try:
+                        await _verify_active_memory_store(dataset_id, user)
+                        from cognee.api.v1.forget.forget import _forget_dataset_memory
+                        from cognee.modules.operations import record_operation
 
-                            async with record_operation("forget", user=user) as operation:
-                                operation.set_dataset(dataset_id)
-                                return await _forget_dataset_memory(dataset_id, user)
-                        except Exception:
-                            if attempt == 1:
+                        async with record_operation("forget", user=user) as operation:
+                            operation.set_dataset(dataset_id)
+                            return await _forget_dataset_memory(dataset_id, user)
+                    except Exception:
+                        if attempt == 1:
                             raise MemoryGatewayError(
                                 "Alice could not completely clear the selected dataset's derived memory. "
                                 "Original data records and source files were preserved."
