@@ -196,8 +196,8 @@ def evaluate_static_configuration(
 ) -> tuple[CheckResult, ...]:
     """Evaluate safe configuration facts without reading process globals or doing I/O.
 
-    The caller supplies an environment snapshot. Secret values are inspected
-    only for presence/placeholder status and are never copied into results.
+    The caller supplies an environment snapshot. Local storage roots are checked
+    lexically without filesystem access; environment values are never copied into results.
     """
     system_root = environment.get("SYSTEM_ROOT_DIRECTORY", "").strip()
     data_root = environment.get("DATA_ROOT_DIRECTORY", "").strip()

@@ -86,7 +86,6 @@ def report(
         "config.vector_provider": "PASS",
         "config.http_auth": "NOT_APPLICABLE",
         "config.local_models": "PASS",
-        "config.local_storage_roots": "PASS",
         "config.postgres_target": "PASS",
         "db.records.inspection": "PASS",
         "db.role.read_only": "PASS",
