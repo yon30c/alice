@@ -383,13 +383,17 @@ async def verify_cognee_runtime_configuration(
         graph_config = get_graph_config()
         vector_config = get_vectordb_config()
         try:
-            expected_routing_store = str(
-                (
-                    Path(authorized.storage.system_root_directory)
-                    / "databases"
-                    / "cognee.lancedb"
-                ).resolve()
-            )
+            canonical_system_root = Path(
+                authorized.storage.system_root_directory
+            ).resolve()
+            expected_routing_path = (
+                canonical_system_root / "databases" / "cognee.lancedb"
+            ).resolve()
+            if canonical_system_root not in expected_routing_path.parents:
+                raise CogneeStorageConfigurationError(
+                    "Cognee shared routing store escapes Alice's dedicated system root."
+                )
+            expected_routing_store = str(expected_routing_path)
             actual_routing_store = str(Path(vector_config.vector_db_url).resolve())
         except (OSError, RuntimeError, ValueError):
             raise CogneeStorageConfigurationError(
