@@ -98,6 +98,7 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "owns_type": False,
             "has_foreign_data_wrapper_usage": False,
             "has_tablespace_create": False,
+            "can_execute_sensitive_system_functions": False,
             "has_unsafe_table_privileges": False,
             "has_sequence_access": False,
             "has_large_object_access": False,
@@ -153,7 +154,14 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("has_parameter_privilege", role_query)
         self.assertIn("can_set_parameter_privileges", role_query)
         self.assertIn("can_set_sensitive_parameters", role_query)
-        self.assertIn("'local_preload_libraries'", role_query)
+        self.assertNotIn("'local_preload_libraries'", role_query)
+        self.assertIn("'session_preload_libraries'", role_query)
+        self.assertIn("'shared_preload_libraries'", role_query)
+        self.assertIn("'dynamic_library_path'", role_query)
+        self.assertIn("can_execute_sensitive_system_functions", role_query)
+        self.assertIn("'pg_read_file'", role_query)
+        self.assertIn("'pg_write_file'", role_query)
+        self.assertIn("'pg_reload_conf'", role_query)
         self.assertIn("pg_catalog.pg_language", role_query)
         self.assertIn("owns_language", role_query)
         self.assertIn("pg_catalog.pg_type", role_query)
@@ -204,6 +212,7 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "owns_type",
             "has_foreign_data_wrapper_usage",
             "has_tablespace_create",
+            "can_execute_sensitive_system_functions",
         ):
             with self.subTest(privilege=flag):
                 observed = self.baseline()
