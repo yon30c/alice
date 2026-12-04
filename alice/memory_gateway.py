@@ -775,13 +775,15 @@ class MemoryGateway:
                             return {
                                 **receipt,
                                 "status": "partial",
+                                "item_deletion_status": receipt.get("status"),
                                 "recovered_rebuild": False,
                                 "recovery": "remaining_sources_unavailable",
                                 "message": (
-                                    "La eliminación del elemento se procesó, pero no se "
-                                    "reconstruyó el índice porque no todos los archivos "
-                                    "originales restantes están disponibles. Los registros "
-                                    "y archivos restantes no se eliminaron."
+                                    "No se reconstruyó el índice porque no todos los "
+                                    "archivos originales restantes están disponibles. "
+                                    "Consulta item_deletion_status para conocer el resultado "
+                                    "de la eliminación del elemento; los demás registros "
+                                    "y archivos fuente no se eliminaron."
                                 ),
                             }
 
