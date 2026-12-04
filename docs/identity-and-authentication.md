@@ -94,3 +94,4 @@ The lazy Cognee runtime adapter now also requires TELEMETRY_DISABLED to be expli
 The runtime verification also requires the base/stage LLM and embedding providers to use Ollama, explicitly configured model endpoints to be loopback-only, and alternate LLM fallback configuration to be absent. This enforces the local model boundary in source; it has not been runtime-validated against the host.
 The runtime gate additionally requires ENABLE_LAST_ACCESSED=false, because Cognee otherwise updates Data.last_accessed after a successful retrieval.
 The runtime adapter also requires CACHING=false and AUTO_FEEDBACK=false. Cognee otherwise resolves session_id=None to a default session and may read session history or run automatic feedback analysis during recall.
+The runtime gate also rejects a missing or default `NEO4J_ENCRYPTION_KEY` before importing Cognee. The pinned Community handler otherwise falls back to the literal `test_key`, which is not acceptable for Alice.
