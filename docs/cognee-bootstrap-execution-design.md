@@ -1,7 +1,7 @@
 # Cognee bootstrap execution design
 
 **Status:** design refinement; no provisioning implementation or host/database mutation is authorized.  
-**Target:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community.  
+**Target:** Cognee 1.6.11, PostgreSQL relational metadata, embedded Ladybug graph and embedded LanceDB vectors.  
 **Related:** [identity and bootstrap contract](cognee-bootstrap-contract.md), [read-only preflight](cognee-bootstrap-preflight.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md).
 
 ## 1. Current verified starting point
@@ -14,7 +14,7 @@ The operator ran the read-only preflight against the live `alice` PostgreSQL dat
 - consequently, adapting this live `EMPTY` report with the current example configuration must fail closed with `CONFLICT` and zero proposed operations until all four stable UUID selectors are explicitly configured;
 - `write_operations` was empty and `mutations_performed` was false.
 
-This is evidence that the inspected relational state is empty and structurally compatible with the reviewed Cognee pin. It is not evidence that Neo4j can be provisioned, that graph ingestion works, or that the bootstrap is authorized to write.
+This is evidence that the inspected relational state is empty and structurally compatible with the reviewed Cognee pin. It is not evidence that Ladybug/LanceDB can be initialized, that graph/vector ingestion works, or that the bootstrap is authorized to write.
 
 ## 2. Execution boundary
 
@@ -61,7 +61,7 @@ GRANT_SERVICE_READ_WRITE_ACL is a separate final relational phase, not a generic
 
 ### Dataset storage is a separate, currently unsupported transition
 
-CREATE_PERSONAL_DATASET_ROW creates only the relational Dataset row. It must not create a DatasetDatabase row by invoking a graph/vector handler, start a Neo4j container, create a volume, or provision PGVector storage. Those actions can have external side effects and require their own design, approval, recovery and verification contract.
+CREATE_PERSONAL_DATASET_ROW creates only the relational Dataset row. It must not implicitly invoke a graph/vector handler or create local stores as a side effect. Ladybug and LanceDB use owner-scoped local files under Alice's configured system root; their exact paths, root containment, creation, recovery and deletion require a separate verified storage transition.
 
 Consequently, a dataset row without matching graph/vector DatasetDatabase metadata is not a completed usable dataset. Under the current preflight contract it becomes REVIEW_REQUIRED, and the planner must remain blocked rather than pretending that the five relational operations complete storage provisioning. No storage-provisioning operation is currently defined or authorized. Before any apply implementation, decide whether storage provisioning is a separate operator-controlled workflow or whether the bootstrap's completion criteria are intentionally limited to relational identity state.
 
@@ -107,7 +107,7 @@ Initial source inspection on the installed Cognee 1.6.11 package confirmed the f
 - `get_unique_dataset_id()` returns a supplied UUID unchanged. For names, it derives a modern UUIDv5 from `dataset_name + user.id + user.tenant_id`, but first checks whether the legacy UUIDv5 from `dataset_name + user.id` already exists and preserves that legacy ID. `create_dataset()` then scopes its lookup by name, owner and active tenant and commits internally. Alice must not let the model choose the name or UUID used for authorization.
 - `give_permission_on_dataset()` checks for an existing ACL tuple, creates a `Permission` row if missing, then adds an ACL and commits. The `ACL` ORM relationship cascades from `Dataset` with `all, delete-orphan`; however, the database has no unique constraint on `(principal_id, dataset_id, permission_id)`. The helper's check-then-insert is therefore race-prone across concurrent writers.
 - `create_authorized_dataset()` grants the full `_DATASET_PERMISSIONS = ("read", "write", "delete", "share")` set. It is incompatible with Alice's least-privilege policy.
-- The Neo4j Community `create_dataset()` handler performs Docker container creation before returning connection metadata. A later relational failure can therefore leave a container/volume without a committed `dataset_database` row. Physical provisioning must be a separate, recoverable phase, not part of relational identity bootstrap.
+- The selected Ladybug/LanceDB handlers create embedded local stores rather than Docker containers or PostgreSQL vector schemas. A failure between local-store creation and persistence of the `dataset_database` row can still leave orphaned files. Store creation must therefore be a separate, path-verified and recoverable phase, not an incidental part of relational identity bootstrap.
 
 The operator ran the expanded offline preflight contract suite after the latest GitHub update: all 17 tests passed. Pydantic emitted two non-fatal `schema` field-shadowing warnings.
 
@@ -134,7 +134,7 @@ The operator inspected the relevant Cognee 1.6.11 source and ORM declarations:
 - Tenant.owner_id is an indexed UUID column, not a foreign key. Dataset.owner_id and Dataset.tenant_id are also plain indexed UUID columns. Alice must verify referenced principals and tenant membership itself.
 - Dataset.acls has ORM cascade all, delete-orphan, and ACL.dataset_id has database ON DELETE CASCADE. Dataset deletion is therefore destructive to ACL records and must remain outside automatic reconciliation.
 - get_unique_dataset_id() preserves a legacy ID if a dataset with that legacy UUID exists; otherwise it uses the modern UUIDv5 including tenant ID. A supplied UUID is returned unchanged. This is a deterministic naming helper, not an authorization check.
-- Neo4jCommunityDatasetDatabaseHandler.create_dataset() creates the Docker container/volume before it returns the metadata to be persisted. A failure after Docker creation can leave an orphaned physical resource. Its cleanup/retry path must be designed and label-verified before any provisioning is approved.
+- Ladybug/LanceDB handler creation produces owner-scoped local stores before their metadata is committed. A later relational failure can leave orphaned files; exact canonical paths and scoped cleanup/retry must be verified before provisioning is approved.
 
 Direct inspection of the installed `SQLAlchemyUserDatabase.create()` and `.update()` establishes that both methods explicitly commit and refresh their ORM objects. The relational `SQLAlchemyAdapter.get_async_session()` context manager yields a session and closes it on normal exit; its comments state that the sessionmaker context rolls back any still-open transaction. The generic `get_async_session(auto_commit=False)` wrapper commits only when explicitly called with `auto_commit=True`. Consequently, Cognee's `create_user()` commits the user independently because its adapter method commits, not because the surrounding context auto-commits. The installed `get_user_db_context` is an `asynccontextmanager` wrapper around the `get_user_db` async generator; it constructs `SQLAlchemyUserDatabase(session, User)` around the supplied session and adds no independent commit. `SQLAlchemyAdapter.get_async_session()` yields an `AsyncSession`; on normal exit its sessionmaker context closes the session and rolls back any still-open transaction. The generic relational `get_async_session(auto_commit=False)` commits only when explicitly requested with `auto_commit=True`. This confirms the session boundary, but not the complete ORM unit-of-work behavior for Alice's proposed multi-table writes.
 
@@ -204,9 +204,9 @@ Only then may the relational bootstrap report `CONSISTENT`. Physical graph/vecto
 
 ## 6. Physical storage boundary
 
-The first identity bootstrap must not start, stop, inspect, remove or create Docker containers or volumes. Cognee's `DatasetDatabase` creation and `get_or_create_dataset_database()` path can provision physical storage; dataset deletion can remove a Neo4j container and its named volume.
+The first identity bootstrap must not start, stop, inspect, remove or create Docker containers or volumes. Cognee's `DatasetDatabase` creation and `get_or_create_dataset_database()` path can create embedded Ladybug/LanceDB files; dataset deletion can remove the corresponding owner-scoped local stores.
 
-After relational bootstrap is independently verified, a separate plan must validate the Neo4j handler, encryption key behavior, container labels/names, loopback-only port binding, resource limits, and recovery behavior. The Docker daemon is a host-administrative trust boundary; Fernet-encrypted relational metadata does not hide the initial container password from privileged Docker inspection.
+After relational bootstrap is independently verified, a separate plan must validate exact Ladybug/LanceDB file derivation, canonical root containment, local extension availability without network fallback, file ownership, resource limits, and interruption/recovery behavior. Alice must not receive Docker socket or host-administration access.
 
 ## 7. Implementation gates
 
@@ -225,4 +225,4 @@ Then add offline tests for the phase planner, selector conflict matrix, transact
 
 ## 8. Explicitly not authorized
 
-This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, Neo4j provisioning, service restart or host mutation. The read-only preflight-to-planner mapping and per-operation design contracts now exist, but no apply path exists. Before implementation, complete the ORM unit-of-work feasibility review for each operation, resolve the credential policy, and decide whether physical graph/vector storage is a separate operator-controlled workflow. The operator must separately approve any future `apply` execution.
+This document authorizes no database writes, Cognee user/tenant/dataset creation, permission/ACL insertion, migration, Docker operation, graph/vector store provisioning, service restart or host mutation. The read-only preflight-to-planner mapping and per-operation design contracts now exist, but no apply path exists. Before implementation, complete the ORM unit-of-work feasibility review for each operation, resolve the credential policy, and decide whether physical graph/vector storage is a separate operator-controlled workflow. The operator must separately approve any future `apply` execution.

@@ -1,5 +1,7 @@
 # Cognee 1.6.11 call-path review
 
+> **Storage decision update:** the Neo4j/PGVector material below records an earlier candidate analysis and is retained as historical source research only. The selected Alice profile is PostgreSQL for relational metadata, embedded Ladybug for graph storage, and embedded LanceDB for vectors. Neo4j is not an approved or fallback backend; do not use the earlier Neo4j deployment targets or credential requirements as current configuration guidance.
+
 **Status:** source inspection completed; no runtime validation or database writes performed.  
 **Upstream version:** Cognee 1.6.11, verified from `pyproject.toml` at upstream commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`.
 
@@ -55,7 +57,7 @@ This lookup is intentionally not tenant- or owner-scoped itself. The security bo
 
 The selected graph handler `neo4j_community` provisions one Docker container and named volume per dataset, encrypts the generated per-dataset password, auto-starts a stopped container when resolving connection information, and removes the container and volume on dataset deletion. It requires Docker access from Cognee. The selected vector handler `pgvector_shared` creates a `ds_<dataset UUID>` schema in the shared relational database and ensures the pgvector extension exists; it avoids `CREATE DATABASE` but requires schema-creation privilege. A missing DatasetDatabase row can therefore trigger both Docker/container/volume provisioning and PostgreSQL schema creation. Neither operation belongs in the read-only preflight or request-time MemoryGateway surface.
 
-**Approved deployment target for the initial host:** graph provider/handler `neo4j` / `neo4j_community`; vector provider/handler `pgvector` / `pgvector_shared`. The read-only preflight must verify these exact pairs in environment configuration and in every selected DatasetDatabase row. No row currently exists in the empty host, so live persisted metadata cannot yet be compared.
+**Superseded historical target:** graph provider/handler `neo4j` / `neo4j_community`; vector provider/handler `pgvector` / `pgvector_shared`. This is not the current Alice target. The active source-level target is embedded Ladybug/LanceDB, as selected later in this review and enforced by the current memory identity resolver and preflight.
 
 ## Gateway decisions
 
@@ -309,7 +311,7 @@ Ladybug's JSON extension helper has a remote-install fallback. A local-only impl
 
 PostgreSQL remains the Cognee relational metadata store candidate. Its schema and Cognee migrations are operator-provisioned. The runtime role may perform only the table DML needed for Alice's own memory/identity/dataset/ACL records and must not have database/role administration or global DDL. The exact DML grant matrix remains to be completed against all default Cognee paths before role changes.
 
-**Decision status:** this is the preferred source-level design direction, not a deployment change. The existing Neo4j/PGVector selectors and runtime rejection gates remain unchanged until the full matrix and adapters are reviewed. No host state, credentials, roles, datasets or files were modified.
+**Decision status:** confirmed: Alice will not use Neo4j or PGVector. The selected source-level target is embedded Ladybug/LanceDB with PostgreSQL relational metadata. This is a design/configuration decision, not a host provisioning or runtime-validation result. No host state, credentials, roles, datasets or files were modified.
 
 
 ## Follow-up: current 1.6.11 memory lifecycle API and operational effects
@@ -353,7 +355,7 @@ For a free, local, single-owner Alice, the preferred candidate is:
 - PostgreSQL for Cognee relational metadata/identity/ACL/operation records;
 - Ollama for LLM and embeddings.
 
-This replaces the earlier Enterprise Neo4j candidate as the preferred direction. It is not yet implemented or host-validated. The process/file boundary replaces database-user RBAC for graph/vector stores: the Alice service account owns its dedicated memory root, has no Docker socket or sudo, and cannot access unrelated host files. PostgreSQL remains separately protected with a restricted runtime identity.
+This replaces the earlier Enterprise Neo4j candidate. The Ladybug/LanceDB target is selected in source configuration but is not yet host-validated. The process/file boundary replaces database-user RBAC for graph/vector stores: the Alice service account owns its dedicated memory root, has no Docker socket or sudo, and cannot access unrelated host files. PostgreSQL remains separately protected with a restricted runtime identity.
 
 The exact relational table DML matrix is still open. It must include all ordinary ingestion, cognify, provenance, operation-ledger, forget and rollback paths, and exclude global DDL, migrations, role/tenant administration and unrelated schemas. No PostgreSQL grant changes should be made until that inventory is complete.
 

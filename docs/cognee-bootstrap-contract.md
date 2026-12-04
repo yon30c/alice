@@ -1,7 +1,7 @@
 # Cognee identity and bootstrap contract
 
 **Status:** design contract; provisioning code is not implemented.  
-**Target:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community.  
+**Target:** Cognee 1.6.11, PostgreSQL relational metadata, embedded Ladybug graph and embedded LanceDB vectors.  
 **Related:** [Bootstrap execution design](cognee-bootstrap-execution-design.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md), [read-only preflight specification](cognee-bootstrap-preflight.md).
 
 ## Purpose
@@ -100,7 +100,7 @@ Before any write:
 
 - verify expected Cognee version and database/provider configuration;
 - verify backend access control and required authentication posture;
-- verify Neo4j encryption key is present, non-default and valid for the configured handler;
+- verify the exact Ladybug/LanceDB provider-handler pairs and distinct absolute `SYSTEM_ROOT_DIRECTORY` / `DATA_ROOT_DIRECTORY` paths;
 - verify expected PostgreSQL database/schema and migration state;
 - verify target identity identifiers/configuration are explicit and unambiguous;
 - inspect existing users, tenants, memberships, capabilities, roles, datasets and ACLs;
@@ -158,7 +158,7 @@ ACL updates need concurrency protection because the inspected Cognee schema has 
 
 ### Phase 6 — final verification
 
-Bootstrap completes only when every invariant above is independently re-read and verified. Emit a redacted report containing stable IDs and pass/fail statuses, but never passwords, API keys, Neo4j credentials, connection strings or memory content.
+Bootstrap completes only when every invariant above is independently re-read and verified. Emit a redacted report containing stable IDs and pass/fail statuses, but never passwords, API keys, storage credentials, connection strings or memory content.
 
 The runtime gateway must repeat the relevant read-only identity, tenant, dataset and provider checks before memory operations. A one-time successful bootstrap is not a permanent authorization token.
 
@@ -171,7 +171,7 @@ Cognee's convenience methods do not provide one atomic transaction spanning user
 - dataset creation and ACL grants are separate operations;
 - ACL duplicate checks are not protected by a unique constraint;
 - creating a DatasetDatabase row can provision physical stores;
-- removing a dataset can remove a Neo4j container and its named volume.
+- removing a dataset can remove its owner-scoped Ladybug graph file and LanceDB vector store.
 
 Therefore:
 
@@ -193,7 +193,7 @@ Stop without further writes when any of the following occurs:
 - dataset tenant/owner/provider/handler is inconsistent;
 - unexpected ACLs, capabilities or roles exist;
 - duplicate ACL rows are detected;
-- the encryption key is missing, default, invalid or cannot decrypt existing metadata;
+- system/data roots overlap, storage metadata points outside the dedicated roots, or the embedded-store paths cannot be verified;
 - Cognee version or schema is not the reviewed version;
 - a database or physical-storage operation has an ambiguous outcome;
 - the bootstrap cannot establish whether a prior write committed.
