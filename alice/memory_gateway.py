@@ -535,13 +535,12 @@ class MemoryGateway:
             await _require_graph_provenance_ready(dataset_id, user)
             try:
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
-                from cognee.modules.operations import record_operation
-                async with record_operation("forget", user=user) as operation:
-                    operation.set_dataset(dataset_id)
-                    return await cognee_datasets.delete_data(
-                        dataset_id=dataset_id, data_id=data_id, user=user,
-                        delete_dataset_if_empty=False,
-                    )
+                return await cognee_datasets.delete_data(
+                    dataset_id=dataset_id,
+                    data_id=data_id,
+                    user=user,
+                    delete_dataset_if_empty=False,
+                )
             except Exception:
                 raise MemoryGatewayError("Alice could not completely forget the selected memory item.") from None
 
