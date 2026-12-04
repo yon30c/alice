@@ -930,6 +930,9 @@ class MemoryGateway:
                         operation.set_dataset(dataset_id)
                         await cognee_delete_dataset(dataset)
 
+                    from cognee.modules.provenance.tombstones import tombstone_dataset
+                    await tombstone_dataset(dataset_id, user=user)
+
                     from .memory_recovery import _remove_dropped_graph_files
                     _remove_dropped_graph_files(owner_authorized, dataset_id)
 
