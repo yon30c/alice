@@ -53,7 +53,8 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
     """Fail closed on any role elevation, ownership, temporary or definer path."""
     denied_flags = (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
-        "rolbypassrls", "has_role_memberships", "can_create_schema",
+        "rolbypassrls", "has_role_memberships", "has_predefined_role_memberships",
+        "is_implicit_database_owner", "can_create_schema",
         "can_create_temp_objects", "can_create_objects",
         "can_create_other_schema_objects", "owns_database", "owns_schema",
         "owns_table", "owns_routine", "owns_extension",
@@ -105,6 +106,14 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                        WHERE granted.oid <> r.oid
                          AND pg_catalog.pg_has_role(current_user, granted.oid, 'MEMBER')
                    ) AS has_role_memberships,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_roles granted
+                       WHERE pg_catalog.left(granted.rolname, 3) = 'pg_'
+                         AND pg_catalog.pg_has_role(current_user, granted.oid, 'MEMBER')
+                   ) AS has_predefined_role_memberships,
+                   pg_catalog.pg_has_role(
+                       current_user, 'pg_catalog.pg_database_owner', 'MEMBER'
+                   ) AS is_implicit_database_owner,
                    pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
                        AS can_create_schema,
                    pg_catalog.has_database_privilege(current_user, current_database(), 'TEMP')

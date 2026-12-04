@@ -81,6 +81,8 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "rolreplication": False,
             "rolbypassrls": False,
             "has_role_memberships": False,
+            "has_predefined_role_memberships": False,
+            "is_implicit_database_owner": False,
             "can_create_schema": False,
             "can_create_temp_objects": False,
             "can_use_schema": True,
@@ -172,6 +174,10 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("has_tablespace_privilege", role_query)
         self.assertIn("pg_catalog.pg_foreign_server", role_query)
         self.assertIn("has_server_privilege", role_query)
+        self.assertIn("has_predefined_role_memberships", role_query)
+        self.assertIn("pg_catalog.left(granted.rolname, 3) = 'pg_'", role_query)
+        self.assertIn("'pg_catalog.pg_database_owner'", role_query)
+        self.assertIn("is_implicit_database_owner", role_query)
         self.assertIn("pg_catalog.pg_namespace", role_query)
         self.assertIn("pg_catalog.has_schema_privilege", role_query)
         self.assertNotIn("FROM pg_namespace", role_query)
