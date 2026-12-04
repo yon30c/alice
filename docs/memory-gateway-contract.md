@@ -467,3 +467,18 @@ MemoryGateway must wrap every bounded memory string in Cognee's `DataItem(data=t
 The gateway call must use the trusted existing dataset UUID and explicit service User, with no session ID, `run_in_background=False`, `self_improvement=False`, and no caller/model-controlled `RememberKwargs`, loaders, content types or pipeline options.
 
 Configure `DATA_ROOT_DIRECTORY` separately from `SYSTEM_ROOT_DIRECTORY`. Cognee stores the original memory content under a per-owner/tenant data directory, so this is also part of Alice's private memory footprint. Require a dedicated Alice-owned root, canonical path containment, disk quota/backup coverage and safe deletion semantics for this data root as well.
+
+
+
+### Validate storage metadata before entering Cognee dataset context
+
+Cognee's `set_database_global_context_variables()` resolves the dataset owner from the dataset row, loads its `DatasetDatabase` metadata, and then binds graph, vector and file-storage ContextVars. It constructs the Ladybug graph file path under `SYSTEM_ROOT_DIRECTORY/databases/<owner UUID>/<graph_database_name>`, but takes the LanceDB URL directly from `DatasetDatabase.vector_database_url`. Therefore path authorization must happen in Alice's own pre-context authorization phase, before entering Cognee's dataset context or calling any operation that may resolve/open an engine.
+
+For the selected local providers, validate exact metadata values:
+- owner UUID equals the immutable configured Alice service-user UUID;
+- graph provider/handler are the approved Ladybug values and graph database name is exactly `<dataset UUID>.lbug`;
+- vector provider/handler are the approved LanceDB values, vector database name is exactly `<dataset UUID>.lance.db`, and vector URL is exactly the canonical path `<SYSTEM_ROOT_DIRECTORY>/databases/<owner UUID>/<dataset UUID>.lance.db`;
+- graph path, vector path and configured root all resolve beneath the canonical dedicated system root, with no symlink escape;
+- the dataset UUID is the already-authorized server-side UUID, never a request or model selector.
+
+Cognee's data-file root is independently derived as `<DATA_ROOT_DIRECTORY>/<owner tenant UUID or owner UUID>`. Require the expected owner-derived path to remain under the canonical dedicated data root. Only after these checks may Alice enter the Cognee dataset context. This ordering prevents a tampered `DatasetDatabase` row from redirecting Cognee's context setup or later deletion to another filesystem location.
