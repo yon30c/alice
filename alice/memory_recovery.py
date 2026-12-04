@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import replace
 from pathlib import Path
 import stat
@@ -191,36 +192,71 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             .all()
         )
 
-    source_files_verified = True
-    if source_files_verified:
-        data_root = Path(authorized.storage.data_root_directory).resolve(strict=True)
-        for source_row in source_rows:
-            location = source_row["raw_data_location"]
-            if not isinstance(location, str):
-                source_files_verified = False
-                break
-            parsed = urlsplit(location)
-            if (
-                parsed.scheme != "file"
-                or parsed.netloc
-                or parsed.query
-                or parsed.fragment
-                or not parsed.path.startswith("/")
-            ):
-                source_files_verified = False
-                break
+    source_paths_safe = True
+    source_files_present = True
+    data_root = Path(authorized.storage.data_root_directory).resolve(strict=True)
+    for source_row in source_rows:
+        location = source_row["raw_data_location"]
+        if not isinstance(location, str):
+            source_paths_safe = False
+            source_files_present = False
+            break
+        parsed = urlsplit(location)
+        if (
+            parsed.scheme != "file"
+            or parsed.netloc
+            or parsed.query
+            or parsed.fragment
+            or not parsed.path.startswith("/")
+        ):
+            source_paths_safe = False
+            source_files_present = False
+            break
+
+        # Normalize lexically without following symlinks, then inspect every
+        # existing component beneath the dedicated data root.
+        source_path = Path(os.path.normpath(unquote(parsed.path)))
+        if source_path == data_root or data_root not in source_path.parents:
+            source_paths_safe = False
+            source_files_present = False
+            break
+
+        relative_parts = source_path.relative_to(data_root).parts
+        current = data_root
+        missing = False
+        for index, part in enumerate(relative_parts):
+            current = current / part
             try:
-                source_path = Path(unquote(parsed.path)).resolve(strict=True)
-            except (OSError, RuntimeError, ValueError):
-                source_files_verified = False
+                mode = current.lstat().st_mode
+            except FileNotFoundError:
+                missing = True
+                source_files_present = False
                 break
-            if (
-                source_path == data_root
-                or data_root not in source_path.parents
-                or not source_path.is_file()
-            ):
-                source_files_verified = False
+            except OSError:
+                source_paths_safe = False
+                source_files_present = False
                 break
+
+            if stat.S_ISLNK(mode):
+                source_paths_safe = False
+                source_files_present = False
+                break
+            is_final = index == len(relative_parts) - 1
+            if is_final and not stat.S_ISREG(mode):
+                source_paths_safe = False
+                source_files_present = False
+                break
+            if not is_final and not stat.S_ISDIR(mode):
+                source_paths_safe = False
+                source_files_present = False
+                break
+
+        if not source_paths_safe:
+            break
+        if missing:
+            continue
+
+    source_files_verified = source_paths_safe and source_files_present
 
     expected_acl = {
         (str(authorized.context.service_user_id), "read"): 1,
@@ -347,7 +383,10 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "ladybug_checkpoint_apply_lock": graph_checkpoint_apply_lock_state,
         "lancedb_store": vector_state if vector_path_valid else "inconsistent",
         "source_records": source_count,
-        "source_files": "verified" if source_files_verified else "missing_or_unverified",
+        "source_paths": "safe" if source_paths_safe else "unsafe",
+        "source_files": "verified" if source_files_verified else (
+            "missing" if source_paths_safe else "unsafe"
+        ),
     }
 
     orphaned_graph_artifacts = graph_state == "missing" and any(
