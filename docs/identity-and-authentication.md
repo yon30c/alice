@@ -87,3 +87,7 @@ Until those items are implemented and verified, do not connect memory to the cha
 - API-key rotation does not alter identity UUIDs.
 - The API is not exposed to untrusted users or the public LAN.
 - No multi-user or session-authentication claim is made until a separate design and implementation are approved.
+
+## Additional Cognee local-only gates
+
+The lazy Cognee runtime adapter now also requires TELEMETRY_DISABLED to be explicitly enabled and COGNEE_LOG_SEARCH_HISTORY to be explicitly false. These are required because the pinned Cognee release sends telemetry externally by default and persists search question/answer text by default. The checks run before importing Cognee modules in the runtime verification path; they do not set or alter environment variables. Runtime environment values on the host have not been inspected or changed.
