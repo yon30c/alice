@@ -7,8 +7,8 @@ import hmac
 import json
 import os
 import time
-from typing import Literal
-from uuid import uuid4
+from typing import Any, Literal
+from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -24,6 +24,7 @@ from .memory_identity import (
     MemoryIdentityConfigurationError,
     authorize_memory_scope,
 )
+from .memory_gateway import MemoryGatewayError, memory_gateway
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -39,9 +40,86 @@ _agent = Agent(
     instructions=(
         "You are Alice, a helpful personal assistant. "
         "Answer clearly and naturally. Do not claim to have performed actions "
-        "or accessed information that was not provided to you."
+        "or accessed information that was not provided to you. "
+        "You have private long-term memory tools for remembering, recalling, "
+        "organizing, and forgetting information in Alice-owned datasets. "
+        "Use recall when prior personal context is relevant. Save durable, "
+        "useful information when appropriate, but never store passwords, API "
+        "keys, or other authentication secrets. You may create, correct, "
+        "reorganize, and delete Alice's own memories and datasets without "
+        "asking for confirmation. These tools cannot administer the server, "
+        "PostgreSQL, Docker, accounts, credentials, or infrastructure. "
+        "Never say a memory operation succeeded unless its tool result reports success."
     ),
 )
+
+@_agent.tool_plain
+async def list_memory_datasets() -> list[dict[str, str]]:
+    """List datasets that belong exclusively to Alice's private memory."""
+    try:
+        return await memory_gateway.list_datasets()
+    except MemoryGatewayError as error:
+        return [{"status": "error", "message": str(error)}]
+
+
+@_agent.tool_plain
+async def create_memory_dataset(dataset_name: str) -> dict[str, Any]:
+    """Create or resume provisioning a private Alice-owned memory dataset."""
+    try:
+        return {"status": "success", **(await memory_gateway.create_dataset(dataset_name))}
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+
+
+@_agent.tool_plain
+async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str, Any]:
+    """Store a bounded piece of literal text in Alice's private long-term memory."""
+    try:
+        return await memory_gateway.remember(text, dataset_name)
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+
+
+@_agent.tool_plain
+async def recall_memory(
+    query: str,
+    dataset_ref: str | None = None,
+    top_k: int = 5,
+) -> dict[str, Any]:
+    """Retrieve relevant memories from Alice-owned datasets only."""
+    try:
+        results = await memory_gateway.recall(query, dataset_ref, top_k)
+        return {"status": "success", "results": results}
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+
+
+@_agent.tool_plain
+async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
+    """Permanently forget one memory item from an Alice-owned dataset."""
+    try:
+        return {"status": "success", **(await memory_gateway.forget_item(dataset_ref, data_id))}
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+
+
+@_agent.tool_plain
+async def clear_memory_dataset(dataset_ref: str) -> dict[str, Any]:
+    """Clear derived graph/vector memory while retaining its source data for rebuilding."""
+    try:
+        return {"status": "success", **(await memory_gateway.clear_dataset_memory(dataset_ref))}
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+
+
+@_agent.tool_plain
+async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
+    """Delete one Alice-owned dataset and all memory data it contains."""
+    try:
+        return await memory_gateway.delete_dataset(dataset_ref)
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+
 
 app = FastAPI(
     title="Alice Core",
