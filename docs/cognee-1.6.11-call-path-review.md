@@ -549,7 +549,7 @@ A focused re-read of the pinned ORM models and deletion implementation confirms 
 - The public `forget()` wrapper also writes a `pipeline_runs` operation record. Session association rows are avoided only when the call remains sessionless and both `CACHING=false` and `USAGE_LOGGING=false` are enforced.
 
 The scoped runtime DML surface for the public forget operations therefore includes:
-- Item forget: SELECT/DELETE on `data`; SELECT/DELETE on `provenance_edge_evidence`; SELECT on `data` references for file refcount; SELECT/INSERT for the `pipeline_runs` operation record (Cognee operation recorder uses INSERT; no session row when no session IDs); plus the existing pipeline/status and graph/vector cleanup effects where applicable.
+- Item forget: SELECT/DELETE on `data`; SELECT/DELETE on `provenance_edge_evidence`; SELECT on `data` references for file refcount; INSERT on `pipeline_runs` for the operation record (no session row when no session IDs); plus the existing pipeline/status and graph/vector cleanup effects where applicable.
 - Dataset forget: the item cleanup above for each Data row; DELETE on `queries` and `results` for dataset history cleanup; DELETE on `datasets` (with ORM ACL/configuration cascades and FK cascade of `dataset_database`); and the graph/vector handler's scoped local-store deletion. Any PostgreSQL privilege plan must be checked against the installed schema's actual FK constraints and ORM migrations before use.
 
 This closes the model/cascade portion of the source inventory, not the final GRANT design. No SQL privileges or host database state were changed.
