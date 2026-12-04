@@ -8,9 +8,13 @@ function opens a separate read-only PostgreSQL transaction.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterator
 from uuid import UUID, uuid4
+
+from sqlalchemy.engine import Connection
 
 from sqlalchemy import text
 
@@ -243,6 +247,28 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
         current_user=current_user,
         session_user=session_user,
     )
+
+
+@contextmanager
+def authorized_owner_connection() -> Iterator[tuple[AuthorizedMemoryContext, Connection]]:
+    """Yield a validated owner scope and its restricted read-only DB connection.
+
+    The connection is backed by ALICE_MEMORY_DATABASE_URL, never Cognee's
+    runtime role. Its effective privileges are checked before it is yielded.
+    Callers may perform only SELECT queries allowed by memory_db's table
+    allowlist; the connection is rolled back and closed on exit.
+    """
+    resolved = resolve_memory_identity()
+    with read_only_memory_connection(resolved.database_url) as connection:
+        database_identity = _read_database_identity(connection)
+        authorization = validate_memory_owner_scope(connection, resolved.context)
+        authorized = AuthorizedMemoryContext(
+            context=resolved.context,
+            storage=resolved.storage,
+            authorization=authorization,
+            database_identity=database_identity,
+        )
+        yield authorized, connection
 
 
 def authorize_memory_scope(dataset_id: UUID | None = None) -> AuthorizedMemoryContext:
