@@ -182,3 +182,31 @@ Do not grant schema CREATE, extension CREATE, collection/table/index DDL, migrat
 ### Recall access timestamp write gate
 
 The sequential retrieval path calls update_node_access_timestamps() after a non-empty retrieval. In the pinned release this is a no-op by default, but ENABLE_LAST_ACCESSED=true causes a graph projection read followed by UPDATEs of the originating Data rows' last_accessed timestamps in PostgreSQL. The Alice runtime adapter therefore requires ENABLE_LAST_ACCESSED to remain explicitly false. This keeps recall from adding another Data UPDATE requirement and prevents access patterns from being recorded as a side effect.
+### Failure rollback permissions
+
+The normal remember write contract must include the failure path, not just successful ingestion. cognify_rollback_handler() removes artifacts created by a failed pipeline run:
+
+- On a graph-provenance-marked Neo4j graph, it calls unified.rollback_by_pipeline_run_id(), which removes unowned graph nodes/edges and corresponding vector rows for the failed run. Therefore the Neo4j runtime identity needs the required graph delete capability and the PGVector role needs DELETE on the existing collection tables, in addition to successful-ingestion upserts.
+- The same graph-provenance path reads Data rows, resets Data.pipeline_status, and updates provenance_edge_evidence.pipeline_run_id for completed items retained from a partially failed run.
+- On an unmarked/legacy graph, rollback reads and deletes relational nodes/edges ownership rows and then removes corresponding graph/vector artifacts. That fallback needs SELECT/INSERT/DELETE on nodes and edges and must be rejected or separately authorized if the deployment intends to avoid those legacy tables.
+- Edge evidence cleanup during explicit document deletion also deletes provenance_edge_evidence rows; that is a separate user-delete lifecycle and is not part of the current remember/recall invocation.
+
+### Candidate least-privilege PostgreSQL permissions for the standard plain-text path
+
+This is a source-derived candidate, not an approved GRANT script. It assumes an existing authorized dataset, existing DatasetDatabase metadata, a fresh graph marked for graph provenance, search history off, last-access tracking off, PROVENANCE_TRACKING off, and the default edge-evidence feature on.
+
+| Object | Candidate runtime privileges | Reason / boundary |
+|---|---|---|
+| users, principals, tenants, user_tenants, user_roles, roles, principal_capabilities, datasets, dataset_database, acls, permissions | SELECT | Resolve the fixed service identity, tenant, dataset and ACL; no provisioning or ACL changes |
+| data | SELECT, INSERT, UPDATE | Ingest a new Data row, look up existing rows, and update pipeline_status; last_accessed remains disabled |
+| pipeline_runs | SELECT, INSERT, UPDATE | Start/complete/error records, operation record and progress snapshots |
+| provenance_edge_evidence | SELECT, INSERT, UPDATE | Default edge-evidence capture and rollback detachment of completed items |
+| existing per-dataset PGVector collection tables | SELECT, INSERT, UPDATE, DELETE | Retrieval reads; ingestion upserts; failure rollback removes artifacts |
+| nodes, edges | Not granted on the marked-graph path | Neo4j graph provenance avoids the legacy relational ownership ledger; fail closed if marker is absent |
+| queries, results | Not granted | Search-history persistence is disabled and verified |
+| optional provenance audit-ledger tables | Not granted | PROVENANCE_TRACKING is required to remain disabled |
+| pipeline_run_sessions | Not granted for the approved sessionless call | No session ID is supplied; re-evaluate if session support is added |
+
+Additional PostgreSQL requirements: USAGE on the existing dataset schema and SELECT on any extension/catalog metadata Cognee reads. No CREATE on database/schema, no CREATE EXTENSION, no table/index/partition DDL, no migration privileges, and no broad DELETE outside the existing vector collections. The runtime role must not own the schema or tables. Alice's separate identity precheck remains a distinct SELECT-only role.
+
+This candidate still needs a final pass over every default pipeline task and the exact rollback/vector adapter SQL before any role is provisioned. The current shared PGVector handler means the same Cognee relational credential carries these metadata and vector privileges; a separate role boundary is not available in this topology without a code/topology change.
