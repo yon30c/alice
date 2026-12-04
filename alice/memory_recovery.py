@@ -358,8 +358,21 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             graph_checkpoint_apply_lock_state,
         )
     )
+    if graph_state == "missing" and vector_state == "missing":
+        derived_store_state = "both_missing"
+    elif graph_state == "present" and vector_state == "present":
+        derived_store_state = "both_present"
+    elif graph_state == "missing" and vector_state == "present":
+        derived_store_state = "graph_missing_vector_present"
+    elif graph_state == "present" and vector_state == "missing":
+        derived_store_state = "graph_present_vector_missing"
+    else:
+        derived_store_state = "one_or_both_unverified"
+
     components = {
         "dataset_record": "present",
+        "derived_store_state": derived_store_state,
+        "checkpoint_artifacts_pending": checkpoint_artifacts,
         "memory_databases_root": databases_root_state,
         "memory_owner_root": owner_root_state,
         "storage_metadata": "valid" if metadata_valid and vector_path_valid else (
@@ -461,6 +474,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "source_reconciliation": {
             "authority": "postgresql_data_records",
             "source_record_count": source_count,
+            "source_item_ids": [item["item_id"] for item in source_file_audit],
             "source_inventory_rows": len(source_rows),
             "source_inventory_consistent": source_inventory_consistent,
             "source_items_verified": source_items_verified,
@@ -764,6 +778,49 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
                 # Opening fresh, path-verified stores is now an intentional write:
                 # the old derived state has been discarded and will be rebuilt.
                 await rebuild_dataset_from_sources(dataset_id, user)
+
+                # Cognee's indexing and cognify stages are separate pipeline
+                # runs. Before reporting success, confirm that the authoritative
+                # source inventory and every source dependency still match the
+                # pre-rebuild snapshot. The active-store verifier above confirms
+                # adapter/provenance readiness; it is not a source inventory check.
+                completed_report = await asyncio.to_thread(
+                    _inspect_dataset_recovery_sync, dataset_id
+                )
+                expected_source_ids = set(
+                    report.get("source_reconciliation", {}).get("source_item_ids", [])
+                )
+                completed_reconciliation = completed_report.get(
+                    "source_reconciliation", {}
+                )
+                completed_source_ids = set(
+                    completed_reconciliation.get("source_item_ids", [])
+                )
+                completed_components = completed_report.get("components", {})
+                if (
+                    completed_source_ids != expected_source_ids
+                    or not completed_reconciliation.get("source_inventory_consistent")
+                    or completed_components.get("source_files") != "verified"
+                    or completed_components.get("source_paths") != "safe"
+                    or completed_components.get("storage_metadata") != "valid"
+                    or completed_components.get("access_control") != "valid"
+                ):
+                    return {
+                        "status": "partial",
+                        **completed_report,
+                        "recovery": "post_rebuild_reconciliation_incomplete",
+                        "reason": (
+                            "Cognee terminó su pipeline, pero la verificación posterior "
+                            "no confirmó que el inventario y las fuentes originales "
+                            "siguieran coincidiendo con el snapshot previo. Los almacenes "
+                            "derivados no se declaran íntegros."
+                        ),
+                        "message": (
+                            "La reconstrucción requiere reconciliación adicional; "
+                            "no se informa éxito."
+                        ),
+                    }
+                report = completed_report
         except Exception:
             return {
                 "status": "partial",
@@ -783,6 +840,13 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
         return {
             "status": "rebuilt",
             **report,
+            "rebuild_verification": {
+                "cognee_pipeline_completed": True,
+                "source_inventory_unchanged": True,
+                "source_files_reverified": True,
+                "derived_store_adapter_and_provenance_verified": True,
+                "graph_vector_content_independently_audited": False,
+            },
             "recovery": "completed",
             "reason": (
                 "Los almacenes derivados del dataset se reconstruyeron desde sus "

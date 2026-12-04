@@ -539,3 +539,21 @@ The inspection reports a reconciliation summary: authoritative PostgreSQL source
 When the exact owner, tenant, ACL, storage metadata, canonical paths, checkpoint state and every source dependency are verified, Alice may autonomously discard and rebuild only the selected dataset's graph/vector stores from the remaining PostgreSQL source records. If any prerequisite fails, preserve the derived stores and all surviving source records/files and report the incomplete reconciliation. Inspection itself remains read-only; it never deletes orphan-looking files or records, never guesses that an index entry is safe to prune, and never performs global cleanup.
 
 A successful rebuild means Cognee completed the selected dataset's rebuild from the verified PostgreSQL source inventory. It does not mean forensic erasure of prior database pages, backups or storage snapshots. No user confirmation is required for this own-memory recovery; server administration and cross-dataset operations remain outside the gateway.
+
+### Interrupted rebuilds and deterministic restart
+
+The recovery implementation does not infer an exact crash phase from the presence of graph/vector files. Its read-only report exposes the observed derived-store state (`both_present`, `both_missing`, `graph_missing_vector_present`, `graph_present_vector_missing`, or `one_or_both_unverified`) and separately reports pending Ladybug checkpoint artifacts. These are observations, not a claim that a particular pipeline stage completed.
+
+For a dataset with verified source inventory, ACL, metadata and paths and no pending checkpoint artifacts, every recovery attempt is a deterministic full restart:
+
+1. Acquire the dataset lock and repeat all source/path/ACL checks under that lock.
+2. Evict and remove only the exact dataset's graph and vector stores.
+3. Run the pinned full `cognify(... incremental_loading=False, run_in_background=False, raise_on_error=True)` against the existing PostgreSQL Data records. Recovery does not call `remember()`, `add()`, or insert source Data rows.
+4. Verify the active embedded adapters and graph provenance marker.
+5. Re-read the owner/tenant-scoped PostgreSQL source inventory and source files. Compare the exact source item ID set with the pre-rebuild snapshot. If the set or any source dependency changed or cannot be verified, report `partial`; never claim the rebuild is complete.
+
+This makes retry safe after interruption before store removal, between graph/vector removal, during either Cognify stage, or after Cognify completes but before Alice returns its result: the next attempt discards only the same dataset's derived stores and rebuilds again from the unchanged originals. It does not resume a half-written graph/vector pipeline in place and does not re-ingest or duplicate original Data records. A crash may leave derived stores empty or partially populated; those stores are disposable and are recreated from the authoritative sources on the next attempt.
+
+A pending Ladybug checkpoint/WAL-recovery artifact is a separate state. The automatic path preserves it and returns `native_checkpoint_pending`; it does not delete, rename, or attempt speculative native repair. That state requires a separately reviewed, dataset-scoped native recovery procedure. A process lock file alone is reported as an observed path artifact, not proof that a live process still owns it; the dataset lock and native engine checks remain required before any replacement.
+
+The success result is intentionally bounded: it confirms Cognee's full cognify call returned, the active graph/vector adapters and provenance marker were verified, and the authoritative PostgreSQL source ID set and source files still match the pre-rebuild snapshot. It does not claim a row-by-row forensic audit of graph nodes or vector embeddings; that requires a separately reviewed provenance-to-vector coverage audit. No new journal table, global cleanup, source-row reinsertion, or human approval gate is introduced.
