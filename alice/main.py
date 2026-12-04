@@ -60,6 +60,8 @@ async def list_memory_datasets() -> list[dict[str, str]]:
         return await memory_gateway.list_datasets()
     except MemoryGatewayError as error:
         return [{"status": "error", "message": str(error)}]
+    except Exception:
+        return [{"status": "error", "message": "Alice's private memory is temporarily unavailable."}]
 
 
 @_agent.tool_plain
@@ -69,6 +71,8 @@ async def create_memory_dataset(dataset_name: str) -> dict[str, Any]:
         return {"status": "success", **(await memory_gateway.create_dataset(dataset_name))}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not create the private dataset."}
 
 
 @_agent.tool_plain
@@ -78,6 +82,8 @@ async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str
         return await memory_gateway.remember(text, dataset_name)
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not store the private memory."}
 
 
 @_agent.tool_plain
@@ -92,6 +98,8 @@ async def recall_memory(
         return {"status": "success", "results": results}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not retrieve private memories."}
 
 
 @_agent.tool_plain
@@ -101,6 +109,8 @@ async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
         return {"status": "success", **(await memory_gateway.forget_item(dataset_ref, data_id))}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not forget the selected memory item."}
 
 
 @_agent.tool_plain
@@ -110,15 +120,20 @@ async def clear_memory_dataset(dataset_ref: str) -> dict[str, Any]:
         return {"status": "success", **(await memory_gateway.clear_dataset_memory(dataset_ref))}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not clear the selected memory."}
 
 
 @_agent.tool_plain
 async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Delete one Alice-owned dataset and all memory data it contains."""
     try:
-        return await memory_gateway.delete_dataset(dataset_ref)
+        result = await memory_gateway.delete_dataset(dataset_ref)
+        return {**result, "status": "success"}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not delete the selected dataset."}
 
 
 app = FastAPI(
