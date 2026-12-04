@@ -181,3 +181,25 @@ class ServiceAclClassificationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EffectiveCapabilityPolicyTests(unittest.TestCase):
+    def test_any_direct_capability_grant_is_outside_service_identity_policy(self) -> None:
+        self.assertTrue(has_unattributed_bootstrap_records(
+            {"principals": 0, "users": 0, "tenants": 0, "memberships": 0,
+             "roles": 0, "capability_grants": 1, "datasets": 0,
+             "dataset_database_rows": 0, "acl_rows": 0},
+            selected_principals=0, selected_users=0, selected_tenants=0,
+            selected_memberships=0, selected_datasets=0,
+            selected_dataset_database_rows=0, selected_acl_rows=0,
+        ))
+
+    def test_any_role_capability_grant_is_outside_service_identity_policy(self) -> None:
+        self.assertTrue(has_unattributed_bootstrap_records(
+            {"principals": 0, "users": 0, "tenants": 0, "memberships": 0,
+             "roles": 1, "capability_grants": 1, "datasets": 0,
+             "dataset_database_rows": 0, "acl_rows": 0},
+            selected_principals=0, selected_users=0, selected_tenants=0,
+            selected_memberships=0, selected_datasets=0,
+            selected_dataset_database_rows=0, selected_acl_rows=0,
+        ))

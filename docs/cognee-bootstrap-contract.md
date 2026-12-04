@@ -24,7 +24,7 @@ Required invariants:
 - Both identities have is_superuser=false.
 - Alice's parent_user_id is NULL; do not use parent-child inheritance to associate Alice with the human.
 - Alice has no role named admin.
-- Alice has no tenant capabilities: manage_users, grant_capabilities, revoke_capabilities.
+- Alice has no direct or role-inherited capability grants. This includes the tenant-administration capabilities manage_users, grant_capabilities and revoke_capabilities; the bootstrap planner currently rejects all role and capability-grant rows, not only these named capabilities.
 - Alice is not the tenant owner.
 - Alice has an explicit user_tenants membership row for the intended tenant.
 - Alice's active users.tenant_id equals that same tenant ID. Membership and active tenant selection are separate state.

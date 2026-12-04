@@ -177,8 +177,8 @@ def inspect_bootstrap_records(
     service = None
     service_membership = False
     service_admin_role = False
-    service_admin_capabilities = 0
-    service_role_admin_capabilities = 0
+    service_capability_grants = 0
+    service_role_capability_grants = 0
     if selectors.service_user_id is not None:
         service = connection.execute(text("""
             SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
@@ -211,26 +211,20 @@ def inspect_bootstrap_records(
                 "user_id": str(selectors.service_user_id),
                 "tenant_id": str(selectors.tenant_id),
             }).scalar_one())
-            service_admin_capabilities = int(connection.execute(text("""
+            service_capability_grants = int(connection.execute(text("""
                 SELECT count(*)
                 FROM principal_capabilities
                 WHERE principal_id = :user_id
-                  AND tenant_id = :tenant_id
-                  AND capability IN ('manage_users', 'grant_capabilities', 'revoke_capabilities')
             """), {
                 "user_id": str(selectors.service_user_id),
-                "tenant_id": str(selectors.tenant_id),
             }).scalar_one())
-            service_role_admin_capabilities = int(connection.execute(text("""
+            service_role_capability_grants = int(connection.execute(text("""
                 SELECT count(*)
                 FROM user_roles ur
                 JOIN principal_capabilities pc ON pc.principal_id = ur.role_id
                 WHERE ur.user_id = :user_id
-                  AND pc.tenant_id = :tenant_id
-                  AND pc.capability IN ('manage_users', 'grant_capabilities', 'revoke_capabilities')
             """), {
                 "user_id": str(selectors.service_user_id),
-                "tenant_id": str(selectors.tenant_id),
             }).scalar_one())
 
     dataset = None
@@ -419,8 +413,8 @@ def inspect_bootstrap_records(
             and service["tenant_id"] == str(selectors.tenant_id)
             and service_membership
             and tenant and tenant["owner_id"] != str(selectors.service_user_id)
-            and not service_admin_role and service_admin_capabilities == 0
-            and service_role_admin_capabilities == 0
+            and not service_admin_role and service_capability_grants == 0
+            and service_role_capability_grants == 0
         )
         service_status = "PASS" if service_ok else "FAIL"
         service_evidence = (
@@ -432,16 +426,16 @@ def inspect_bootstrap_records(
         id="identity.capabilities",
         status=(
             "NOT_CHECKED" if service is None else
-            "FAIL" if service_admin_capabilities + service_role_admin_capabilities > 0 else "PASS"
+            "FAIL" if service_capability_grants + service_role_capability_grants > 0 else "PASS"
         ),
         evidence=(
             "Service identity does not resolve; effective administrative capabilities were not checked."
             if service is None else
-            "Administrative capabilities are assigned directly or through one or more roles."
-            if service_admin_capabilities + service_role_admin_capabilities > 0 else
-            "No tenant-administration capabilities are assigned directly or through roles."
+            "Capability grants are assigned directly or through one or more roles."
+            if service_capability_grants + service_role_capability_grants > 0 else
+            "No capability grants are assigned directly or through roles."
         ),
-        remediation=None if service is None or service_admin_capabilities + service_role_admin_capabilities == 0 else "Remove administrative capability grants from the service user and its assigned roles under operator review.",
+        remediation=None if service is None or service_capability_grants + service_role_capability_grants == 0 else "Remove administrative capability grants from the service user and its assigned roles under operator review.",
     ))
     checks.append(CheckResult(
         id="identity.service_user",

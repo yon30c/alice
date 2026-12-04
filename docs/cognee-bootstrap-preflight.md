@@ -110,7 +110,7 @@ Check that:
 - the human has explicit membership and its active tenant selection is consistent;
 - the Alice service identity is either absent or resolves to exactly one user;
 - if present, Alice is active, non-superuser, has parent_user_id=NULL, is not tenant owner, and has explicit membership plus matching active tenant selection;
-- Alice has no admin role and no tenant-administration capabilities, whether granted directly or through assigned roles;
+- Alice has no admin role and no capability grants of any kind, whether assigned directly or through assigned roles;
 - there are no duplicate or conflicting membership/capability/role associations.
 
 A missing service identity or tenant can be a valid EMPTY/PARTIAL setup state. It is not permission to create it. Conflicting existing identities or unexpected privilege state are blockers.
