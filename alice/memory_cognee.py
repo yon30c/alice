@@ -57,6 +57,12 @@ async def verify_cognee_runtime_configuration(
         raise CogneeStorageConfigurationError(
             "Cognee's optional provenance audit ledger must remain disabled."
         )
+    if os.getenv("ENABLE_LAST_ACCESSED", "false").strip().lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee last-accessed tracking must remain disabled."
+        )
 
     try:
         from sqlalchemy import text
