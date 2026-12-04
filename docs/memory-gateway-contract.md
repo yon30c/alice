@@ -509,3 +509,21 @@ Cognee's data-file root is independently derived as `<DATA_ROOT_DIRECTORY>/<owne
 Cognee's item- and dataset-scoped forget paths invoke session invalidation helpers. In Cognee 1.6.11 those helpers return without cache I/O only when the SessionManager has no cache engine. get_cache_engine() returns None only if both CACHING=false and USAGE_LOGGING=false; either flag being enabled constructs the selected cache backend.
 
 The Alice Cognee process must set and verify both flags as false. Keep Cognee session IDs absent. Under that configuration, scoped item/dataset forgetting does not connect to Redis, SQLite/Turso/PostgreSQL cache or Tapes. Never expose forget(everything=True) regardless; it has global cross-dataset semantics and is outside the MemoryGateway contract.
+
+## Replacement and merge failure semantics
+
+Replacement and merge are owner- and dataset-scoped memory operations. Alice does not need human confirmation to correct, consolidate, or forget her own memories. The implementation must preserve recoverable source data and report partial outcomes honestly; it must not turn a storage failure into a permission prompt.
+
+The required sequence is:
+
+1. Resolve the dataset and source item UUIDs from the authenticated Alice service-user/tenant scope. Reject missing, duplicate, cross-dataset, or foreign source IDs.
+2. Before ingestion or deletion, verify the dataset ACL, exact graph/vector metadata and paths, and every current source file. If any source path is unsafe or any source file is unavailable, stop before changing the selected memories.
+3. Ingest the replacement/merged text as literal text into that same dataset, with no session, background execution, caller-supplied loaders, or pipeline options. Keep every selected source record until Cognee reports completion, identifies exactly one replacement item, and the relational row proves that item belongs to the same owner and dataset.
+4. Serialize the full operation with the dataset lock. Delete only the selected source IDs other than the replacement ID (Cognee may deduplicate an identical replacement to an existing selected item).
+5. Treat exceptions, malformed receipts, and ambiguous deletion receipts as partial operations, not as success. Reconcile actual surviving source IDs from the owner/dataset-scoped relational records; do not infer deletion from an exception boundary or from an unverified receipt.
+6. If a delete may have left graph/vector state inconsistent, inspect the exact dataset recovery boundary. When ACL, metadata, paths, checkpoint state and all remaining source files permit recovery, Alice may autonomously replace only that dataset's derived stores, retry deletion only for selected source IDs still present, and rebuild from all remaining verified source records.
+7. If verification or rebuilding cannot complete, return a partial result with the replacement ID, confirmed removed IDs, remaining source IDs, and recovery status. Never claim a successful merge/replacement or a restored index when either is unconfirmed. Preserve all source records/files that have not been confirmed deleted.
+
+A failed replacement ingestion leaves the selected source memories untouched. Because Cognee may fail after partially persisting an additional item, the failure must not be described as proof that no additional record exists; subsequent inspection/recovery remains owner- and dataset-scoped. A successful replacement with incomplete source deletion may temporarily leave both the replacement and one or more original memories. That is a truthful partial state, not a reason to delete more broadly or request human authorization.
+
+These operations never invoke global vector pruning, alter another dataset, change server permissions/configuration, or grant Alice server-administration capabilities. Recovery is autonomous only within the already-authorized personal-memory boundary.

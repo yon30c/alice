@@ -951,11 +951,12 @@ class MemoryGateway:
         source_ids: list[UUID],
         replacement_text: str,
     ) -> dict[str, Any]:
-        """Store a verified replacement before deleting its source items.
+        """Replace/merge source memories without losing recoverable source data.
 
-        This is deliberately not presented as an atomic transaction: if a
-        source deletion fails after ingestion, the new item remains and the
-        result reports a partial outcome instead of risking data loss.
+        The replacement is ingested first. Source deletion is then serialized
+        under Cognee's dataset lock and verified against relational ownership.
+        If a delete fails or its receipt is ambiguous, only this dataset's
+        derived stores may be reset and rebuilt from verified remaining sources.
         """
         if (
             not isinstance(replacement_text, str)
@@ -976,16 +977,18 @@ class MemoryGateway:
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
-            await _authorize_dataset(dataset_id)
+            dataset_authorized = await _authorize_dataset(dataset_id)
 
             from sqlalchemy import select
             from cognee.infrastructure.databases.relational import get_relational_engine
             from cognee.modules.data.models import Data
+            from cognee.infrastructure.locks import dataset_lock
 
             db_engine = get_relational_engine()
-            async with db_engine.get_async_session() as session:
-                existing_ids = set(
-                    (
+
+            async def existing_source_ids() -> set[UUID]:
+                async with db_engine.get_async_session() as session:
+                    rows = (
                         await session.execute(
                             select(Data.id).where(
                                 Data.id.in_(source_ids),
@@ -995,120 +998,264 @@ class MemoryGateway:
                             )
                         )
                     ).scalars().all()
+                return set(rows)
+
+            async with dataset_lock(dataset_id):
+                # Do not start a destructive replacement unless every current
+                # source file is recoverable and all storage/ACL boundaries pass.
+                from .memory_recovery import _inspect_dataset_recovery_sync
+
+                initial_report = await asyncio.to_thread(
+                    _inspect_dataset_recovery_sync, dataset_id
                 )
-            if existing_ids != set(source_ids):
-                raise MemoryGatewayError(
-                    "Every source memory item must exist in the selected Alice-owned dataset."
-                )
+                initial_components = initial_report.get("components", {})
+                if (
+                    initial_report.get("recovery") != "rebuild_available"
+                    or initial_components.get("source_paths") != "safe"
+                    or initial_components.get("source_files") != "verified"
+                    or initial_components.get("storage_metadata") != "valid"
+                    or initial_components.get("access_control") != "valid"
+                ):
+                    raise MemoryGatewayError(
+                        "Replacement/merge was not started because the dataset's "
+                        "source files, storage metadata, or access boundary could not "
+                        "be verified. Existing memories were left untouched."
+                    )
 
-            await _verify_active_memory_store(dataset_id, user)
-            from cognee.api.v1.remember.remember import remember as cognee_remember
-            from cognee.tasks.ingestion.data_item import DataItem
+                if await existing_source_ids() != set(source_ids):
+                    raise MemoryGatewayError(
+                        "Every source memory item must exist in the selected Alice-owned dataset."
+                    )
 
-            result = await cognee_remember(
-                DataItem(data=replacement_text, literal_text=True),
-                dataset_name=dataset_name,
-                dataset_id=dataset_id,
-                session_id=None,
-                run_in_background=False,
-                self_improvement=False,
-                data_cache=False,
-                user=user,
-            )
-            if (
-                getattr(result, "status", None) != "completed"
-                or getattr(result, "error", None) is not None
-            ):
-                raise MemoryGatewayError(
-                    "Cognee did not complete the replacement memory ingestion."
-                )
-            result_items = getattr(result, "items", []) or []
-            new_ids = [
-                UUID(str(item["id"]))
-                for item in result_items
-                if isinstance(item, dict) and item.get("id")
-            ]
-            if len(new_ids) != 1:
-                raise MemoryGatewayError(
-                    "Replacement ingestion completed but did not identify exactly one "
-                    "memory item; source memories were left untouched."
-                )
+                await _verify_active_memory_store(dataset_id, user)
+                from cognee.api.v1.remember.remember import remember as cognee_remember
+                from cognee.tasks.ingestion.data_item import DataItem
 
-            replacement_id = new_ids[0]
-            if len(source_ids) == 1 and replacement_id == source_ids[0]:
-                return {
-                    "status": "unchanged",
-                    "dataset_id": str(dataset_id),
-                    "dataset_name": dataset_name,
-                    "replacement_item_id": str(replacement_id),
-                    "removed_item_ids": [],
-                    "retained_existing_item_ids": [str(replacement_id)],
-                }
-            if replacement_id in source_ids:
-                retained_ids = [str(item_id) for item_id in source_ids if item_id == replacement_id]
-            else:
-                retained_ids = []
-            removed_ids: list[str] = []
-            remaining_ids = [
-                item_id for item_id in source_ids if item_id != replacement_id
-            ]
-
-            from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
-
-            for source_id in remaining_ids:
                 try:
-                    receipt = await cognee_datasets.delete_data(
+                    result = await cognee_remember(
+                        DataItem(data=replacement_text, literal_text=True),
+                        dataset_name=dataset_name,
                         dataset_id=dataset_id,
-                        data_id=source_id,
+                        session_id=None,
+                        run_in_background=False,
+                        self_improvement=False,
+                        data_cache=False,
                         user=user,
-                        delete_dataset_if_empty=False,
                     )
                 except Exception:
-                    return {
-                        "status": "partial",
-                        "dataset_id": str(dataset_id),
-                        "dataset_name": dataset_name,
-                        "replacement_item_id": str(replacement_id),
-                        "removed_item_ids": removed_ids,
-                        "remaining_source_item_ids": [
-                            str(item_id) for item_id in remaining_ids
-                            if str(item_id) not in removed_ids
-                        ],
-                        "message": (
-                            "The replacement was stored, but not all source memories "
-                            "could be removed. Review the remaining source item IDs."
-                        ),
-                    }
-                if (
-                    receipt.get("status") != "success"
-                    or receipt.get("data_record_found") is not True
-                    or receipt.get("data_remaining") is not False
-                ):
-                    return {
-                        "status": "partial",
-                        "dataset_id": str(dataset_id),
-                        "dataset_name": dataset_name,
-                        "replacement_item_id": str(replacement_id),
-                        "removed_item_ids": removed_ids,
-                        "remaining_source_item_ids": [
-                            str(item_id) for item_id in remaining_ids
-                            if str(item_id) not in removed_ids
-                        ],
-                        "message": (
-                            "The replacement was stored, but Cognee did not confirm "
-                            "complete removal of every source memory."
-                        ),
-                    }
-                removed_ids.append(str(source_id))
+                    raise MemoryGatewayError(
+                        "Replacement ingestion did not complete. The selected source "
+                        "memories were not deleted; Cognee may require inspection for "
+                        "an incomplete additional ingestion."
+                    ) from None
 
-            return {
-                "status": "replaced" if len(source_ids) == 1 else "merged",
-                "dataset_id": str(dataset_id),
-                "dataset_name": dataset_name,
-                "replacement_item_id": str(replacement_id),
-                "removed_item_ids": removed_ids,
-                "retained_existing_item_ids": retained_ids,
-            }
+                if (
+                    getattr(result, "status", None) != "completed"
+                    or getattr(result, "error", None) is not None
+                ):
+                    raise MemoryGatewayError(
+                        "Cognee did not complete replacement ingestion. The selected "
+                        "source memories were not deleted."
+                    )
+                result_items = getattr(result, "items", []) or []
+                new_ids = list(dict.fromkeys(
+                    UUID(str(item["id"]))
+                    for item in result_items
+                    if isinstance(item, dict) and item.get("id")
+                ))
+                if len(new_ids) != 1:
+                    raise MemoryGatewayError(
+                        "Replacement ingestion completed without identifying exactly "
+                        "one item. The selected source memories were left untouched."
+                    )
+
+                replacement_id = new_ids[0]
+                async with db_engine.get_async_session() as session:
+                    replacement_owned = await session.scalar(
+                        select(Data.id).where(
+                            Data.id == replacement_id,
+                            Data.dataset_id == dataset_id,
+                            Data.owner_id == user.id,
+                            Data.tenant_id == owner_authorized.context.tenant_id,
+                        )
+                    )
+                if replacement_owned is None:
+                    raise MemoryGatewayError(
+                        "Cognee did not confirm that the replacement belongs to the "
+                        "selected Alice-owned dataset. Source memories were left untouched."
+                    )
+
+                retained_ids = [
+                    str(item_id) for item_id in source_ids
+                    if item_id == replacement_id
+                ]
+                target_ids = [
+                    item_id for item_id in source_ids if item_id != replacement_id
+                ]
+                if not target_ids:
+                    return {
+                        "status": "unchanged",
+                        "dataset_id": str(dataset_id),
+                        "dataset_name": dataset_name,
+                        "replacement_item_id": str(replacement_id),
+                        "removed_item_ids": [],
+                        "retained_existing_item_ids": retained_ids,
+                    }
+
+                from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+
+                deletion_problem = False
+                for source_id in target_ids:
+                    try:
+                        receipt = await cognee_datasets.delete_data(
+                            dataset_id=dataset_id,
+                            data_id=source_id,
+                            user=user,
+                            delete_dataset_if_empty=False,
+                        )
+                    except Exception:
+                        deletion_problem = True
+                        break
+                    if (
+                        not isinstance(receipt, dict)
+                        or receipt.get("status") != "success"
+                        or receipt.get("data_record_found") is not True
+                        or receipt.get("data_remaining") is not False
+                    ):
+                        deletion_problem = True
+                        break
+
+                remaining_ids = await existing_source_ids()
+                if not deletion_problem and not (remaining_ids & set(target_ids)):
+                    return {
+                        "status": "replaced" if len(source_ids) == 1 else "merged",
+                        "dataset_id": str(dataset_id),
+                        "dataset_name": dataset_name,
+                        "replacement_item_id": str(replacement_id),
+                        "removed_item_ids": [str(item_id) for item_id in target_ids],
+                        "retained_existing_item_ids": retained_ids,
+                    }
+
+                # A Cognee delete can fail after changing one backend, or its
+                # receipt can be ambiguous. Reconcile against authoritative
+                # source rows, reset only this dataset's derived stores, retry
+                # remaining source deletions, then rebuild from what remains.
+                def partial_result(
+                    remaining: set[UUID],
+                    *,
+                    recovery_status: str,
+                    recovered_rebuild: bool,
+                ) -> dict[str, Any]:
+                    removed = [
+                        str(item_id) for item_id in target_ids
+                        if item_id not in remaining
+                    ]
+                    return {
+                        "status": "partial",
+                        "dataset_id": str(dataset_id),
+                        "dataset_name": dataset_name,
+                        "replacement_item_id": str(replacement_id),
+                        "removed_item_ids": removed,
+                        "remaining_source_item_ids": [
+                            str(item_id) for item_id in target_ids
+                            if item_id in remaining
+                        ],
+                        "retained_existing_item_ids": retained_ids,
+                        "recovery": recovery_status,
+                        "recovered_rebuild": recovered_rebuild,
+                        "message": (
+                            "The replacement is retained. The listed source IDs "
+                            "remain in the dataset; derived memory was rebuilt only "
+                            "when every remaining original source file was verified."
+                        ),
+                    }
+
+                try:
+                    recovery_report = await asyncio.to_thread(
+                        _inspect_dataset_recovery_sync, dataset_id
+                    )
+                    recovery_components = recovery_report.get("components", {})
+                    if (
+                        recovery_report.get("recovery") != "rebuild_available"
+                        or recovery_components.get("source_paths") != "safe"
+                        or recovery_components.get("source_files") != "verified"
+                        or recovery_components.get("storage_metadata") != "valid"
+                        or recovery_components.get("access_control") != "valid"
+                    ):
+                        return partial_result(
+                            remaining_ids,
+                            recovery_status="source_or_store_verification_blocked",
+                            recovered_rebuild=False,
+                        )
+
+                    from .memory_recovery import (
+                        _drop_dataset_derived_stores,
+                        rebuild_dataset_from_sources,
+                    )
+
+                    await _drop_dataset_derived_stores(dataset_authorized, dataset_id)
+                    await _verify_active_memory_store(dataset_id, user)
+
+                    # Retry only IDs still present in the owner/dataset source
+                    # table. An earlier call may have deleted a row before raising.
+                    remaining_ids = await existing_source_ids()
+                    for source_id in target_ids:
+                        if source_id not in remaining_ids:
+                            continue
+                        try:
+                            await cognee_datasets.delete_data(
+                                dataset_id=dataset_id,
+                                data_id=source_id,
+                                user=user,
+                                delete_dataset_if_empty=False,
+                            )
+                        except Exception:
+                            # The final inspection/rebuild below reconciles the
+                            # actual surviving source rows rather than trusting
+                            # this exception boundary.
+                            break
+
+                    final_report = await asyncio.to_thread(
+                        _inspect_dataset_recovery_sync, dataset_id
+                    )
+                    final_components = final_report.get("components", {})
+                    if (
+                        final_report.get("recovery") != "rebuild_available"
+                        or final_components.get("source_paths") != "safe"
+                        or final_components.get("source_files") != "verified"
+                    ):
+                        remaining_ids = await existing_source_ids()
+                        return partial_result(
+                            remaining_ids,
+                            recovery_status="remaining_sources_unverified",
+                            recovered_rebuild=False,
+                        )
+
+                    await rebuild_dataset_from_sources(dataset_id, user)
+                    remaining_ids = await existing_source_ids()
+                    if remaining_ids & set(target_ids):
+                        return partial_result(
+                            remaining_ids,
+                            recovery_status="rebuilt_with_sources_retained",
+                            recovered_rebuild=True,
+                        )
+
+                    return {
+                        "status": "replaced" if len(source_ids) == 1 else "merged",
+                        "dataset_id": str(dataset_id),
+                        "dataset_name": dataset_name,
+                        "replacement_item_id": str(replacement_id),
+                        "removed_item_ids": [str(item_id) for item_id in target_ids],
+                        "retained_existing_item_ids": retained_ids,
+                        "recovered_rebuild": True,
+                    }
+                except Exception:
+                    remaining_ids = await existing_source_ids()
+                    return partial_result(
+                        remaining_ids,
+                        recovery_status="recovery_failed_or_incomplete",
+                        recovered_rebuild=False,
+                    )
 
     async def replace_memory_item(
         self,
