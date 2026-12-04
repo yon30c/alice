@@ -41,6 +41,7 @@ class MemoryDatabaseIdentity:
     """Non-secret PostgreSQL server and login identity for cross-client verification."""
 
     database_name: str
+    schema_name: str
     server_address: str
     server_port: int
     current_user: str
@@ -49,6 +50,8 @@ class MemoryDatabaseIdentity:
     def __post_init__(self) -> None:
         if not isinstance(self.database_name, str) or not self.database_name:
             raise ValueError("database_name must be a non-empty string")
+        if not isinstance(self.schema_name, str) or not self.schema_name:
+            raise ValueError("schema_name must be a non-empty string")
         if not isinstance(self.server_address, str) or not self.server_address:
             raise ValueError("server_address must be a non-empty string")
         if type(self.server_port) is not int or not 1 <= self.server_port <= 65535:
@@ -202,6 +205,7 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
         text(
             """
             SELECT current_database() AS database_name,
+                   current_schema() AS schema_name,
                    inet_server_addr()::text AS server_address,
                    inet_server_port() AS server_port,
                    current_user AS current_user,
@@ -210,6 +214,7 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
         )
     ).mappings().one()
     database_name = row["database_name"]
+    schema_name = row["schema_name"]
     server_address = row["server_address"]
     server_port = row["server_port"]
     current_user = row["current_user"]
@@ -217,6 +222,8 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
     if (
         not isinstance(database_name, str)
         or not database_name
+        or not isinstance(schema_name, str)
+        or not schema_name
         or not isinstance(server_address, str)
         or not server_address
         or not isinstance(server_port, int)
@@ -232,6 +239,7 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
         )
     return MemoryDatabaseIdentity(
         database_name=database_name,
+        schema_name=schema_name,
         server_address=server_address,
         server_port=server_port,
         current_user=current_user,
