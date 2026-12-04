@@ -460,6 +460,24 @@ LanceDB normal writes may create a missing collection and evolve a collection sc
 
 These controls preserve Alice's approved autonomy over her own memories and datasets. They do not introduce human confirmation for normal memory forgetting. They prevent memory operations from crossing the dedicated filesystem boundary.
 
+### Autonomous recovery of damaged derived memory
+
+Inspection remains read-only: it validates the owner, exact dataset ACL, Cognee storage metadata, canonical paths, source-record ownership and filesystem object types without opening LanceDB or a damaged Ladybug database. Native store inspection is not a prerequisite for recovery because recovery replaces only the two derived stores at the exact verified paths.
+
+When every remaining original source file is present and verified, the dataset metadata and ACL match, all graph/vector paths are confined to the dedicated memory root, and no Ladybug checkpoint-recovery artifacts are pending, Alice may autonomously:
+- evict the cached graph/vector engines for that dataset;
+- remove only that dataset's Ladybug graph file, known companion files and LanceDB directory through the pinned Cognee handlers;
+- verify that those exact derived stores are gone;
+- initialize fresh stores and run a full, non-incremental cognify from the preserved source records.
+
+This is a dataset-scoped replacement operation, not a call to global `prune()`, a system-wide cleanup, or server administration. It does not delete the dataset's relational source records or raw files. If rebuilding fails, the result must be reported as partial; Alice must not claim that the memory is restored, and the preserved sources allow a later retry.
+
+If checkpoint artifacts are present, a path is a symlink or unexpected object type, the metadata/ACL does not match, or source files cannot be verified, recovery must stop without removing those stores. Checkpoint artifacts remain intact for a separately reviewed native recovery path.
+
+If an individual-item deletion encounters a damaged derived store, Alice may replace the dataset's derived stores, retry deletion of the selected source item, and rebuild the remaining dataset from verified source files. Clearing a dataset's derived memory may use the same scoped store replacement but must retain all source records and files. Deleting a whole dataset uses Cognee's owner-scoped dataset handler lifecycle so a damaged graph/vector store is not opened merely to delete it; it must still verify exact store and source-path ownership, remove dataset search/session/evidence state, and report failure rather than success if cleanup is incomplete.
+
+None of these operations promises forensic or byte-level erasure. Logical forgetting and dataset deletion remain subject to the previously documented storage-engine deletion and compaction semantics.
+
 
 
 ## Literal-text ingestion requirement
