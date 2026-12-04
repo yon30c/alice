@@ -46,7 +46,7 @@ class _AsyncConnection:
         self.statements.append(sql)
         if "set_config" in sql:
             return _Result()
-        if "FROM pg_roles r" in sql:
+        if "FROM pg_catalog.pg_roles r" in sql:
             return _Result(one=self.role)
         if "WITH expected(table_name" in sql:
             rows = [
