@@ -13,6 +13,8 @@ import re
 from typing import Any
 from uuid import UUID
 
+from cognee.infrastructure.databases.provenance.source_refs import parse_source_ref_key
+
 
 _COLLECTION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}\\Z")
 _SAMPLE_LIMIT = 25
@@ -36,10 +38,6 @@ def _source_ref_findings(
             continue
         for source_ref in refs:
             try:
-                from cognee.infrastructure.databases.provenance.source_refs import (
-                    parse_source_ref_key,
-                )
-
                 parsed = parse_source_ref_key(source_ref)
             except Exception:
                 invalid.append("malformed_source_ref")
@@ -80,6 +78,11 @@ async def inspect_dataset_derived_consistency(
         dataset_id = UUID(initial["dataset_id"])
         _owner_authorized, user = await _authorize_owner()
         dataset_authorized = await _authorize_dataset(dataset_id)
+        if (
+            dataset_authorized.context.dataset_id != dataset_id
+            or dataset_authorized.authorization.dataset_id != dataset_id
+        ):
+            raise MemoryGatewayError("The dataset authorization scope changed.")
 
         try:
             from cognee.context_global_variables import set_database_global_context_variables
@@ -89,6 +92,7 @@ async def inspect_dataset_derived_consistency(
             )
             from cognee.infrastructure.databases.unified import get_unified_engine
             from cognee.infrastructure.locks import dataset_lock
+            from cognee.modules.engine.utils import generate_node_id
 
             async with dataset_lock(dataset_id):
                 locked = await asyncio.to_thread(
@@ -214,10 +218,14 @@ async def inspect_dataset_derived_consistency(
                         if not isinstance(fields, list):
                             invalid_index_metadata.append("indexed_fields_not_a_list")
                             continue
-                        for field in set(fields):
+                        seen_fields: set[str] = set()
+                        for field in fields:
                             if not isinstance(field, str) or not field:
                                 invalid_index_metadata.append("indexed_field_invalid")
                                 continue
+                            if field in seen_fields:
+                                continue
+                            seen_fields.add(field)
                             collection = f"{node_type}_{field}"
                             if not _COLLECTION_NAME.fullmatch(collection):
                                 invalid_index_metadata.append("vector_collection_name_invalid")
@@ -234,9 +242,7 @@ async def inspect_dataset_derived_consistency(
                     actual_collections = set(actual_collection_names)
                     expected_triplets = {
                         str(
-                            __import__(
-                                "cognee.modules.engine.utils", fromlist=["generate_node_id"]
-                            ).generate_node_id(
+                            generate_node_id(
                                 edge.source_id + edge.relationship_name + edge.target_id
                             )
                         )
