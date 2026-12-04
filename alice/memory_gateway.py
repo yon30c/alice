@@ -165,7 +165,13 @@ async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | 
         if isinstance(dataset_ref, UUID):
             statement = statement.where(Dataset.id == dataset_ref)
         elif isinstance(dataset_ref, str):
-            statement = statement.where(Dataset.name == _validate_dataset_name(dataset_ref))
+            normalized_ref = _validate_dataset_name(dataset_ref)
+            try:
+                dataset_uuid = UUID(normalized_ref)
+            except ValueError:
+                statement = statement.where(Dataset.name == normalized_ref)
+            else:
+                statement = statement.where(Dataset.id == dataset_uuid)
         else:
             raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
         matches = (await session.execute(statement)).scalars().all()
@@ -443,39 +449,14 @@ class MemoryGateway:
         """Delete exactly one owned dataset and its memory; never delete everything."""
         async with _MEMORY_OPERATION_LOCK:
             owner_authorized, user = await _authorize_owner()
-            from sqlalchemy import select
-
-            from cognee.infrastructure.databases.relational import get_relational_engine
-            from cognee.modules.data.models import Dataset
-
-            db_engine = get_relational_engine()
-            async with db_engine.get_async_session() as session:
-                statement = select(Dataset).where(
-                    Dataset.owner_id == user.id,
-                    Dataset.tenant_id == owner_authorized.context.tenant_id,
-                )
-                if isinstance(dataset_ref, UUID):
-                    statement = statement.where(Dataset.id == dataset_ref)
-                elif isinstance(dataset_ref, str):
-                    name = _validate_dataset_name(dataset_ref)
-                    statement = statement.where(Dataset.name == name)
-                else:
-                    raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
-                matches = (await session.execute(statement)).scalars().all()
-                resolved = [(dataset.id, dataset.name) for dataset in matches]
-
-            if len(resolved) != 1:
-                raise MemoryGatewayError(
-                    "The requested Alice-owned dataset does not exist or is ambiguous."
-                )
-            dataset_id, dataset_name = resolved[0]
-
+            dataset_id, dataset_name = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
             await _authorize_dataset(dataset_id)
             await _require_graph_provenance_delete_ready(dataset_id, user)
             try:
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
                 from cognee.modules.operations import record_operation
-
                 async with record_operation("forget", user=user) as operation:
                     operation.set_dataset(dataset_id)
                     await cognee_datasets.empty_dataset(dataset_id, user=user)
@@ -483,8 +464,6 @@ class MemoryGateway:
                 raise MemoryGatewayError(
                     "Alice could not completely delete the selected memory dataset."
                 ) from None
-
             return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
-
 
 memory_gateway = MemoryGateway()
