@@ -779,6 +779,15 @@ class MemoryGateway:
                 )
 
             replacement_id = new_ids[0]
+            if len(source_ids) == 1 and replacement_id == source_ids[0]:
+                return {
+                    "status": "unchanged",
+                    "dataset_id": str(dataset_id),
+                    "dataset_name": dataset_name,
+                    "replacement_item_id": str(replacement_id),
+                    "removed_item_ids": [],
+                    "retained_existing_item_ids": [str(replacement_id)],
+                }
             if replacement_id in source_ids:
                 retained_ids = [str(item_id) for item_id in source_ids if item_id == replacement_id]
             else:
@@ -865,7 +874,11 @@ class MemoryGateway:
         merged_text: str,
     ) -> dict[str, Any]:
         """Merge multiple memory items into one, preserving sources until ingestion succeeds."""
-        if len(data_ids) < 2 or len(data_ids) > 20:
+        if (
+            not isinstance(data_ids, list)
+            or len(data_ids) < 2
+            or len(data_ids) > 20
+        ):
             raise MemoryGatewayError("A memory merge requires 2–20 source item IDs.")
         return await self._replace_or_merge_items(
             dataset_ref, data_ids, merged_text
