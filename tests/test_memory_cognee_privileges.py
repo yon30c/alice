@@ -88,7 +88,8 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "owns_table": False,
             "owns_routine": False,
             "has_unsafe_table_privileges": False,
-            "has_sequence_write": False,
+            "has_sequence_access": False,
+            "has_large_object_access": False,
             "can_execute_security_definer": False,
         }
 
@@ -126,6 +127,8 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("'TEMP'", role_query)
         self.assertIn("can_execute_security_definer", role_query)
         self.assertIn("owns_routine", role_query)
+        self.assertIn("has_large_object_access", role_query)
+        self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
         self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
                             for sql in connection.statements))
 
