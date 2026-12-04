@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from scripts.cognee_bootstrap_preflight_records import _dataset_database_metadata_matches
+from scripts.cognee_bootstrap_preflight_records import _dataset_database_metadata_matches, classify_service_acl
 
 
 def dataset() -> dict[str, str]:
@@ -98,6 +98,40 @@ class DatasetDatabaseMetadataTests(unittest.TestCase):
             expected_vector_provider="pgvector",
             expected_vector_dataset_database_handler="pgvector_shared",
         ))
+
+
+class ServiceAclClassificationTests(unittest.TestCase):
+    def test_exact_read_write_delete_acl_passes(self) -> None:
+        status, _ = classify_service_acl({"read": 1, "write": 1, "delete": 1})
+        self.assertEqual(status, "PASS")
+
+    def test_each_missing_expected_permission_is_a_safe_partial(self) -> None:
+        for grants in (
+            {"write": 1, "delete": 1},
+            {"read": 1, "delete": 1},
+            {"read": 1, "write": 1},
+            {"read": 1},
+            {},
+        ):
+            with self.subTest(grants=grants):
+                status, _ = classify_service_acl(grants)
+                self.assertEqual(status, "WARN")
+
+    def test_share_unknown_duplicate_and_unexpected_principal_fail(self) -> None:
+        cases = (
+            ({"read": 1, "write": 1, "delete": 1, "share": 1}, 0, 0),
+            ({"read": 2}, 0, 0),
+            ({"read": 1}, 1, 0),
+            ({"read": 1}, 0, 1),
+        )
+        for grants, unexpected, duplicates in cases:
+            with self.subTest(grants=grants, unexpected=unexpected, duplicates=duplicates):
+                status, _ = classify_service_acl(
+                    grants,
+                    unexpected_acl_principals=unexpected,
+                    duplicate_acl_tuples=duplicates,
+                )
+                self.assertEqual(status, "FAIL")
 
 
 if __name__ == "__main__":

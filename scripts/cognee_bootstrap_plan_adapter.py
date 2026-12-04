@@ -97,15 +97,15 @@ def _report_counts_support_phases(
         return False
 
     # The dedicated Alice database must not contain unattributed permission or
-    # ACL rows. A safe partial ACL can contain only the two allowlisted grants.
-    if counts["permissions"] > 2 or counts["acl_rows"] > 2:
+    # ACL rows. A safe partial ACL can contain only the three allowlisted grants.
+    if counts["permissions"] > 3 or counts["acl_rows"] > 3:
         return False
     if dataset != PhaseState.CONSISTENT and (
         counts["permissions"] != 0 or counts["acl_rows"] != 0
     ):
         return False
     if acl == PhaseState.CONSISTENT and (
-        counts["permissions"] != 2 or counts["acl_rows"] != 2
+        counts["permissions"] != 3 or counts["acl_rows"] != 3
     ):
         return False
     return True

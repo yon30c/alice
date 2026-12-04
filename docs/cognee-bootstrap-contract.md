@@ -52,7 +52,7 @@ Initial ACL allowlist:
 |---|---|---|
 | read | Grant | Graph recall |
 | write | Grant | Ordinary permanent memory ingestion |
-| delete | Do not grant | Forget/correction require a separate deletion design |
+| delete | Grant | Alice may forget and correct her own memories autonomously |
 | share | Do not grant | No sharing in the initial gateway |
 
 Do not use Cognee's create_authorized_dataset() unchanged: it grants read, write, delete and share, and may also grant those permissions to parent_user_id. Use a reviewed controlled dataset-creation path and explicitly reconcile ACLs.
@@ -152,7 +152,7 @@ Dataset creation and graph/vector DatasetDatabase provisioning are distinct oper
 
 ### Phase 5 — ACL reconciliation
 
-Verify or grant only read and write to the Alice service principal for the approved dataset. Verify that delete and share are absent. Do not infer ACL correctness from dataset ownership alone.
+Verify or grant exactly read, write and delete to the Alice service principal for the approved dataset. Verify that share and all other permissions are absent. Do not infer ACL correctness from dataset ownership alone.
 
 ACL updates need concurrency protection because the inspected Cognee schema has no uniqueness constraint on the principal/dataset/permission tuple. If the operation cannot guarantee no duplicates under concurrency, serialize bootstrap or implement a reviewed database-level constraint/migration before enabling concurrent provisioning.
 

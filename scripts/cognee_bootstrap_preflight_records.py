@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Mapping
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -15,6 +15,31 @@ from scripts.cognee_bootstrap_preflight_contracts import (
     IdentitySelectors,
     PreflightCounts,
 )
+
+
+_EXPECTED_SERVICE_ACL = {"read": 1, "write": 1, "delete": 1}
+_ALLOWED_SERVICE_PERMISSIONS = frozenset(_EXPECTED_SERVICE_ACL)
+
+
+def classify_service_acl(
+    service_acl: Mapping[str, int],
+    *,
+    unexpected_acl_principals: int = 0,
+    duplicate_acl_tuples: int = 0,
+) -> tuple[str, str]:
+    """Classify only the exact read/write/delete service ACL; never normalize it."""
+    if (
+        unexpected_acl_principals < 0
+        or duplicate_acl_tuples < 0
+        or unexpected_acl_principals > 0
+        or duplicate_acl_tuples > 0
+        or any(permission not in _ALLOWED_SERVICE_PERMISSIONS for permission in service_acl)
+        or any(row_count != 1 for row_count in service_acl.values())
+    ):
+        return "FAIL", "Dataset ACL contains duplicate, elevated, or unexpected principal grants."
+    if dict(service_acl) == _EXPECTED_SERVICE_ACL:
+        return "PASS", "Dataset ACL contains exactly one read, one write and one delete grant for the service identity, with no other principals."
+    return "WARN", "Dataset ACL is incomplete and needs only the approved read/write/delete grants."
 
 
 @dataclass(frozen=True)
@@ -450,30 +475,15 @@ def inspect_bootstrap_records(
         if selectors.service_user_id is not None
         and row["principal_id"] == str(selectors.service_user_id)
     }
-    service_acl_ok = service_acl == {"read": 1, "write": 1}
-    unsafe_acl = bool(
-        any(permission not in {"read", "write"} or row_count > 1 for permission, row_count in service_acl.items())
-        or unexpected_acl_principals > 0
-        or duplicate_acl_tuples > 0
-    )
-    acl_incomplete = bool(
-        dataset and service and not unsafe_acl
-        and set(service_acl).issubset({"read", "write"})
-        and not service_acl_ok
-    )
-    acl_ok = bool(dataset and service and service_acl_ok and not unsafe_acl)
     if not dataset_exists:
         acl_status = "NOT_CHECKED"
         acl_evidence = "ACL inspection is not applicable until the configured dataset exists."
-    elif acl_ok:
-        acl_status = "PASS"
-        acl_evidence = "Dataset ACL contains exactly one read and one write grant for the service identity, with no other principals."
-    elif acl_incomplete or not acl_rows:
-        acl_status = "WARN"
-        acl_evidence = "Dataset ACL is incomplete and needs only the approved read/write grants."
     else:
-        acl_status = "FAIL"
-        acl_evidence = "Dataset ACL contains duplicate, elevated, or unexpected principal grants."
+        acl_status, acl_evidence = classify_service_acl(
+            service_acl,
+            unexpected_acl_principals=unexpected_acl_principals,
+            duplicate_acl_tuples=duplicate_acl_tuples,
+        )
     checks.append(CheckResult(
         id="acl.allowlist",
         status=acl_status,

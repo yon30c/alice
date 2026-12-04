@@ -33,7 +33,7 @@ class PlannedOperation(StrEnum):
     CREATE_PERSONAL_TENANT_AND_HUMAN_MEMBERSHIP = "CREATE_PERSONAL_TENANT_AND_HUMAN_MEMBERSHIP"
     CREATE_SERVICE_IDENTITY_AND_MEMBERSHIP = "CREATE_SERVICE_IDENTITY_AND_MEMBERSHIP"
     CREATE_PERSONAL_DATASET_ROW = "CREATE_PERSONAL_DATASET_ROW"
-    GRANT_SERVICE_READ_WRITE_ACL = "GRANT_SERVICE_READ_WRITE_ACL"
+    GRANT_SERVICE_READ_WRITE_DELETE_ACL = "GRANT_SERVICE_READ_WRITE_DELETE_ACL"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +52,7 @@ class PhaseObservation:
 
     safe_to_complete is meaningful only for a PARTIAL ACL observation and may
     be true only when the verifier proves existing grants are a subset of the
-    exact read/write allowlist with no duplicates or unexpected principals.
+    exact read/write/delete allowlist with no duplicates or unexpected principals.
     """
 
     state: PhaseState
@@ -163,7 +163,7 @@ def build_bootstrap_plan(
             )
     if snapshot.acl.state == PhaseState.PARTIAL and not snapshot.acl.safe_to_complete:
         invalid_items.append(
-            "ACL is partial but the verifier did not prove that only missing read/write grants need completion."
+            "ACL is partial but the verifier did not prove that only missing read/write/delete grants need completion."
         )
     invalid = tuple(invalid_items)
     dependency_conflicts = _dependency_conflicts(snapshot)
@@ -187,7 +187,7 @@ def build_bootstrap_plan(
     if snapshot.personal_dataset.state == PhaseState.ABSENT:
         operations.append(PlannedOperation.CREATE_PERSONAL_DATASET_ROW)
     if snapshot.acl.state in {PhaseState.ABSENT, PhaseState.PARTIAL}:
-        operations.append(PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL)
+        operations.append(PlannedOperation.GRANT_SERVICE_READ_WRITE_DELETE_ACL)
 
     if not operations:
         state = BootstrapState.CONSISTENT

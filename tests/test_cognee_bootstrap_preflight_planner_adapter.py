@@ -151,10 +151,10 @@ def report(
             memberships=2 if present else 0,
             roles=0,
             capability_grants=0,
-            permissions=2 if present else 0,
+            permissions=3 if present else 0,
             datasets=1 if present else 0,
             dataset_database_rows=1 if present else 0,
-            acl_rows=2 if present else 0,
+            acl_rows=3 if present else 0,
             duplicate_acl_tuples=0,
         ),
         write_operations=(),
@@ -173,7 +173,7 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
                 PlannedOperation.CREATE_PERSONAL_TENANT_AND_HUMAN_MEMBERSHIP,
                 PlannedOperation.CREATE_SERVICE_IDENTITY_AND_MEMBERSHIP,
                 PlannedOperation.CREATE_PERSONAL_DATASET_ROW,
-                PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,
+                PlannedOperation.GRANT_SERVICE_READ_WRITE_DELETE_ACL,
             ),
         )
         self.assertTrue(plan.requires_operator_approval)
@@ -199,7 +199,7 @@ class PreflightPlannerAdapterTests(unittest.TestCase):
             report(present=True, acl_status="WARN", overall_state="PARTIAL"),
         )
         self.assertEqual(plan.state, BootstrapState.PARTIAL)
-        self.assertEqual(plan.operations, (PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,))
+        self.assertEqual(plan.operations, (PlannedOperation.GRANT_SERVICE_READ_WRITE_DELETE_ACL,))
         self.assertTrue(plan.requires_operator_approval)
         self.assertFalse(plan.execution_authorized)
         self.assertTrue(any("proposal only" in gate for gate in plan.manual_gates))

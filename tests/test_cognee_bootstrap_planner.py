@@ -47,7 +47,7 @@ class BootstrapPlannerTests(unittest.TestCase):
                 PlannedOperation.CREATE_PERSONAL_TENANT_AND_HUMAN_MEMBERSHIP,
                 PlannedOperation.CREATE_SERVICE_IDENTITY_AND_MEMBERSHIP,
                 PlannedOperation.CREATE_PERSONAL_DATASET_ROW,
-                PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,
+                PlannedOperation.GRANT_SERVICE_READ_WRITE_DELETE_ACL,
             ),
         )
         self.assertTrue(plan.manual_gates)
@@ -73,7 +73,7 @@ class BootstrapPlannerTests(unittest.TestCase):
         )
         plan = build_bootstrap_plan(SELECTORS, observed)
         self.assertEqual(plan.state, BootstrapState.PARTIAL)
-        self.assertEqual(plan.operations, (PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,))
+        self.assertEqual(plan.operations, (PlannedOperation.GRANT_SERVICE_READ_WRITE_DELETE_ACL,))
 
         observed = BootstrapSnapshot(
             preflight_passed=True,
@@ -91,7 +91,7 @@ class BootstrapPlannerTests(unittest.TestCase):
                 PlannedOperation.CREATE_PERSONAL_TENANT_AND_HUMAN_MEMBERSHIP,
                 PlannedOperation.CREATE_SERVICE_IDENTITY_AND_MEMBERSHIP,
                 PlannedOperation.CREATE_PERSONAL_DATASET_ROW,
-                PlannedOperation.GRANT_SERVICE_READ_WRITE_ACL,
+                PlannedOperation.GRANT_SERVICE_READ_WRITE_DELETE_ACL,
             ),
         )
 

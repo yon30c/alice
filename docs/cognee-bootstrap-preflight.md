@@ -128,8 +128,8 @@ Check that:
 - the dataset is absent or resolves uniquely;
 - if present, its owner and tenant match the approved service identity and tenant configuration;
 - graph provider/handler and vector provider/handler each match the exact approved deployment;
-- read and write are the only expected service-principal ACLs for the initial gateway;
-- delete and share are absent;
+- read, write and delete are the exact expected service-principal ACLs for the initial gateway;
+- share and all other permissions are absent;
 - there are no duplicate ACL tuples;
 - there are no unexpected principals with access that would violate the approved personal-dataset policy.
 

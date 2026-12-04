@@ -95,7 +95,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | identity.capabilities | No service admin capability granted directly or through an assigned role | BLOCKED |
 | dataset.personal | Dataset owner/tenant/provider match | BLOCKED / PARTIAL |
 | dataset.database_metadata | DatasetDatabase owner, graph provider/handler and vector provider/handler all match the approved target | REVIEW_REQUIRED / PARTIAL |
-| acl.allowlist | Service has only expected read/write ACLs | BLOCKED |
+| acl.allowlist | Service has exactly read/write/delete ACLs | BLOCKED |
 | acl.duplicates | No duplicate ACL tuples | BLOCKED |
 
 The implementation may add checks, but must not silently rename or repurpose an existing ID. A semantic change requires a report schema/version decision.
