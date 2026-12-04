@@ -19,12 +19,12 @@ from pydantic_ai.providers.ollama import OllamaProvider
 
 from .memory import MemoryAuthorizationError
 from .memory_db import MemoryDatabaseError
+from .memory_gateway import MemoryGatewayError, memory_gateway
 from .memory_identity import (
     AuthorizedMemoryContext,
     MemoryIdentityConfigurationError,
     authorize_memory_scope,
 )
-from .memory_gateway import MemoryGatewayError, memory_gateway
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
