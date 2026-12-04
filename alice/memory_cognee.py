@@ -102,6 +102,7 @@ async def verify_cognee_runtime_configuration(
         from cognee.base_config import get_base_config
         from cognee.infrastructure.databases.graph.config import get_graph_config
         from cognee.infrastructure.databases.relational import get_relational_engine
+        from cognee.infrastructure.databases.relational.config import get_relational_config
         from cognee.infrastructure.databases.vector.config import get_vectordb_config
         from cognee.infrastructure.databases.vector.embeddings.config import (
             get_embedding_config,
@@ -212,6 +213,32 @@ async def verify_cognee_runtime_configuration(
                 "Cognee graph/vector configuration does not match the authorized storage target."
             )
 
+        expected_runtime_role = os.getenv("ALICE_MEMORY_RUNTIME_DB_ROLE", "")
+        if (
+            not expected_runtime_role
+            or expected_runtime_role != expected_runtime_role.strip()
+            or len(expected_runtime_role.encode("utf-8")) > 63
+        ):
+            raise CogneeDatabaseIdentityError(
+                "Alice's dedicated Cognee runtime database role is not configured."
+            )
+        if expected_runtime_role in {
+            authorized.database_identity.current_user,
+            authorized.database_identity.session_user,
+        }:
+            raise CogneeDatabaseIdentityError(
+                "Cognee runtime and read-only authorization roles must be distinct."
+            )
+
+        relational_config = get_relational_config()
+        if (
+            relational_config.db_provider != "postgres"
+            or relational_config.db_username != expected_runtime_role
+        ):
+            raise CogneeDatabaseIdentityError(
+                "Cognee's configured PostgreSQL login does not match Alice's dedicated runtime role."
+            )
+
         adapter = get_relational_engine()
         engine = adapter.engine
         if engine.dialect.name != "postgresql":
@@ -220,32 +247,45 @@ async def verify_cognee_runtime_configuration(
             )
 
         async with engine.connect() as connection:
-            await connection.execute(text("SET TRANSACTION READ ONLY"))
             row = (
                 await connection.execute(
                     text(
                         """
                         SELECT current_database() AS database_name,
                                inet_server_addr()::text AS server_address,
-                               inet_server_port() AS server_port
+                               inet_server_port() AS server_port,
+                               current_user AS current_user,
+                               session_user AS session_user
                         """
                     )
                 )
             ).mappings().one()
 
-        actual = (
+        actual_database = (
             row["database_name"],
             row["server_address"],
             row["server_port"],
         )
-        expected = (
+        expected_database = (
             authorized.database_identity.database_name,
             authorized.database_identity.server_address,
             authorized.database_identity.server_port,
         )
-        if actual != expected:
+        actual_roles = (row["current_user"], row["session_user"])
+        if actual_database != expected_database:
             raise CogneeDatabaseIdentityError(
                 "Cognee and Alice authorization databases do not match."
+            )
+        if actual_roles != (expected_runtime_role, expected_runtime_role):
+            raise CogneeDatabaseIdentityError(
+                "Cognee is not using Alice's dedicated runtime login role."
+            )
+        if set(actual_roles) & {
+            authorized.database_identity.current_user,
+            authorized.database_identity.session_user,
+        }:
+            raise CogneeDatabaseIdentityError(
+                "Cognee runtime and read-only authorization roles must be distinct."
             )
     except (CogneeDatabaseIdentityError, CogneeStorageConfigurationError):
         raise
