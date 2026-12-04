@@ -8,6 +8,7 @@ from scripts.cognee_bootstrap_preflight_records import (
     _dataset_database_metadata_matches,
     classify_service_acl,
     has_bootstrap_records,
+    has_unattributed_bootstrap_records,
 )
 
 
@@ -105,6 +106,36 @@ class DatasetDatabaseMetadataTests(unittest.TestCase):
 
 
 class BootstrapRecordPresenceTests(unittest.TestCase):
+    def test_extra_global_records_are_unattributed(self) -> None:
+        baseline = {
+            "principals": 3, "users": 2, "tenants": 1,
+            "memberships": 2, "roles": 0, "capability_grants": 0,
+            "datasets": 1, "dataset_database_rows": 1, "acl_rows": 3,
+            "permissions": 12,
+        }
+        selected = {
+            "selected_principals": 3, "selected_users": 2,
+            "selected_tenants": 1, "selected_memberships": 2,
+            "selected_datasets": 1, "selected_dataset_database_rows": 1,
+            "selected_acl_rows": 3,
+        }
+        self.assertFalse(has_unattributed_bootstrap_records(baseline, **selected))
+        for key in ("principals", "users", "tenants", "memberships", "datasets", "dataset_database_rows", "acl_rows", "roles", "capability_grants"):
+            with self.subTest(key=key):
+                observed = dict(baseline)
+                observed[key] += 1
+                self.assertTrue(has_unattributed_bootstrap_records(observed, **selected))
+
+    def test_partial_selected_inventory_may_be_below_global_counts(self) -> None:
+        self.assertFalse(has_unattributed_bootstrap_records(
+            {"principals": 1, "users": 1, "tenants": 0, "memberships": 0,
+             "roles": 0, "capability_grants": 0, "datasets": 0,
+             "dataset_database_rows": 0, "acl_rows": 0, "permissions": 12},
+            selected_principals=1, selected_users=1, selected_tenants=0,
+            selected_memberships=0, selected_datasets=0,
+            selected_dataset_database_rows=0, selected_acl_rows=0,
+        ))
+
     def test_permission_catalog_rows_alone_are_not_bootstrap_records(self) -> None:
         self.assertFalse(has_bootstrap_records({"permissions": 4}))
 

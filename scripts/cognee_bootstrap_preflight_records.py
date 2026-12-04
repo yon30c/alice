@@ -63,6 +63,38 @@ def has_bootstrap_records(counts: dict[str, int]) -> bool:
     return any(int(counts.get(key, 0)) > 0 for key in _BOOTSTRAP_COUNT_KEYS)
 
 
+def has_unattributed_bootstrap_records(
+    counts: Mapping[str, int],
+    *,
+    selected_principals: int,
+    selected_users: int,
+    selected_tenants: int,
+    selected_memberships: int,
+    selected_datasets: int,
+    selected_dataset_database_rows: int,
+    selected_acl_rows: int,
+) -> bool:
+    """Detect global bootstrap rows that cannot belong to selected entities.
+
+    Counts may exceed the selected inventory only when additional, unselected
+    records exist. Lower counts remain valid for an interrupted/partial setup.
+    Role and capability rows remain disallowed by the bootstrap planner.
+    The global permission-name catalog is deliberately excluded.
+    """
+    selected = {
+        "principals": selected_principals,
+        "users": selected_users,
+        "tenants": selected_tenants,
+        "memberships": selected_memberships,
+        "roles": 0,
+        "capability_grants": 0,
+        "datasets": selected_datasets,
+        "dataset_database_rows": selected_dataset_database_rows,
+        "acl_rows": selected_acl_rows,
+    }
+    return any(int(counts.get(key, 0)) > maximum for key, maximum in selected.items())
+
+
 def _dataset_database_metadata_matches(
     dataset: Any,
     dataset_database: Any,
@@ -284,6 +316,20 @@ def inspect_bootstrap_records(
 
     users_count = counts_row["users"]
     tenants_count = counts_row["tenants"]
+    selected_principals = sum((human is not None, tenant is not None, service is not None))
+    selected_users = sum((human is not None, service is not None))
+    selected_memberships = sum((human_membership, service_membership))
+    selected_acl_rows = sum(int(row["row_count"]) for row in acl_rows)
+    unattributed_records = has_unattributed_bootstrap_records(
+        counts_row,
+        selected_principals=selected_principals,
+        selected_users=selected_users,
+        selected_tenants=int(tenant is not None),
+        selected_memberships=selected_memberships,
+        selected_datasets=int(dataset is not None),
+        selected_dataset_database_rows=int(dataset_database is not None),
+        selected_acl_rows=selected_acl_rows,
+    )
     records_without_selectors = (
         selectors.human_user_id is None
         and selectors.tenant_id is None
@@ -291,33 +337,19 @@ def inspect_bootstrap_records(
         and selectors.personal_dataset_id is None
         and has_bootstrap_records(dict(counts_row))
     )
-    missing_human_with_unselected_users = (
-        selectors.human_user_id is None and users_count > 0
-    ) or (
-        selectors.human_user_id is not None and human is None and users_count > 0
-    )
-    missing_tenant_with_unselected_tenants = (
-        selectors.tenant_id is None and tenants_count > 0
-    ) or (
-        selectors.tenant_id is not None and tenant is None and tenants_count > 0
-    )
-    selector_conflict = (
-        records_without_selectors
-        or missing_human_with_unselected_users
-        or missing_tenant_with_unselected_tenants
-    )
+    selector_conflict = records_without_selectors or unattributed_records
 
     checks: list[CheckResult] = []
     checks.append(CheckResult(
         id="identity.selectors",
         status="FAIL" if selector_conflict else "PASS",
         evidence=(
-            "Existing Cognee identity records cannot be safely attributed to the configured selectors."
+            "Existing Cognee bootstrap records exceed the selected identity, membership, dataset, DatasetDatabase and ACL inventory, or selectors are missing."
             if selector_conflict else
             "Configured selectors are sufficient for the observed empty or selected bootstrap state."
         ),
         remediation=(
-            "Supply exact operator-approved UUID selectors for existing human and tenant records."
+            "Supply exact operator-approved UUID selectors and resolve all unselected or additional bootstrap records before planning."
             if selector_conflict else None
         ),
     ))
