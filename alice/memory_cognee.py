@@ -57,7 +57,8 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
         "can_create_temp_objects", "can_create_objects",
         "can_create_other_schema_objects", "owns_database", "owns_schema",
         "owns_table", "owns_routine", "has_unsafe_table_privileges",
-        "has_sequence_access", "has_large_object_access", "can_execute_security_definer",
+        "has_sequence_access", "has_large_object_access",
+        "can_execute_large_object_functions", "can_execute_security_definer",
     )
     return (
         role.get("rolcanlogin") is not True
@@ -169,10 +170,19 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                           OR EXISTS (
                               SELECT 1
                               FROM pg_catalog.aclexplode(lom.lomacl) acl
-                              WHERE acl.grantee IN (0, r.oid)
+                              WHERE acl.grantee IN (0::pg_catalog.oid, r.oid)
                                 AND acl.privilege_type IN ('SELECT', 'UPDATE')
                           )
-                   ) AS has_large_object_access
+                   ) AS has_large_object_access,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.pg_proc p
+                       WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
+                         AND pg_catalog.left(p.proname, 3) = 'lo_'
+                         AND pg_catalog.has_function_privilege(
+                             current_user, p.oid, 'EXECUTE'
+                         )
+                   ) AS can_execute_large_object_functions
             FROM pg_roles r
             WHERE r.rolname = current_user
             """
