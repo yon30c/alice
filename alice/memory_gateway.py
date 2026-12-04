@@ -689,4 +689,187 @@ class MemoryGateway:
                 ) from None
             return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
 
+    async def _replace_or_merge_items(
+        self,
+        dataset_ref: str | UUID,
+        source_ids: list[UUID],
+        replacement_text: str,
+    ) -> dict[str, Any]:
+        """Store a verified replacement before deleting its source items.
+
+        This is deliberately not presented as an atomic transaction: if a
+        source deletion fails after ingestion, the new item remains and the
+        result reports a partial outcome instead of risking data loss.
+        """
+        if (
+            not isinstance(replacement_text, str)
+            or not replacement_text.strip()
+            or len(replacement_text) > 8000
+        ):
+            raise MemoryGatewayError("Replacement text must contain 1–8000 characters.")
+        if (
+            not isinstance(source_ids, list)
+            or not source_ids
+            or any(not isinstance(item_id, UUID) for item_id in source_ids)
+            or len(set(source_ids)) != len(source_ids)
+        ):
+            raise MemoryGatewayError("Source memory item IDs must be unique UUIDs.")
+
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            dataset_id, dataset_name = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _authorize_dataset(dataset_id)
+
+            from sqlalchemy import select
+            from cognee.infrastructure.databases.relational import get_relational_engine
+            from cognee.modules.data.models import Data
+
+            db_engine = get_relational_engine()
+            async with db_engine.get_async_session() as session:
+                existing_ids = set(
+                    (
+                        await session.execute(
+                            select(Data.id).where(
+                                Data.id.in_(source_ids),
+                                Data.dataset_id == dataset_id,
+                                Data.owner_id == user.id,
+                                Data.tenant_id == owner_authorized.context.tenant_id,
+                            )
+                        )
+                    ).scalars().all()
+                )
+            if existing_ids != set(source_ids):
+                raise MemoryGatewayError(
+                    "Every source memory item must exist in the selected Alice-owned dataset."
+                )
+
+            await _verify_active_memory_store(dataset_id, user)
+            from cognee.api.v1.remember.remember import remember as cognee_remember
+            from cognee.tasks.ingestion.data_item import DataItem
+
+            result = await cognee_remember(
+                DataItem(data=replacement_text, literal_text=True),
+                dataset_name=dataset_name,
+                dataset_id=dataset_id,
+                session_id=None,
+                run_in_background=False,
+                self_improvement=False,
+                data_cache=False,
+                user=user,
+            )
+            if (
+                getattr(result, "status", None) != "completed"
+                or getattr(result, "error", None) is not None
+            ):
+                raise MemoryGatewayError(
+                    "Cognee did not complete the replacement memory ingestion."
+                )
+            result_items = getattr(result, "items", []) or []
+            new_ids = [
+                UUID(str(item["id"]))
+                for item in result_items
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if len(new_ids) != 1:
+                raise MemoryGatewayError(
+                    "Replacement ingestion completed but did not identify exactly one "
+                    "memory item; source memories were left untouched."
+                )
+
+            replacement_id = new_ids[0]
+            if replacement_id in source_ids:
+                retained_ids = [str(item_id) for item_id in source_ids if item_id == replacement_id]
+            else:
+                retained_ids = []
+            removed_ids: list[str] = []
+            remaining_ids = [
+                item_id for item_id in source_ids if item_id != replacement_id
+            ]
+
+            from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+
+            for source_id in remaining_ids:
+                try:
+                    receipt = await cognee_datasets.delete_data(
+                        dataset_id=dataset_id,
+                        data_id=source_id,
+                        user=user,
+                        delete_dataset_if_empty=False,
+                    )
+                except Exception:
+                    return {
+                        "status": "partial",
+                        "dataset_id": str(dataset_id),
+                        "dataset_name": dataset_name,
+                        "replacement_item_id": str(replacement_id),
+                        "removed_item_ids": removed_ids,
+                        "remaining_source_item_ids": [
+                            str(item_id) for item_id in remaining_ids
+                            if str(item_id) not in removed_ids
+                        ],
+                        "message": (
+                            "The replacement was stored, but not all source memories "
+                            "could be removed. Review the remaining source item IDs."
+                        ),
+                    }
+                if (
+                    receipt.get("status") != "success"
+                    or receipt.get("data_record_found") is not True
+                    or receipt.get("data_remaining") is not False
+                ):
+                    return {
+                        "status": "partial",
+                        "dataset_id": str(dataset_id),
+                        "dataset_name": dataset_name,
+                        "replacement_item_id": str(replacement_id),
+                        "removed_item_ids": removed_ids,
+                        "remaining_source_item_ids": [
+                            str(item_id) for item_id in remaining_ids
+                            if str(item_id) not in removed_ids
+                        ],
+                        "message": (
+                            "The replacement was stored, but Cognee did not confirm "
+                            "complete removal of every source memory."
+                        ),
+                    }
+                removed_ids.append(str(source_id))
+
+            return {
+                "status": "replaced" if len(source_ids) == 1 else "merged",
+                "dataset_id": str(dataset_id),
+                "dataset_name": dataset_name,
+                "replacement_item_id": str(replacement_id),
+                "removed_item_ids": removed_ids,
+                "retained_existing_item_ids": retained_ids,
+            }
+
+    async def replace_memory_item(
+        self,
+        dataset_ref: str | UUID,
+        data_id: UUID,
+        replacement_text: str,
+    ) -> dict[str, Any]:
+        """Correct one memory item by storing its replacement before deleting it."""
+        if not isinstance(data_id, UUID):
+            raise MemoryGatewayError("Memory item selector must be a UUID.")
+        return await self._replace_or_merge_items(
+            dataset_ref, [data_id], replacement_text
+        )
+
+    async def merge_memory_items(
+        self,
+        dataset_ref: str | UUID,
+        data_ids: list[UUID],
+        merged_text: str,
+    ) -> dict[str, Any]:
+        """Merge multiple memory items into one, preserving sources until ingestion succeeds."""
+        if len(data_ids) < 2 or len(data_ids) > 20:
+            raise MemoryGatewayError("A memory merge requires 2–20 source item IDs.")
+        return await self._replace_or_merge_items(
+            dataset_ref, data_ids, merged_text
+        )
+
+
 memory_gateway = MemoryGateway()
