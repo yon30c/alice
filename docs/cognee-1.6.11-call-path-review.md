@@ -310,3 +310,49 @@ Ladybug's JSON extension helper has a remote-install fallback. A local-only impl
 PostgreSQL remains the Cognee relational metadata store candidate. Its schema and Cognee migrations are operator-provisioned. The runtime role may perform only the table DML needed for Alice's own memory/identity/dataset/ACL records and must not have database/role administration or global DDL. The exact DML grant matrix remains to be completed against all default Cognee paths before role changes.
 
 **Decision status:** this is the preferred source-level design direction, not a deployment change. The existing Neo4j/PGVector selectors and runtime rejection gates remain unchanged until the full matrix and adapters are reviewed. No host state, credentials, roles, datasets or files were modified.
+
+
+## Follow-up: current 1.6.11 memory lifecycle API and operational effects
+
+The owner has clarified that Cognee is Alice's own memory. Alice is allowed to create, read, update, organize and delete her own memories and Alice-owned datasets without asking for approval. Approval is reserved for host/server administration. This supersedes earlier recommendations in this review to require approval for dataset deletion or to avoid autonomous forgetting.
+
+### Public API and deletion semantics
+
+The pinned source contains `cognee.api.v1.forget.forget()`, the unified deletion API replacing older separate delete/prune/empty-dataset patterns:
+- `forget(data_id=..., dataset_id=..., user=service_user)` removes one item from the selected dataset.
+- `forget(dataset_id=..., user=service_user)` removes the selected dataset and its graph/vector stores.
+- `forget(dataset_id=..., memory_only=True, user=service_user)` removes graph/vector memory while preserving raw data and Data records for reprocessing; this is not full forgetting.
+- `forget(everything=True)` spans every dataset the Cognee user may delete and has a much broader scope. Do not expose it in Alice's gateway; enumerate and target only server-allowlisted Alice dataset UUIDs instead.
+
+The function calls `setup()`, enters `record_operation("forget")`, and emits telemetry through `send_telemetry()`. Cognee's `send_telemetry()` returns immediately when `TELEMETRY_DISABLED` is set. Alice's local process must set this explicitly. `record_operation()` is a relational write and must be included in the runtime PostgreSQL DML inventory.
+
+Cognee's own forget documentation explicitly warns that deletion is logical, not guaranteed byte-level erasure: LanceDB's append-only fragments may retain deleted rows until compaction, and the embedded graph file has no user-facing compaction/vacuum. Alice can autonomously forget information from her active memory, but must not claim forensic physical erasure. A separate storage-rebuild/secure-erasure workflow can be designed later if needed; it is not a normal memory operation.
+
+### Dataset ACL
+
+The deletion paths require Cognee's `delete` dataset permission. The earlier exact `read`/`write` ACL design is insufficient. The Alice service principal's ACL should be exactly `read`, `write`, `delete` on its own personal dataset(s), with no `share` permission or tenant/user/role administration. Current Alice validator and bootstrap contract still encode the earlier ACL and must be revised before implementation. The Cognee user is always passed explicitly; never rely on default-user resolution.
+
+### Embedded graph/vector handlers
+
+At the pinned commit, `LadybugDatasetDatabaseHandler.create_dataset()` records a per-dataset `.lbug` file and `delete_dataset()` evicts cached graph engines then removes that dataset file and its `.lock`/`.wal` companions. `LanceDBDatasetDatabaseHandler.create_dataset()` records a per-dataset `.lance.db` path below `system_root_directory/databases/<owner_id>`; deletion evicts cached vector engines then removes that dataset store.
+
+These are ordinary per-dataset local-file operations and do not call Docker or a remote graph/vector server. They are compatible with Alice's autonomous memory lifecycle when the root is dedicated to Alice and the process runs as a non-root service account with no access outside that root. File deletion within this boundary is memory management, not host administration.
+
+### Local-only extension and migration gates
+
+Ladybug initialization calls the shared JSON extension loader. The pinned Cognee source has a by-name/bundled-binary/remote-install fallback ladder. The upstream README states Linux wheels dynamically load JSON and that bundled binaries are not committed to Git; they are fetched during the release build. Alice must verify the exact compatible binary is present in the installed wheel and replace/disable the network fallback. If absent, initialization must fail closed. Never guess a binary version because an ABI mismatch can crash the process.
+
+The Cognee migration orchestrator documents that `ENABLE_AUTO_MIGRATIONS=false` disables automatic relational Alembic and graph/vector script migrations. `remember()` and `cognify()` invoke the migration gate; the operator must provision the compatible schema and storage version first. This flag is not a substitute for inspecting other setup/DDL paths.
+
+### Current source-level direction
+
+For a free, local, single-owner Alice, the preferred candidate is:
+- Cognee 1.6.11;
+- Ladybug embedded graph store;
+- LanceDB embedded vector store;
+- PostgreSQL for Cognee relational metadata/identity/ACL/operation records;
+- Ollama for LLM and embeddings.
+
+This replaces the earlier Enterprise Neo4j candidate as the preferred direction. It is not yet implemented or host-validated. The process/file boundary replaces database-user RBAC for graph/vector stores: the Alice service account owns its dedicated memory root, has no Docker socket or sudo, and cannot access unrelated host files. PostgreSQL remains separately protected with a restricted runtime identity.
+
+The exact relational table DML matrix is still open. It must include all ordinary ingestion, cognify, provenance, operation-ledger, forget and rollback paths, and exclude global DDL, migrations, role/tenant administration and unrelated schemas. No PostgreSQL grant changes should be made until that inventory is complete.
