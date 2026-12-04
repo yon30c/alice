@@ -259,3 +259,54 @@ To re-enable MemoryGateway, select a graph backend/edition that supports enforce
 
 Decision rule: keep memory disabled unless either (a) a self-hosted graph backend enforces the required runtime role privileges, or (b) the owner explicitly accepts OS-process/file isolation as the security boundary for a single-owner embedded graph store. Do not silently downgrade from database-enforced least privilege to process-level trust.
 The current code gate rejects graph_provider=neo4j for every handler until an Alice-specific Enterprise edition check, no-DDL adapter and non-Docker dataset resolver are implemented and registered. This avoids bypass by changing only the handler string.
+
+## Follow-up: deletion is part of autonomous personal-memory management
+
+Pinned-source review at `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805` confirms the deletion surface and distinguishes memory deletion from host administration.
+
+### Individual memory deletion
+
+`cognee.api.v1.datasets.datasets.delete_data(dataset_id, data_id, user=...)`:
+- resolves the dataset with Cognee's `delete` ACL;
+- serializes deletion with the per-dataset lock;
+- removes graph nodes/edges or graph-provenance ownership for that data item;
+- removes vector/index/routing artifacts and the relational Data record;
+- invalidates related session entries and retires forgotten decisions;
+- returns a deletion receipt and verifies that the Data row is gone.
+
+This is a normal Alice memory operation. It must be exposed through a typed MemoryGateway method with the server-selected dataset UUID and a data ID resolved inside that dataset. No human confirmation is required.
+
+### Emptying or deleting an Alice-owned dataset
+
+`empty_dataset()` requires Cognee's `delete` ACL, deletes the dataset's content and associated graph state, then invokes `delete_dataset()`. `delete_dataset()` invokes the selected graph/vector dataset handlers and removes the relational dataset metadata.
+
+Whether this remains a memory-only operation depends on the handlers:
+- Neo4j Community's handler calls the Docker container manager and removes the dataset's container and named volume. This crosses into Docker daemon administration and is not acceptable inside Alice.
+- PGVector shared handler drops the dataset schema with `DROP SCHEMA ... CASCADE`; the selected shared handler also uses Cognee's relational credentials. This mixes dataset lifecycle with database schema administration and broadens the runtime database credential.
+- Embedded Ladybug's handler evicts the dataset graph engine and removes only the dataset's graph file and companion files under the Cognee owner-scoped database directory.
+- Embedded LanceDB's handler evicts the dataset vector engine and removes only the dataset's local vector store under the same owner-scoped directory.
+
+The embedded handlers therefore provide the clearest boundary for Alice's autonomous dataset lifecycle, provided `system_root_directory` is a dedicated Alice memory directory owned by the unprivileged Alice service account. Dataset file deletion is allowed within that directory; access outside it is not.
+
+### Global destructive operation
+
+`cognee.modules.data.deletion.prune_system()` explicitly documents that it has no permission checks and can delete all graph, vector, metadata and cache stores. It must never be exposed through Alice's MemoryGateway or model-facing tools. Alice's autonomy is scoped to her own authorized memory datasets, not Cognee's global maintenance surface.
+
+### Updated ACL requirement
+
+The previous read/write-only ACL proposal is incomplete for autonomous forgetting. The dedicated Alice service principal needs the exact `read`, `write` and `delete` dataset permissions for the memory operations above. It must not receive `share`, tenant administration or user/role/permission management capabilities. Alice's own read-only identity validator must verify that exact set before each authorized operation (or use a validated proof with a clearly bounded lifetime).
+
+### Current free/local backend candidate
+
+For the personal single-owner deployment, Cognee's embedded Ladybug graph handler plus embedded LanceDB vector handler are preferred candidates over Neo4j Community plus shared PGVector:
+- no Neo4j Enterprise license;
+- no Docker daemon/socket required by Alice;
+- no graph server or vector server lifecycle;
+- graph and vector dataset deletion removes only local per-dataset files;
+- the local data root can be isolated by the Alice Linux service account and filesystem permissions.
+
+Ladybug's JSON extension helper has a remote-install fallback. A local-only implementation must ensure the matching extension binary is already bundled/installed and block or replace that fallback so no memory request downloads code. The Ladybug adapter also initializes its local graph schema on opening a dataset; that is acceptable as memory-store initialization inside Alice's dedicated data directory, not PostgreSQL/host administration.
+
+PostgreSQL remains the Cognee relational metadata store candidate. Its schema and Cognee migrations are operator-provisioned. The runtime role may perform only the table DML needed for Alice's own memory/identity/dataset/ACL records and must not have database/role administration or global DDL. The exact DML grant matrix remains to be completed against all default Cognee paths before role changes.
+
+**Decision status:** this is the preferred source-level design direction, not a deployment change. The existing Neo4j/PGVector selectors and runtime rejection gates remain unchanged until the full matrix and adapters are reviewed. No host state, credentials, roles, datasets or files were modified.
