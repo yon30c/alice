@@ -733,8 +733,12 @@ async def rebuild_dataset_from_sources(dataset_id: UUID, user: Any) -> None:
     await _verify_active_memory_store(dataset_id, user)
 
 
-async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
-    """Rebuild one owned dataset by replacing only its verified derived stores."""
+async def recover_dataset_memory(
+    dataset_ref: str | UUID,
+    *,
+    _require_reconciliation: bool = False,
+) -> dict[str, Any]:
+    """Rebuild one owned dataset, optionally requiring a clean audit gate.""
     async with _MEMORY_OPERATION_LOCK:
         report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
         if report.get("recovery") != "rebuild_available":
@@ -782,6 +786,34 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
                         ),
                     }
                 report = locked_report
+                if _require_reconciliation:
+                    from .memory_reconciliation import inspect_dataset_derived_consistency
+
+                    audit = await inspect_dataset_derived_consistency(
+                        dataset_id, _operation_lock_held=True
+                    )
+                    audit_vectors = audit.get("vectors", {})
+                    audit_findings = audit.get("findings", {})
+                    if (
+                        audit.get("status") != "inconsistent"
+                        or audit_vectors.get("unclassified_collections")
+                        or audit_findings.get("invalid_index_metadata")
+                    ):
+                        return {
+                            "status": "blocked",
+                            **report,
+                            "reconciliation_audit": audit,
+                            "recovery": "automatic_repair_not_proven_safe",
+                            "reason": (
+                                "La auditoría no demostró una discrepancia reparable "
+                                "con todas las colecciones clasificadas. No se descartó "
+                                "ningún almacén ni se modificaron las fuentes."
+                            ),
+                            "message": (
+                                "La reparación automática se detuvo de forma conservadora; "
+                                "los almacenes y recuerdos originales permanecen intactos."
+                            ),
+                        }
                 await _drop_dataset_derived_stores(dataset_authorized, dataset_id)
 
                 # Opening fresh, path-verified stores is now an intentional write:
@@ -830,6 +862,28 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
                         ),
                     }
                 report = completed_report
+                if _require_reconciliation:
+                    from .memory_reconciliation import inspect_dataset_derived_consistency
+
+                    post_audit = await inspect_dataset_derived_consistency(
+                        dataset_id, _operation_lock_held=True
+                    )
+                    if post_audit.get("status") != "consistent":
+                        return {
+                            "status": "partial",
+                            **completed_report,
+                            "reconciliation_audit": post_audit,
+                            "recovery": "post_rebuild_derived_audit_incomplete",
+                            "reason": (
+                                "Cognee terminó la reconstrucción y las fuentes siguen "
+                                "verificadas, pero la auditoría posterior no confirmó "
+                                "consistencia completa de grafo y vectores."
+                            ),
+                            "message": (
+                                "La reconstrucción no se declara reparada; Alice conserva "
+                                "las fuentes y el resultado detallado de la auditoría."
+                            ),
+                        }
         except Exception:
             return {
                 "status": "partial",
@@ -863,3 +917,11 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
             ),
             "message": "La reconstrucción de este dataset terminó correctamente.",
         }
+
+
+async def repair_dataset_derived_memory(dataset_ref: str | UUID) -> dict[str, Any]:
+    """Repair only a proven graph/vector inconsistency from verified sources."""
+    return await recover_dataset_memory(
+        dataset_ref,
+        _require_reconciliation=True,
+    )

@@ -708,6 +708,12 @@ class MemoryGateway:
 
         return await recover_dataset_memory(dataset_ref)
 
+    async def repair_dataset_derived_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
+        """Autonomously repair proven derived-store drift, preserving unknown data."""
+        from .memory_recovery import repair_dataset_derived_memory
+
+        return await repair_dataset_derived_memory(dataset_ref)
+
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
         """Forget one source item; rebuild the remaining dataset if an index is damaged."""
         if not isinstance(data_id, UUID):

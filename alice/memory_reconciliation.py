@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,18 @@ from cognee.infrastructure.databases.provenance.source_refs import parse_source_
 
 _COLLECTION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}\Z")
 _SAMPLE_LIMIT = 25
+
+
+@asynccontextmanager
+async def _operation_guard(already_held: bool):
+    """Allow recovery to audit while holding the gateway's operation lock."""
+    if already_held:
+        yield
+    else:
+        from .memory_gateway import _MEMORY_OPERATION_LOCK
+
+        async with _MEMORY_OPERATION_LOCK:
+            yield
 
 
 def _sample(values: set[str]) -> list[str]:
@@ -52,17 +65,18 @@ def _source_ref_findings(
 
 async def inspect_dataset_derived_consistency(
     dataset_ref: str | UUID,
+    *,
+    _operation_lock_held: bool = False,
 ) -> dict[str, Any]:
     """Compare PostgreSQL source IDs, graph provenance, and LanceDB point IDs."""
     from .memory_gateway import (
         MemoryGatewayError,
-        _MEMORY_OPERATION_LOCK,
         _authorize_dataset,
         _authorize_owner,
     )
     from .memory_recovery import _inspect_dataset_recovery_sync
 
-    async with _MEMORY_OPERATION_LOCK:
+    async with _operation_guard(_operation_lock_held):
         initial = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
         if initial.get("recovery") != "rebuild_available":
             return {
