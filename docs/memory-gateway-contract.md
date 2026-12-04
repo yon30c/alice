@@ -241,3 +241,4 @@ This is a confirmed subset, not yet a complete least-privilege grant specificati
 ### Local model provider enforcement
 
 The lazy runtime verification now also requires Cognee's base and configured stage LLM providers to be Ollama, its embedding provider to be Ollama, every explicitly configured model endpoint to resolve to loopback, and no alternate LLM fallback to be configured. BAML mode is accepted only when its provider is also Ollama. These are source-level gates only; no host environment values have been inspected or changed and runtime behavior has not been validated.
+Cognee's retrieval flow also calls update_node_access_timestamps(). It is disabled by default, but ENABLE_LAST_ACCESSED=true updates Data.last_accessed after retrieval. Alice's runtime gate now requires this option to remain disabled, so recall does not persist access timestamps.
