@@ -88,3 +88,68 @@ All paths below were read at commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, 
 ## Remaining verification
 
 Source inspection does not prove the installed host's runtime configuration, actual ACL rows, database context behavior under concurrent requests, or persistence after restart. Those require a read-only host inspection and, later, a user-approved disposable-dataset integration run. No Cognee operation, migration, test, Docker command or host change was performed for this review.
+
+## Follow-up: effective database and external-side-effect inventory
+
+This section extends the source review at the same pinned upstream commit. It remains source inspection only.
+
+### Graph-only recall is not read-only in PostgreSQL
+
+The approved graph-only recall() call still has relational side effects:
+
+1. cognee.api.v1.recall.recall() wraps its local execution in record_operation("recall", ...).
+2. On scope exit, record_operation writes one PipelineRun row to pipeline_runs through Cognee's relational engine. The persistence error is logged and swallowed by Cognee, but the attempted write remains part of the call path.
+3. The graph lane calls authorized_search(), which checks the explicit dataset's read ACL and enters the dataset context.
+4. GraphCompletionRetriever uses the unified graph/vector engine. Its triplet search reads vector index collections and graph records; it is not a graph-only-storage operation.
+5. The graph lane also calls log_search_history(). Unless COGNEE_LOG_SEARCH_HISTORY is explicitly disabled, Cognee inserts question and answer rows into queries and results.
+
+Consequences:
+- A fully read-only Cognee relational credential cannot complete the normal public recall() call without a failed pipeline_runs insert (even when search history is disabled).
+- Set and verify COGNEE_LOG_SEARCH_HISTORY=false to prevent plaintext question/answer persistence. This does not suppress the pipeline_runs operation record.
+- If the requirement is no relational writes during recall, the public recall() wrapper needs a reviewed no-operation-record path or a narrower internal invocation. Do not silently grant broad relational writes just to make the current wrapper succeed.
+- If the operation record is retained, the runtime database role needs a deliberately scoped insert capability for pipeline_runs (and any related rows proven necessary); this is not a read-only role.
+
+### External telemetry gate
+
+Cognee's send_telemetry() sends telemetry to its hosted proxy unless TELEMETRY_DISABLED is set. The recall path and search path both emit telemetry. For Alice's local-only requirement, the process must explicitly set TELEMETRY_DISABLED=1 before Cognee is imported or used, and Alice must fail closed if this gate is absent. Cognee documents that this also disables dltHub telemetry on dlt ingestion paths.
+
+The adapter must not attempt to change process environment variables at request time; it only verifies the operator-provided setting.
+
+### PostgreSQL operation matrix (source-confirmed subset)
+
+| Path | PostgreSQL objects / operations | Notes |
+|---|---|---|
+| Alice identity/scope precheck | SELECT on the closed identity/tenant/dataset/ACL table allowlist | Uses Alice's separate read-only connection |
+| Cognee user/dataset/ACL resolution | SELECT on Cognee identity, tenant, dataset and ACL metadata | Performed through Cognee's configured relational engine |
+| GraphCompletion vector retrieval | SELECT on existing per-dataset PGVector collection tables and extension/catalog metadata | No collection DDL is needed when all collections already exist |
+| Recall operation record | INSERT into pipeline_runs | Attempted by record_operation("recall") on success or failure |
+| Optional search history | INSERT into queries and results | Suppressed only when COGNEE_LOG_SEARCH_HISTORY=false |
+| Permanent remember | INSERT/UPDATE and other pipeline DML across Cognee data, chunk, run and metadata records | Exact write-table inventory remains in progress; do not infer a minimal grant list yet |
+| PGVector ingestion | SELECT for row classification, then INSERT/UPSERT/UPDATE in collection tables | create_data_points() creates a missing collection; that fallback runs extension/table/partition/index DDL |
+| PGVector first-use | CREATE EXTENSION, CREATE TABLE, CREATE TABLE PARTITION, CREATE INDEX | Must be blocked by pre-provisioned collections and a role without DDL |
+| Cognee relational startup | Creates the relational schema only if it is absent | Existing schema avoids the empty-database creation path; this does not suppress other DDL |
+
+The initial GraphCompletion retriever obtains vector-index collections from indexed DataPoint subclasses, embeds the query with the configured embedding provider, searches those vector collections, and projects relevant triplets from Neo4j. Thus a graph-only source scope still needs vector-store read access. The intended local Ollama embedding/LLM provider must also be enforced separately; the current Alice runtime check does not yet prove that those model providers are local.
+
+### Graph permission and initialization findings
+
+- Read retrieval uses Neo4j graph reads (MATCH/TRAVERSE/READ behavior) to inspect nodes and relationships.
+- Permanent ingestion uses graph writes including MERGE/SET, node labels and relationships; the adapter uses APOC label creation in its write path.
+- Every newly resolved Neo4j engine passes through _ensure_initialized(); Neo4jAdapter.initialize() executes CREATE CONSTRAINT IF NOT EXISTS. The normal read path therefore still reaches schema DDL before its first graph query.
+- A runtime principal with schema-management privilege would permit that DDL but would violate the no-DDL runtime contract. The acceptable solution remains a reviewed no-DDL initialization/adapter path, not a wider Neo4j grant.
+- Neo4j Community handler resolution can start an existing stopped per-dataset container. This lifecycle effect remains separate from graph query privileges and must be accepted or removed explicitly.
+
+### Credential separation with the selected shared PGVector handler
+
+The selected pgvector_shared handler documents that the shared database is Cognee's relational database and that its host, port and credentials come from the relational configuration. Its resolve_dataset_connection_info() repopulates vector connection credentials from that same relational configuration. Therefore this deployment mode does not provide an independent relational-metadata role and vector-store role merely by setting separate vector credential variables.
+
+The PGVector adapter can use a dedicated engine for a schema-pinned store, but the selected shared handler still supplies the relational credentials to that store. A separate privilege boundary requires a reviewed handler/adapter change or a different storage topology; do not assume the current configuration supports independent credentials.
+
+### Revised permission decisions
+
+1. Keep Alice's identity-validation connection SELECT-only.
+2. Do not call the Cognee public recall() until the team chooses between (a) a reviewed no-operation-record path and (b) a narrow, explicitly approved pipeline_runs insert.
+3. Require explicit COGNEE_LOG_SEARCH_HISTORY=false and TELEMETRY_DISABLED=1 before any Cognee operation.
+4. For graph completion, require SELECT on the existing vector collections as well as graph read access; source scope ["graph"] does not mean graph storage only.
+5. For permanent remember, inventory the complete relational DML and vector upsert set before defining runtime grants. The current pgvector_shared credential coupling must be addressed in that design.
+6. Keep all runtime principals unable to create schemas, extensions, collections, indexes, databases, containers or volumes.
