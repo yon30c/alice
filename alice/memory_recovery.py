@@ -13,22 +13,11 @@ from uuid import UUID
 from sqlalchemy import text
 
 from .memory import validate_memory_scope
-from .memory_gateway import (
-    MemoryGatewayError,
-    _MEMORY_OPERATION_LOCK,
-    _authorize_owner,
-    _resolve_owned_dataset,
-    _verify_active_memory_store,
-)
+from .memory_gateway import MemoryGatewayError, _MEMORY_OPERATION_LOCK
 from .memory_identity import (
     AuthorizedMemoryContext,
     authorized_owner_connection,
 )
-
-
-_MAX_LANCEDB_DIAGNOSTIC_BYTES = 512 * 1024 * 1024
-_MAX_LANCEDB_DIAGNOSTIC_ROWS = 2_000_000
-_MAX_LANCEDB_TABLES = 1000
 
 
 def _inspect_ladybug_read_only(database_path: Path) -> dict[str, Any]:
@@ -63,15 +52,6 @@ def _inspect_ladybug_read_only(database_path: Path) -> dict[str, Any]:
         # Native errors may contain local paths, query text or implementation details.
         return {"status": "error"}
 
-
-def _inspect_lancedb_read_only(database_path: Path) -> dict[str, Any]:
-    """Refuse native LanceDB inspection until a no-write open mode is verified.
-
-    lancedb.connect() in the pinned runtime has no proven read-only contract.
-    Query-only usage after connecting is not sufficient to establish that opening
-    the database itself cannot create or modify local metadata.
-    """
-    return {"status": "read_only_api_unverified"}
 
 def _normalize_dataset_selector(dataset_ref: str | UUID) -> tuple[str, str]:
     if isinstance(dataset_ref, UUID):
