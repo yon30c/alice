@@ -404,6 +404,77 @@ class MemoryGateway:
             except Exception:
                 raise MemoryGatewayError("Alice could not retrieve the requested private memories.") from None
 
+    async def list_memory_items(
+        self, dataset_ref: str | UUID, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """List safe metadata and stable IDs for items in one owned dataset."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise MemoryGatewayError("Memory item limit must be between 1 and 100.")
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            dataset_id, _ = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _authorize_dataset(dataset_id)
+            from sqlalchemy import select
+            from cognee.infrastructure.databases.relational import get_relational_engine
+            from cognee.modules.data.models import Data
+            db_engine = get_relational_engine()
+            async with db_engine.get_async_session() as session:
+                rows = (
+                    await session.execute(
+                        select(
+                            Data.id, Data.name, Data.label, Data.content_hash,
+                            Data.created_at, Data.token_count,
+                        )
+                        .where(
+                            Data.dataset_id == dataset_id,
+                            Data.owner_id == user.id,
+                            Data.tenant_id == owner_authorized.context.tenant_id,
+                        )
+                        .order_by(Data.created_at.desc(), Data.id)
+                        .limit(limit)
+                    )
+                ).all()
+                return [
+                    {
+                        "id": str(row.id),
+                        "name": row.name,
+                        "label": row.label,
+                        "content_hash": row.content_hash,
+                        "created_at": row.created_at.isoformat() if row.created_at else None,
+                        "token_count": row.token_count,
+                    }
+                    for row in rows
+                ]
+
+    async def rebuild_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
+        """Rebuild graph/vector indexes from the dataset's retained source records."""
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            dataset_id, dataset_name = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _authorize_dataset(dataset_id)
+            try:
+                from cognee.api.v1.cognify.cognify import cognify as cognee_cognify
+                result = await cognee_cognify(
+                    datasets=[dataset_id],
+                    user=user,
+                    run_in_background=False,
+                    raise_on_error=True,
+                )
+                return {
+                    "status": "rebuilt",
+                    "dataset_id": str(dataset_id),
+                    "dataset_name": dataset_name,
+                    "pipeline_result_count": len(result) if hasattr(result, "__len__") else None,
+                }
+            except Exception:
+                raise MemoryGatewayError(
+                    "Alice could not rebuild the selected dataset's derived memory."
+                ) from None
+
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
         """Forget one owned item, including its managed raw content."""
         if not isinstance(data_id, UUID):
