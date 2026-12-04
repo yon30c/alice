@@ -429,13 +429,13 @@ def inspect_bootstrap_records(
             "FAIL" if service_capability_grants + service_role_capability_grants > 0 else "PASS"
         ),
         evidence=(
-            "Service identity does not resolve; effective administrative capabilities were not checked."
+            "Service identity does not resolve; effective capability grants were not checked."
             if service is None else
             "Capability grants are assigned directly or through one or more roles."
             if service_capability_grants + service_role_capability_grants > 0 else
             "No capability grants are assigned directly or through roles."
         ),
-        remediation=None if service is None or service_capability_grants + service_role_capability_grants == 0 else "Remove administrative capability grants from the service user and its assigned roles under operator review.",
+        remediation=None if service is None or service_capability_grants + service_role_capability_grants == 0 else "Remove all capability grants from the service user and its assigned roles under operator review.",
     ))
     checks.append(CheckResult(
         id="identity.service_user",
