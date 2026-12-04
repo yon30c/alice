@@ -129,7 +129,12 @@ def _read_storage_root(name: str) -> str:
         raise MemoryIdentityConfigurationError(
             f"Required memory storage setting {name} must be absolute."
         )
-    return str(path.resolve())
+    try:
+        return str(path.resolve())
+    except (OSError, RuntimeError, ValueError):
+        raise MemoryIdentityConfigurationError(
+            f"Required memory storage setting {name} could not be canonicalized."
+        ) from None
 
 
 def resolve_memory_identity() -> ResolvedMemoryIdentity:
@@ -158,10 +163,12 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
 
     system_root_directory = _read_storage_root("SYSTEM_ROOT_DIRECTORY")
     data_root_directory = _read_storage_root("DATA_ROOT_DIRECTORY")
+    system_root = Path(system_root_directory)
+    data_root = Path(data_root_directory)
     if (
-        system_root_directory == data_root_directory
-        or system_root_directory.startswith(data_root_directory.rstrip("/") + "/")
-        or data_root_directory.startswith(system_root_directory.rstrip("/") + "/")
+        system_root == data_root
+        or system_root in data_root.parents
+        or data_root in system_root.parents
     ):
         raise MemoryIdentityConfigurationError(
             "Cognee data and system roots must be separate directories."
