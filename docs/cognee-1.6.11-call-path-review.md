@@ -448,3 +448,42 @@ The indexing run has its own rollback. A failure in entity extraction can leave 
 - Keep Cognee/Alembic migrations and schema/extension/index/constraint DDL operator-controlled.
 
 No database privileges were changed. The exact runtime grant plan remains blocked until we compare the installed schema and verify the selected Ladybug/LanceDB adapter's capabilities and initialization path.
+
+
+
+## Embedded Ladybug/LanceDB adapter and filesystem boundary — source trace
+
+This section is based on Cognee 1.6.11 at pinned upstream commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. It is a source review, not a runtime validation.
+
+### Ladybug graph adapter
+
+- `LadybugAdapter` implements graph-provenance metadata and lookup methods: it creates/uses a dedicated `GraphMetadata` table, stores the delete-mode/provenance-version markers, and exposes source-ref lookups plus node/edge delete evidence. The unified engine supports graph-provenance deletion when both graph and vector engines are present. The marker must be present and match; an unmarked/older graph follows the legacy path. Keep the runtime startup/preflight check strict and fail closed if marker/capability checks fail.
+- Opening a local database creates/ensures `Node`, `EDGE` and `GraphMetadata` tables. These are local graph-file schema operations, not PostgreSQL DDL. Ladybug also runs an initialization path for its JSON extension.
+- The JSON extension loader tries (1) load by name, (2) the exact engine-requested binary bundled in `cognee_db_workers/ladybug_extensions`, and (3) remote `INSTALL JSON`. Cognee's own README says binaries are not committed to git and are fetched during packaging. Therefore a normal Linux install may still attempt network access at runtime if the matching bundled binary is absent or cannot load. Alice must verify the exact extension binary is present and compatible before startup, and must replace/disable the remote fallback so missing/incompatible artifacts fail closed. Never guess or hand-place a binary version.
+- Initialization can perform recovery mutations: on a WAL-related open error it removes the `.wal` file and retries; other runtime errors can invoke Ladybug migration into a replacement database and retry. These actions are inside the dedicated graph database, but they are still automatic data-repair behavior. For v0.1, do not silently accept this on ordinary recall/startup. Require an operator-controlled upgrade/recovery path or a narrowly reviewed adapter policy; fail closed on corruption/version mismatch.
+- Dataset deletion evicts cached graph engines before removing the dataset file through Cognee's file-storage abstraction. The graph handler builds its storage root from `SYSTEM_ROOT_DIRECTORY/databases/<owner UUID>`; the file abstraction canonicalizes paths and blocks traversal/symlink escapes relative to that root.
+
+### LanceDB vector adapter
+
+- `LanceDBDatasetDatabaseHandler` derives the local store as `SYSTEM_ROOT_DIRECTORY/databases/<owner UUID>/<dataset UUID>.lance.db`. Dataset deletion evicts cached vector engines and removes that store through the file-storage abstraction.
+- `create_data_points()` automatically creates a missing collection. On recognized schema-drift errors it invokes an in-place schema evolution routine and retries the write. These mutations are confined to the connected LanceDB store when its URL has been validated; they do not require PostgreSQL schema/role administration.
+- The normal cognify completion path invokes bounded vector compaction. It rewrites fragments and prunes old versions in the local LanceDB store; no background compactor is started by this method. This is an expected local-storage maintenance operation, but must be included in disk-space and interruption/recovery planning.
+- The adapter's broad `prune()` method deletes all rows, drops every collection and removes the local store. It is not a normal per-memory operation and must never be exposed through MemoryGateway or model-callable tools.
+- Dataset deletion uses `dirname(dataset_database.vector_database_url)` as the file-storage root, then removes `vector_database_name`. The file-storage helper blocks traversal only relative to the root it is given; it does not prove that this root is Alice's configured memory directory. Consequently Alice must independently validate the stored vector URL and name against the exact canonical expected path under its dedicated system root (owner UUID and dataset UUID), reject absolute/remote/unexpected URLs and symlink escapes, and only then call Cognee deletion. The same canonical-path check is required before opening a graph/vector store.
+
+### Filesystem and process boundary
+
+- Set explicit absolute `SYSTEM_ROOT_DIRECTORY` (and review `DATA_ROOT_DIRECTORY`, cache, logs and repos roots separately). Do not rely on Cognee's defaults under the process home directory.
+- The Alice service account should own only its dedicated memory root and have no sudo, Docker socket, or write access to unrelated service/configuration directories. PostgreSQL remains a separate least-privilege boundary.
+- Canonicalize every server-resolved dataset path and require exact expected owner/dataset-derived paths before open, delete, migration or compaction. Validate both the configured root and the final path; do not trust a database URL/name merely because it came from Cognee metadata.
+- Keep Cognee's global `prune()`, global cleanup, arbitrary path APIs, remote storage URLs, code/repository ingestion and user-selected storage/provider configuration out of the gateway.
+- Alice may freely manage her own memory data and dataset lifecycle under the previously approved personal-memory policy. The restriction here is not human confirmation for ordinary memory deletion; it is preventing a malformed or tampered storage target from redirecting those operations outside Alice's dedicated memory boundary.
+
+### Remaining gates
+
+1. Verify the installed wheel contains the exact Ladybug JSON extension binary requested by its native engine, and ensure runtime cannot fall back to remote installation.
+2. Decide and implement the narrowly scoped Ladybug initialization/recovery policy so ordinary open/recall cannot silently delete WAL or migrate graph files.
+3. Validate graph-provenance marker/capability on the actual opened Ladybug database and verify rollback routes through graph provenance.
+4. Validate canonical graph/vector URLs against the dedicated root before any Cognee open/delete call.
+5. Confirm the actual LanceDB schema-evolution and compaction behavior on the installed versions, including interruption/recovery and storage growth.
+6. Only after these gates, complete the PostgreSQL DML matrix and runtime identity/ACL implementation. No database grants, provider settings, filesystem paths or server services are changed by this source review.
