@@ -429,6 +429,65 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
         return await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
 
 
+def _validate_derived_store_paths(
+    authorized: AuthorizedMemoryContext,
+    dataset_id: UUID,
+) -> tuple[Path, Path]:
+    """Reject symlinks, wrong path types and pending checkpoints before store removal."""
+    system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
+    databases_root = system_root / "databases"
+    owner_root = databases_root / str(authorized.context.service_user_id)
+    graph_path = owner_root / f"{dataset_id}.lbug"
+    vector_path = owner_root / f"{dataset_id}.lance.db"
+
+    def state(path: Path, expected: str) -> str:
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "inaccessible"
+        if stat.S_ISLNK(mode):
+            return "symlink"
+        if expected == "directory" and stat.S_ISDIR(mode):
+            return "present"
+        if expected == "file" and stat.S_ISREG(mode):
+            return "present"
+        return "wrong_type"
+
+    for path, expected in (
+        (databases_root, "directory"),
+        (owner_root, "directory"),
+        (graph_path, "file"),
+        (Path(f"{graph_path}.wal"), "file"),
+        (Path(f"{graph_path}.lock"), "file"),
+        (vector_path, "directory"),
+    ):
+        if state(path, expected) not in ("present", "missing"):
+            raise MemoryGatewayError(
+                "A dataset memory path is a symlink, inaccessible, or has an unexpected type."
+            )
+
+    checkpoint_paths = (
+        Path(f"{graph_path}.wal.checkpoint"),
+        Path(f"{graph_path}.shadow"),
+        Path(f"{graph_path}.pinned.tmp"),
+        Path(f"{graph_path}.checkpoint.intent.lock"),
+        Path(f"{graph_path}.checkpoint.apply.lock"),
+    )
+    if any(state(path, "file") != "missing" for path in checkpoint_paths):
+        raise MemoryGatewayError(
+            "A Ladybug checkpoint is pending; its recovery artifacts were preserved."
+        )
+
+    for candidate in (databases_root, owner_root, graph_path, vector_path):
+        if candidate == system_root or system_root not in candidate.parents:
+            raise MemoryGatewayError(
+                "A dataset memory path is outside Alice's authorized system root."
+            )
+    return graph_path, vector_path
+
+
 async def _drop_dataset_derived_stores(
     authorized: AuthorizedMemoryContext,
     dataset_id: UUID,
@@ -448,12 +507,9 @@ async def _drop_dataset_derived_stores(
     expected_owner = authorized.context.service_user_id
     expected_graph_name = f"{dataset_id}.lbug"
     expected_vector_name = f"{dataset_id}.lance.db"
-    owner_root = (
-        Path(authorized.storage.system_root_directory)
-        / "databases"
-        / str(expected_owner)
-    ).resolve(strict=False)
-    expected_vector_path = (owner_root / expected_vector_name).resolve(strict=False)
+    _, expected_vector_path = _validate_derived_store_paths(
+        authorized, dataset_id
+    )
 
     db_engine = get_relational_engine()
     async with db_engine.get_async_session() as session:
