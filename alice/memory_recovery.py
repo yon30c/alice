@@ -527,6 +527,61 @@ def _validate_derived_store_paths(
     return graph_path, vector_path
 
 
+def _remove_dropped_graph_files(
+    authorized: AuthorizedMemoryContext,
+    dataset_id: UUID,
+) -> None:
+    """Remove only known regular-file companions left after Cognee evicts a store."""
+    system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
+    owner_root = (
+        system_root / "databases" / str(authorized.context.service_user_id)
+    )
+    graph_path = owner_root / f"{dataset_id}.lbug"
+    vector_path = owner_root / f"{dataset_id}.lance.db"
+
+    for candidate in (
+        graph_path,
+        Path(f"{graph_path}.wal"),
+        Path(f"{graph_path}.lock"),
+        Path(f"{graph_path}.wal.checkpoint"),
+        Path(f"{graph_path}.shadow"),
+        Path(f"{graph_path}.pinned.tmp"),
+        Path(f"{graph_path}.checkpoint.intent.lock"),
+        Path(f"{graph_path}.checkpoint.apply.lock"),
+    ):
+        try:
+            mode = candidate.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise MemoryGatewayError(
+                "A dataset graph-store companion could not be inspected safely."
+            ) from None
+        if not stat.S_ISREG(mode):
+            raise MemoryGatewayError(
+                "A dataset graph-store companion is not a regular file; it was preserved."
+            )
+        try:
+            candidate.unlink()
+        except OSError:
+            raise MemoryGatewayError(
+                "A dataset graph-store companion could not be removed."
+            ) from None
+
+    try:
+        vector_mode = vector_path.lstat().st_mode
+    except FileNotFoundError:
+        vector_mode = None
+    except OSError:
+        raise MemoryGatewayError(
+            "The dataset vector-store path could not be verified after removal."
+        ) from None
+    if vector_mode is not None:
+        raise MemoryGatewayError(
+            "The dataset vector store remains after Cognee's scoped removal."
+        )
+
+
 async def _drop_dataset_derived_stores(
     authorized: AuthorizedMemoryContext,
     dataset_id: UUID,
@@ -593,6 +648,7 @@ async def _drop_dataset_derived_stores(
     vector_handler = get_vector_dataset_database_handler(metadata)
     await graph_handler["handler_instance"].delete_dataset(metadata)
     await vector_handler["handler_instance"].delete_dataset(metadata)
+    _remove_dropped_graph_files(authorized, dataset_id)
 
 
 async def rebuild_dataset_from_sources(dataset_id: UUID, user: Any) -> None:
