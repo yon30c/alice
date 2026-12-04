@@ -256,6 +256,37 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             "Cognee runtime role has write access outside the reviewed memory tables."
         )
 
+    extra_reads = connection.execute(
+        text(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname NOT LIKE 'pg_%'
+                  AND n.nspname <> 'information_schema'
+                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                  AND NOT (n.nspname = :schema AND c.relname IN ({quoted_names}))
+                  AND (
+                    has_table_privilege(current_user, c.oid, 'SELECT')
+                    OR EXISTS (
+                        SELECT 1 FROM pg_attribute a
+                        WHERE a.attrelid = c.oid AND a.attnum > 0
+                          AND NOT a.attisdropped
+                          AND has_column_privilege(
+                              current_user, c.oid, a.attnum, 'SELECT'
+                          )
+                    )
+                  )
+            )
+            """
+        ),
+        {"schema": schema},
+    ).scalar_one()
+    if extra_reads is True:
+        raise CogneeDatabaseIdentityError(
+            "Cognee runtime role has read access outside the reviewed memory tables."
+        )
+
 
 async def verify_cognee_runtime_configuration(
     authorized: AuthorizedMemoryContext,
