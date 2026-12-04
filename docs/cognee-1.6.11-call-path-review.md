@@ -625,3 +625,42 @@ The pinned LanceDB adapter exposes `get_collection_names()` and `get_data_point_
 
 The reconciliation audit is based on these exact pinned adapter contracts. It does not infer ownership from vector payload text, and it does not delete or repair any row. Unknown collections, malformed index metadata, or incomplete graph snapshots prevent a fully consistent result. Upgrading Cognee requires rechecking these source methods and ID conventions before retaining the audit as authoritative.
 
+
+
+### Dataset lifecycle ordering and partial-failure boundaries
+
+The pinned source at `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805` was traced through `create_dataset()`, `create_authorized_dataset()`, `get_or_create_dataset_database()`, the Ladybug/LanceDB dataset handlers, and `delete_dataset()`.
+
+**Creation findings**
+
+- `create_dataset()` commits the Dataset row before returning. `create_authorized_dataset()` then calls `give_permission_on_dataset()` separately for each permission; each ACL helper call uses its own session and commit. The public helper therefore does not provide atomic dataset-plus-ACL creation.
+- The public helper's permission tuple is `read`, `write`, `delete`, `share`. Its permission helper creates a missing Permission catalogue row, so it is incompatible with Alice's closed ACL and runtime DML contract.
+- `get_or_create_dataset_database()` calls the graph handler, then the vector handler, and only afterward inserts and commits the DatasetDatabase row. In the selected handlers, Ladybug's `create_dataset()` returns deterministic metadata only; it does not create the graph database file. LanceDB's `create_dataset()` ensures the owner-level databases directory exists and returns the deterministic per-dataset URL; it does not create the vector database file. The DatasetDatabase row is therefore the durable registration of the pair, not proof that both physical stores already exist.
+- If the metadata-row insert fails, the expected residue from these two handlers is at most the already-created shared owner directory. Alice must not remove that directory because it is shared by other datasets. Do not classify it as an orphan database or perform filesystem cleanup based only on the absence of one DatasetDatabase row.
+- Concurrent first-use provisioning may run both handlers, but both derive the same names from the trusted dataset UUID and owner. The primary-key conflict path re-reads and returns the winning DatasetDatabase row. Alice must still serialize its own dataset lifecycle and verify the returned row's exact owner/provider/handler/names/URLs before entering Cognee context.
+- The Alice creation adapter must resolve the existing `read`, `write`, and `delete` Permission rows first, fail before creating a Dataset if any are missing, and insert the Dataset and exactly those three ACL rows in one PostgreSQL transaction. It must not call `create_authorized_dataset()`, `give_permission_on_dataset()`, or create Permission rows. A uniqueness race may be reconciled only by re-reading the exact owner/tenant/name identity and verifying all three ACL rows; never broaden the lookup.
+
+**Deletion findings**
+
+The pinned `delete_dataset()` is a multi-phase workflow, not one atomic transaction across PostgreSQL and embedded files:
+
+1. In its first relational session it resolves DatasetDatabase and the dataset's Data IDs.
+2. It removes the dataset's route entries from Cognee's deployment-global routing store.
+3. If DatasetDatabase exists, it invokes the graph handler's physical deletion, then the vector handler's physical deletion.
+4. It commits the first relational session. The DatasetDatabase row itself is not explicitly deleted here.
+5. It deletes each Data entity in separate calls, including the associated evidence/source-file reference-count behavior.
+6. In a final relational session it deletes the Dataset ORM object. The DatasetDatabase row is removed by its dataset foreign-key cascade; ACL and dataset-configuration rows rely on ORM relationship cascades.
+
+Consequences and required Alice behavior:
+
+- Route cleanup failure occurs before either per-dataset store is deleted and must abort the operation. Do not skip it and report complete forgetting.
+- A graph deletion followed by a vector deletion failure can leave the graph store absent, vector store present, route entries already removed, and PostgreSQL source rows plus Dataset row still present. Report a partial deletion, retain the relational source inventory, and allow a later exact-dataset retry after repeating owner/tenant/ACL/metadata/path checks.
+- A failure after the first relational commit but during Data-entity deletion can leave some source rows/files removed and others present while the Dataset row remains. Reconcile the actual remaining source IDs and file references; never infer completion from the first commit or from a handler return.
+- A failure during the final Dataset delete can leave the Dataset row and its ACL/configuration relations even though stores and some/all source rows have already been removed. Treat this as partial and reconcile before retrying.
+- The graph and vector handlers derive filesystem targets from DatasetDatabase metadata. Alice must validate exact owner-derived canonical paths, no symlink traversal, expected per-dataset filenames, and the approved handler tuple before invoking either deletion handler. Never let untrusted metadata redirect these handlers.
+- The deployment-global route store is separate from each per-dataset LanceDB file. Its exact canonical path and dataset-scoped route IDs must be validated before deletion; a failure to validate it blocks the operation before physical store removal.
+- Retry is permitted only against the same already-authorized dataset and its current remaining source IDs. Re-read Dataset, DatasetDatabase, ACLs, data IDs, source paths and route prerequisites under the lifecycle lock. Never use global `prune()`, broad directory deletion, owner-root removal, or cross-dataset cleanup.
+- If DatasetDatabase is absent, do not guess physical store names and do not scan/delete similarly named files. Report the missing metadata and require the separately reviewed orphan-reconciliation path; no destructive filesystem inference is permitted.
+- The source-level ordering does not establish deployed FK/ORM cascade behavior. Confirm the installed schema's DatasetDatabase FK and Dataset relationships before applying grants or treating final cascades as proven.
+
+This trace corrects an earlier risk assumption: first-use handler execution for the selected Ladybug/LanceDB pair does not eagerly create both physical databases. It does not make the workflow atomic; the deletion sequence remains explicitly partial-failure-prone and must be represented as such by MemoryGateway.
