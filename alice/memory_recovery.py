@@ -1,277 +1,365 @@
 """Read-only diagnostics and guarded recovery for Alice-owned memory datasets."""
 
 from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
 from pathlib import Path
 import stat
 from typing import Any
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from sqlalchemy import text
 
-from .memory_gateway import (
-    MemoryGatewayError,
-    _MEMORY_OPERATION_LOCK,
-    _authorize_owner,
-    _resolve_owned_dataset,
+from .memory import validate_memory_scope
+from .memory_gateway import MemoryGatewayError, _MEMORY_OPERATION_LOCK
+from .memory_identity import (
+    AuthorizedMemoryContext,
+    authorized_owner_connection,
 )
 
 
-async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
-    """Inspect one owner-scoped dataset without creating, deleting, or changing stores."""
-    async with _MEMORY_OPERATION_LOCK:
-        owner, user = await _authorize_owner()
-        dataset_id, dataset_name = await _resolve_owned_dataset(
-            user, owner.context.tenant_id, dataset_ref
+def _normalize_dataset_selector(dataset_ref: str | UUID) -> tuple[str, str]:
+    if isinstance(dataset_ref, UUID):
+        return "id", str(dataset_ref)
+    if not isinstance(dataset_ref, str):
+        raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
+    value = dataset_ref.strip()
+    if (
+        not value
+        or len(value) > 120
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        raise MemoryGatewayError("Dataset selector is empty, too long, or invalid.")
+    try:
+        return "id", str(UUID(value))
+    except ValueError:
+        return "name", value
+
+
+def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
+    selector_kind, selector_value = _normalize_dataset_selector(dataset_ref)
+    with authorized_owner_connection() as (owner, connection):
+        selector_column = "id" if selector_kind == "id" else "name"
+        dataset_rows = (
+            connection.execute(
+                text(
+                    f"""
+                    SELECT id::text AS id, name,
+                           owner_id::text AS owner_id,
+                           tenant_id::text AS tenant_id
+                    FROM datasets
+                    WHERE {selector_column} = :selector
+                      AND owner_id = :owner_id
+                      AND tenant_id = :tenant_id
+                    """
+                ),
+                {
+                    "selector": selector_value,
+                    "owner_id": str(owner.context.service_user_id),
+                    "tenant_id": str(owner.context.tenant_id),
+                },
+            )
+            .mappings()
+            .all()
+        )
+        if not dataset_rows:
+            raise MemoryGatewayError("The requested Alice-owned dataset does not exist.")
+        if len(dataset_rows) != 1:
+            raise MemoryGatewayError("The requested Alice-owned dataset name is ambiguous.")
+
+        dataset_row = dataset_rows[0]
+        dataset_id = UUID(dataset_row["id"])
+        dataset_context = replace(owner.context, dataset_id=dataset_id)
+        authorization = validate_memory_scope(
+            connection, dataset_context, owner.storage
+        )
+        authorized = AuthorizedMemoryContext(
+            context=dataset_context,
+            storage=owner.storage,
+            authorization=authorization,
+            database_identity=owner.database_identity,
         )
 
-        from cognee.infrastructure.databases.relational import get_relational_engine
-
-        engine = get_relational_engine().engine
-        async with engine.connect() as connection:
-            await connection.execute(text("SET TRANSACTION READ ONLY"))
-            dataset_row = (
-                await connection.execute(
-                    text(
-                        """
-                        SELECT id::text AS id, owner_id::text AS owner_id,
-                               tenant_id::text AS tenant_id
-                        FROM datasets WHERE id = :dataset_id
-                        """
-                    ),
-                    {"dataset_id": str(dataset_id)},
-                )
-            ).mappings().one_or_none()
-            metadata = (
-                await connection.execute(
-                    text(
-                        """
-                        SELECT owner_id::text AS owner_id,
-                               graph_database_provider, graph_database_name,
-                               graph_database_url, graph_dataset_database_handler,
-                               vector_database_provider, vector_database_name,
-                               vector_database_url, vector_dataset_database_handler
-                        FROM dataset_database WHERE dataset_id = :dataset_id
-                        """
-                    ),
-                    {"dataset_id": str(dataset_id)},
-                )
-            ).mappings().one_or_none()
-            acl_rows = (
-                await connection.execute(
-                    text(
-                        """
-                        SELECT a.principal_id::text AS principal_id,
-                               p.name AS permission_name, count(*) AS row_count
-                        FROM acls a
-                        JOIN permissions p ON p.id = a.permission_id
-                        WHERE a.dataset_id = :dataset_id
-                        GROUP BY a.principal_id, p.name
-                        """
-                    ),
-                    {"dataset_id": str(dataset_id)},
-                )
-            ).mappings().all()
-            source_count = (
-                await connection.execute(
-                    text(
-                        """
-                        SELECT count(*)
-                        FROM data
-                        WHERE dataset_id = :dataset_id
-                          AND owner_id = :owner_id
-                          AND tenant_id = :tenant_id
-                        """
-                    ),
-                    {
-                        "dataset_id": str(dataset_id),
-                        "owner_id": str(user.id),
-                        "tenant_id": str(owner.context.tenant_id),
-                    },
-                )
-            ).scalar_one()
-            source_rows = (
-                await connection.execute(
-                    text(
-                        """
-                        SELECT raw_data_location
-                        FROM data
-                        WHERE dataset_id = :dataset_id
-                          AND owner_id = :owner_id
-                          AND tenant_id = :tenant_id
-                        ORDER BY id
-                        LIMIT 10001
-                        """
-                    ),
-                    {
-                        "dataset_id": str(dataset_id),
-                        "owner_id": str(user.id),
-                        "tenant_id": str(owner.context.tenant_id),
-                    },
-                )
-            ).mappings().all()
-
-        source_files_verified = source_count <= 10000
-        source_files_verified = source_count <= 10000
-        if source_files_verified:
-            from urllib.parse import unquote, urlsplit
-
-            data_root = Path(owner.storage.data_root_directory).resolve(strict=True)
-            for source_row in source_rows:
-                location = source_row["raw_data_location"]
-                if not isinstance(location, str):
-                    source_files_verified = False
-                    break
-                parsed = urlsplit(location)
-                if (
-                    parsed.scheme != "file"
-                    or parsed.netloc
-                    or parsed.query
-                    or parsed.fragment
-                    or not parsed.path.startswith("/")
-                ):
-                    source_files_verified = False
-                    break
-                try:
-                    source_path = Path(unquote(parsed.path)).resolve(strict=True)
-                except (OSError, RuntimeError, ValueError):
-                    source_files_verified = False
-                    break
-                if (
-                    source_path == data_root
-                    or data_root not in source_path.parents
-                    or not source_path.is_file()
-                ):
-                    source_files_verified = False
-                    break
-
-        expected_acl = {
-            (str(user.id), "read"): 1,
-            (str(user.id), "write"): 1,
-            (str(user.id), "delete"): 1,
-        }
-        actual_acl = {
-            (str(row["principal_id"]), row["permission_name"]): int(row["row_count"])
-            for row in acl_rows
-        }
-        acl_valid = actual_acl == expected_acl
-
-        system_root = Path(owner.storage.system_root_directory).resolve(strict=True)
-        owner_root = (
-            system_root / "databases" / str(owner.context.service_user_id)
-        ).resolve(strict=False)
-        # Keep the final component lexical so lstat() below can detect a
-        # symlink instead of silently resolving through it.
-        expected_graph = owner_root / f"{dataset_id}.lbug"
-        expected_vector = owner_root / f"{dataset_id}.lance.db"
-        for candidate in (owner_root, expected_graph, expected_vector):
-            if candidate == system_root or system_root not in candidate.parents:
-                raise MemoryGatewayError(
-                    "Dataset storage paths cannot be proven to remain inside Alice's memory root."
-                )
-
-        metadata_valid = bool(
-            dataset_row
-            and dataset_row["owner_id"] == str(user.id)
-            and dataset_row["tenant_id"] == str(owner.context.tenant_id)
-            and metadata
-            and metadata["owner_id"] == str(user.id)
-            and metadata["graph_database_provider"] == owner.storage.graph_provider
-            and metadata["graph_database_name"] == f"{dataset_id}.lbug"
-            and metadata["graph_database_url"] in ("", None)
-            and metadata["graph_dataset_database_handler"] == owner.storage.graph_handler
-            and metadata["vector_database_provider"] == owner.storage.vector_provider
-            and metadata["vector_database_name"] == f"{dataset_id}.lance.db"
-            and metadata["vector_dataset_database_handler"] == owner.storage.vector_handler
+        metadata = (
+            connection.execute(
+                text(
+                    """
+                    SELECT owner_id::text AS owner_id,
+                           graph_database_provider, graph_database_name,
+                           graph_database_url, graph_dataset_database_handler,
+                           vector_database_provider, vector_database_name,
+                           vector_database_url, vector_dataset_database_handler
+                    FROM dataset_database WHERE dataset_id = :dataset_id
+                    """
+                ),
+                {"dataset_id": str(dataset_id)},
+            )
+            .mappings()
+            .one_or_none()
         )
-        vector_path_valid = False
-        if metadata and isinstance(metadata["vector_database_url"], str):
+        acl_rows = (
+            connection.execute(
+                text(
+                    """
+                    SELECT a.principal_id::text AS principal_id,
+                           p.name AS permission_name, count(*) AS row_count
+                    FROM acls a
+                    JOIN permissions p ON p.id = a.permission_id
+                    WHERE a.dataset_id = :dataset_id
+                    GROUP BY a.principal_id, p.name
+                    """
+                ),
+                {"dataset_id": str(dataset_id)},
+            )
+            .mappings()
+            .all()
+        )
+        source_count = connection.execute(
+            text(
+                """
+                SELECT count(*)
+                FROM data
+                WHERE dataset_id = :dataset_id
+                  AND owner_id = :owner_id
+                  AND tenant_id = :tenant_id
+                """
+            ),
+            {
+                "dataset_id": str(dataset_id),
+                "owner_id": str(owner.context.service_user_id),
+                "tenant_id": str(owner.context.tenant_id),
+            },
+        ).scalar_one()
+        source_rows = (
+            connection.execute(
+                text(
+                    """
+                    SELECT raw_data_location
+                    FROM data
+                    WHERE dataset_id = :dataset_id
+                      AND owner_id = :owner_id
+                      AND tenant_id = :tenant_id
+                    ORDER BY id
+                    LIMIT 10001
+                    """
+                ),
+                {
+                    "dataset_id": str(dataset_id),
+                    "owner_id": str(owner.context.service_user_id),
+                    "tenant_id": str(owner.context.tenant_id),
+                },
+            )
+            .mappings()
+            .all()
+        )
+
+    source_files_verified = source_count <= 10000
+    if source_files_verified:
+        data_root = Path(authorized.storage.data_root_directory).resolve(strict=True)
+        for source_row in source_rows:
+            location = source_row["raw_data_location"]
+            if not isinstance(location, str):
+                source_files_verified = False
+                break
+            parsed = urlsplit(location)
+            if (
+                parsed.scheme != "file"
+                or parsed.netloc
+                or parsed.query
+                or parsed.fragment
+                or not parsed.path.startswith("/")
+            ):
+                source_files_verified = False
+                break
             try:
-                vector_path_valid = (
-                    Path(metadata["vector_database_url"]).resolve(strict=False)
-                    == expected_vector
-                )
+                source_path = Path(unquote(parsed.path)).resolve(strict=True)
             except (OSError, RuntimeError, ValueError):
-                vector_path_valid = False
+                source_files_verified = False
+                break
+            if (
+                source_path == data_root
+                or data_root not in source_path.parents
+                or not source_path.is_file()
+            ):
+                source_files_verified = False
+                break
 
-        def observe_path(path: Path, expected_kind: str) -> str:
-            try:
-                mode = path.lstat().st_mode
-            except FileNotFoundError:
-                return "missing"
-            except OSError:
-                return "inaccessible"
-            if stat.S_ISLNK(mode):
-                return "symlink"
-            if expected_kind == "file" and stat.S_ISREG(mode):
-                return "present"
-            if expected_kind == "directory" and stat.S_ISDIR(mode):
-                return "present"
-            return "wrong_type"
+    expected_acl = {
+        (str(authorized.context.service_user_id), "read"): 1,
+        (str(authorized.context.service_user_id), "write"): 1,
+        (str(authorized.context.service_user_id), "delete"): 1,
+    }
+    actual_acl = {
+        (str(row["principal_id"]), row["permission_name"]): int(row["row_count"])
+        for row in acl_rows
+    }
+    acl_valid = actual_acl == expected_acl
 
-        graph_state = observe_path(expected_graph, "file")
-        vector_state = observe_path(expected_vector, "directory")
-        graph_wal_state = observe_path(Path(f"{expected_graph}.wal"), "file")
-        graph_lock_state = observe_path(Path(f"{expected_graph}.lock"), "file")
-        store_paths_safe = all(
-            state in ("present", "missing")
-            for state in (
-                graph_state, vector_state, graph_wal_state, graph_lock_state
+    system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
+    owner_root = (
+        system_root / "databases" / str(authorized.context.service_user_id)
+    ).resolve(strict=False)
+    # Keep final components lexical so lstat() can detect leaf symlinks.
+    expected_graph = owner_root / f"{dataset_id}.lbug"
+    expected_vector = owner_root / f"{dataset_id}.lance.db"
+    for candidate in (owner_root, expected_graph, expected_vector):
+        if candidate == system_root or system_root not in candidate.parents:
+            raise MemoryGatewayError(
+                "Dataset storage paths cannot be proven to remain inside Alice's memory root."
             )
+
+    metadata_valid = bool(
+        dataset_row["owner_id"] == str(authorized.context.service_user_id)
+        and dataset_row["tenant_id"] == str(authorized.context.tenant_id)
+        and metadata
+        and metadata["owner_id"] == str(authorized.context.service_user_id)
+        and metadata["graph_database_provider"] == authorized.storage.graph_provider
+        and metadata["graph_database_name"] == f"{dataset_id}.lbug"
+        and metadata["graph_database_url"] in ("", None)
+        and metadata["graph_dataset_database_handler"] == authorized.storage.graph_handler
+        and metadata["vector_database_provider"] == authorized.storage.vector_provider
+        and metadata["vector_database_name"] == f"{dataset_id}.lance.db"
+        and metadata["vector_dataset_database_handler"] == authorized.storage.vector_handler
+    )
+    vector_path_valid = False
+    if metadata and isinstance(metadata["vector_database_url"], str):
+        try:
+            vector_path_valid = (
+                Path(metadata["vector_database_url"]).resolve(strict=False)
+                == expected_vector
+            )
+        except (OSError, RuntimeError, ValueError):
+            vector_path_valid = False
+
+    def observe_path(path: Path, expected_kind: str) -> str:
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "inaccessible"
+        if stat.S_ISLNK(mode):
+            return "symlink"
+        if expected_kind == "file" and stat.S_ISREG(mode):
+            return "present"
+        if expected_kind == "directory" and stat.S_ISDIR(mode):
+            return "present"
+        return "wrong_type"
+
+    graph_state = observe_path(expected_graph, "file")
+    vector_state = observe_path(expected_vector, "directory")
+    graph_wal_state = observe_path(Path(f"{expected_graph}.wal"), "file")
+    graph_checkpoint_wal_state = observe_path(
+        Path(f"{expected_graph}.wal.checkpoint"), "file"
+    )
+    graph_shadow_state = observe_path(Path(f"{expected_graph}.shadow"), "file")
+    graph_pinned_marker_state = observe_path(
+        Path(f"{expected_graph}.pinned.tmp"), "file"
+    )
+    graph_lock_state = observe_path(Path(f"{expected_graph}.lock"), "file")
+    graph_checkpoint_intent_lock_state = observe_path(
+        Path(f"{expected_graph}.checkpoint.intent.lock"), "file"
+    )
+    graph_checkpoint_apply_lock_state = observe_path(
+        Path(f"{expected_graph}.checkpoint.apply.lock"), "file"
+    )
+
+    all_path_states = (
+        graph_state,
+        vector_state,
+        graph_wal_state,
+        graph_checkpoint_wal_state,
+        graph_shadow_state,
+        graph_pinned_marker_state,
+        graph_lock_state,
+        graph_checkpoint_intent_lock_state,
+        graph_checkpoint_apply_lock_state,
+    )
+    store_paths_safe = all(
+        state in ("present", "missing") for state in all_path_states
+    )
+    checkpoint_artifacts = any(
+        state == "present"
+        for state in (
+            graph_checkpoint_wal_state,
+            graph_shadow_state,
+            graph_pinned_marker_state,
         )
-        components = {
-            "dataset_record": "present" if dataset_row else "missing",
-            "storage_metadata": "valid" if metadata_valid and vector_path_valid else (
-                "missing" if metadata is None else "inconsistent"
-            ),
-            "access_control": "valid" if acl_valid else "inconsistent",
-            "ladybug_store": graph_state,
-            "ladybug_wal": graph_wal_state,
-            "ladybug_lock": graph_lock_state,
-            "lancedb_store": (
-                vector_state if vector_path_valid else "inconsistent"
-            ),
-            "source_records": source_count,
-            "source_files": "verified" if source_files_verified else "missing_or_unverified",
-        }
+    )
+    components = {
+        "dataset_record": "present",
+        "storage_metadata": "valid" if metadata_valid and vector_path_valid else (
+            "missing" if metadata is None else "inconsistent"
+        ),
+        "access_control": "valid" if acl_valid else "inconsistent",
+        "ladybug_store": graph_state,
+        "ladybug_wal": graph_wal_state,
+        "ladybug_checkpoint_wal": graph_checkpoint_wal_state,
+        "ladybug_shadow": graph_shadow_state,
+        "ladybug_pinned_checkpoint_marker": graph_pinned_marker_state,
+        "ladybug_lock": graph_lock_state,
+        "ladybug_checkpoint_intent_lock": graph_checkpoint_intent_lock_state,
+        "ladybug_checkpoint_apply_lock": graph_checkpoint_apply_lock_state,
+        "lancedb_store": vector_state if vector_path_valid else "inconsistent",
+        "source_records": source_count,
+        "source_files": "verified" if source_files_verified else "missing_or_unverified",
+    }
 
-        if (
-            not acl_valid or not metadata_valid or not vector_path_valid
-            or not store_paths_safe
-        ):
-            recovery = "blocked"
-            reason = (
-                "La identidad, los permisos, los metadatos o los tipos de ruta no "
-                "permiten demostrar un alcance seguro. No se abrió ningún almacén."
-            )
-        elif graph_state == "missing" or vector_state == "missing":
-            recovery = "store_missing_manual_recovery"
-            reason = (
-                "Falta un almacén derivado. No se recreará automáticamente: primero debe "
-                "preservarse y evaluarse cualquier archivo, WAL o residuo existente."
-            )
-        elif source_count == 0:
-            recovery = "no_source_records"
-            reason = "Los almacenes existen, pero no hay registros originales para reconstruirlos."
-        elif not source_files_verified:
-            recovery = "source_files_unverified"
-            reason = "No se pudo verificar la existencia y pertenencia de todos los archivos originales; no se iniciará la reconstrucción."
-        else:
-            recovery = "integrity_unverified"
-            reason = (
-                "Los archivos y metadatos están presentes, pero Cognee 1.6.11 puede eliminar "
-                "un WAL que considere corrupto o iniciar una migración al abrir Ladybug. "
-                "La integridad nativa aún no está verificada de forma no destructiva; "
-                "por seguridad no se autoriza cognify ni una reconstrucción."
-            )
+    if (
+        not acl_valid or not metadata_valid or not vector_path_valid
+        or not store_paths_safe
+    ):
+        recovery = "blocked"
+        reason = (
+            "La identidad, los permisos, los metadatos o los tipos de ruta no "
+            "permiten demostrar un alcance seguro. No se abrió ningún almacén."
+        )
+    elif checkpoint_artifacts:
+        recovery = "native_checkpoint_pending"
+        reason = (
+            "Ladybug conserva artefactos de checkpoint o recuperación. No se abrirá "
+            "el almacén ni se tocarán esos archivos durante el diagnóstico."
+        )
+    elif graph_state == "missing" or vector_state == "missing":
+        recovery = "store_missing_manual_recovery"
+        reason = (
+            "Falta un almacén derivado. Los datos originales se preservan; la "
+            "reconstrucción requiere una verificación adicional de ambos motores."
+        )
+    elif source_count == 0:
+        recovery = "no_source_records"
+        reason = "No hay registros originales asociados a este dataset."
+    elif not source_files_verified:
+        recovery = "source_files_unverified"
+        reason = (
+            "No se pudo verificar la existencia y pertenencia de todos los archivos "
+            "originales; no se iniciará la reconstrucción."
+        )
+    else:
+        recovery = "integrity_unverified"
+        reason = (
+            "Los archivos y metadatos están presentes. Ladybug ofrece apertura nativa "
+            "read-only con replay estricto del WAL, pero LanceDB no ofrece una conexión "
+            "de base de datos read-only; falta completar una verificación no mutante "
+            "de sus tablas y fragmentos antes de autorizar una reconstrucción."
+        )
 
-        return {
-            "dataset_id": str(dataset_id),
-            "dataset_name": dataset_name,
-            "components": components,
-            "recovery": recovery,
-            "reason": reason,
-            "read_only_inspection": True,
-        }
+    return {
+        "dataset_id": str(dataset_id),
+        "dataset_name": dataset_row["name"],
+        "components": components,
+        "recovery": recovery,
+        "reason": reason,
+        "read_only_inspection": True,
+    }
+
+
+async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
+    """Inspect one owner-scoped dataset using the restricted authorization role."""
+    async with _MEMORY_OPERATION_LOCK:
+        return await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
 
 
 async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
@@ -281,8 +369,7 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
         "status": "blocked",
         **report,
         "message": (
-            "No se modificó el dataset. Cognee no ofrece todavía una comprobación "
-            "no destructiva de integridad para Ladybug y LanceDB; la reconstrucción "
-            "automática permanece deshabilitada."
+            "No se modificó el dataset. La reconstrucción automática sigue deshabilitada "
+            "hasta completar la verificación no mutante de Ladybug y LanceDB."
         ),
     }
