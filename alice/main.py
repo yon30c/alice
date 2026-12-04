@@ -75,6 +75,36 @@ async def list_memory_datasets() -> list[dict[str, str]]:
 
 
 @_agent.tool_plain
+async def inspect_memory_dataset_recovery(dataset_ref: str) -> dict[str, Any]:
+    """Inspect the health of one Alice-owned dataset without changing any data."""
+    try:
+        from .memory_recovery import inspect_dataset_recovery
+        return {"status": "inspected", **(await inspect_dataset_recovery(dataset_ref))}
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Alice could not safely inspect the selected dataset.",
+        }
+
+
+@_agent.tool_plain
+async def recover_memory_dataset(dataset_ref: str) -> dict[str, Any]:
+    """Safely rebuild derived memory only when diagnostics prove source records and stores are intact."""
+    try:
+        from .memory_recovery import recover_dataset_memory
+        return await recover_dataset_memory(dataset_ref)
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Alice could not safely recover the selected dataset.",
+        }
+
+
+@_agent.tool_plain
 async def create_memory_dataset(dataset_name: str) -> dict[str, Any]:
     """Create or resume provisioning a private Alice-owned memory dataset."""
     try:
