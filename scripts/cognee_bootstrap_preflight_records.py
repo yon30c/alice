@@ -523,6 +523,7 @@ def inspect_bootstrap_records(
     bootstrap_records_present = has_bootstrap_records(dict(counts_row))
     hard_failures = any(check.status == "FAIL" for check in checks)
     review_required = not metadata_ok and dataset_exists
+    acl_ok = acl_status == "PASS"
     all_expected = all((
         human_tenant_ok, service_ok, dataset_ok, metadata_ok, acl_ok,
         duplicate_acl_tuples == 0,
