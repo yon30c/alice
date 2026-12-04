@@ -238,6 +238,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                 source_files_present = False
         source_file_audit.append(item_audit)
 
+    source_inventory_consistent = len(source_rows) == source_count
     source_files_verified = source_paths_safe and source_files_present
     source_items_verified = sum(
         1 for item in source_file_audit
@@ -375,6 +376,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "ladybug_checkpoint_apply_lock": graph_checkpoint_apply_lock_state,
         "lancedb_store": vector_state if vector_path_valid else "inconsistent",
         "source_records": source_count,
+        "source_inventory_consistent": source_inventory_consistent,
         "source_items_verified": source_items_verified,
         "source_items_unverified": len(source_items_with_missing_files),
         "source_paths": "safe" if source_paths_safe else "unsafe",
@@ -422,6 +424,12 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             "Ladybug conserva artefactos de checkpoint o bloqueos de checkpoint. "
             "Se preservan intactos hasta disponer de una recuperación nativa segura."
         )
+    elif not source_inventory_consistent:
+        recovery = "source_inventory_inconsistent"
+        reason = (
+            "El conteo y el inventario de registros originales no coinciden. "
+            "No se modificará ningún almacén hasta obtener una lectura consistente."
+        )
     elif source_count == 0:
         recovery = "no_source_records"
         reason = "No hay registros originales asociados a este dataset."
@@ -453,6 +461,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "source_reconciliation": {
             "authority": "postgresql_data_records",
             "source_record_count": source_count,
+            "source_inventory_rows": len(source_rows),
+            "source_inventory_consistent": source_inventory_consistent,
             "source_items_verified": source_items_verified,
             "source_items_unverified": len(source_items_with_missing_files),
             "source_item_ids_unverified": source_items_with_missing_files,
