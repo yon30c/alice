@@ -258,3 +258,4 @@ To re-enable MemoryGateway, select a graph backend/edition that supports enforce
 **Not selected yet: PostgresDemo graph adapter.** Cognee's source labels PostgreSQL-as-graph as a demo/not production-ready backend. It should not be adopted merely to reuse PostgreSQL roles without a separate correctness/performance/security review.
 
 Decision rule: keep memory disabled unless either (a) a self-hosted graph backend enforces the required runtime role privileges, or (b) the owner explicitly accepts OS-process/file isolation as the security boundary for a single-owner embedded graph store. Do not silently downgrade from database-enforced least privilege to process-level trust.
+The current code gate rejects graph_provider=neo4j for every handler until an Alice-specific Enterprise edition check, no-DDL adapter and non-Docker dataset resolver are implemented and registered. This avoids bypass by changing only the handler string.
