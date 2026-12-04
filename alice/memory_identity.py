@@ -89,10 +89,10 @@ class AuthorizedMemoryContext:
 # Pin storage identifiers to the deployment reviewed by the Cognee preflight.
 # Changing these values requires a reviewed deployment/configuration change.
 _REVIEWED_STORAGE_TARGET = MemoryStorageTarget(
-    graph_provider="neo4j",
-    graph_handler="neo4j_community",
-    vector_provider="pgvector",
-    vector_handler="pgvector_shared",
+    graph_provider="ladybug",
+    graph_handler="ladybug",
+    vector_provider="lancedb",
+    vector_handler="lancedb",
 )
 
 _REQUIRED_IDENTITY_ENV = (
