@@ -71,6 +71,24 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
                     {"dataset_id": str(dataset_id)},
                 )
             ).mappings().all()
+            source_count = (
+                await connection.execute(
+                    text(
+                        """
+                        SELECT count(*)
+                        FROM data
+                        WHERE dataset_id = :dataset_id
+                          AND owner_id = :owner_id
+                          AND tenant_id = :tenant_id
+                        """
+                    ),
+                    {
+                        "dataset_id": str(dataset_id),
+                        "owner_id": str(user.id),
+                        "tenant_id": str(owner.context.tenant_id),
+                    },
+                )
+            ).scalar_one()
             source_rows = (
                 await connection.execute(
                     text(
@@ -92,7 +110,7 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
                 )
             ).mappings().all()
 
-        source_count = len(source_rows)
+        source_files_verified = source_count <= 10000
         source_files_verified = source_count <= 10000
         if source_files_verified:
             from urllib.parse import unquote, urlsplit
