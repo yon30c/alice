@@ -1,0 +1,246 @@
+"""Narrow, owner-scoped lifecycle operations for Alice's private Cognee memory.
+
+Cognee and database imports stay lazy. Dataset selectors are resolved only
+inside the authenticated owner scope; callers never supply storage paths,
+Cognee users, tenant IDs, ACLs, or database configuration.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
+from .memory_cognee import load_cognee_service_user
+
+
+class MemoryGatewayError(RuntimeError):
+    """Sanitized failure from Alice's private memory gateway."""
+
+
+# One process-local serialization boundary until Cognee's complete concurrency
+# behavior has been validated for Alice's embedded stores.
+_MEMORY_OPERATION_LOCK = asyncio.Lock()
+_ALLOWED_DATASET_PERMISSIONS = ("read", "write", "delete")
+
+
+def _validate_dataset_name(value: str) -> str:
+    if not isinstance(value, str):
+        raise MemoryGatewayError("Dataset name must be text.")
+    name = value.strip()
+    if (
+        not name
+        or len(name) > 120
+        or any(ord(character) < 32 or ord(character) == 127 for character in name)
+    ):
+        raise MemoryGatewayError("Dataset name is empty, too long, or contains control characters.")
+    return name
+
+
+def _validate_new_dataset_paths(
+    authorized: AuthorizedMemoryContext,
+    dataset_id: UUID,
+) -> None:
+    """Prove future embedded-store paths stay inside Alice's canonical roots."""
+    system_root = Path(authorized.storage.system_root_directory).resolve()
+    data_root = Path(authorized.storage.data_root_directory).resolve()
+    owner_root = (
+        system_root / "databases" / str(authorized.context.service_user_id)
+    ).resolve()
+    data_owner_root = (data_root / str(authorized.context.tenant_id)).resolve()
+    graph_path = (owner_root / f"{dataset_id}.lbug").resolve()
+    vector_path = (owner_root / f"{dataset_id}.lance.db").resolve()
+
+    for candidate, root in (
+        (owner_root, system_root),
+        (data_owner_root, data_root),
+        (graph_path, system_root),
+        (vector_path, system_root),
+    ):
+        if candidate == root or root not in candidate.parents:
+            raise MemoryGatewayError(
+                "The new dataset's storage path is outside Alice's dedicated memory roots."
+            )
+
+
+async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
+    try:
+        authorized = await asyncio.to_thread(authorize_memory_scope)
+        user = await load_cognee_service_user(authorized)
+        return authorized, user
+    except Exception:
+        raise MemoryGatewayError(
+            "Alice's private memory owner scope is not configured or authorized."
+        ) from None
+
+
+async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
+    try:
+        return await asyncio.to_thread(authorize_memory_scope, dataset_id)
+    except Exception:
+        raise MemoryGatewayError(
+            "The dataset is not an authorized Alice-owned memory dataset."
+        ) from None
+
+
+async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
+    """Add only read/write/delete ACLs; never create permission types or share."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.users.models import ACL, Permission
+
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        permission_rows = (
+            await session.execute(
+                select(Permission).where(Permission.name.in_(_ALLOWED_DATASET_PERMISSIONS))
+            )
+        ).scalars().all()
+        permissions = {permission.name: permission for permission in permission_rows}
+        if set(permissions) != set(_ALLOWED_DATASET_PERMISSIONS):
+            raise MemoryGatewayError(
+                "Cognee's pre-provisioned read/write/delete permission records are incomplete."
+            )
+
+        acl_rows = (
+            await session.execute(
+                select(ACL)
+                .options(joinedload(ACL.permission))
+                .where(ACL.dataset_id == dataset_id)
+            )
+        ).unique().scalars().all()
+
+        existing: set[str] = set()
+        for acl in acl_rows:
+            permission_name = getattr(acl.permission, "name", None)
+            if (
+                acl.principal_id != user.id
+                or permission_name not in _ALLOWED_DATASET_PERMISSIONS
+                or permission_name in existing
+            ):
+                raise MemoryGatewayError(
+                    "The dataset has an unexpected or duplicate access-control entry."
+                )
+            existing.add(permission_name)
+
+        for permission_name in _ALLOWED_DATASET_PERMISSIONS:
+            if permission_name not in existing:
+                session.add(
+                    ACL(
+                        principal_id=user.id,
+                        dataset_id=dataset_id,
+                        permission=permissions[permission_name],
+                    )
+                )
+        await session.commit()
+
+
+class MemoryGateway:
+    """Manage only datasets owned by Alice's configured Cognee service identity."""
+
+    async def list_datasets(self) -> list[dict[str, str]]:
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            from sqlalchemy import select
+
+            from cognee.infrastructure.databases.relational import get_relational_engine
+            from cognee.modules.data.models import Dataset
+
+            db_engine = get_relational_engine()
+            async with db_engine.get_async_session() as session:
+                datasets = (
+                    await session.execute(
+                        select(Dataset)
+                        .where(
+                            Dataset.owner_id == user.id,
+                            Dataset.tenant_id == owner_authorized.context.tenant_id,
+                        )
+                        .order_by(Dataset.name, Dataset.id)
+                    )
+                ).scalars().all()
+            return [
+                {"id": str(dataset.id), "name": dataset.name}
+                for dataset in datasets
+            ]
+
+    async def create_dataset(self, dataset_name: str) -> dict[str, str]:
+        """Create or resume provisioning of one private dataset, without share ACLs."""
+        name = _validate_dataset_name(dataset_name)
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            try:
+                from cognee.infrastructure.databases.utils.get_or_create_dataset_database import (
+                    get_or_create_dataset_database,
+                )
+                from cognee.modules.data.methods.create_dataset import (
+                    create_dataset as create_dataset_record,
+                )
+                from cognee.modules.operations import record_operation
+
+                async with record_operation("create_dataset", user=user) as operation:
+                    dataset = await create_dataset_record(name, user)
+                    operation.set_dataset(dataset.id)
+                    _validate_new_dataset_paths(owner_authorized, dataset.id)
+                    await get_or_create_dataset_database(dataset.id, user)
+                    await _grant_private_dataset_acl(user, dataset.id)
+                    await _authorize_dataset(dataset.id)
+                return {"id": str(dataset.id), "name": dataset.name}
+            except MemoryGatewayError:
+                raise
+            except Exception:
+                # A failed first attempt may have created the Dataset row or
+                # one embedded store. Retrying the same name resumes the
+                # deterministic owner-scoped provisioning path; no global
+                # cleanup or cross-dataset deletion is attempted.
+                raise MemoryGatewayError(
+                    "Alice could not finish creating the private memory dataset."
+                ) from None
+
+    async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
+        """Delete exactly one owned dataset and its memory; never delete everything."""
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            from sqlalchemy import select
+
+            from cognee.infrastructure.databases.relational import get_relational_engine
+            from cognee.modules.data.models import Dataset
+
+            db_engine = get_relational_engine()
+            async with db_engine.get_async_session() as session:
+                statement = select(Dataset).where(
+                    Dataset.owner_id == user.id,
+                    Dataset.tenant_id == owner_authorized.context.tenant_id,
+                )
+                if isinstance(dataset_ref, UUID):
+                    statement = statement.where(Dataset.id == dataset_ref)
+                elif isinstance(dataset_ref, str):
+                    name = _validate_dataset_name(dataset_ref)
+                    statement = statement.where(Dataset.name == name)
+                else:
+                    raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
+                dataset = (await session.execute(statement)).scalars().first()
+
+            if dataset is None:
+                raise MemoryGatewayError("The requested Alice-owned dataset does not exist.")
+
+            await _authorize_dataset(dataset.id)
+            try:
+                from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+                from cognee.modules.operations import record_operation
+
+                async with record_operation("forget", user=user) as operation:
+                    operation.set_dataset(dataset.id)
+                    await cognee_datasets.empty_dataset(dataset.id, user=user)
+            except Exception:
+                raise MemoryGatewayError(
+                    "Alice could not completely delete the selected memory dataset."
+                ) from None
+
+            return {"id": str(dataset.id), "name": dataset.name, "status": "deleted"}
+
+
+memory_gateway = MemoryGateway()
