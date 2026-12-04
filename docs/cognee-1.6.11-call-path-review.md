@@ -569,23 +569,27 @@ The pinned Cognee source and retrieval-internals documentation show a second Lan
 
 ### PostgreSQL DML matrix — refined source-level inventory
 
-The following is the minimum operation-level matrix for the deliberately narrow v0.1 calls (remember/index+cognify, explicit-scope recall, item/dataset forget), at Cognee 1.6.11 pinned source. It is not a GRANT script; actual migration version, FK definitions, schema ownership and all imported task paths still need final review against the installed database.
+The following is the minimum operation-level matrix for the deliberately narrow v0.1 calls (remember/index+cognify, explicit-scope recall, item/dataset forget and Alice-owned dataset create/delete), at Cognee 1.6.11 pinned source. It is not a GRANT script; actual migration version, FK definitions, schema ownership and every imported task path still need final review against the installed database.
 
-| Table | Minimum runtime DML | Reason / boundary |
+| Table | Minimum runtime privileges | Reason / boundary |
 |---|---|---|
 | data | SELECT, INSERT, UPDATE, DELETE | Add/dedup, source metadata, pipeline status, scoped item/dataset forget and reference counting |
-| datasets | SELECT, DELETE | Existing dataset lookup; dataset forget only. No runtime dataset creation |
-| dataset_database | SELECT | Resolve existing graph/vector paths. Dataset row deletion removes this row via the verified FK ON DELETE CASCADE; do not grant direct write unless installed FK differs |
-| acls | SELECT | Validate exact service ACL. Dataset ORM delete cascades ACL rows; no runtime ACL management API |
-| permissions | SELECT | Resolve permission names during authorization |
+| datasets | SELECT, INSERT, DELETE | Create and remove Alice-owned datasets; runtime rename/UPDATE is not exposed |
+| dataset_database | SELECT, INSERT | Resolve existing metadata and insert embedded graph/vector metadata on first use; dataset FK ON DELETE CASCADE removes the row |
+| acls | SELECT, INSERT, DELETE | Validate and maintain only Alice's exact read/write/delete ACL rows |
+| permissions | SELECT | Resolve pre-seeded permission IDs; no runtime catalogue mutation |
 | users, principals, tenants, user_tenants, user_roles, roles, principal_capabilities | SELECT | Resolve owner/service/tenant/membership and deny administrative capabilities |
 | pipeline_runs | SELECT, INSERT, UPDATE | Operation recorder and pipeline start/terminal rows INSERT; progress updates the active STARTED row |
 | provenance_edge_evidence | SELECT, INSERT, UPDATE, DELETE | Edge evidence write/merge, failed-run rollback detachment, and scoped data cleanup |
-| queries, results | DELETE | Search-history writes remain disabled; dataset forget issues scoped DELETE statements without reading history rows |
-| dataset_configurations | SELECT; DELETE through ORM cascade | Read immutable configuration if required; dataset deletion uses relationship delete-orphan |
+| queries, results | DELETE plus SELECT on dataset_id column only | Dataset-history cleanup filters on dataset_id; question/answer content remains unreadable |
+| dataset_configurations | SELECT, DELETE | Read immutable configuration if required; dataset deletion uses ORM delete-orphan |
 | pipeline_run_sessions | None for intended path | Calls use no session IDs; both CACHING=false and USAGE_LOGGING=false remain mandatory |
 | pipeline_run_shards, pipeline_run_shard_items | None | Distributed execution is excluded |
 | nodes, edges | None for selected Ladybug provenance path, subject to runtime marker proof | Do not grant legacy relational graph fallback without proving it is used by the selected adapter |
+
+Dataset creation must not call Cognee's public create_authorized_dataset(): its pinned helper grants read, write, delete **and share**, and its permission helper can attempt to insert missing permission catalogue rows. Alice must use a dedicated atomic adapter that creates the dataset and only the pre-existing read/write/delete ACL rows. The runtime role must not receive INSERT on permissions. Dataset rename and per-dataset configuration editing are not part of the initial operation surface.
+
+PostgreSQL requires SELECT on columns whose existing values are referenced by UPDATE or DELETE. The pinned history cleanup filters queries and results by dataset_id, so the runtime role receives only column-level SELECT on that column, not table-wide SELECT or access to question/answer columns. The verifier checks the required column grant and rejects every other column-level SELECT grant on those two tables.
 
 Additional DML observations:
 

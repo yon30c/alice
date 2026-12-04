@@ -27,7 +27,7 @@ class CogneeStorageConfigurationError(RuntimeError):
 
 # Minimum effective PostgreSQL DML required by the reviewed Alice memory
 # lifecycle, including autonomous creation and deletion of Alice-owned datasets.
-# SELECT is required on each table; writes are limited to the explicit matrix.
+# Table-wide and column-level reads are explicit; writes use the closed matrix.
 _RUNTIME_TABLE_PRIVILEGES = (
     # (table, table_select, column_select, insert, update, delete)
     ("users", True, (), False, False, False),

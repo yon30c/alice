@@ -37,9 +37,17 @@ class _Result:
 
 
 class _AsyncConnection:
-    def __init__(self, role, server_version_num=170000):
+    def __init__(
+        self,
+        role,
+        server_version_num=170000,
+        unexpected_column_select=False,
+        missing_required_column_select=False,
+    ):
         self.role = role
         self.server_version_num = server_version_num
+        self.unexpected_column_select = unexpected_column_select
+        self.missing_required_column_select = missing_required_column_select
         self.statements = []
 
     async def execute(self, statement, parameters=None):
@@ -51,14 +59,14 @@ class _AsyncConnection:
             return _Result()
         if "FROM pg_catalog.pg_roles r" in sql:
             return _Result(one=self.role)
-        if "WITH expected(table_name" in sql:
+        if "WITH expected(" in sql:
             rows = [
                 {
                     "relation_exists": True,
                     "relation_is_table": True,
                     "can_select": table_select,
-                    "has_required_column_select": True,
-                    "has_unexpected_column_select": False,
+                    "has_required_column_select": not self.missing_required_column_select,
+                    "has_unexpected_column_select": self.unexpected_column_select,
                     "can_insert": insert,
                     "can_update": update,
                     "can_delete": delete,
@@ -195,6 +203,20 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
         self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
                             for sql in connection.statements))
+
+    def test_history_tables_reject_broad_or_missing_column_select(self) -> None:
+        import asyncio
+        from alice.memory_cognee import CogneeDatabaseIdentityError
+
+        for unexpected, missing in ((True, False), (False, True)):
+            with self.subTest(unexpected_column_select=unexpected, missing_required=missing):
+                connection = _AsyncConnection(
+                    self.baseline(),
+                    unexpected_column_select=unexpected,
+                    missing_required_column_select=missing,
+                )
+                with self.assertRaises(CogneeDatabaseIdentityError):
+                    asyncio.run(_verify_runtime_role_privileges(connection, "public"))
 
     def test_async_database_probe_rejects_security_definer_execution(self) -> None:
         import asyncio
