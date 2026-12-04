@@ -610,3 +610,11 @@ The verifier change is source-only and has not been runtime-tested. The global r
 
 
 The exact history purge implementation was also checked: dataset forget issues DELETE statements against Query.dataset_id and Result.dataset_id and commits them; it does not SELECT history rows. Therefore the narrow runtime matrix needs DELETE, not SELECT, on queries/results. This assumes the gateway never enables Cognee search-history logging or history-read endpoints.
+
+### Provenance-to-vector reconciliation source trace
+
+The pinned Ladybug adapter exposes `find_node_source_refs_by_dataset()` and `find_edge_source_refs_by_dataset()` to return each graph artifact's source-ref keys for one dataset. Its `get_node_delete_data()` snapshots node type, indexed fields and all source-ref ownership; `get_edge_delete_data()` snapshots edge identity and provenance. Alice uses these read paths only and checks the snapshots against the source-ref maps before interpreting vector IDs.
+
+The pinned LanceDB adapter exposes `get_collection_names()` and `get_data_point_ids()`. Its `create_data_points()` stores each point under its stringified DataPoint ID. Cognee's provenance deletion planner confirms the normal node mapping: each graph node with indexed fields is represented by its node ID in every `<node_type>_<field>` collection. The planner also documents the legacy `Triplet_text` edge ID as `generate_node_id(source_id + relationship_name + target_id)`; the current normal pipeline no longer writes that collection, so Alice treats it as optional legacy state.
+
+The reconciliation audit is based on these exact pinned adapter contracts. It does not infer ownership from vector payload text, and it does not delete or repair any row. Unknown collections, malformed index metadata, or incomplete graph snapshots prevent a fully consistent result. Upgrading Cognee requires rechecking these source methods and ID conventions before retaining the audit as authoritative.
