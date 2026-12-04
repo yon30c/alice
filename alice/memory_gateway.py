@@ -827,7 +827,7 @@ class MemoryGateway:
                 if (
                     components.get("storage_metadata") != "valid"
                     or components.get("access_control") != "valid"
-                    or components.get("source_files") != "verified"
+                    or components.get("source_paths") != "safe"
                     or report.get("recovery") == "native_checkpoint_pending"
                     or any(
                         components.get(field) not in ("present", "missing")
