@@ -483,6 +483,7 @@ async def verify_cognee_runtime_configuration(
             )
 
         async with engine.connect() as connection:
+            await connection.execute(text("SET TRANSACTION READ ONLY"))
             row = (
                 await connection.execute(
                     text(
@@ -528,6 +529,7 @@ async def verify_cognee_runtime_configuration(
             )
 
         async with engine.connect() as privilege_connection:
+            await privilege_connection.execute(text("SET TRANSACTION READ ONLY"))
             await _verify_runtime_role_privileges(
                 privilege_connection,
                 authorized.database_identity.schema_name,
