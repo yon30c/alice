@@ -536,3 +536,20 @@ The raw and derived text files form a separate storage boundary from the Ladybug
 **Gateway requirements:** use only `DataItem(data=bounded_text, literal_text=True)` for user/model text; keep local-path, `file://`, `s3://`, HTTP fetch, repository/code ingestion and arbitrary loader paths disabled. Set dedicated canonical `DATA_ROOT_DIRECTORY` and `SYSTEM_ROOT_DIRECTORY` beneath Alice-owned storage. Permit Cognee's scoped reference-counted cleanup only after validating both roots and the stored locations; never expose `prune_data()`, `prune_system()`, arbitrary file paths, or global storage cleanup to the model.
 
 No runtime, host filesystem, provider, database privilege, or service configuration was changed. This remains source inspection only; no tests or runtime validation were performed.
+
+### Final scoped-forget relational effects: ORM and foreign-key cascades
+
+A focused re-read of the pinned ORM models and deletion implementation confirms the dataset-level teardown details:
+
+- Item forget resolves the exact `Data.id + dataset_id` pair, reads both `raw_data_location` and `original_data_location`, deletes that `Data` row, removes its edge-evidence rows, then reference-counts both file locations across all remaining `Data` rows before deleting a Cognee-managed file. The raw-file unlink is a filesystem operation under `DATA_ROOT_DIRECTORY`, not a PostgreSQL DML grant.
+- Dataset forget first removes routing/history state and the graph/vector memory. Dataset teardown then reads the dataset's `DatasetDatabase` row and its Data IDs, removes the local graph and vector stores through the selected handlers, and deletes each Data entity through the same reference-counted cleanup path.
+- The `Dataset` ORM model declares `acls` and `DatasetConfiguration` relationships with `cascade="all, delete-orphan"`. Deleting the Dataset ORM object therefore deletes its ACL and configuration children through SQLAlchemy's ORM cascade.
+- `DatasetDatabase.dataset_id` is a foreign key to `datasets.id` with `ondelete="CASCADE"`; deleting the Dataset row removes the corresponding storage-metadata row through the database foreign-key cascade. It is not separately deleted in the handler call.
+- `Dataset.data` is explicitly a read-only/view-only relationship with no ORM delete cascade. Cognee deletes Data rows explicitly via `delete_data_entity()` before deleting the Dataset.
+- The public `forget()` wrapper also writes a `pipeline_runs` operation record. Session association rows are avoided only when the call remains sessionless and both `CACHING=false` and `USAGE_LOGGING=false` are enforced.
+
+The scoped runtime DML surface for the public forget operations therefore includes:
+- Item forget: SELECT/DELETE on `data`; SELECT/DELETE on `provenance_edge_evidence`; SELECT on `data` references for file refcount; SELECT/INSERT for the `pipeline_runs` operation record (Cognee operation recorder uses INSERT; no session row when no session IDs); plus the existing pipeline/status and graph/vector cleanup effects where applicable.
+- Dataset forget: the item cleanup above for each Data row; DELETE on `queries` and `results` for dataset history cleanup; DELETE on `datasets` (with ORM ACL/configuration cascades and FK cascade of `dataset_database`); and the graph/vector handler's scoped local-store deletion. Any PostgreSQL privilege plan must be checked against the installed schema's actual FK constraints and ORM migrations before use.
+
+This closes the model/cascade portion of the source inventory, not the final GRANT design. No SQL privileges or host database state were changed.
