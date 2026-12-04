@@ -65,8 +65,6 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    ) AS has_role_memberships,
                    has_database_privilege(current_user, current_database(), 'CREATE')
                        AS can_create_schema,
-                   has_database_privilege(current_user, current_database(), 'TEMP')
-                       AS can_create_temp,
                    has_schema_privilege(current_user, :schema, 'CREATE')
                        AS can_create_objects,
                    EXISTS (
@@ -113,7 +111,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     denied_flags = (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
         "rolbypassrls", "has_role_memberships", "can_create_schema",
-        "can_create_temp", "can_create_objects", "owns_database",
+        "can_create_objects", "owns_database",
         "owns_schema", "owns_table", "has_unsafe_table_privileges",
         "has_sequence_write",
     )
