@@ -218,7 +218,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                    SELECT 1
                    FROM pg_catalog.pg_namespace n
                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.left(n.nspname, 8) <> 'pg_toast'
                      AND pg_catalog.has_schema_privilege(current_user, n.oid, 'CREATE')
                ) AS can_create_objects_any_schema,
                EXISTS (
@@ -226,7 +226,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                    FROM pg_catalog.pg_class c
                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.left(n.nspname, 8) <> 'pg_toast'
                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                      AND pg_catalog.has_table_privilege(
                          current_user, c.oid,
@@ -239,7 +239,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.left(n.nspname, 8) <> 'pg_toast'
                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                      AND a.attnum > 0
                      AND NOT a.attisdropped
@@ -252,7 +252,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                    FROM pg_catalog.pg_class s
                    JOIN pg_catalog.pg_namespace n ON n.oid = s.relnamespace
                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.left(n.nspname, 8) <> 'pg_toast'
                      AND s.relkind = 'S'
                      AND pg_catalog.has_sequence_privilege(
                          current_user, s.oid, 'USAGE,UPDATE'
@@ -265,7 +265,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                    WHERE p.prosecdef
                      AND p.prokind IN ('f', 'p')
                      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-                     AND n.nspname NOT LIKE 'pg_toast%%'
+                     AND pg_catalog.left(n.nspname, 8) <> 'pg_toast'
                      AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
                ) AS can_execute_security_definer
         FROM pg_catalog.pg_roles r
