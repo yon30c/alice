@@ -750,12 +750,9 @@ class MemoryGateway:
                         _inspect_dataset_recovery_sync, dataset_id
                     )
                     recovery_components = recovery_report["components"]
-                    if (
-                        recovery_components.get("source_paths") != "safe"
-                        or recovery_components.get("source_files") != "verified"
-                    ):
+                    if recovery_components.get("source_paths") != "safe":
                         raise MemoryGatewayError(
-                            "The remaining original source files could not be verified for rebuilding."
+                            "The selected dataset contains a source path outside Alice's dedicated data root."
                         )
 
                     from cognee.infrastructure.locks import dataset_lock
@@ -766,6 +763,28 @@ class MemoryGateway:
                         )
                         await _verify_active_memory_store(dataset_id, user)
                         receipt = await delete_selected_item()
+
+                        remaining_report = await asyncio.to_thread(
+                            _inspect_dataset_recovery_sync, dataset_id
+                        )
+                        remaining_components = remaining_report["components"]
+                        if (
+                            remaining_components.get("source_paths") != "safe"
+                            or remaining_components.get("source_files") != "verified"
+                        ):
+                            return {
+                                **receipt,
+                                "status": "partial",
+                                "recovered_rebuild": False,
+                                "recovery": "remaining_sources_unavailable",
+                                "message": (
+                                    "La eliminación del elemento se procesó, pero no se "
+                                    "reconstruyó el índice porque no todos los archivos "
+                                    "originales restantes están disponibles. Los registros "
+                                    "y archivos restantes no se eliminaron."
+                                ),
+                            }
+
                         await rebuild_dataset_from_sources(dataset_id, user)
                     return {**receipt, "recovered_rebuild": True}
                 except Exception:
