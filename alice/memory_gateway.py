@@ -733,45 +733,140 @@ class MemoryGateway:
                 ) from None
 
     async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
-        """Clear graph/vector memory but retain raw data for rebuilding."""
+        """Clear derived memory while preserving every original data record and file."""
         async with _MEMORY_OPERATION_LOCK:
             owner_authorized, user = await _authorize_owner()
             dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
-            await _authorize_dataset(dataset_id)
-            await _verify_active_memory_store(dataset_id, user)
-            try:
-                from cognee.api.v1.forget.forget import _forget_dataset_memory
-                from cognee.modules.operations import record_operation
-                async with record_operation("forget", user=user) as operation:
-                    operation.set_dataset(dataset_id)
-                    return await _forget_dataset_memory(dataset_id, user)
-            except Exception:
-                raise MemoryGatewayError(
-                    "Alice could not clear the selected dataset's derived memory."
-                ) from None
+            dataset_authorized = await _authorize_dataset(dataset_id)
+
+            from .memory_recovery import _drop_dataset_derived_stores
+
+            for attempt in range(2):
+                try:
+                    await _verify_active_memory_store(dataset_id, user)
+                    from cognee.api.v1.forget.forget import _forget_dataset_memory
+                    from cognee.modules.operations import record_operation
+
+                    async with record_operation("forget", user=user) as operation:
+                        operation.set_dataset(dataset_id)
+                        return await _forget_dataset_memory(dataset_id, user)
+                except Exception:
+                    if attempt == 1:
+                        raise MemoryGatewayError(
+                            "Alice could not completely clear the selected dataset's derived memory. "
+                            "Original data records and source files were preserved."
+                        ) from None
+                    # A failed adapter operation may have left one derived store
+                    # partially changed. Drop only this dataset's exact verified
+                    # stores, then retry the scoped clear against fresh stores.
+                    try:
+                        await _drop_dataset_derived_stores(
+                            dataset_authorized, dataset_id
+                        )
+                    except Exception:
+                        raise MemoryGatewayError(
+                            "Alice could not safely reset the selected dataset's derived stores. "
+                            "Original data records and source files were preserved."
+                        ) from None
+            raise MemoryGatewayError("Alice could not clear the selected dataset's memory.")
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
-        """Delete exactly one owned dataset and its memory; never delete everything."""
+        """Delete one owned dataset without opening its potentially damaged stores."""
         async with _MEMORY_OPERATION_LOCK:
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
-            await _verify_active_memory_store(dataset_id, user)
+
             try:
-                from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+                from .memory_recovery import _inspect_dataset_recovery_sync
+
+                report = await asyncio.to_thread(
+                    _inspect_dataset_recovery_sync, dataset_id
+                )
+                components = report["components"]
+                safe_path_fields = (
+                    "memory_databases_root",
+                    "memory_owner_root",
+                    "ladybug_store",
+                    "ladybug_wal",
+                    "ladybug_checkpoint_wal",
+                    "ladybug_shadow",
+                    "ladybug_pinned_checkpoint_marker",
+                    "ladybug_lock",
+                    "ladybug_checkpoint_intent_lock",
+                    "ladybug_checkpoint_apply_lock",
+                    "lancedb_store",
+                )
+                if (
+                    components.get("storage_metadata") != "valid"
+                    or components.get("access_control") != "valid"
+                    or components.get("source_files") != "verified"
+                    or report.get("recovery") == "native_checkpoint_pending"
+                    or any(
+                        components.get(field) not in ("present", "missing")
+                        for field in safe_path_fields
+                    )
+                ):
+                    raise MemoryGatewayError(
+                        "The dataset's storage paths or source-file ownership could not be verified."
+                    )
+
+                from sqlalchemy import select
+                from cognee.infrastructure.databases.relational import get_relational_engine
+                from cognee.modules.data.models import Dataset
+
+                db_engine = get_relational_engine()
+                async with db_engine.get_async_session() as session:
+                    dataset = await session.scalar(
+                        select(Dataset).where(
+                            Dataset.id == dataset_id,
+                            Dataset.owner_id == user.id,
+                            Dataset.tenant_id == owner_authorized.context.tenant_id,
+                        )
+                    )
+                if dataset is None:
+                    raise MemoryDatasetNotFoundError(
+                        "The requested Alice-owned dataset does not exist."
+                    )
+
+                # This pinned low-level Cognee lifecycle path removes routing
+                # entries, evicts cached engines and drops the exact per-dataset
+                # graph/vector stores before deleting source records and files.
+                # Unlike empty_dataset(), it does not open a damaged graph/vector
+                # store merely to delete it.
+                from cognee.modules.data.methods.delete_dataset import (
+                    delete_dataset as cognee_delete_dataset,
+                )
+                from cognee.modules.search.operations import delete_dataset_search_history
                 from cognee.modules.operations import record_operation
+                from cognee.modules.session_lifecycle.invalidate_sessions import (
+                    invalidate_sessions_for_dataset,
+                )
+
+                await delete_dataset_search_history(dataset_id)
+                try:
+                    await invalidate_sessions_for_dataset(dataset_id)
+                except Exception:
+                    # Session caching is disabled in Alice's reviewed runtime;
+                    # this best-effort cleanup must not block memory deletion.
+                    pass
+
                 async with record_operation("forget", user=user) as operation:
                     operation.set_dataset(dataset_id)
-                    await cognee_datasets.empty_dataset(dataset_id, user=user)
+                    await cognee_delete_dataset(dataset)
+
+                return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
+            except MemoryGatewayError:
+                raise
             except Exception:
                 raise MemoryGatewayError(
-                    "Alice could not completely delete the selected memory dataset."
+                    "Alice could not completely delete the selected memory dataset. "
+                    "No success was reported; the operation can be retried."
                 ) from None
-            return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
 
     async def _replace_or_merge_items(
         self,
