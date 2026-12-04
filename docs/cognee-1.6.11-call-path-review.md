@@ -242,3 +242,10 @@ The current neo4j_community handler is not acceptable as Alice's runtime resolve
 
 The no-DDL adapter still needs a Neo4j principal with ordinary graph read/write/delete permissions for the remember and rollback paths, plus the narrowly required SHOW CONSTRAINTS capability. It must not receive schema-management privileges. The exact Neo4j privilege syntax and SHOW CONSTRAINTS behavior must be validated against the actual Neo4j 5 Community runtime before deployment.
 The runtime adapter now also requires NEO4J_ENCRYPTION_KEY to be present and rejects the handler's insecure literal test_key fallback. This protects decryption of the per-dataset Neo4j password stored in DatasetDatabase metadata. The actual key value is never read into logs or returned in errors.
+### Hard blocker: Neo4j Community cannot enforce least privilege
+
+The configured graph handler is neo4j_community, which provisions the neo4j:5-community image and connects as the built-in neo4j user. Neo4j's official edition documentation states that Community Edition supports multi-user management but all users have full access rights; fine-grained RBAC is an Enterprise feature. Therefore Community cannot enforce the proposed split between graph read/write and schema-management privileges.
+
+The no-DDL custom adapter and no-Docker handler described above would reduce accidental application-side DDL and Docker side effects, but they do not create a database-enforced privilege boundary on Community. The runtime adapter now rejects graph_handler=neo4j_community before importing Cognee or opening connections.
+
+To re-enable MemoryGateway, select a graph backend/edition that supports enforceable least-privilege roles and verify its runtime identity/privileges, or keep long-term memory disabled. Do not treat the Community neo4j password as a restricted service credential.
