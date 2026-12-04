@@ -276,7 +276,7 @@ Alice may autonomously:
 - empty, rebuild, create or delete datasets that belong exclusively to Alice;
 - perform the ordinary Cognee graph/vector/file operations required for those memory tasks.
 
-No confirmation is required for these memory-content and Alice-owned memory-lifecycle operations. Cognee's dataset ACL for Alice's service principal must include exactly the memory capabilities actually needed, including `read`, `write` and `delete`; do not grant `share` or administrative user/tenant capabilities. The Alice-side scope validator must be updated to validate this intended ACL set rather than the former read/write-only set.
+No confirmation is required for these memory-content and Alice-owned memory-lifecycle operations. Cognee's dataset ACL for Alice's service principal must include exactly the memory capabilities actually needed, including `read`, `write` and `delete`; do not grant `share` or administrative user/tenant capabilities. The Alice-side scope validator enforces this exact ACL set and rejects missing, duplicate, elevated or unexpected grants.
 
 This autonomy does not grant server administration. The following remain outside MemoryGateway and require explicit owner approval through a separate operator-controlled path:
 - installing/upgrading/removing host software or Python packages;
