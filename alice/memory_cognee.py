@@ -431,6 +431,10 @@ async def verify_cognee_runtime_configuration(
             raise CogneeStorageConfigurationError(
                 "Cognee shared routing store does not match Alice's dedicated system root."
             )
+        if graph_config.graph_database_url not in (None, ""):
+            raise CogneeStorageConfigurationError(
+                "The embedded Ladybug graph must not use a remote database URL."
+            )
 
         actual_storage = (
             graph_config.graph_database_provider,
