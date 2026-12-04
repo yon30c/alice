@@ -262,3 +262,41 @@ Embedded Ladybug/Kuzu is a local alternative that removes Docker and remote grap
 
 Cognee's PostgresDemo graph backend is explicitly marked demo/not production-ready and is not selected as a shortcut to PostgreSQL grants. Memory remains disabled until the graph backend and its trust boundary are explicitly chosen.
 Until a custom Enterprise-aware handler and no-DDL adapter exist, Alice's runtime adapter rejects the Neo4j provider regardless of handler name. This prevents a configuration-only switch from neo4j_community to the built-in neo4j handler from being mistaken for proof that the server is Enterprise or that the adapter avoids DDL.
+
+## Policy correction: Alice owns and autonomously manages her memory
+
+This section supersedes the earlier "Initial operation surface" restrictions on forgetting, dataset deletion and memory lifecycle. Alice is a single-owner personal assistant. Cognee is Alice's own memory store, not an external system whose ordinary data operations require human approval.
+
+Alice may autonomously:
+- read and retrieve all memory in her configured personal scope;
+- add, ingest, chunk, embed, relate, summarize and reorganize memory;
+- correct, replace, merge and delete individual memories;
+- empty, rebuild, create or delete datasets that belong exclusively to Alice;
+- perform the ordinary Cognee graph/vector/file operations required for those memory tasks.
+
+No confirmation is required for these memory-content and Alice-owned memory-lifecycle operations. Cognee's dataset ACL for Alice's service principal must include exactly the memory capabilities actually needed, including `read`, `write` and `delete`; do not grant `share` or administrative user/tenant capabilities. The Alice-side scope validator must be updated to validate this intended ACL set rather than the former read/write-only set.
+
+This autonomy does not grant server administration. The following remain outside MemoryGateway and require explicit owner approval through a separate operator-controlled path:
+- installing/upgrading/removing host software or Python packages;
+- starting/stopping/reconfiguring system services or unrelated containers;
+- Docker daemon access, container/image/network/volume administration outside Alice's dedicated memory storage;
+- PostgreSQL role, user, database, extension, global schema, privilege or server configuration changes;
+- OS users/groups, sudo, filesystem permissions outside Alice's dedicated data root, firewall, routing and network changes;
+- Cognee/Alice deployment configuration, credentials, migrations and infrastructure bootstrap.
+
+A Cognee dataset deletion is allowed only when its graph/vector handlers are confined to Alice's dedicated memory data root and remove only that dataset's own files/data. It must not invoke Docker daemon operations, drop an unrelated PostgreSQL database/schema, or reach outside the dedicated memory scope. The global `prune_system()` operation is never exposed to Alice because it can remove stores and metadata across datasets without the required per-dataset authorization.
+
+The authorization boundary is therefore: **Alice has autonomous CRUD and lifecycle control over her own Cognee memory; the operating-system service boundary and separate operator identity protect the host.** The model prompt is not the enforcement mechanism. MemoryGateway exposes only typed, scoped memory operations and never passes a shell, Docker client, PostgreSQL administration connection, or arbitrary Cognee API object to the model.
+
+## Free, local storage direction (source review candidate)
+
+The current preferred candidate for the single-owner local deployment is Cognee's embedded Ladybug graph handler plus embedded LanceDB vector handler, with the already provisioned local PostgreSQL instance retained for Cognee relational metadata and Ollama for LLM/embeddings. These are local storage/runtime components; this avoids requiring paid Neo4j Enterprise, a Docker socket in Alice, or the shared PGVector handler's coupled relational/vector credentials.
+
+Pinned Cognee 1.6.11 source confirms:
+- Ladybug stores one graph database file per dataset below `system_root_directory/databases/<owner_id>`; its dataset handler deletes only that dataset file and companion files after evicting the cached engine.
+- LanceDB stores one local vector database file per dataset below the same owner-scoped database directory; its dataset handler evicts the cached engine and removes that dataset's local store.
+- Neither embedded dataset handler needs Docker or a remote graph/vector server for its ordinary lifecycle.
+- Ladybug's JSON extension loader can still fall back to a remote download when no compatible bundled extension is present. Alice must verify the exact compatible extension is bundled/installed locally or fail closed; runtime memory operations must not trigger an extension download.
+- The relational PostgreSQL schema/tables must be created and migrated by an operator-controlled bootstrap. Alice's runtime DB identity may perform only the Cognee metadata DML required by its memory operations; it must not create databases/roles, alter global privileges, or run migrations.
+
+This is a candidate architecture, not yet selected/implemented/host-validated. Do not change the current provider/handler selectors or host configuration until the remaining call-path, ACL, deletion and runtime requirements are documented and explicitly approved.
