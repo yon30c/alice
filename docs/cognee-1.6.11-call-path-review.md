@@ -497,3 +497,11 @@ The pinned `remember()` signature accepts Cognee's `DataItem`. Its `literal_text
 Therefore MemoryGateway must wrap every model/user-authored memory string as `DataItem(data=bounded_text, literal_text=True)` before calling `remember()`. Do not pass raw text strings directly. This prevents content that happens to resemble a URL or existing filename from triggering network fetches or local file reads. The initial call remains pinned to the trusted dataset UUID and service User, with `session_id=None`, `run_in_background=False`, and `self_improvement=False`; do not pass caller-controlled `RememberKwargs`, custom loaders, content types or pipeline options.
 
 The content-file copy is stored below Cognee's separate `DATA_ROOT_DIRECTORY`, with a per-owner/tenant directory selected by the database context. This root must also be explicitly configured as a dedicated Alice-owned directory, checked for canonical containment, and included in backup, quota and deletion planning. `SYSTEM_ROOT_DIRECTORY` alone is not the complete local memory footprint.
+
+
+
+### Dataset/item forget and session-cache cleanup — narrowed
+
+The scoped `forget(dataset_id=...)` and item-level deletion paths call session invalidation helpers. Those helpers obtain `SessionManager` and immediately return without cache I/O when `session_manager.is_available` is false. In the pinned source, `get_cache_engine()` returns `None` only when **both** `CACHING=false` and `USAGE_LOGGING=false`; either flag being true constructs the configured cache backend (Redis, SQLite/Turso/PostgreSQL or Tapes).
+
+Therefore the v0.1 process must explicitly set and verify both `CACHING=false` and `USAGE_LOGGING=false`. With both off, dataset/item session invalidation is a no-op and does not connect to an external cache. Keep all Cognee session IDs absent and never expose `forget(everything=True)`; that global operation has broader dataset/session semantics even though the disabled cache currently yields no sessions. The scoped dataset/item forget calls remain allowed under Alice's own-memory policy.
