@@ -28,6 +28,7 @@ _MEMORY_SCOPE_TABLES = (
     "principal_capabilities",
     "datasets",
     "dataset_database",
+    "data",
     "acls",
     "permissions",
 )
