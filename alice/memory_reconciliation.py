@@ -16,7 +16,7 @@ from uuid import UUID
 from cognee.infrastructure.databases.provenance.source_refs import parse_source_ref_key
 
 
-_COLLECTION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}\\Z")
+_COLLECTION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}\Z")
 _SAMPLE_LIMIT = 25
 
 
