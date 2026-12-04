@@ -16,8 +16,8 @@ from sqlalchemy.engine import Connection, URL, make_url
 from sqlalchemy.pool import NullPool
 
 
-# Closed allowlist matching the tables queried by validate_memory_scope().
-# Update this list whenever the validator's SQL access surface changes.
+# Closed allowlist for scope authorization and owner-scoped memory diagnostics.
+# Add a table only when a reviewed read-only operation needs to query it.
 _MEMORY_SCOPE_TABLES = (
     "users",
     "principals",
