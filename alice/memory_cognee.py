@@ -63,6 +63,18 @@ async def verify_cognee_runtime_configuration(
         raise CogneeStorageConfigurationError(
             "Cognee last-accessed tracking must remain disabled."
         )
+    if os.getenv("CACHING", "true").strip().lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee session caching must be disabled for Alice memory operations."
+        )
+    if os.getenv("AUTO_FEEDBACK", "true").strip().lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee automatic session feedback must be disabled for Alice memory operations."
+        )
 
     try:
         from sqlalchemy import text
