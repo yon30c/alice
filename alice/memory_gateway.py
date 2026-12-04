@@ -703,33 +703,10 @@ class MemoryGateway:
             }
 
     async def rebuild_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
-        """Rebuild graph/vector indexes from the dataset's retained source records."""
-        async with _MEMORY_OPERATION_LOCK:
-            owner_authorized, user = await _authorize_owner()
-            dataset_id, dataset_name = await _resolve_owned_dataset(
-                user, owner_authorized.context.tenant_id, dataset_ref
-            )
-            await _authorize_dataset(dataset_id)
-            await _verify_active_memory_store(dataset_id, user)
-            try:
-                from cognee.api.v1.cognify.cognify import cognify as cognee_cognify
-                result = await cognee_cognify(
-                    datasets=[dataset_id],
-                    user=user,
-                    run_in_background=False,
-                    raise_on_error=True,
-                    data_cache=False,
-                )
-                return {
-                    "status": "rebuilt",
-                    "dataset_id": str(dataset_id),
-                    "dataset_name": dataset_name,
-                    "pipeline_result_count": len(result) if hasattr(result, "__len__") else None,
-                }
-            except Exception:
-                raise MemoryGatewayError(
-                    "Alice could not rebuild the selected dataset's derived memory."
-                ) from None
+        """Use the single guarded recovery path; never invoke cognify directly."""
+        from .memory_recovery import recover_dataset_memory
+
+        return await recover_dataset_memory(dataset_ref)
 
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
         """Remove one owned item and clean managed raw content when it is unreferenced."""
