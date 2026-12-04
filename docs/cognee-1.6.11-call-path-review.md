@@ -553,3 +553,45 @@ The scoped runtime DML surface for the public forget operations therefore includ
 - Dataset forget: the item cleanup above for each Data row; DELETE on `queries` and `results` for dataset history cleanup; DELETE on `datasets` (with ORM ACL/configuration cascades and FK cascade of `dataset_database`); and the graph/vector handler's scoped local-store deletion. Any PostgreSQL privilege plan must be checked against the installed schema's actual FK constraints and ORM migrations before use.
 
 This closes the model/cascade portion of the source inventory, not the final GRANT design. No SQL privileges or host database state were changed.
+
+### Shared dataset-routing store: additional local-storage boundary
+
+The pinned Cognee source and retrieval-internals documentation show a second LanceDB store when backend access control is enabled:
+
+- Per-dataset graph/vector engines are opened from each dataset's DatasetDatabase metadata under SYSTEM_ROOT_DIRECTORY/databases/<owner UUID>/.
+- Dataset routing is deliberately different: cognee.modules.search.dataset_routing.store constructs an engine from the deployment-global vector configuration, outside the per-dataset ContextVar. With the pinned LanceDB defaults, the global URL resolves to SYSTEM_ROOT_DIRECTORY/databases/cognee.lancedb, containing the DatasetRoute_text collection.
+- The route collection mirrors dataset global-context summaries. An unscoped search across multiple readable datasets may score this collection to select datasets. An explicitly scoped search (the required Alice call with dataset_ids=[trusted_dataset_uuid]) bypasses dataset routing entirely; auto_route=False separately disables query-type routing.
+- Dataset/item deletion still calls remove_dataset_routes() under backend access control. That helper opens the global default store and deletes deterministic route IDs. With LanceDB, ensure_default_store() does not provision a remote database; the configured local default store is opened/created by its vector engine as needed. Thus even a single-dataset Alice deployment may touch this shared local store during forget.
+- This route store is not the per-dataset <dataset UUID>.lance.db and must not be mistaken for it. It is a separate, expected path under the same system root. Alice must pin the global VECTOR_DB_URL to the exact canonical <SYSTEM_ROOT_DIRECTORY>/databases/cognee.lancedb path, validate it before every open/delete, and include its collection in backup, quota and recovery planning. Do not allow the model to select or change the global URL.
+- Alice must continue passing an explicit dataset UUID to recall so retrieval never depends on global routing or reads route rows for other datasets. If the global route store cannot be validated, forget must fail closed before any destructive operation; do not silently skip routing cleanup and claim the dataset was completely forgotten.
+
+### PostgreSQL DML matrix — refined source-level inventory
+
+The following is the minimum operation-level matrix for the deliberately narrow v0.1 calls (remember/index+cognify, explicit-scope recall, item/dataset forget), at Cognee 1.6.11 pinned source. It is not a GRANT script; actual migration version, FK definitions, schema ownership and all imported task paths still need final review against the installed database.
+
+| Table | Minimum runtime DML | Reason / boundary |
+|---|---|---|
+| data | SELECT, INSERT, UPDATE, DELETE | Add/dedup, source metadata, pipeline status, scoped item/dataset forget and reference counting |
+| datasets | SELECT, DELETE | Existing dataset lookup; dataset forget only. No runtime dataset creation |
+| dataset_database | SELECT | Resolve existing graph/vector paths. Dataset row deletion removes this row via the verified FK ON DELETE CASCADE; do not grant direct write unless installed FK differs |
+| acls | SELECT | Validate exact service ACL. Dataset ORM delete cascades ACL rows; no runtime ACL management API |
+| permissions | SELECT | Resolve permission names during authorization |
+| users, principals, tenants, user_tenants, user_roles, roles, principal_capabilities | SELECT | Resolve owner/service/tenant/membership and deny administrative capabilities |
+| pipeline_runs | SELECT, INSERT, UPDATE | Operation recorder and pipeline start/terminal rows INSERT; progress updates the active STARTED row |
+| provenance_edge_evidence | SELECT, INSERT, UPDATE, DELETE | Edge evidence write/merge, failed-run rollback detachment, and scoped data cleanup |
+| queries, results | SELECT, DELETE | Search-history writes remain disabled; dataset forget purges history for the deleted dataset |
+| dataset_configurations | SELECT; DELETE through ORM cascade | Read immutable configuration if required; dataset deletion uses relationship delete-orphan |
+| pipeline_run_sessions | None for intended path | Calls use no session IDs; both CACHING=false and USAGE_LOGGING=false remain mandatory |
+| pipeline_run_shards, pipeline_run_shard_items | None | Distributed execution is excluded |
+| nodes, edges | None for selected Ladybug provenance path, subject to runtime marker proof | Do not grant legacy relational graph fallback without proving it is used by the selected adapter |
+
+Additional DML observations:
+
+- record_operation() inserts one pipeline_runs row in its own transaction and swallows persistence errors. Pipeline start and terminal writers each insert rows; progress updates the newest STARTED row. Therefore pipeline UPDATE is required even though start/complete/error are append-style.
+- pipeline_run_sessions is populated by the common row writer only when its normalized session-id list is non-empty. Alice's calls must explicitly remain sessionless; do not rely only on cache flags to avoid those writes.
+- Item forget deletes Data and its evidence; dataset forget additionally deletes dataset history and the Dataset ORM object. ACL/configuration cleanup is via ORM cascades, and dataset_database via its FK cascade. Confirm those exact constraints in the deployed schema before applying any grants.
+- DatasetRoute_text is a local LanceDB collection, not a PostgreSQL table. Its global default store must be included in Alice's filesystem authorization, but it adds no PostgreSQL DML grant.
+- Table-level DML grants do not provide row isolation. The Cognee relational database/schema must be dedicated to Alice's Cognee data, or the runtime role needs independently verified row-level isolation. Trusted UUIDs and the gateway do not make broad table grants safe in a shared schema.
+- Keep setup(), schema migrations, extensions, indexes, constraints, role/database management and provider reconfiguration outside the request path. ENABLE_AUTO_MIGRATIONS=false alone is not proof that every DDL path is disabled.
+
+No grants, schema objects, database roles, providers, memory paths, or host services were changed. This is source-level analysis only; the matrix remains provisional until compared with the installed schema and full selected call graph.
