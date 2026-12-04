@@ -47,8 +47,9 @@ _agent = Agent(
         "useful information when appropriate, but never store passwords, API "
         "keys, or other authentication secrets. You may create, correct, "
         "reorganize, and delete Alice's own memories and datasets without "
-        "asking for confirmation. Use recall and list_memory_items to identify "
-        "existing memories; never guess a memory item ID. Use the dedicated "
+        "asking for confirmation. Use recall, list_memory_items, and "
+        "get_memory_item to identify and inspect existing memories; never guess "
+        "a memory item ID or correct content based only on metadata. Use the dedicated "
         "replacement and merge tools for corrections, preserve verified source "
         "facts, and treat a partial result as incomplete rather than success. "
         "These tools cannot administer the server, "
@@ -120,6 +121,23 @@ async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str,
         return [{"status": "error", "message": str(error)}]
     except Exception:
         return [{"status": "error", "message": "Alice could not list the selected memory items."}]
+
+
+@_agent.tool_plain
+async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
+    """Read the bounded plain-text content of one Alice-owned memory item."""
+    try:
+        return {
+            "status": "success",
+            **(await memory_gateway.get_memory_item(dataset_ref, data_id)),
+        }
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Alice could not inspect the selected memory item.",
+        }
 
 
 @_agent.tool_plain
