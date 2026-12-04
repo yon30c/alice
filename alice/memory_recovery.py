@@ -21,39 +21,6 @@ from .memory_identity import (
 )
 
 
-def _inspect_ladybug_read_only(database_path: Path) -> dict[str, Any]:
-    """Open Ladybug directly in strict read-only mode; never use Cognee's adapter."""
-    try:
-        from importlib.metadata import version
-
-        if version("ladybug") != "0.22.3":
-            return {"status": "unsupported_version"}
-        from ladybug import Connection, Database
-
-        with Database(
-            str(database_path),
-            read_only=True,
-            buffer_pool_size=64 * 1024 * 1024,
-            max_num_threads=1,
-            auto_checkpoint=False,
-            throw_on_wal_replay_failure=True,
-            enable_checksums=True,
-        ) as database:
-            with Connection(database) as connection:
-                result = connection.execute("CALL show_tables() RETURN *")
-                try:
-                    rows = result.get_all()
-                finally:
-                    result.close()
-        return {
-            "status": "readable" if rows else "empty",
-            "table_count": len(rows),
-        }
-    except Exception:
-        # Native errors may contain local paths, query text or implementation details.
-        return {"status": "error"}
-
-
 def _normalize_dataset_selector(dataset_ref: str | UUID) -> tuple[str, str]:
     if isinstance(dataset_ref, UUID):
         return "id", str(dataset_ref)
