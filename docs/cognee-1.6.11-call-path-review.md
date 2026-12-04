@@ -129,7 +129,7 @@ The adapter must not attempt to change process environment variables at request 
 | PGVector first-use | CREATE EXTENSION, CREATE TABLE, CREATE TABLE PARTITION, CREATE INDEX | Must be blocked by pre-provisioned collections and a role without DDL |
 | Cognee relational startup | Creates the relational schema only if it is absent | Existing schema avoids the empty-database creation path; this does not suppress other DDL |
 
-The initial GraphCompletion retriever obtains vector-index collections from indexed DataPoint subclasses, embeds the query with the configured embedding provider, searches those vector collections, and projects relevant triplets from Neo4j. Thus a graph-only source scope still needs vector-store read access. The intended local Ollama embedding/LLM provider must also be enforced separately; the current Alice runtime check does not yet prove that those model providers are local.
+The initial GraphCompletion retriever obtains vector-index collections from indexed DataPoint subclasses, embeds the query with the configured embedding provider, searches those vector collections, and projects relevant triplets from Neo4j. Thus a graph-only source scope still needs vector-store read access. The Alice runtime adapter now checks that the base and configured stage LLM providers use Ollama, the embedding provider uses Ollama, configured endpoints are loopback-only, and no alternate LLM fallback is configured. These checks are implemented but have not been runtime-validated.
 
 ### Graph permission and initialization findings
 
