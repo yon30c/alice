@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from pathlib import Path
+import stat
 from typing import Any
 from uuid import UUID
 
@@ -172,26 +173,57 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
             except (OSError, RuntimeError, ValueError):
                 vector_path_valid = False
 
-        graph_exists = expected_graph.exists()
-        vector_exists = expected_vector.exists()
+        def observe_path(path: Path, expected_kind: str) -> str:
+            try:
+                mode = path.lstat().st_mode
+            except FileNotFoundError:
+                return "missing"
+            except OSError:
+                return "inaccessible"
+            if stat.S_ISLNK(mode):
+                return "symlink"
+            if expected_kind == "file" and stat.S_ISREG(mode):
+                return "present"
+            if expected_kind == "directory" and stat.S_ISDIR(mode):
+                return "present"
+            return "wrong_type"
+
+        graph_state = observe_path(expected_graph, "file")
+        vector_state = observe_path(expected_vector, "directory")
+        graph_wal_state = observe_path(Path(f"{expected_graph}.wal"), "file")
+        graph_lock_state = observe_path(Path(f"{expected_graph}.lock"), "file")
+        store_paths_safe = all(
+            state in ("present", "missing")
+            for state in (
+                graph_state, vector_state, graph_wal_state, graph_lock_state
+            )
+        )
         components = {
             "dataset_record": "present" if dataset_row else "missing",
             "storage_metadata": "valid" if metadata_valid and vector_path_valid else (
                 "missing" if metadata is None else "inconsistent"
             ),
             "access_control": "valid" if acl_valid else "inconsistent",
-            "ladybug_store": "present" if graph_exists else "missing",
-            "lancedb_store": "present" if vector_exists and vector_path_valid else (
-                "missing" if not vector_exists else "inconsistent"
+            "ladybug_store": graph_state,
+            "ladybug_wal": graph_wal_state,
+            "ladybug_lock": graph_lock_state,
+            "lancedb_store": (
+                vector_state if vector_path_valid else "inconsistent"
             ),
             "source_records": source_count,
             "source_files": "verified" if source_files_verified else "missing_or_unverified",
         }
 
-        if not acl_valid or not metadata_valid or not vector_path_valid:
+        if (
+            not acl_valid or not metadata_valid or not vector_path_valid
+            or not store_paths_safe
+        ):
             recovery = "blocked"
-            reason = "La identidad, los permisos o los metadatos no permiten demostrar un alcance seguro."
-        elif not graph_exists or not vector_exists:
+            reason = (
+                "La identidad, los permisos, los metadatos o los tipos de ruta no "
+                "permiten demostrar un alcance seguro. No se abrió ningún almacén."
+            )
+        elif graph_state == "missing" or vector_state == "missing":
             recovery = "store_missing_manual_recovery"
             reason = (
                 "Falta un almacén derivado. No se recreará automáticamente: primero debe "
@@ -223,29 +255,14 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
 
 
 async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
-    """Rebuild derived memory only after read-only diagnostics prove it is safe."""
+    """Refuse automatic recovery until both embedded stores have safe integrity checks."""
     report = await inspect_dataset_recovery(dataset_ref)
-    if report["recovery"] != "rebuild_available":
-        return {
-            "status": "blocked",
-            **report,
-            "message": "No se modificó el dataset. La inspección no autorizó una reconstrucción segura.",
-        }
-
-    # The gateway performs fresh owner, tenant, ACL, metadata, adapter and
-    # provenance checks under its own lock immediately before cognify().
-    from .memory_gateway import memory_gateway
-
-    try:
-        result = await memory_gateway.rebuild_dataset_memory(dataset_ref)
-    except MemoryGatewayError:
-        return {
-            "status": "error",
-            **report,
-            "message": "La inspección fue favorable, pero la validación final impidió reconstruir el dataset.",
-        }
     return {
-        "status": "recovered",
+        "status": "blocked",
         **report,
-        "rebuild": result,
+        "message": (
+            "No se modificó el dataset. Cognee no ofrece todavía una comprobación "
+            "no destructiva de integridad para Ladybug y LanceDB; la reconstrucción "
+            "automática permanece deshabilitada."
+        ),
     }
