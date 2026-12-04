@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
 from .memory_cognee import load_cognee_service_user
+from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
 
 
 class MemoryGatewayError(RuntimeError):
