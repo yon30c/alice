@@ -13,7 +13,13 @@ from uuid import UUID
 from sqlalchemy import text
 
 from .memory import validate_memory_scope
-from .memory_gateway import MemoryGatewayError, _MEMORY_OPERATION_LOCK
+from .memory_gateway import (
+    MemoryGatewayError,
+    _MEMORY_OPERATION_LOCK,
+    _authorize_owner,
+    _resolve_owned_dataset,
+    _verify_active_memory_store,
+)
 from .memory_identity import (
     AuthorizedMemoryContext,
     authorized_owner_connection,
@@ -466,19 +472,39 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "source_files": "verified" if source_files_verified else "missing_or_unverified",
     }
 
+    orphaned_graph_artifacts = graph_state == "missing" and any(
+        state == "present"
+        for state in (
+            graph_wal_state,
+            graph_lock_state,
+            graph_checkpoint_intent_lock_state,
+            graph_checkpoint_apply_lock_state,
+        )
+    )
     ladybug_native = {"status": "not_checked"}
     lancedb_native = {"status": "not_checked"}
     if (
         acl_valid and metadata_valid and vector_path_valid and store_paths_safe
-        and not checkpoint_artifacts
-        and graph_state == "present" and vector_state == "present"
+        and not checkpoint_artifacts and not orphaned_graph_artifacts
         and source_count > 0 and source_files_verified
     ):
-        ladybug_native = _inspect_ladybug_read_only(expected_graph)
-        lancedb_native = _inspect_lancedb_read_only(expected_vector)
+        if graph_state == "present":
+            ladybug_native = _inspect_ladybug_read_only(expected_graph)
+        if vector_state == "present":
+            lancedb_native = _inspect_lancedb_read_only(expected_vector)
 
     components["ladybug_native_inspection"] = ladybug_native
     components["lancedb_native_inspection"] = lancedb_native
+    components["ladybug_orphaned_artifacts"] = orphaned_graph_artifacts
+
+    ladybug_rebuild_safe = (
+        graph_state == "missing"
+        or ladybug_native.get("status") in ("readable", "empty")
+    )
+    lancedb_rebuild_safe = (
+        vector_state == "missing"
+        or lancedb_native.get("status") in ("readable", "empty")
+    )
 
     if (
         not acl_valid or not metadata_valid or not vector_path_valid
@@ -495,11 +521,11 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             "Ladybug conserva artefactos de checkpoint o recuperación. No se abrió "
             "ningún almacén y esos archivos permanecen intactos."
         )
-    elif graph_state == "missing" or vector_state == "missing":
-        recovery = "store_missing_manual_recovery"
+    elif orphaned_graph_artifacts:
+        recovery = "orphaned_graph_artifacts"
         reason = (
-            "Falta un almacén derivado. Los datos originales se preservan; la "
-            "reconstrucción aún requiere verificar la semántica de reprocesamiento."
+            "Faltan el archivo principal de Ladybug pero quedan WAL o archivos de "
+            "bloqueo asociados. Se preservan para evitar perder una recuperación posible."
         )
     elif source_count == 0:
         recovery = "no_source_records"
@@ -510,23 +536,21 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             "No se pudo verificar la existencia y pertenencia de todos los archivos "
             "originales; no se iniciará la reconstrucción."
         )
-    elif (
-        ladybug_native.get("status") == "readable"
-        and lancedb_native.get("status") == "readable"
-    ):
-        recovery = "stores_readable_rebuild_unverified"
+    elif ladybug_rebuild_safe and lancedb_rebuild_safe:
+        recovery = "rebuild_available"
         reason = (
-            "Ambos almacenes pudieron leerse sin operaciones de escritura y todos "
-            "los registros visibles de LanceDB se recorrieron. Aún no se habilita "
-            "la reconstrucción: falta demostrar que el reprocesamiento Cognee sea "
-            "idempotente y que el reemplazo de ambos almacenes sea recuperable ante "
-            "un fallo parcial."
+            "Los almacenes existentes se pudieron leer sin escrituras, o están "
+            "ausentes sin artefactos huérfanos; los registros y archivos originales "
+            "están verificados. La reconstrucción limpiará únicamente memoria derivada "
+            "(grafo, vectores y estado de pipeline), conservará los datos originales "
+            "y volverá a procesarlos. Si el pipeline falla, puede quedar memoria "
+            "derivada parcial, pero los archivos fuente permanecerán."
         )
     elif lancedb_native.get("status") == "scan_limit_reached":
         recovery = "lancedb_scan_incomplete"
         reason = (
             "La lectura de LanceDB alcanzó el límite de diagnóstico antes de recorrer "
-            "todos los registros; no se considera verificada la integridad del almacén."
+            "todos los registros; no se considera seguro reconstruir."
         )
     else:
         recovery = "native_store_unverified"
@@ -552,13 +576,153 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
 
 
 async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
-    """Refuse automatic recovery until both embedded stores have safe integrity checks."""
-    report = await inspect_dataset_recovery(dataset_ref)
-    return {
-        "status": "blocked",
-        **report,
-        "message": (
-            "No se modificó el dataset. La reconstrucción automática sigue deshabilitada "
-            "hasta completar la verificación no mutante de Ladybug y LanceDB."
-        ),
-    }
+    """Rebuild only Alice-owned derived memory from verified, preserved sources."""
+    async with _MEMORY_OPERATION_LOCK:
+        report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
+        if report.get("recovery") != "rebuild_available":
+            return {
+                "status": "blocked",
+                **report,
+                "message": (
+                    "No se modificó deliberadamente el dataset: el diagnóstico no "
+                    "habilitó una reconstrucción segura."
+                ),
+            }
+
+        dataset_id = UUID(report["dataset_id"])
+        try:
+            owner_authorized, user = await _authorize_owner()
+            resolved_id, dataset_name = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_id
+            )
+            if resolved_id != dataset_id:
+                raise MemoryGatewayError("Dataset ownership changed during recovery.")
+            # This rechecks the Cognee adapter contract and provenance deletion
+            # boundary. Missing stores may be initialized as empty stores here.
+            await _verify_active_memory_store(dataset_id, user)
+        except Exception:
+            return {
+                "status": "preflight_failed",
+                "dataset_id": str(dataset_id),
+                "dataset_name": report["dataset_name"],
+                "raw_sources_preserved": True,
+                "message": (
+                    "La verificación operativa o de procedencia no pasó. No se inició "
+                    "la limpieza intencional; un almacén ausente podría haberse "
+                    "inicializado vacío durante la comprobación."
+                ),
+            }
+
+        try:
+            from cognee.api.v1.forget.forget import _forget_dataset_memory
+            from cognee.modules.operations import record_operation
+
+            async with record_operation("forget", user=user) as operation:
+                operation.set_dataset(dataset_id)
+                clear_result = await _forget_dataset_memory(dataset_id, user)
+            if not isinstance(clear_result, dict) or clear_result.get("status") != "success":
+                return {
+                    "status": "partial",
+                    "stage": "clear_derived_memory",
+                    "dataset_id": str(dataset_id),
+                    "dataset_name": dataset_name,
+                    "raw_sources_preserved": True,
+                    "message": (
+                        "La limpieza de memoria derivada no confirmó éxito. Los datos "
+                        "y archivos fuente se conservaron; el estado derivado puede "
+                        "haber quedado parcialmente limpio."
+                    ),
+                }
+        except Exception:
+            return {
+                "status": "partial",
+                "stage": "clear_derived_memory",
+                "dataset_id": str(dataset_id),
+                "dataset_name": dataset_name,
+                "raw_sources_preserved": True,
+                "message": (
+                    "La limpieza de memoria derivada falló. Los registros y archivos "
+                    "fuente se conservaron; el grafo o los vectores podrían haber "
+                    "quedado parcialmente limpios."
+                ),
+            }
+
+        try:
+            from cognee.api.v1.cognify.cognify import cognify
+
+            run_result = await cognify(
+                datasets=[dataset_id],
+                user=user,
+                run_in_background=False,
+                incremental_loading=True,
+                data_cache=False,
+                raise_on_error=True,
+                extractor="llm",
+            )
+        except Exception:
+            return {
+                "status": "partial",
+                "stage": "re_cognify",
+                "dataset_id": str(dataset_id),
+                "dataset_name": dataset_name,
+                "data_records_reset": clear_result.get("data_records_reset", 0),
+                "raw_sources_preserved": True,
+                "message": (
+                    "La limpieza terminó, pero Cognee no completó la reconstrucción. "
+                    "Los archivos fuente siguen disponibles y los fallos del pipeline "
+                    "se revierten por elemento cuando Cognee puede hacerlo; la memoria "
+                    "derivada puede estar incompleta y se puede reintentar."
+                ),
+            }
+
+        try:
+            await _verify_active_memory_store(dataset_id, user)
+        except Exception:
+            return {
+                "status": "partial",
+                "stage": "post_rebuild_verification",
+                "dataset_id": str(dataset_id),
+                "dataset_name": dataset_name,
+                "data_records_reset": clear_result.get("data_records_reset", 0),
+                "raw_sources_preserved": True,
+                "message": (
+                    "Cognee terminó el reprocesamiento, pero la verificación final de "
+                    "los almacenes no pasó. La memoria se conserva para inspección; "
+                    "no se declara la reconstrucción como completa."
+                ),
+            }
+
+        run_summaries = []
+        if isinstance(run_result, dict):
+            run_items = run_result.items()
+        elif isinstance(run_result, (list, tuple)):
+            run_items = enumerate(run_result)
+        else:
+            run_items = []
+        for key, info in run_items:
+            run_status = getattr(info, "status", None)
+            if hasattr(run_status, "value"):
+                run_status = run_status.value
+            run_summaries.append({
+                "dataset": str(key),
+                "status": str(run_status) if run_status is not None else type(info).__name__,
+                "pipeline_run_id": (
+                    str(getattr(info, "pipeline_run_id"))
+                    if getattr(info, "pipeline_run_id", None) is not None
+                    else None
+                ),
+            })
+
+        return {
+            "status": "rebuilt",
+            "dataset_id": str(dataset_id),
+            "dataset_name": dataset_name,
+            "data_records_reset": clear_result.get("data_records_reset", 0),
+            "raw_sources_preserved": True,
+            "pipeline_runs": run_summaries,
+            "message": (
+                "La memoria derivada se limpió y volvió a procesar desde los registros "
+                "y archivos fuente conservados. La verificación final de los almacenes "
+                "pasó correctamente."
+            ),
+        }
