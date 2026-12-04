@@ -764,6 +764,7 @@ class MemoryGateway:
                         await _drop_dataset_derived_stores(
                             dataset_authorized, dataset_id
                         )
+                        await _verify_active_memory_store(dataset_id, user)
                         receipt = await delete_selected_item()
                         await rebuild_dataset_from_sources(dataset_id, user)
                     return {**receipt, "recovered_rebuild": True}
