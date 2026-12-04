@@ -588,6 +588,14 @@ async def _drop_dataset_derived_stores(
     )
     from cognee.modules.users.models import DatasetDatabase
 
+    if (
+        authorized.context.dataset_id != dataset_id
+        or authorized.authorization.dataset_id != dataset_id
+    ):
+        raise MemoryGatewayError(
+            "The derived-store reset requires an exact authorized dataset context."
+        )
+
     expected_owner = authorized.context.service_user_id
     expected_graph_name = f"{dataset_id}.lbug"
     expected_vector_name = f"{dataset_id}.lance.db"
