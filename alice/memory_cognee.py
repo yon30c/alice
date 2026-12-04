@@ -435,6 +435,10 @@ async def verify_cognee_runtime_configuration(
             raise CogneeStorageConfigurationError(
                 "The embedded Ladybug graph must not use a remote database URL."
             )
+        if graph_config.graph_database_subprocess_enabled:
+            raise CogneeStorageConfigurationError(
+                "Ladybug subprocess mode is disabled for Alice's local memory."
+            )
 
         actual_storage = (
             graph_config.graph_database_provider,
