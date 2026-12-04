@@ -579,7 +579,7 @@ The following is the minimum operation-level matrix for the deliberately narrow 
 | users, principals, tenants, user_tenants, user_roles, roles, principal_capabilities | SELECT | Resolve owner/service/tenant/membership and deny administrative capabilities |
 | pipeline_runs | SELECT, INSERT, UPDATE | Operation recorder and pipeline start/terminal rows INSERT; progress updates the active STARTED row |
 | provenance_edge_evidence | SELECT, INSERT, UPDATE, DELETE | Edge evidence write/merge, failed-run rollback detachment, and scoped data cleanup |
-| queries, results | SELECT, DELETE | Search-history writes remain disabled; dataset forget purges history for the deleted dataset |
+| queries, results | DELETE | Search-history writes remain disabled; dataset forget issues scoped DELETE statements without reading history rows |
 | dataset_configurations | SELECT; DELETE through ORM cascade | Read immutable configuration if required; dataset deletion uses relationship delete-orphan |
 | pipeline_run_sessions | None for intended path | Calls use no session IDs; both CACHING=false and USAGE_LOGGING=false remain mandatory |
 | pipeline_run_shards, pipeline_run_shard_items | None | Distributed execution is excluded |
@@ -607,3 +607,6 @@ The Cognee runtime configuration verifier now checks the deployment-global vecto
 This matches the pinned VectorConfig default for LanceDB and keeps the route collection under Alice's dedicated system root. Explicit dataset-scoped recall still bypasses the route collection, but scoped forget invokes its cleanup, so the path remains part of the authorized storage boundary.
 
 The verifier change is source-only and has not been runtime-tested. The global route collection's actual existence, ownership, permissions and content have not been inspected on the host.
+
+
+The exact history purge implementation was also checked: dataset forget issues DELETE statements against Query.dataset_id and Result.dataset_id and commits them; it does not SELECT history rows. Therefore the narrow runtime matrix needs DELETE, not SELECT, on queries/results. This assumes the gateway never enables Cognee search-history logging or history-read endpoints.
