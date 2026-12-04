@@ -117,6 +117,12 @@ async def _require_graph_provenance_ready(dataset_id: UUID, user: Any) -> None:
                     "The active graph/vector adapters differ from the reviewed embedded backends."
                 )
             required_graph_methods = (
+                "get_graph_metadata",
+                "set_graph_metadata",
+                "find_nodes_by_source_ref",
+                "find_edges_by_source_ref",
+                "find_node_source_refs_by_pipeline_run",
+                "find_edge_source_refs_by_pipeline_run",
                 "find_node_source_refs_by_data",
                 "find_edge_source_refs_by_data",
                 "find_node_source_refs_by_dataset",
