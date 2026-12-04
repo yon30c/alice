@@ -379,3 +379,24 @@ Because Cognee's current SQLAlchemy paths do not automatically constrain every S
 7. Decide whether Alice v0.1 needs dataset create/delete or can begin with one operator-provisioned personal dataset while retaining autonomous item-level forgetting. This is a product-scope choice, not a memory-ownership restriction.
 
 No SQL GRANT/REVOKE, schema, migration, role or database change is authorized or implied by this inventory.
+
+
+### Additional confirmed dependencies from the full memory workflow
+
+The default non-session `remember()` workflow is `add()` → `cognify()` → optional `improve()`. Alice's explicit `self_improvement=False` skips the additional improve stages only; it does **not** skip add/cognify, chunking, graph extraction or embedding. `EDGE_EVIDENCE_ENABLED` defaults to true in the pinned release, so `provenance_edge_evidence` is part of the ordinary ingestion path and needs INSERT plus scoped DELETE for forgetting/rollback.
+
+The unified `forget()` paths have further relational effects:
+- Individual data forgetting removes its `data` row, deletes its edge-evidence rows and resets/updates the remaining `Data.pipeline_status` where applicable.
+- Dataset forgetting deletes all its data and dataset metadata, removes its edge-evidence rows, and purges search-history rows associated with that dataset before dataset teardown.
+- The search-history models are `queries` and `results`; dataset-level forgetting can DELETE their rows even when new history logging is disabled. `COGNEE_LOG_SEARCH_HISTORY=false` prevents normal query/answer history INSERTs, but does not remove the dataset-deletion cleanup path.
+
+Therefore the table inventory must include `queries` and `results` DELETE if Alice is allowed to delete datasets through Cognee's public forget path. If Alice only forgets individual memories, that dataset-history deletion path is not invoked. Search-history INSERT/UPDATE is not required when history logging is disabled; do not grant it by default.
+
+The operation ledger still writes `pipeline_runs` for `remember` and `forget`. Telemetry is external and must remain disabled. Session cache/session-history behavior is avoided by not passing session IDs and by keeping the initial contract sessionless; do not enable the `everything=True` mode, which expands scope to all deletable datasets and session/history cleanup.
+
+### Updated table classification
+
+Add these rows to the table above:
+| `queries`, `results` | Normally no reads/writes when search history is disabled | DELETE during dataset-level forget; no INSERT when `COGNEE_LOG_SEARCH_HISTORY=false` | Conditional on exposing dataset deletion through public `forget()`; individual data deletion leaves dataset history intact |
+
+The dataset-level public forget route also has session cleanup behavior. The initial Alice gateway should remain sessionless and must not expose `everything=True`; before enabling dataset deletion, trace and configure the session manager so that Cognee does not attempt external cache access or unbounded session cleanup. This is a separate requirement from PostgreSQL grants.
