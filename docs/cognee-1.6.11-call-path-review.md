@@ -620,3 +620,24 @@ The pinned Ladybug adapter exposes `find_node_source_refs_by_dataset()` and `fin
 The pinned LanceDB adapter exposes `get_collection_names()` and `get_data_point_ids()`. Its `create_data_points()` stores each point under its stringified DataPoint ID. Cognee's provenance deletion planner confirms the normal node mapping: each graph node with indexed fields is represented by its node ID in every `<node_type>_<field>` collection. The planner also documents the legacy `Triplet_text` edge ID as `generate_node_id(source_id + relationship_name + target_id)`; the current normal pipeline no longer writes that collection, so Alice treats it as optional legacy state.
 
 The reconciliation audit is based on these exact pinned adapter contracts. It does not infer ownership from vector payload text, and it does not delete or repair any row. Unknown collections, malformed index metadata, or incomplete graph snapshots prevent a fully consistent result. Upgrading Cognee requires rechecking these source methods and ID conventions before retaining the audit as authoritative.
+
+
+### Runtime DML matrix reconciliation — autonomous dataset lifecycle
+
+The current `_RUNTIME_TABLE_PRIVILEGES` matrix intentionally supports Alice's scoped creation and deletion of her own datasets, not dataset renaming or configuration editing:
+
+| Table | Runtime table-level privileges | Narrow reason |
+|---|---|---|
+| `datasets` | SELECT, INSERT, DELETE | Create and remove Alice-owned datasets; UPDATE/rename is not exposed |
+| `dataset_database` | SELECT, INSERT | Record the embedded graph/vector metadata on first use; dataset FK `ON DELETE CASCADE` removes the row, so no direct UPDATE/DELETE |
+| `acls` | SELECT, INSERT, DELETE | Add/remove only Alice's exact `read`, `write`, `delete` ACL rows |
+| `permissions` | SELECT | Permission catalogue is operator-seeded and immutable at runtime |
+| `dataset_configurations` | SELECT, DELETE | Read immutable configuration; ORM `delete-orphan` removes it during dataset deletion |
+| `queries`, `results` | DELETE plus column SELECT on `dataset_id` only | Dataset-history cleanup filters on `dataset_id`; question/answer content remains unreadable |
+| `data` | SELECT, INSERT, UPDATE, DELETE | Ingestion, status/rollback, item and dataset forgetting |
+| `pipeline_runs` | SELECT, INSERT, UPDATE | Operation ledger and pipeline lifecycle/progress |
+| `provenance_edge_evidence` | SELECT, INSERT, UPDATE, DELETE | Evidence persistence, rollback detachment and scoped forgetting |
+
+The public Cognee helper `create_authorized_dataset()` is not safe for Alice's creation adapter: its pinned implementation grants `read`, `write`, `delete` **and** `share`, and its permission helper may attempt to insert missing permission catalogue rows. Alice must use an Alice-owned creation transaction/adapter that inserts the dataset and only the three pre-existing approved ACL permission IDs atomically. The runtime role must not receive INSERT on `permissions`, and no `share` ACL may be created. The service identity is already required to have no parent user, so no parent auto-sharing path is applicable.
+
+The matrix remains a source-level policy. Before applying grants, compare it with the installed Cognee schema/FK definitions and verify every selected runtime path against the pinned handlers; no database grants or schema changes are authorized by this review.

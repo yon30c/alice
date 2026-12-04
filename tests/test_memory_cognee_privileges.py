@@ -56,7 +56,9 @@ class _AsyncConnection:
                 {
                     "relation_exists": True,
                     "relation_is_table": True,
-                    "can_select": True,
+                    "can_select": table_select,
+                    "has_required_column_select": True,
+                    "has_unexpected_column_select": False,
                     "can_insert": insert,
                     "can_update": update,
                     "can_delete": delete,
@@ -65,7 +67,8 @@ class _AsyncConnection:
                     "can_trigger": False,
                     "has_column_write": False,
                 }
-                for _, insert, update, delete in _RUNTIME_TABLE_PRIVILEGES
+                for _, table_select, select_columns, insert, update, delete
+                in _RUNTIME_TABLE_PRIVILEGES
             ]
             return _Result(many=rows)
         return _Result(scalar=False)
@@ -182,6 +185,12 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("pg_catalog.has_schema_privilege", role_query)
         self.assertNotIn("FROM pg_namespace", role_query)
         self.assertNotIn("FROM pg_proc", role_query)
+        privilege_query = connection.statements[3]
+        self.assertIn("want_select_columns", privilege_query)
+        self.assertIn("has_required_column_select", privilege_query)
+        self.assertIn("has_unexpected_column_select", privilege_query)
+        self.assertIn("required.column_name, 'SELECT'", privilege_query)
+        self.assertIn("ARRAY['dataset_id']::text[]", privilege_query)
         self.assertIn("pg_catalog.regnamespace", role_query)
         self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
         self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
@@ -238,23 +247,23 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertEqual(
             _RUNTIME_TABLE_PRIVILEGES,
             (
-                ("users", False, False, False),
-                ("principals", False, False, False),
-                ("tenants", False, False, False),
-                ("user_tenants", False, False, False),
-                ("user_roles", False, False, False),
-                ("roles", False, False, False),
-                ("principal_capabilities", False, False, False),
-                ("datasets", True, False, True),
-                ("dataset_database", True, False, False),
-                ("acls", True, False, True),
-                ("permissions", False, False, False),
-                ("data", True, True, True),
-                ("pipeline_runs", True, True, False),
-                ("provenance_edge_evidence", True, True, True),
-                ("queries", False, False, True),
-                ("results", False, False, True),
-                ("dataset_configurations", False, False, True),
+                ("users", True, (), False, False, False),
+                ("principals", True, (), False, False, False),
+                ("tenants", True, (), False, False, False),
+                ("user_tenants", True, (), False, False, False),
+                ("user_roles", True, (), False, False, False),
+                ("roles", True, (), False, False, False),
+                ("principal_capabilities", True, (), False, False, False),
+                ("datasets", True, (), True, False, True),
+                ("dataset_database", True, (), True, False, False),
+                ("acls", True, (), True, False, True),
+                ("permissions", True, (), False, False, False),
+                ("data", True, (), True, True, True),
+                ("pipeline_runs", True, (), True, True, False),
+                ("provenance_edge_evidence", True, (), True, True, True),
+                ("queries", False, ("dataset_id",), False, False, True),
+                ("results", False, ("dataset_id",), False, False, True),
+                ("dataset_configurations", True, (), False, False, True),
             ),
         )
 
