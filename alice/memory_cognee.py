@@ -61,7 +61,9 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
         "has_large_object_access", "can_execute_large_object_functions",
         "can_execute_user_defined_routines", "has_foreign_server_usage",
         "can_execute_security_definer", "can_alter_system_parameters",
-        "can_set_sensitive_parameters",
+        "can_set_parameter_privileges", "can_set_sensitive_parameters",
+        "owns_language", "owns_type", "has_foreign_data_wrapper_usage",
+        "has_tablespace_create",
     )
     return (
         role.get("rolcanlogin") is not True
@@ -153,8 +155,15 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                        )
                    ) AS can_alter_system_parameters,
                    EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_parameter_acl pa
+                       WHERE pg_catalog.has_parameter_privilege(
+                           current_user, pa.parname, 'SET'
+                       )
+                   ) AS can_set_parameter_privileges,
+                   EXISTS (
                        SELECT 1
                        FROM (VALUES
+                           ('local_preload_libraries'),
                            ('session_preload_libraries'),
                            ('shared_preload_libraries'),
                            ('dynamic_library_path')
@@ -163,6 +172,29 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                            current_user, sensitive_parameter.name, 'SET'
                        )
                    ) AS can_set_sensitive_parameters,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_language l
+                       WHERE l.lanowner = r.oid
+                   ) AS owns_language,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_type t
+                       JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                         AND n.nspname <> 'information_schema'
+                         AND t.typowner = r.oid
+                   ) AS owns_type,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper fdw
+                       WHERE pg_catalog.has_foreign_data_wrapper_privilege(
+                           current_user, fdw.oid, 'USAGE'
+                       )
+                   ) AS has_foreign_data_wrapper_usage,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_tablespace ts
+                       WHERE pg_catalog.has_tablespace_privilege(
+                           current_user, ts.oid, 'CREATE'
+                       )
+                   ) AS has_tablespace_create,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_proc p
                        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace

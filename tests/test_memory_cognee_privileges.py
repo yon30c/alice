@@ -92,7 +92,12 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "owns_routine": False,
             "owns_extension": False,
             "can_alter_system_parameters": False,
+            "can_set_parameter_privileges": False,
             "can_set_sensitive_parameters": False,
+            "owns_language": False,
+            "owns_type": False,
+            "has_foreign_data_wrapper_usage": False,
+            "has_tablespace_create": False,
             "has_unsafe_table_privileges": False,
             "has_sequence_access": False,
             "has_large_object_access": False,
@@ -146,7 +151,17 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("can_alter_system_parameters", role_query)
         self.assertIn("pg_catalog.pg_parameter_acl", role_query)
         self.assertIn("has_parameter_privilege", role_query)
+        self.assertIn("can_set_parameter_privileges", role_query)
         self.assertIn("can_set_sensitive_parameters", role_query)
+        self.assertIn("'local_preload_libraries'", role_query)
+        self.assertIn("pg_catalog.pg_language", role_query)
+        self.assertIn("owns_language", role_query)
+        self.assertIn("pg_catalog.pg_type", role_query)
+        self.assertIn("owns_type", role_query)
+        self.assertIn("pg_catalog.pg_foreign_data_wrapper", role_query)
+        self.assertIn("has_foreign_data_wrapper_privilege", role_query)
+        self.assertIn("pg_catalog.pg_tablespace", role_query)
+        self.assertIn("has_tablespace_privilege", role_query)
         self.assertIn("pg_catalog.pg_foreign_server", role_query)
         self.assertIn("has_server_privilege", role_query)
         self.assertIn("pg_catalog.pg_namespace", role_query)
@@ -183,7 +198,12 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         for flag in (
             "owns_extension",
             "can_alter_system_parameters",
+            "can_set_parameter_privileges",
             "can_set_sensitive_parameters",
+            "owns_language",
+            "owns_type",
+            "has_foreign_data_wrapper_usage",
+            "has_tablespace_create",
         ):
             with self.subTest(privilege=flag):
                 observed = self.baseline()
