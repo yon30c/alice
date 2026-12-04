@@ -66,11 +66,11 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
     )
 
 
-def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
+async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     """Enforce a non-admin runtime role with only reviewed table DML."""
     from sqlalchemy import text
 
-    connection.execute(
+    await connection.execute(
         text("""
             SELECT pg_catalog.set_config(
                 'search_path',
@@ -80,7 +80,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
         """),
         {"schema": schema},
     )
-    role = connection.execute(
+    role_result = await connection.execute(
         text(
             """
             SELECT r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
@@ -168,7 +168,8 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             """
         ),
         {"schema": schema},
-    ).mappings().one_or_none()
+    )
+    role = role_result.mappings().one_or_none()
     if role is None:
         raise CogneeDatabaseIdentityError("Cognee runtime role could not be classified.")
 
@@ -182,7 +183,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
         f"{'TRUE' if update else 'FALSE'}, {'TRUE' if delete else 'FALSE'})"
         for name, insert, update, delete in _RUNTIME_TABLE_PRIVILEGES
     )
-    privilege_rows = connection.execute(
+    privilege_result = await connection.execute(
         text(
             f"""
             WITH expected(table_name, want_insert, want_update, want_delete) AS (
@@ -225,7 +226,8 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             """
         ),
         {"schema": schema},
-    ).mappings().all()
+    )
+    privilege_rows = privilege_result.mappings().all()
 
     if len(privilege_rows) != len(_RUNTIME_TABLE_PRIVILEGES):
         raise CogneeDatabaseIdentityError("Cognee runtime table privilege inventory is incomplete.")
@@ -254,7 +256,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
 
     allowed_names = tuple(name for name, *_ in _RUNTIME_TABLE_PRIVILEGES)
     quoted_names = ", ".join(f"'{name}'" for name in allowed_names)
-    extra_writes = connection.execute(
+    extra_writes_result = await connection.execute(
         text(
             f"""
             SELECT EXISTS (
@@ -286,13 +288,14 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             """
         ),
         {"schema": schema},
-    ).scalar_one()
+    )
+    extra_writes = extra_writes_result.scalar_one()
     if extra_writes is True:
         raise CogneeDatabaseIdentityError(
             "Cognee runtime role has write access outside the reviewed memory tables."
         )
 
-    extra_reads = connection.execute(
+    extra_reads_result = await connection.execute(
         text(
             f"""
             SELECT EXISTS (
@@ -317,7 +320,8 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             """
         ),
         {"schema": schema},
-    ).scalar_one()
+    )
+    extra_reads = extra_reads_result.scalar_one()
     if extra_reads is True:
         raise CogneeDatabaseIdentityError(
             "Cognee runtime role has read access outside the reviewed memory tables."

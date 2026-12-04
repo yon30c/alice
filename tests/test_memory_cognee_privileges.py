@@ -7,7 +7,65 @@ import unittest
 from alice.memory_cognee import (
     _RUNTIME_TABLE_PRIVILEGES,
     _runtime_role_has_forbidden_privileges,
+    _verify_runtime_role_privileges,
 )
+
+
+
+class _Mappings:
+    def __init__(self, one=None, many=None):
+        self._one = one
+        self._many = many or []
+
+    def one_or_none(self):
+        return self._one
+
+    def all(self):
+        return self._many
+
+
+class _Result:
+    def __init__(self, one=None, many=None, scalar=False):
+        self._mappings = _Mappings(one, many)
+        self._scalar = scalar
+
+    def mappings(self):
+        return self._mappings
+
+    def scalar_one(self):
+        return self._scalar
+
+
+class _AsyncConnection:
+    def __init__(self, role):
+        self.role = role
+        self.statements = []
+
+    async def execute(self, statement, parameters=None):
+        sql = str(statement)
+        self.statements.append(sql)
+        if "set_config" in sql:
+            return _Result()
+        if "FROM pg_roles r" in sql:
+            return _Result(one=self.role)
+        if "WITH expected(table_name" in sql:
+            rows = [
+                {
+                    "relation_exists": True,
+                    "relation_is_table": True,
+                    "can_select": True,
+                    "can_insert": insert,
+                    "can_update": update,
+                    "can_delete": delete,
+                    "can_truncate": False,
+                    "can_reference": False,
+                    "can_trigger": False,
+                    "has_column_write": False,
+                }
+                for _, insert, update, delete in _RUNTIME_TABLE_PRIVILEGES
+            ]
+            return _Result(many=rows)
+        return _Result(scalar=False)
 
 
 class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
@@ -55,6 +113,30 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         observed = self.baseline()
         observed["can_use_schema"] = False
         self.assertTrue(_runtime_role_has_forbidden_privileges(observed))
+
+    def test_async_database_probe_completes_all_read_only_checks(self) -> None:
+        role = self.baseline()
+        connection = _AsyncConnection(role)
+        import asyncio
+
+        asyncio.run(_verify_runtime_role_privileges(connection, "public"))
+        self.assertEqual(len(connection.statements), 5)
+        self.assertIn("set_config", connection.statements[0])
+        role_query = connection.statements[1]
+        self.assertIn("'TEMP'", role_query)
+        self.assertIn("can_execute_security_definer", role_query)
+        self.assertIn("owns_routine", role_query)
+        self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
+                            for sql in connection.statements))
+
+    def test_async_database_probe_rejects_security_definer_execution(self) -> None:
+        import asyncio
+        from alice.memory_cognee import CogneeDatabaseIdentityError
+
+        role = self.baseline()
+        role["can_execute_security_definer"] = True
+        with self.assertRaises(CogneeDatabaseIdentityError):
+            asyncio.run(_verify_runtime_role_privileges(_AsyncConnection(role), "public"))
 
     def test_runtime_dml_allowlist_is_explicit_and_unique(self) -> None:
         names = [entry[0] for entry in _RUNTIME_TABLE_PRIVILEGES]
