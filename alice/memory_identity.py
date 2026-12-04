@@ -38,11 +38,13 @@ class ResolvedMemoryIdentity:
 
 @dataclass(frozen=True, slots=True)
 class MemoryDatabaseIdentity:
-    """Non-secret PostgreSQL server identity used for cross-client verification."""
+    """Non-secret PostgreSQL server and login identity for cross-client verification."""
 
     database_name: str
     server_address: str
     server_port: int
+    current_user: str
+    session_user: str
 
     def __post_init__(self) -> None:
         if not isinstance(self.database_name, str) or not self.database_name:
@@ -51,6 +53,11 @@ class MemoryDatabaseIdentity:
             raise ValueError("server_address must be a non-empty string")
         if type(self.server_port) is not int or not 1 <= self.server_port <= 65535:
             raise ValueError("server_port must be a valid TCP port")
+        for role_name in (self.current_user, self.session_user):
+            if not isinstance(role_name, str) or not role_name:
+                raise ValueError("PostgreSQL role identity must be non-empty")
+        if self.current_user != self.session_user:
+            raise ValueError("Authorization connection must not switch PostgreSQL roles.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,13 +203,17 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
             """
             SELECT current_database() AS database_name,
                    inet_server_addr()::text AS server_address,
-                   inet_server_port() AS server_port
+                   inet_server_port() AS server_port,
+                   current_user AS current_user,
+                   session_user AS session_user
             """
         )
     ).mappings().one()
     database_name = row["database_name"]
     server_address = row["server_address"]
     server_port = row["server_port"]
+    current_user = row["current_user"]
+    session_user = row["session_user"]
     if (
         not isinstance(database_name, str)
         or not database_name
@@ -210,14 +221,21 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
         or not server_address
         or not isinstance(server_port, int)
         or server_port < 1
+        or not isinstance(current_user, str)
+        or not current_user
+        or not isinstance(session_user, str)
+        or not session_user
+        or current_user != session_user
     ):
         raise MemoryIdentityConfigurationError(
-            "The authorization database server identity could not be verified."
+            "The authorization database and login role identity could not be verified."
         )
     return MemoryDatabaseIdentity(
         database_name=database_name,
         server_address=server_address,
         server_port=server_port,
+        current_user=current_user,
+        session_user=session_user,
     )
 
 
