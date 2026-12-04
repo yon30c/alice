@@ -94,7 +94,7 @@ async def inspect_memory_dataset_recovery(dataset_ref: str) -> dict[str, Any]:
 
 @_agent.tool_plain
 async def recover_memory_dataset(dataset_ref: str) -> dict[str, Any]:
-    """Safely rebuild derived memory only when diagnostics prove source records and stores are intact."""
+    """Recovery is intentionally blocked until both embedded stores can be checked safely."""
     try:
         from .memory_recovery import recover_dataset_memory
         return await recover_dataset_memory(dataset_ref)
