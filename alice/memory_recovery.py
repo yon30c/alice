@@ -326,6 +326,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             graph_checkpoint_wal_state,
             graph_shadow_state,
             graph_pinned_marker_state,
+            graph_checkpoint_intent_lock_state,
+            graph_checkpoint_apply_lock_state,
         )
     )
     components = {
@@ -358,28 +360,20 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             graph_checkpoint_apply_lock_state,
         )
     )
-    ladybug_native = {"status": "not_checked"}
-    lancedb_native = {"status": "read_only_api_unverified"}
-    if (
-        acl_valid and metadata_valid and vector_path_valid and store_paths_safe
-        and not checkpoint_artifacts and not orphaned_graph_artifacts
-        and source_count > 0 and source_files_verified
-        and graph_state == "present"
-    ):
-        ladybug_native = _inspect_ladybug_read_only(expected_graph)
-
+    # Recovery deliberately discards the two dataset-specific derived stores
+    # after proving their exact paths and ownership. It therefore does not need
+    # to open LanceDB (or a damaged Ladybug store) merely to decide whether a
+    # rebuild can proceed. Raw Data records and files are preserved.
+    ladybug_native = {"status": "not_opened_scoped_rebuild"}
+    lancedb_native = {"status": "not_opened_scoped_rebuild"}
     components["ladybug_native_inspection"] = ladybug_native
     components["lancedb_native_inspection"] = lancedb_native
     components["ladybug_orphaned_artifacts"] = orphaned_graph_artifacts
 
-    ladybug_rebuild_safe = (
-        graph_state == "missing"
-        or ladybug_native.get("status") in ("readable", "empty")
+    ladybug_rebuild_safe = graph_state in ("present", "missing")
+    lancedb_rebuild_safe = (
+        vector_path_valid and vector_state in ("present", "missing")
     )
-    # No LanceDB native no-write open contract has been verified. Even a
-    # missing vector directory is not enough to authorize automatic rebuild:
-    # Cognee may create stores and mutate metadata during initialization.
-    lancedb_rebuild_safe = False
 
     if (
         not acl_valid or not metadata_valid or not vector_path_valid
@@ -393,14 +387,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     elif checkpoint_artifacts:
         recovery = "native_checkpoint_pending"
         reason = (
-            "Ladybug conserva artefactos de checkpoint o recuperación. No se abrió "
-            "ningún almacén y esos archivos permanecen intactos."
-        )
-    elif orphaned_graph_artifacts:
-        recovery = "orphaned_graph_artifacts"
-        reason = (
-            "Faltan el archivo principal de Ladybug pero quedan WAL o archivos de "
-            "bloqueo asociados. Se preservan para evitar perder una recuperación posible."
+            "Ladybug conserva artefactos de checkpoint o bloqueos de checkpoint. "
+            "Se preservan intactos hasta disponer de una recuperación nativa segura."
         )
     elif source_count == 0:
         recovery = "no_source_records"
@@ -414,24 +402,16 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     elif ladybug_rebuild_safe and lancedb_rebuild_safe:
         recovery = "rebuild_available"
         reason = (
-            "Los almacenes existentes se pudieron leer sin escrituras, o están "
-            "ausentes sin artefactos huérfanos; los registros y archivos originales "
-            "están verificados. La reconstrucción limpiará únicamente memoria derivada "
-            "(grafo, vectores y estado de pipeline), conservará los datos originales "
-            "y volverá a procesarlos. Si el pipeline falla, puede quedar memoria "
-            "derivada parcial, pero los archivos fuente permanecerán."
-        )
-    elif lancedb_native.get("status") == "scan_limit_reached":
-        recovery = "lancedb_scan_incomplete"
-        reason = (
-            "La lectura de LanceDB alcanzó el límite de diagnóstico antes de recorrer "
-            "todos los registros; no se considera seguro reconstruir."
+            "La identidad, los permisos, los metadatos y las rutas exactas de ambos "
+            "almacenes derivados están verificados. La recuperación descartará "
+            "únicamente el grafo y los vectores de este dataset, conservará los "
+            "registros y archivos originales y volverá a procesarlos desde cero."
         )
     else:
         recovery = "native_store_unverified"
         reason = (
-            "Al menos uno de los motores no pudo completar la inspección read-only. "
-            "No se modificó ningún almacén y la reconstrucción permanece bloqueada."
+            "No se pudo demostrar que ambos almacenes derivados estén confinados "
+            "a las rutas autorizadas de este dataset."
         )
 
     return {
@@ -450,26 +430,143 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
         return await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
 
 
-async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
-    """Keep rebuilding blocked until both native stores have verified no-write inspection.
+async def _drop_dataset_derived_stores(
+    authorized: AuthorizedMemoryContext,
+    dataset_id: UUID,
+) -> None:
+    """Drop only the exact graph/vector stores belonging to one verified dataset."""
+    from sqlalchemy import select
 
-    This deliberately does not initialize adapters, clear derived memory, or run
-    cognify. Alice retains autonomous control over ordinary memory operations.
-    """
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.infrastructure.databases.utils.get_graph_dataset_database_handler import (
+        get_graph_dataset_database_handler,
+    )
+    from cognee.infrastructure.databases.utils.get_vector_dataset_database_handler import (
+        get_vector_dataset_database_handler,
+    )
+    from cognee.modules.users.models import DatasetDatabase
+
+    expected_owner = authorized.context.service_user_id
+    expected_graph_name = f"{dataset_id}.lbug"
+    expected_vector_name = f"{dataset_id}.lance.db"
+    owner_root = (
+        Path(authorized.storage.system_root_directory)
+        / "databases"
+        / str(expected_owner)
+    ).resolve(strict=True)
+    expected_vector_path = (owner_root / expected_vector_name).resolve(strict=False)
+
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        metadata = await session.scalar(
+            select(DatasetDatabase).where(DatasetDatabase.dataset_id == dataset_id)
+        )
+
+    if metadata is None:
+        raise MemoryGatewayError(
+            "The dataset has no verified Cognee storage metadata; its stores were not changed."
+        )
+    if (
+        metadata.owner_id != expected_owner
+        or metadata.graph_database_provider != authorized.storage.graph_provider
+        or metadata.graph_dataset_database_handler != authorized.storage.graph_handler
+        or metadata.graph_database_name != expected_graph_name
+        or metadata.graph_database_url not in ("", None)
+        or metadata.vector_database_provider != authorized.storage.vector_provider
+        or metadata.vector_dataset_database_handler != authorized.storage.vector_handler
+        or metadata.vector_database_name != expected_vector_name
+        or not isinstance(metadata.vector_database_url, str)
+    ):
+        raise MemoryGatewayError(
+            "The dataset storage metadata changed or no longer matches Alice's authorized paths."
+        )
+
+    try:
+        actual_vector_path = Path(metadata.vector_database_url).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        raise MemoryGatewayError(
+            "The dataset vector-store path could not be verified."
+        ) from None
+    if actual_vector_path != expected_vector_path:
+        raise MemoryGatewayError(
+            "The dataset vector store is outside its exact authorized memory path."
+        )
+
+    # These pinned Cognee handlers evict cached engines and remove the
+    # dataset-specific stores without opening either database. The caller has
+    # already verified path types, ownership, ACLs and checkpoint state.
+    graph_handler = get_graph_dataset_database_handler(metadata)
+    vector_handler = get_vector_dataset_database_handler(metadata)
+    await graph_handler["handler_instance"].delete_dataset(metadata)
+    await vector_handler["handler_instance"].delete_dataset(metadata)
+
+
+async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
+    """Rebuild one owned dataset by replacing only its verified derived stores."""
     async with _MEMORY_OPERATION_LOCK:
         report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
+        if report.get("recovery") != "rebuild_available":
+            return {
+                "status": "blocked",
+                **report,
+                "message": (
+                    "La reconstrucción no comenzó. Los registros y archivos originales "
+                    "permanecen intactos."
+                ),
+            }
+
+        dataset_id = UUID(report["dataset_id"])
+        from .memory_gateway import (
+            _authorize_dataset,
+            _authorize_owner,
+            _verify_active_memory_store,
+        )
+
+        owner_authorized, user = await _authorize_owner()
+        dataset_authorized = await _authorize_dataset(dataset_id)
+
+        try:
+            await _drop_dataset_derived_stores(dataset_authorized, dataset_id)
+
+            # Opening fresh, path-verified stores is now an intentional write:
+            # the old derived state has been discarded and will be rebuilt.
+            await _verify_active_memory_store(dataset_id, user)
+
+            from cognee.api.v1.cognify.cognify import cognify
+
+            await cognify(
+                datasets=[dataset_id],
+                user=user,
+                run_in_background=False,
+                incremental_loading=False,
+                data_cache=False,
+                raise_on_error=True,
+                extractor="llm",
+            )
+            await _verify_active_memory_store(dataset_id, user)
+        except Exception:
+            return {
+                "status": "partial",
+                **report,
+                "recovery": "rebuild_incomplete",
+                "reason": (
+                    "La reconstrucción no terminó. Los registros y archivos originales "
+                    "se conservaron; los almacenes derivados pueden estar vacíos o "
+                    "parcialmente reconstruidos. Alice puede volver a intentar la operación."
+                ),
+                "message": (
+                    "No se informa éxito: la memoria derivada necesita otro intento "
+                    "de reconstrucción."
+                ),
+            }
+
         return {
-            "status": "blocked",
+            "status": "rebuilt",
             **report,
-            "recovery": "native_store_unverified",
+            "recovery": "completed",
             "reason": (
-                "La inspección nativa de LanceDB no tiene un contrato de apertura "
-                "sin escrituras verificado para la versión fijada. No se limpiaron "
-                "almacenes, no se inicializaron adaptadores y no se ejecutó cognify."
+                "Los almacenes derivados del dataset se reconstruyeron desde sus "
+                "registros y archivos originales verificados."
             ),
-            "message": (
-                "La reconstrucción automática permanece bloqueada para proteger "
-                "los recuerdos originales. Las operaciones normales de memoria "
-                "siguen disponibles."
-            ),
+            "message": "La reconstrucción de este dataset terminó correctamente.",
         }
