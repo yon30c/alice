@@ -153,3 +153,29 @@ The PGVector adapter can use a dedicated engine for a schema-pinned store, but t
 4. For graph completion, require SELECT on the existing vector collections as well as graph read access; source scope ["graph"] does not mean graph storage only.
 5. For permanent remember, inventory the complete relational DML and vector upsert set before defining runtime grants. The current pgvector_shared credential coupling must be addressed in that design.
 6. Keep all runtime principals unable to create schemas, extensions, collections, indexes, databases, containers or volumes.
+### Permanent remember: relational write inventory (confirmed subset)
+
+The standard plain-text remember() path is an add pipeline followed by cognify(), with automatic improve disabled by Alice's approved call shape. The source confirms these relational writes:
+
+- add pipeline: INSERT a Data row for new content; UPDATE/merge its pipeline_status after item processing.
+- Pipeline lifecycle: INSERT pipeline_runs rows at run start and completion/error; UPDATE the active row for throttled progress. A normal remember() therefore creates a remember operation record plus an add_pipeline run, and cognify creates its own run records (including the indexing run when early chunk indexing is enabled).
+- Graph provenance: Neo4jAdapter implements graph metadata and source-ref support. For a fresh empty graph, mark_graph_provenance_if_empty() marks it for in-graph provenance, avoiding the relational nodes/edges rollback ledger. If the graph is non-empty but unmarked, or a backend cannot mark graph provenance, add_data_points() writes relational nodes and edges rows instead. The latter path must not be silently assumed absent on an existing or manually populated graph.
+- Edge evidence: EDGE_EVIDENCE_ENABLED defaults to true. The standard chunk-to-edge evidence capture flushes rows into provenance_edge_evidence at data-item completion (or when its buffer reaches the threshold). This is a normal relational INSERT on the standard cognify path.
+- The separate hash-chained provenance ledger is controlled by PROVENANCE_TRACKING and defaults off; it must remain explicitly off unless its own table/permission model is reviewed.
+- Session linkage rows in pipeline_run_sessions are added only when session IDs are present; the approved permanent remember call has no session ID, so that association path is excluded.
+
+Accordingly, the standard remember write role needs at least carefully scoped INSERT/UPDATE on Data and pipeline_runs, INSERT on provenance_edge_evidence, and the vector collection upsert permissions. If the graph does not have the expected graph-provenance marker, relational nodes/edges ledger privileges are also reached. This is still not a complete grant list: migration state, exact pipeline task behavior, and any optional configuration must be inventoried before a runtime role is designed.
+
+### Refined read/write matrix
+
+| Path | Confirmed PostgreSQL objects / operations |
+|---|---|
+| Standard remember add phase | Data: INSERT; pipeline_runs: INSERT; Data.pipeline_status: UPDATE |
+| Standard remember/cognify lifecycle | pipeline_runs: INSERT at start/complete/error and UPDATE for progress; remember operation record also inserts pipeline_runs |
+| Standard cognify edge evidence | provenance_edge_evidence: INSERT; enabled by default |
+| Graph provenance fallback | nodes and edges: INSERT/ON CONFLICT DO NOTHING when graph metadata marker is absent or unsupported |
+| Optional audit ledger | provenance ledger tables: DML only when PROVENANCE_TRACKING=true; default off |
+| Optional search history | queries/results: INSERT when COGNEE_LOG_SEARCH_HISTORY is truthy; default on |
+| Recall operation record | pipeline_runs: INSERT regardless of search-history setting |
+
+Do not grant schema CREATE, extension CREATE, collection/table/index DDL, migration privileges, or broad delete privileges to make these paths work. Missing required objects must fail rather than be repaired by a request.
