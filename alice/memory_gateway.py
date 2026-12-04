@@ -379,10 +379,17 @@ class MemoryGateway:
                 )
                 if getattr(result, "status", None) != "completed" or getattr(result, "error", None) is not None:
                     raise MemoryGatewayError("Cognee did not complete the permanent memory ingestion.")
+                result_items = getattr(result, "items", []) or []
+                item_ids = [
+                    str(item["id"])
+                    for item in result_items
+                    if isinstance(item, dict) and item.get("id")
+                ]
                 return {
                     "status": "stored",
                     "dataset_id": str(dataset_id),
                     "dataset_name": resolved_name,
+                    "item_ids": item_ids,
                     "items_processed": int(getattr(result, "items_processed", 0)),
                     "content_hash": getattr(result, "content_hash", None),
                 }
@@ -523,7 +530,7 @@ class MemoryGateway:
                 ) from None
 
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
-        """Forget one owned item, including its managed raw content."""
+        """Remove one owned item and clean managed raw content when it is unreferenced."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
         async with _MEMORY_OPERATION_LOCK:
