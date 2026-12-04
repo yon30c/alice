@@ -438,3 +438,22 @@ The indexing and cognify pipelines are independent runs. A failed extraction can
 - Keep schema migrations and all DDL outside the runtime role.
 
 This is still a source-derived permission inventory, not a final GRANT plan. The installed schema and exact adapter behavior must be checked before any privilege changes.
+
+
+
+## Embedded storage path authorization
+
+Cognee's embedded Ladybug/LanceDB handlers are permitted only inside Alice's dedicated memory root. A Cognee `DatasetDatabase` row is not, by itself, proof that its graph/vector URL is safe.
+
+Before opening, writing, compacting, forgetting or deleting a dataset, MemoryGateway must:
+- derive the expected owner directory and dataset filenames from the immutable, server-resolved service-user and dataset UUIDs;
+- canonicalize the configured `SYSTEM_ROOT_DIRECTORY` and candidate paths (including symlinks);
+- require exact equality with the expected Ladybug and LanceDB paths under `<SYSTEM_ROOT_DIRECTORY>/databases/<service-user UUID>/`;
+- reject remote URLs, absolute paths outside the expected location, unexpected filenames, path traversal, symlink escapes and inconsistent metadata;
+- fail closed on any mismatch; never let request data, model output or mutable Cognee metadata redirect storage operations.
+
+Ladybug initialization may create its local graph schema, but its upstream initialization also contains WAL deletion/migration recovery and a JSON-extension loader with a remote-install fallback. Alice must verify the exact compatible bundled extension and prevent runtime network fallback; corruption/version recovery must use a separately reviewed controlled path rather than silently mutating a graph during ordinary recall.
+
+LanceDB normal writes may create a missing collection and evolve a collection schema after recognized drift; cognify also performs bounded local compaction. These are allowed only after the exact store path is authorized and remain confined to Alice's memory store. Cognee's broad vector `prune()` wipes every collection and the local store; it is not a MemoryGateway operation and must never be exposed.
+
+These controls preserve Alice's approved autonomy over her own memories and datasets. They do not introduce human confirmation for normal memory forgetting. They prevent memory operations from crossing the dedicated filesystem boundary.
