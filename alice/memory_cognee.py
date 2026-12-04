@@ -56,9 +56,63 @@ async def verify_cognee_runtime_configuration(
         from sqlalchemy import text
 
         from cognee.context_global_variables import backend_access_control_enabled
+        from urllib.parse import urlsplit
+
         from cognee.infrastructure.databases.graph.config import get_graph_config
         from cognee.infrastructure.databases.relational import get_relational_engine
         from cognee.infrastructure.databases.vector.config import get_vectordb_config
+        from cognee.infrastructure.databases.vector.embeddings.config import (
+            get_embedding_config,
+        )
+        from cognee.infrastructure.llm.config import get_llm_config
+
+        llm_config = get_llm_config()
+        embedding_config = get_embedding_config()
+        if (llm_config.llm_provider or "").strip().lower() != "ollama":
+            raise CogneeStorageConfigurationError(
+                "Cognee's base LLM provider must be local Ollama."
+            )
+        stage_providers = (
+            llm_config.llm_extraction_provider,
+            llm_config.llm_summarization_provider,
+            llm_config.llm_query_provider,
+        )
+        if any(provider and provider.strip().lower() != "ollama" for provider in stage_providers):
+            raise CogneeStorageConfigurationError(
+                "Every configured Cognee LLM stage must use local Ollama."
+            )
+        if (embedding_config.embedding_provider or "").strip().lower() != "ollama":
+            raise CogneeStorageConfigurationError(
+                "Cognee's embedding provider must be local Ollama."
+            )
+
+        endpoints = [
+            llm_config.llm_endpoint,
+            llm_config.llm_extraction_endpoint,
+            llm_config.llm_summarization_endpoint,
+            llm_config.llm_query_endpoint,
+            embedding_config.embedding_endpoint,
+        ]
+        if (llm_config.structured_output_framework or "").strip().lower() == "baml":
+            if (llm_config.baml_llm_provider or "").strip().lower() != "ollama":
+                raise CogneeStorageConfigurationError(
+                    "Cognee's BAML provider must use local Ollama."
+                )
+            endpoints.append(llm_config.baml_llm_endpoint)
+        if llm_config.fallback_model or llm_config.fallback_endpoint:
+            raise CogneeStorageConfigurationError(
+                "Cognee remote or alternate LLM fallback must not be configured."
+            )
+        for endpoint in endpoints:
+            if not endpoint:
+                continue
+            normalized_endpoint = endpoint if "://" in endpoint else f"http://{endpoint}"
+            if (urlsplit(normalized_endpoint).hostname or "").lower() not in {
+                "localhost", "127.0.0.1", "::1"
+            }:
+                raise CogneeStorageConfigurationError(
+                    "Cognee model endpoints must resolve to loopback."
+                )
 
         if not backend_access_control_enabled():
             raise CogneeStorageConfigurationError(
