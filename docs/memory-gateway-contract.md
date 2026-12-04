@@ -1,7 +1,7 @@
 # MemoryGateway contract
 
 **Status:** design contract; no Cognee records are provisioned by this document.  
-**Target integration:** Cognee 1.6.11, PostgreSQL/PGVector and Neo4j Community on the existing Debian host.
+**Target integration:** Cognee 1.6.11, PostgreSQL relational metadata, embedded Ladybug graph and embedded LanceDB vectors (preferred source-level direction; not deployed).
 
 ## Purpose and trust boundary
 
@@ -300,3 +300,36 @@ Pinned Cognee 1.6.11 source confirms:
 - The relational PostgreSQL schema/tables must be created and migrated by an operator-controlled bootstrap. Alice's runtime DB identity may perform only the Cognee metadata DML required by its memory operations; it must not create databases/roles, alter global privileges, or run migrations.
 
 This is a candidate architecture, not yet selected/implemented/host-validated. Do not change the current provider/handler selectors or host configuration until the remaining call-path, ACL, deletion and runtime requirements are documented and explicitly approved.
+
+
+## Authoritative autonomy boundary — supersedes earlier operation restrictions
+
+The owner has explicitly defined Cognee as Alice's own personal memory. Alice may autonomously create, ingest, retrieve, correct, reorganize, merge, replace and delete individual memory items. She may also empty, rebuild, create or delete datasets that belong exclusively to her configured personal memory scope. None of these memory-content or Alice-owned memory-lifecycle operations requires prior human approval.
+
+This supersedes the earlier "Initial operation surface" restrictions in this document that deferred correction/forgetting or prohibited dataset deletion. The required dataset ACL for Alice's dedicated service principal is `read`, `write`, and `delete` on her own dataset(s). Do not grant `share`, tenant administration, user/role/permission management, or host-administration privileges. Update the current read-only ACL validator, which still expects exactly `read` and `write`, before enabling the gateway.
+
+The boundary is about *what is being administered*, not whether an operation writes or deletes:
+- MemoryGateway may call the pinned Cognee memory APIs for Alice-owned data and may remove only files/stores under Alice's dedicated Cognee data root.
+- It must never expose a shell, arbitrary filesystem path, Docker client/socket, Cognee global maintenance API, PostgreSQL administrative connection, or arbitrary provider/handler configuration to the model.
+- Host packages, Python environment, systemd services, unrelated containers, Docker daemon, PostgreSQL server/database/roles/extensions/global schema/privileges, OS accounts, sudo, firewall/network, credentials, deployment configuration and software upgrades remain operator-controlled and require explicit owner approval.
+- Never expose `prune_system()`, global `delete_all()` across arbitrary users, or any unscoped destructive API. Scope every memory deletion to server-resolved Alice dataset IDs and Cognee's `delete` ACL.
+
+Cognee's public `forget()` is the pinned 1.6.11 unified deletion API. It calls `setup()` and `record_operation()`, sends telemetry through Cognee's telemetry helper, and then uses the dataset-scoped deletion paths. Require `TELEMETRY_DISABLED=1` (or another nonempty value) in the Alice Cognee process; the source helper returns before enqueueing telemetry when set. Keep `ENABLE_AUTO_MIGRATIONS=false`; verify that the migration gate is honored and provision/migrate relational schema only through the operator path. Pass the explicit service `User` and trusted dataset UUID; never use `user=None`, `everything=True`, or a model-selected dataset name.
+
+### Forget semantics and erasure guarantees
+
+- Individual forgetting uses the scoped dataset/data-item deletion path and requires Cognee's `delete` ACL.
+- Dataset forgetting/emptying removes that Alice-owned dataset's relational records and invokes the configured graph/vector dataset handlers.
+- `memory_only=True` preserves raw data records/files for later reprocessing; it is not equivalent to complete forgetting.
+- Cognee 1.6.11 documents that logical deletion does not guarantee immediate byte-level erasure. LanceDB deleted rows can remain in append-only fragments until compaction; the embedded graph store has no user-facing compaction API. If Alice promises secure physical erasure, implement and validate a separate operator-controlled storage-vacuum/rebuild procedure. Do not describe ordinary `forget()` as forensic secure erase.
+- Cognee's dataset-scoped `forget(dataset_id=...)` is permitted for Alice-owned datasets; global `prune_system()` remains forbidden.
+
+### Embedded backend candidate — source-level, not deployed
+
+Cognee 1.6.11 documents `ladybug` as its default graph provider and `lancedb` as its default vector provider. Their dataset handlers create per-dataset local files beneath the configured Cognee system root and delete only the corresponding dataset stores after evicting cached engines. This is the preferred free/local candidate for Alice, provided the system root is a dedicated directory owned by the unprivileged Alice service account and is not shared with unrelated applications.
+
+Ladybug's JSON extension loader can fall back to a remote extension download. The pinned package source includes a version/platform-specific bundled-extension mechanism, but binaries are not committed to the upstream Git repository; they are included in built release artifacts only when the release process fetches them. Before Alice runs offline, verify the installed Cognee wheel contains the exact compatible extension binary and patch/replace the fallback so a missing binary fails closed instead of attempting a network install. Do not guess or substitute extension versions.
+
+PostgreSQL remains Cognee's relational metadata store candidate. The runtime role will need the DML required for normal Cognee memory lifecycle, including the operation ledger and memory metadata, but must not have database/role administration or broad DDL. The exact table/column-level DML matrix is still incomplete; do not alter PostgreSQL grants until every remember/cognify/forget/authorized-search path and rollback path has been inventoried.
+
+**Status:** policy decision accepted; embedded Ladybug/LanceDB is the preferred source-level architecture. No provider selectors, service config, database roles, Cognee data, or host files have been changed. No tests or runtime validation have been performed.
