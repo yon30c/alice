@@ -103,6 +103,28 @@ async def recall_memory(
 
 
 @_agent.tool_plain
+async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str, Any]]:
+    """List memory item IDs and safe metadata so Alice can correct or forget specific items."""
+    try:
+        return await memory_gateway.list_memory_items(dataset_ref, limit)
+    except MemoryGatewayError as error:
+        return [{"status": "error", "message": str(error)}]
+    except Exception:
+        return [{"status": "error", "message": "Alice could not list the selected memory items."}]
+
+
+@_agent.tool_plain
+async def rebuild_memory_dataset(dataset_ref: str) -> dict[str, Any]:
+    """Rebuild graph and vector memory from the dataset's retained source records."""
+    try:
+        return await memory_gateway.rebuild_dataset_memory(dataset_ref)
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not rebuild the selected dataset."}
+
+
+@_agent.tool_plain
 async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     """Permanently forget one memory item from an Alice-owned dataset."""
     try:
