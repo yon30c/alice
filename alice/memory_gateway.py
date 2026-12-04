@@ -28,6 +28,42 @@ class MemoryDatasetNotFoundError(MemoryGatewayError):
 # behavior has been validated for Alice's embedded stores.
 _MEMORY_OPERATION_LOCK = asyncio.Lock()
 _ALLOWED_DATASET_PERMISSIONS = ("read", "write", "delete")
+_OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED = False
+
+
+def _install_offline_ladybug_extension_guard() -> None:
+    """Disable Cognee's remote JSON-extension install fallback."""
+    global _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED
+    if _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED:
+        return
+
+    from cognee_db_workers import _kuzu_helpers
+
+    def no_remote_warmup(*, buffer_pool_size: int, max_db_size: int | None = None) -> None:
+        # The real connection loads only a statically linked or matching bundled
+        # extension. Never create a temporary database to run INSTALL JSON.
+        return None
+
+    def load_json_extension_offline(execute) -> None:
+        try:
+            execute("LOAD EXTENSION JSON;")
+            return
+        except Exception as error:
+            if "not been installed" not in str(error):
+                raise
+
+        bundled = _kuzu_helpers.bundled_json_extension_path(execute)
+        if bundled is None:
+            raise RuntimeError(
+                "No compatible bundled Ladybug JSON extension is available; "
+                "remote extension installation is disabled."
+            ) from None
+        escaped = bundled.replace("\\", "/").replace("'", "''")
+        execute(f"LOAD EXTENSION '{escaped}';")
+
+    _kuzu_helpers.install_json_extension_local = no_remote_warmup
+    _kuzu_helpers.load_json_extension = load_json_extension_offline
+    _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED = True
 
 
 def _validate_dataset_name(value: str) -> str:
@@ -97,12 +133,19 @@ async def _verify_active_memory_store(
 ) -> None:
     """Verify embedded adapters and, for writes/deletes, the persisted provenance marker."""
     try:
+        _install_offline_ladybug_extension_guard()
         from cognee.context_global_variables import set_database_global_context_variables
+        from cognee.infrastructure.databases.cache.config import get_cache_config
         from cognee.infrastructure.databases.provenance.markers import (
             mark_graph_provenance_if_empty,
             stores_provenance_in_graph,
         )
         from cognee.infrastructure.databases.unified import get_unified_engine
+
+        if get_cache_config().shared_ladybug_lock:
+            raise MemoryGatewayError(
+                "Ladybug subprocess/shared-lock mode is disabled for Alice's local memory."
+            )
 
         async with set_database_global_context_variables(dataset_id, user.id):
             unified = await get_unified_engine()
