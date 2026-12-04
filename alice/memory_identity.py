@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
@@ -117,6 +118,20 @@ def _read_uuid(name: str) -> UUID:
         ) from None
 
 
+def _read_storage_root(name: str) -> str:
+    raw_value = os.environ.get(name)
+    if raw_value is None or not raw_value or raw_value != raw_value.strip():
+        raise MemoryIdentityConfigurationError(
+            f"Required memory storage setting {name} is missing or invalid."
+        )
+    path = Path(raw_value)
+    if not path.is_absolute():
+        raise MemoryIdentityConfigurationError(
+            f"Required memory storage setting {name} must be absolute."
+        )
+    return str(path.resolve())
+
+
 def resolve_memory_identity() -> ResolvedMemoryIdentity:
     """Resolve the configured owner identity for an already-authenticated request.
 
@@ -141,6 +156,17 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
             "The protected memory database URL is missing or invalid."
         )
 
+    system_root_directory = _read_storage_root("SYSTEM_ROOT_DIRECTORY")
+    data_root_directory = _read_storage_root("DATA_ROOT_DIRECTORY")
+    if (
+        system_root_directory == data_root_directory
+        or system_root_directory.startswith(data_root_directory.rstrip("/") + "/")
+        or data_root_directory.startswith(system_root_directory.rstrip("/") + "/")
+    ):
+        raise MemoryIdentityConfigurationError(
+            "Cognee data and system roots must be separate directories."
+        )
+
     context = MemoryIdentityContext(
         human_user_id=human_user_id,
         tenant_id=tenant_id,
@@ -150,7 +176,14 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
     )
     return ResolvedMemoryIdentity(
         context=context,
-        storage=_REVIEWED_STORAGE_TARGET,
+        storage=MemoryStorageTarget(
+            graph_provider=_REVIEWED_STORAGE_TARGET.graph_provider,
+            graph_handler=_REVIEWED_STORAGE_TARGET.graph_handler,
+            vector_provider=_REVIEWED_STORAGE_TARGET.vector_provider,
+            vector_handler=_REVIEWED_STORAGE_TARGET.vector_handler,
+            system_root_directory=system_root_directory,
+            data_root_directory=data_root_directory,
+        ),
         database_url=database_url,
     )
 
