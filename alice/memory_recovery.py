@@ -41,7 +41,11 @@ def _normalize_dataset_selector(dataset_ref: str | UUID) -> tuple[str, str]:
 def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     selector_kind, selector_value = _normalize_dataset_selector(dataset_ref)
     with authorized_owner_connection() as (owner, connection):
-        selector_column = "id" if selector_kind == "id" else "name"
+        selector_predicate = (
+            "id = CAST(:selector AS uuid)"
+            if selector_kind == "id"
+            else "name = :selector"
+        )
         dataset_rows = (
             connection.execute(
                 text(
@@ -50,7 +54,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                            owner_id::text AS owner_id,
                            tenant_id::text AS tenant_id
                     FROM datasets
-                    WHERE {selector_column} = :selector
+                    WHERE {selector_predicate}
                       AND owner_id = :owner_id
                       AND tenant_id = :tenant_id
                     """
@@ -198,13 +202,12 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     acl_valid = actual_acl == expected_acl
 
     system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
-    owner_root = (
-        system_root / "databases" / str(authorized.context.service_user_id)
-    ).resolve(strict=False)
-    # Keep final components lexical so lstat() can detect leaf symlinks.
+    databases_root = system_root / "databases"
+    owner_root = databases_root / str(authorized.context.service_user_id)
+    # Keep all components lexical so lstat() can detect symlinked parents.
     expected_graph = owner_root / f"{dataset_id}.lbug"
     expected_vector = owner_root / f"{dataset_id}.lance.db"
-    for candidate in (owner_root, expected_graph, expected_vector):
+    for candidate in (databases_root, owner_root, expected_graph, expected_vector):
         if candidate == system_root or system_root not in candidate.parents:
             raise MemoryGatewayError(
                 "Dataset storage paths cannot be proven to remain inside Alice's memory root."
@@ -248,6 +251,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             return "present"
         return "wrong_type"
 
+    databases_root_state = observe_path(databases_root, "directory")
+    owner_root_state = observe_path(owner_root, "directory")
     graph_state = observe_path(expected_graph, "file")
     vector_state = observe_path(expected_vector, "directory")
     graph_wal_state = observe_path(Path(f"{expected_graph}.wal"), "file")
@@ -267,6 +272,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     )
 
     all_path_states = (
+        databases_root_state,
+        owner_root_state,
         graph_state,
         vector_state,
         graph_wal_state,
@@ -290,6 +297,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     )
     components = {
         "dataset_record": "present",
+        "memory_databases_root": databases_root_state,
+        "memory_owner_root": owner_root_state,
         "storage_metadata": "valid" if metadata_valid and vector_path_valid else (
             "missing" if metadata is None else "inconsistent"
         ),
