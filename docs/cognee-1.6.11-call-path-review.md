@@ -412,3 +412,39 @@ Add `queries` and `results` to the potential dataset-delete DML inventory. They 
 Dataset-level forgetting also attempts session cleanup. Keep the initial API sessionless, never pass session IDs, and never expose `forget(everything=True)`. Before enabling dataset deletion, verify the session manager configuration and confirm that cleanup cannot require a remote cache or touch unrelated sessions.
 
 This closes another gap in the earlier partial matrix; the full exact GRANT plan remains blocked on tracing the complete task graph, rollback and installed schema.
+
+
+## Cognify default pipeline and rollback — source trace
+
+At the pinned release, `cognify()` is not a single graph write. The default per-dataset flow is:
+
+1. `indexing_pipeline`: classify source Data rows, chunk documents, write document/chunk graph nodes and embed chunk text.
+2. `cognify_pipeline`: classify/chunk again, identify already-indexed chunks, extract entities and relationships, summarize chunks, then write graph/vector data points and edge evidence.
+3. Reconcile document-structure relationships and compact the vector store after the dataset chain.
+
+The indexing and cognify stages are separate pipeline runs, each with its own operation rows and rollback boundary. The final graph write reuses chunk embeddings produced by indexing where available. Graph/vector mutations are performed against the selected graph/vector stores; for the intended Ladybug/LanceDB route they are local embedded-store operations, not PostgreSQL tables.
+
+### Relational writes
+
+- `data`: add/merge inserts or updates source rows; the pipeline executor stamps `pipeline_status` on successful item completion and resets it on rollback; forget deletes the scoped Data row or all rows in a dataset.
+- `pipeline_runs`: each run inserts a STARTED row and a separate COMPLETED or ERRORED terminal row. Progress reads and updates the STARTED row. Both indexing and cognify therefore require SELECT, INSERT and UPDATE.
+- `provenance_edge_evidence`: default-enabled capture inserts rows. On rollback, evidence belonging to successfully completed items is retained by clearing its failed `pipeline_run_id` and refreshing `created_at` (UPDATE); forget removes evidence for deleted items/datasets (DELETE).
+- `pipeline_run_sessions`: `add_run_sessions()` only inserts association rows for non-empty session IDs. With Alice's no-session contract and no ambient Cognee session context, this table should see no writes.
+- `queries` and `results`: dataset-level forget deletes history rows for the deleted dataset. Keep search history logging disabled, so there should be no normal INSERTs; DELETE remains part of the public dataset-forget cleanup path.
+
+### Rollback backend distinction
+
+The pinned rollback handler has a graph-provenance branch and a legacy relational Node/Edge ledger branch. With a graph adapter that supports provenance deletion and stores provenance in the graph (the intended Ladybug path), Cognee reads source refs from the graph, deletes only artifacts owned by the failed run through the unified graph/vector boundary, resets `Data.pipeline_status`, and updates retained edge-evidence rows in PostgreSQL. The relational `nodes`/`edges` fallback is not the default grant surface for this selected path; verify the exact installed Ladybug adapter advertises and uses graph-provenance deletion before excluding it from runtime permissions.
+
+The indexing run has its own rollback. A failure in entity extraction can leave the successfully indexed chunks searchable; rollback removes only artifacts owned by the failed run. This is important for recovery and argues against granting the runtime a broad dataset-reset mechanism.
+
+### Configuration consequences
+
+- Default edge evidence is enabled (`EDGE_EVIDENCE_ENABLED=true)); it requires relational INSERT, UPDATE and DELETE.
+- The separate audit provenance ledger is opt-in (`PROVENANCE_TRACKING=false` by default). Keep it disabled in v0.1 to avoid an additional write surface unless explicitly needed.
+- Keep search-history logging disabled. Dataset deletion still performs cleanup DELETEs.
+- Do not pass session IDs or rely on ambient session context; this removes pipeline-session association writes from the intended path.
+- Do not expose arbitrary custom pipelines, DLT, code graph, arbitrary extractor/ontology/chunker options, distributed execution or background processing.
+- Keep Cognee/Alembic migrations and schema/extension/index/constraint DDL operator-controlled.
+
+No database privileges were changed. The exact runtime grant plan remains blocked until we compare the installed schema and verify the selected Ladybug/LanceDB adapter's capabilities and initialization path.
