@@ -454,7 +454,10 @@ async def verify_cognee_runtime_configuration(
             or get_cache_config().shared_ladybug_lock
         ):
             raise CogneeStorageConfigurationError(
-                "Graph/vector subprocess and shared-lock modes are disabled for Alice's local memory."
+                (
+                    "Graph/vector subprocess and shared-lock modes are disabled "
+                    "for Alice's local memory."
+                )
             )
 
         actual_storage = (
@@ -497,7 +500,10 @@ async def verify_cognee_runtime_configuration(
             or relational_config.db_username != expected_runtime_role
         ):
             raise CogneeDatabaseIdentityError(
-                "Cognee's configured PostgreSQL login does not match Alice's dedicated runtime role."
+                (
+                    "Cognee's configured PostgreSQL login does not match "
+                    "Alice's dedicated runtime role."
+                )
             )
 
         adapter = get_relational_engine()
