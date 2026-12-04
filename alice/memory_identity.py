@@ -89,12 +89,7 @@ class AuthorizedMemoryContext:
 
 # Pin storage identifiers to the deployment reviewed by the Cognee preflight.
 # Changing these values requires a reviewed deployment/configuration change.
-_REVIEWED_STORAGE_TARGET = MemoryStorageTarget(
-    graph_provider="ladybug",
-    graph_handler="ladybug",
-    vector_provider="lancedb",
-    vector_handler="lancedb",
-)
+_REVIEWED_STORAGE_TARGET = ("ladybug", "ladybug", "lancedb", "lancedb")
 
 _REQUIRED_IDENTITY_ENV = (
     "ALICE_MEMORY_HUMAN_USER_ID",
@@ -184,10 +179,10 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
     return ResolvedMemoryIdentity(
         context=context,
         storage=MemoryStorageTarget(
-            graph_provider=_REVIEWED_STORAGE_TARGET.graph_provider,
-            graph_handler=_REVIEWED_STORAGE_TARGET.graph_handler,
-            vector_provider=_REVIEWED_STORAGE_TARGET.vector_provider,
-            vector_handler=_REVIEWED_STORAGE_TARGET.vector_handler,
+            graph_provider=_REVIEWED_STORAGE_TARGET[0],
+            graph_handler=_REVIEWED_STORAGE_TARGET[1],
+            vector_provider=_REVIEWED_STORAGE_TARGET[2],
+            vector_handler=_REVIEWED_STORAGE_TARGET[3],
             system_root_directory=system_root_directory,
             data_root_directory=data_root_directory,
         ),
