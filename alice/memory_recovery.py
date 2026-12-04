@@ -205,8 +205,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                            tenant_id::text AS tenant_id
                     FROM datasets
                     WHERE {selector_predicate}
-                      AND owner_id = :owner_id
-                      AND tenant_id = :tenant_id
+                      AND owner_id = CAST(:owner_id AS uuid)
+                      AND tenant_id = CAST(:tenant_id AS uuid)
                     """
                 ),
                 {
@@ -245,7 +245,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                            graph_database_url, graph_dataset_database_handler,
                            vector_database_provider, vector_database_name,
                            vector_database_url, vector_dataset_database_handler
-                    FROM dataset_database WHERE dataset_id = :dataset_id
+                    FROM dataset_database WHERE dataset_id = CAST(:dataset_id AS uuid)
                     """
                 ),
                 {"dataset_id": str(dataset_id)},
@@ -261,7 +261,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                            p.name AS permission_name, count(*) AS row_count
                     FROM acls a
                     JOIN permissions p ON p.id = a.permission_id
-                    WHERE a.dataset_id = :dataset_id
+                    WHERE a.dataset_id = CAST(:dataset_id AS uuid)
                     GROUP BY a.principal_id, p.name
                     """
                 ),
@@ -275,9 +275,9 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                 """
                 SELECT count(*)
                 FROM data
-                WHERE dataset_id = :dataset_id
-                  AND owner_id = :owner_id
-                  AND tenant_id = :tenant_id
+                WHERE dataset_id = CAST(:dataset_id AS uuid)
+                  AND owner_id = CAST(:owner_id AS uuid)
+                  AND tenant_id = CAST(:tenant_id AS uuid)
                 """
             ),
             {
@@ -292,9 +292,9 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                     """
                     SELECT raw_data_location
                     FROM data
-                    WHERE dataset_id = :dataset_id
-                      AND owner_id = :owner_id
-                      AND tenant_id = :tenant_id
+                    WHERE dataset_id = CAST(:dataset_id AS uuid)
+                      AND owner_id = CAST(:owner_id AS uuid)
+                      AND tenant_id = CAST(:tenant_id AS uuid)
                     ORDER BY id
                     LIMIT 10001
                     """
@@ -472,6 +472,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         acl_valid and metadata_valid and vector_path_valid and store_paths_safe
         and not checkpoint_artifacts
         and graph_state == "present" and vector_state == "present"
+        and source_count > 0 and source_files_verified
     ):
         ladybug_native = _inspect_ladybug_read_only(expected_graph)
         lancedb_native = _inspect_lancedb_read_only(expected_vector)
