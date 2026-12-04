@@ -145,7 +145,7 @@ class StaticConfigurationTests(unittest.TestCase):
     def test_wrong_vector_provider_or_handler_is_a_hard_failure(self) -> None:
         config = PreflightConfig.model_validate(valid_config_dict())
         for key, value in (
-            ("VECTOR_DB_PROVIDER", "lancedb"),
+            ("VECTOR_DB_PROVIDER", "pgvector"),
             ("VECTOR_DATASET_DATABASE_HANDLER", "pgvector"),
         ):
             with self.subTest(key=key):

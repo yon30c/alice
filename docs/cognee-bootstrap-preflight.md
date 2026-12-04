@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: read-only specification
 
-**Status:** the graph-only preflight revision was validated by the user on 2026-12-02 (60 offline tests and both JSON Schemas, including the example config and saved report). A subsequent hardening adds explicit vector target validation and requires both graph and vector provider/handler metadata in `DatasetDatabase`. The updated config/report schema versions are 1.1/1.2. This revision is not yet user-validated. The database remains empty; no dataset, graph container, volume or other provisioning has been authorized or performed.
+**Status:** the graph-only preflight revision was validated by the user on 2026-12-02 (60 offline tests and both JSON Schemas, including the example config and saved report). A subsequent hardening adds explicit vector target validation and requires both graph and vector provider/handler metadata in `DatasetDatabase`. The updated config/report schema versions are 1.2/1.2. The storage profile is Ladybug/LanceDB and static checks require absolute, non-overlapping system/data roots. This revision is not yet user-validated. The database remains empty; no dataset, graph container, volume or other provisioning has been authorized or performed.
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL + Ladybug/LanceDB storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
@@ -33,7 +33,7 @@ Required deployment inputs:
 
 - expected Cognee package version (exactly 1.6.11 for this review);
 - expected PostgreSQL database/schema identity;
-- expected graph provider/handler and vector provider/handler pairs; distinct absolute system/data roots;
+- expected graph provider/handler and vector provider/handler pairs;
 - required local LLM and embedding provider identifiers;
 - whether backend access control is enabled;
 - absolute, non-overlapping system/data roots;

@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** the original graph-only preflight contract was validated by the user on 2026-12-02: 60 offline tests passed, and both JSON Schemas plus the example config and saved report validated. A follow-up hardening now pins both halves of Cognee 1.6.11 `DatasetDatabase`: graph `ladybug` / `ladybug` and vector `lancedb` / `lancedb`. The configuration schema is now 1.1 and the report schema 1.2; the live record inspector requires all four persisted provider/handler fields. These latest changes have not yet been run by the user. Graph persistence, memory ingestion/retrieval and provisioning remain unverified.
+**Status:** the original graph-only preflight contract was validated by the user on 2026-12-02: 60 offline tests passed, and both JSON Schemas plus the example config and saved report validated. A follow-up hardening now pins both halves of Cognee 1.6.11 `DatasetDatabase`: graph `ladybug` / `ladybug` and vector `lancedb` / `lancedb`. The configuration and report schemas are now both 1.2; the live record inspector requires all four persisted provider/handler fields. These latest changes have not yet been run by the user. Graph persistence, memory ingestion/retrieval and provisioning remain unverified.
 
 ## 1. Scope
 
@@ -35,11 +35,11 @@ The JSON Schema is the language-neutral validation contract. The pure Python mod
 
 ## 3. Secret handling and configuration source
 
-The config contains identifiers and non-secret labels, not secret material. The Neo4j key is read only to classify presence/placeholder status; its value must never enter a typed model, exception, report or log.
+The config contains identifiers and non-secret labels, not secret material. No Neo4j encryption key is part of the approved Ladybug/LanceDB profile. The preflight checks that SYSTEM_ROOT_DIRECTORY and DATA_ROOT_DIRECTORY are absolute and lexically non-overlapping; canonical filesystem and symlink validation remains the responsibility of the runtime identity resolver.
 
 The implementation must:
-- read the key by the configured environment-variable name without serializing its value; require at least 32 non-whitespace characters;
-- reject missing, empty, whitespace-only and known placeholder values such as test_key;
+- require both storage-root environment variables; reject missing, relative, identical or nested paths;
+- do not read or require NEO4J_ENCRYPTION_KEY;
 - never include environment dumps in diagnostics;
 - avoid logging database URLs, usernames, passwords, API keys, Fernet keys or raw Cognee connection metadata;
 - avoid including email addresses, names or arbitrary operator-supplied selector labels in output;
