@@ -376,10 +376,10 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         graph_state == "missing"
         or ladybug_native.get("status") in ("readable", "empty")
     )
-    lancedb_rebuild_safe = (
-        vector_state == "missing"
-        or lancedb_native.get("status") in ("readable", "empty")
-    )
+    # No LanceDB native no-write open contract has been verified. Even a
+    # missing vector directory is not enough to authorize automatic rebuild:
+    # Cognee may create stores and mutate metadata during initialization.
+    lancedb_rebuild_safe = False
 
     if (
         not acl_valid or not metadata_valid or not vector_path_valid
