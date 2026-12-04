@@ -35,6 +35,14 @@ async def verify_cognee_runtime_configuration(
     if not isinstance(authorized, AuthorizedMemoryContext):
         raise TypeError("A validated Alice memory context is required.")
 
+    if (
+        authorized.storage.graph_provider == "neo4j"
+        and authorized.storage.graph_handler == "neo4j_community"
+    ):
+        raise CogneeStorageConfigurationError(
+            "Neo4j Community cannot enforce Alice's required least-privilege graph access."
+        )
+
     neo4j_encryption_key = os.getenv("NEO4J_ENCRYPTION_KEY", "").strip()
     if not neo4j_encryption_key or neo4j_encryption_key == "test_key":
         raise CogneeStorageConfigurationError(
