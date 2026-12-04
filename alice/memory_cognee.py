@@ -174,6 +174,27 @@ async def verify_cognee_runtime_configuration(
 
         graph_config = get_graph_config()
         vector_config = get_vectordb_config()
+        try:
+            expected_routing_store = str(
+                (
+                    Path(authorized.storage.system_root_directory)
+                    / "databases"
+                    / "cognee.lancedb"
+                ).resolve()
+            )
+            actual_routing_store = str(Path(vector_config.vector_db_url).resolve())
+        except (OSError, RuntimeError, ValueError):
+            raise CogneeStorageConfigurationError(
+                "Cognee shared routing store path could not be canonicalized safely."
+            ) from None
+        if (
+            vector_config.vector_db_provider != "lancedb"
+            or actual_routing_store != expected_routing_store
+        ):
+            raise CogneeStorageConfigurationError(
+                "Cognee shared routing store does not match Alice's dedicated system root."
+            )
+
         actual_storage = (
             graph_config.graph_database_provider,
             graph_config.graph_dataset_database_handler,
