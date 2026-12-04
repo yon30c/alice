@@ -95,3 +95,4 @@ The runtime verification also requires the base/stage LLM and embedding provider
 The runtime gate additionally requires ENABLE_LAST_ACCESSED=false, because Cognee otherwise updates Data.last_accessed after a successful retrieval.
 The runtime adapter also requires CACHING=false and AUTO_FEEDBACK=false. Cognee otherwise resolves session_id=None to a default session and may read session history or run automatic feedback analysis during recall.
 The runtime gate also rejects a missing or default `NEO4J_ENCRYPTION_KEY` before importing Cognee. The pinned Community handler otherwise falls back to the literal `test_key`, which is not acceptable for Alice.
+The Cognee runtime adapter rejects the current neo4j_community graph handler. Community Edition does not provide the database-enforced least-privilege role boundary Alice requires; a no-DDL adapter alone cannot compensate for a graph principal with full access.
