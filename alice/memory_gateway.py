@@ -49,7 +49,7 @@ def _install_offline_ladybug_extension_guard() -> None:
             execute("LOAD EXTENSION JSON;")
             return
         except Exception as error:
-            if "not been installed" not in str(error):
+            if "not been installed" not in str(error).lower():
                 raise
 
         bundled = _kuzu_helpers.bundled_json_extension_path(execute)
