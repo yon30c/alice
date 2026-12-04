@@ -251,3 +251,6 @@ Cognee resolves a missing session_id to its default session. With its default CA
 ### Neo4j runtime must not own Docker lifecycle
 
 Cognee exposes use_graph_adapter() and use_dataset_database_handler() runtime registries. A future Alice adapter can override Neo4j initialize() with a read-only constraint verification, while a strict dataset handler can resolve only an existing connection and reject provisioning/deletion. This is preferable to the built-in neo4j_community handler, which starts/stops containers and can stop other managed containers to enforce its ceiling; it requires Docker daemon access and is not acceptable inside Alice. The custom registrations must be installed before the first Cognee graph/dataset lookup. They are design findings only and have not been implemented.
+### Hard gate: Neo4j Community is not an acceptable runtime
+
+The selected neo4j_community handler provisions neo4j:5-community and authenticates as the built-in neo4j user. Neo4j documents that Community Edition gives all users full access rights; fine-grained RBAC is Enterprise-only. A custom no-DDL adapter cannot make that privilege boundary enforceable. The runtime adapter now fails closed when the authorized graph handler is neo4j_community. MemoryGateway remains disabled until an edition/backend with enforceable least-privilege graph roles is selected and verified.
