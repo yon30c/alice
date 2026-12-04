@@ -61,7 +61,12 @@ async def list_memory_datasets() -> list[dict[str, str]]:
     except MemoryGatewayError as error:
         return [{"status": "error", "message": str(error)}]
     except Exception:
-        return [{"status": "error", "message": "Alice's private memory is temporarily unavailable."}]
+        return [
+            {
+                "status": "error",
+                "message": "Alice's private memory is temporarily unavailable.",
+            }
+        ]
 
 
 @_agent.tool_plain
