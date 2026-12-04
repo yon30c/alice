@@ -533,11 +533,24 @@ def _remove_dropped_graph_files(
 ) -> None:
     """Remove only known regular-file companions left after Cognee evicts a store."""
     system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
-    owner_root = (
-        system_root / "databases" / str(authorized.context.service_user_id)
-    )
+    databases_root = system_root / "databases"
+    owner_root = databases_root / str(authorized.context.service_user_id)
     graph_path = owner_root / f"{dataset_id}.lbug"
     vector_path = owner_root / f"{dataset_id}.lance.db"
+
+    for parent in (databases_root, owner_root):
+        try:
+            mode = parent.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise MemoryGatewayError(
+                "The dataset memory directory could not be inspected safely."
+            ) from None
+        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+            raise MemoryGatewayError(
+                "The dataset memory directory is a symlink or has an unexpected type."
+            )
 
     for candidate in (
         graph_path,
