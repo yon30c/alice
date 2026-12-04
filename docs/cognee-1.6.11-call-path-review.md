@@ -356,3 +356,41 @@ For a free, local, single-owner Alice, the preferred candidate is:
 This replaces the earlier Enterprise Neo4j candidate as the preferred direction. It is not yet implemented or host-validated. The process/file boundary replaces database-user RBAC for graph/vector stores: the Alice service account owns its dedicated memory root, has no Docker socket or sudo, and cannot access unrelated host files. PostgreSQL remains separately protected with a restricted runtime identity.
 
 The exact relational table DML matrix is still open. It must include all ordinary ingestion, cognify, provenance, operation-ledger, forget and rollback paths, and exclude global DDL, migrations, role/tenant administration and unrelated schemas. No PostgreSQL grant changes should be made until that inventory is complete.
+
+
+## PostgreSQL table-level DML inventory (partial, source review only)
+
+At pinned commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, the ORM model definitions and call-site searches identify the following likely runtime table surface. This is not yet a complete permission proof and must not be converted directly into GRANT statements.
+
+### Core content and lifecycle
+- `data`: ingestion creates/merges rows; pipeline processing updates status/metadata; forgetting deletes the scoped item.
+- `datasets`: lookup/ownership checks; INSERT/UPDATE for dataset creation/rename/config lifecycle; DELETE for Alice-owned dataset deletion.
+- `dataset_database`: SELECT existing provider/handler metadata; INSERT on store metadata creation; DELETE with dataset teardown. Treat URLs, keys and connection metadata as sensitive.
+- `acls`: SELECT for authorization; INSERT/DELETE when granting/removing the service user's permissions on an Alice-owned dataset. No share grants or unrelated principal/dataset changes.
+- `permissions`: SELECT permission names/IDs; no runtime mutation. Seed through operator bootstrap.
+- `principals`, `users`, `tenants`, `user_tenants`, `user_roles`, `roles`, `principal_capabilities`: SELECT for service identity and privilege checks; no ordinary memory-path writes.
+
+### Execution and provenance
+- `pipeline_runs`: operation ledger writes through `record_operation()` and pipeline run lifecycle; INSERT/UPDATE are required for enabled operations. Keep this table scoped to Alice's Cognee database.
+- `provenance_edge_evidence`: append persistence uses INSERT; cleanup/rollback behavior still needs exact call-path tracing.
+- `dataset_configurations`: only needed for per-dataset graph schema/custom prompt mutations; prefer immutable operator-managed configuration in v0.1.
+- `pipeline_run_sessions`: session association writes only if session-bound operation APIs are enabled; initial gateway calls should not supply a session.
+- `pipeline_run_shards` and `pipeline_run_shard_items`: distributed/background worker coordination; avoid this path for initial synchronous v0.1 memory operations unless explicitly required.
+
+The model source confirms these table names and fields. The ingestion source shows Data-row merge/insert and status bookkeeping; `run_sessions.py` writes PipelineRun and optional PipelineRunSession rows; `record_operation()` stores operation ledger entries in PipelineRun; provenance persistence appends ProvenanceEdgeEvidence rows.
+
+### Permission boundary
+
+The intended runtime account is a dedicated non-admin role connected only to a dedicated Alice Cognee metadata database/schema. It must have no database/schema creation, role administration, extension installation, ownership, superuser, replication, bypass-RLS, role memberships or migration privileges. Operator bootstrap owns schema/extension/migration changes.
+
+Identity and permission reference tables should be SELECT-only. Memory content and operation tables receive only the DML actually needed by enabled code paths. Dataset and ACL lifecycle DML may be required if Alice is to autonomously create/delete her own datasets; if enabled, that runtime database must contain only Alice's Cognee scope. Table-level DML grants alone do not provide row-level dataset isolation.
+
+### Why exact GRANTs remain blocked
+
+- The complete remember/cognify/improve task graph and all rollback paths have not yet been traced.
+- Provenance evidence enablement and cleanup requirements are not fully settled.
+- Dataset creation/deletion call sites and ACL writes need end-to-end confirmation.
+- Session and distributed shard paths must be either disabled by contract or included in the DML inventory.
+- The installed Cognee schema/migration head must be compared to the pinned model before any privilege plan is finalized.
+
+No grant changes or database actions have been performed.
