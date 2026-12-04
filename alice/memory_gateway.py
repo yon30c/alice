@@ -16,6 +16,7 @@ from .memory_cognee import load_cognee_service_user
 from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
 
 
+
 class MemoryGatewayError(RuntimeError):
     """Sanitized failure from Alice's private memory gateway."""
 
@@ -105,6 +106,7 @@ def _validate_new_dataset_paths(
             )
 
 
+
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -117,6 +119,7 @@ async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
         ) from None
 
 
+
 async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
     try:
         return await asyncio.to_thread(authorize_memory_scope, dataset_id)
@@ -124,6 +127,7 @@ async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
         raise MemoryGatewayError(
             "The dataset is not an authorized Alice-owned memory dataset."
         ) from None
+
 
 
 async def _verify_active_memory_store(
@@ -227,6 +231,7 @@ async def _verify_active_memory_store(
         ) from None
 
 
+
 async def _require_permission_catalog() -> None:
     """Require fixed Cognee permission definitions to be pre-provisioned."""
     from sqlalchemy import select
@@ -248,6 +253,7 @@ async def _require_permission_catalog() -> None:
             "Cognee's fixed read/write/delete permission catalog must be provisioned "
             "before Alice can create datasets."
         )
+
 
 
 async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | UUID) -> tuple[UUID, str]:
@@ -286,6 +292,7 @@ async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | 
     return resolved[0]
 
 
+
 async def _create_dataset_locked(owner_authorized: AuthorizedMemoryContext, user: Any, name: str) -> tuple[UUID, str]:
     await _require_permission_catalog()
     from cognee.infrastructure.databases.utils.get_or_create_dataset_database import get_or_create_dataset_database
@@ -305,6 +312,7 @@ async def _create_dataset_locked(owner_authorized: AuthorizedMemoryContext, user
             dataset_id, user, require_provenance=False
         )
         return dataset_id, name
+
 
 async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
     """Add only read/write/delete ACLs; never create permission types or share."""
@@ -363,6 +371,7 @@ async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
         await session.commit()
 
 
+
 class MemoryGateway:
     """Manage only datasets owned by Alice's configured Cognee service identity."""
 
@@ -408,6 +417,7 @@ class MemoryGateway:
                 raise MemoryGatewayError(
                     "Alice could not finish creating the private memory dataset."
                 ) from None
+
     async def remember(self, text: str, dataset_name: str = "personal") -> dict[str, Any]:
         """Store bounded literal text in one owner-scoped permanent dataset."""
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
