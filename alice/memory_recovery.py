@@ -677,6 +677,28 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
 
         try:
             await _verify_active_memory_store(dataset_id, user)
+            post_report = await asyncio.to_thread(
+                _inspect_dataset_recovery_sync, dataset_id
+            )
+            if post_report.get("recovery") != "rebuild_available":
+                return {
+                    "status": "partial",
+                    "stage": "post_rebuild_verification",
+                    "dataset_id": str(dataset_id),
+                    "dataset_name": dataset_name,
+                    "data_records_reset": clear_result.get("data_records_reset", 0),
+                    "raw_sources_preserved": True,
+                    "post_inspection": {
+                        "recovery": post_report.get("recovery"),
+                        "components": post_report.get("components"),
+                    },
+                    "message": (
+                        "Cognee terminó el reprocesamiento, pero la inspección "
+                        "read-only posterior no confirmó que ambos almacenes estén "
+                        "completamente legibles. No se declara la reconstrucción "
+                        "como completa."
+                    ),
+                }
         except Exception:
             return {
                 "status": "partial",
