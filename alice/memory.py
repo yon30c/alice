@@ -309,7 +309,9 @@ def validate_memory_scope(
         or not isinstance(database_metadata["vector_database_url"], str)
         or database_metadata["vector_dataset_database_handler"] != storage.vector_handler
     ):
-        raise MemoryAuthorizationError("Dataset storage metadata does not match the reviewed target.")
+        raise MemoryAuthorizationError(
+            "Dataset storage metadata does not match the reviewed target."
+        )
 
     try:
         actual_vector_path = str(Path(database_metadata["vector_database_url"]).resolve())
