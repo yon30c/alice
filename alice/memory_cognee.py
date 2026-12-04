@@ -47,6 +47,18 @@ async def verify_cognee_runtime_configuration(
             raise CogneeStorageConfigurationError(
                 "Cognee automatic migrations must be explicitly disabled."
             )
+        if os.getenv("TELEMETRY_DISABLED", "").strip().lower() not in {
+            "1", "true", "yes", "on"
+        }:
+            raise CogneeStorageConfigurationError(
+                "Cognee telemetry must be explicitly disabled."
+            )
+        if os.getenv("COGNEE_LOG_SEARCH_HISTORY", "true").strip().lower() not in {
+            "false", "0", "no"
+        }:
+            raise CogneeStorageConfigurationError(
+                "Cognee search history must be explicitly disabled."
+            )
         if not backend_access_control_enabled():
             raise CogneeStorageConfigurationError(
                 "Cognee per-dataset backend access control must be enabled."
