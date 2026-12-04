@@ -7,6 +7,7 @@ explicit loader is called. This module does not perform memory reads or writes.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from .memory_identity import AuthorizedMemoryContext
@@ -98,6 +99,7 @@ async def verify_cognee_runtime_configuration(
 
         from cognee.context_global_variables import backend_access_control_enabled
 
+        from cognee.base_config import get_base_config
         from cognee.infrastructure.databases.graph.config import get_graph_config
         from cognee.infrastructure.databases.relational import get_relational_engine
         from cognee.infrastructure.databases.vector.config import get_vectordb_config
@@ -157,6 +159,17 @@ async def verify_cognee_runtime_configuration(
         if not backend_access_control_enabled():
             raise CogneeStorageConfigurationError(
                 "Cognee per-dataset backend access control must be enabled."
+            )
+
+        base_config = get_base_config()
+        if (
+            str(Path(base_config.system_root_directory).resolve())
+            != authorized.storage.system_root_directory
+            or str(Path(base_config.data_root_directory).resolve())
+            != authorized.storage.data_root_directory
+        ):
+            raise CogneeStorageConfigurationError(
+                "Cognee data/system roots do not match Alice's authorized memory roots."
             )
 
         graph_config = get_graph_config()
