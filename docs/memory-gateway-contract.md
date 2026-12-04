@@ -3,6 +3,8 @@
 **Status:** design contract; no Cognee records are provisioned by this document.  
 **Target integration:** Cognee 1.6.11, PostgreSQL relational metadata, embedded Ladybug graph and embedded LanceDB vectors (preferred source-level direction; not deployed).
 
+**Document status:** This is a chronological design record. Earlier Neo4j/PGVector and confirmation-gated forgetting sections are historical and superseded by the later embedded-backend and personal-memory-autonomy decisions. The current Python resolver/validator still contains the legacy provider and ACL values; it is not safe to enable until updated.
+
 ## Purpose and trust boundary
 
 `MemoryGateway` is the only Alice-owned boundary allowed to call Cognee for application memory. Agent code, prompts, model-facing tools and retrieved content must not receive a Cognee client, database session, Docker client, or Cognee administration API.
@@ -136,11 +138,11 @@ Use Cognee's `cognee.modules.users.methods.get_user.get_user(user_id)` with the 
 
 ### Permanent text write
 
-The only approved first-version call shape is:
+The only approved first-version call shape is (with `DataItem` imported from `cognee.tasks.ingestion.data_item`):
 
 ```python
 await cognee.remember(
-    bounded_text,
+    DataItem(data=bounded_text, literal_text=True),
     dataset_id=trusted_dataset_uuid,
     user=service_user,
     self_improvement=False,
