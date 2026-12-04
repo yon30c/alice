@@ -124,6 +124,71 @@ async def _require_graph_provenance_delete_ready(dataset_id: UUID, user: Any) ->
         ) from None
 
 
+async def _require_permission_catalog() -> None:
+    """Require fixed Cognee permission definitions to be pre-provisioned."""
+    from sqlalchemy import select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.users.models import Permission
+
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        rows = (
+            await session.execute(
+                select(Permission.name).where(
+                    Permission.name.in_(_ALLOWED_DATASET_PERMISSIONS)
+                )
+            )
+        ).scalars().all()
+    if set(rows) != set(_ALLOWED_DATASET_PERMISSIONS):
+        raise MemoryGatewayError(
+            "Cognee's fixed read/write/delete permission catalog must be provisioned "
+            "before Alice can create datasets."
+        )
+
+
+async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | UUID) -> tuple[UUID, str]:
+    from sqlalchemy import select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.data.models import Dataset
+
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        statement = select(Dataset).where(
+            Dataset.owner_id == user.id, Dataset.tenant_id == tenant_id
+        )
+        if isinstance(dataset_ref, UUID):
+            statement = statement.where(Dataset.id == dataset_ref)
+        elif isinstance(dataset_ref, str):
+            statement = statement.where(Dataset.name == _validate_dataset_name(dataset_ref))
+        else:
+            raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
+        matches = (await session.execute(statement)).scalars().all()
+    if len(matches) != 1:
+        raise MemoryGatewayError(
+            "The requested Alice-owned dataset does not exist or is ambiguous."
+        )
+    return matches[0].id, matches[0].name
+
+
+async def _create_dataset_locked(owner_authorized: AuthorizedMemoryContext, user: Any, name: str) -> tuple[UUID, str]:
+    await _require_permission_catalog()
+    from cognee.infrastructure.databases.utils.get_or_create_dataset_database import get_or_create_dataset_database
+    from cognee.modules.data.methods.create_dataset import create_dataset as create_dataset_record
+    from cognee.modules.operations import record_operation
+
+    async with record_operation("create_dataset", user=user) as operation:
+        dataset = await create_dataset_record(name, user)
+        dataset_id = dataset.id
+        await _resolve_owned_dataset(user, owner_authorized.context.tenant_id, dataset_id)
+        operation.set_dataset(dataset_id)
+        _validate_new_dataset_paths(owner_authorized, dataset_id)
+        await get_or_create_dataset_database(dataset_id, user)
+        await _grant_private_dataset_acl(user, dataset_id)
+        await _authorize_dataset(dataset_id)
+        return dataset_id, name
+
 async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
     """Add only read/write/delete ACLs; never create permission types or share."""
     from sqlalchemy import select
@@ -212,33 +277,16 @@ class MemoryGateway:
         async with _MEMORY_OPERATION_LOCK:
             owner_authorized, user = await _authorize_owner()
             try:
-                from cognee.infrastructure.databases.utils.get_or_create_dataset_database import (
-                    get_or_create_dataset_database,
+                dataset_id, resolved_name = await _create_dataset_locked(
+                    owner_authorized, user, name
                 )
-                from cognee.modules.data.methods.create_dataset import (
-                    create_dataset as create_dataset_record,
-                )
-                from cognee.modules.operations import record_operation
-
-                async with record_operation("create_dataset", user=user) as operation:
-                    dataset = await create_dataset_record(name, user)
-                    operation.set_dataset(dataset.id)
-                    _validate_new_dataset_paths(owner_authorized, dataset.id)
-                    await get_or_create_dataset_database(dataset.id, user)
-                    await _grant_private_dataset_acl(user, dataset.id)
-                    await _authorize_dataset(dataset.id)
-                return {"id": str(dataset.id), "name": dataset.name}
+                return {"id": str(dataset_id), "name": resolved_name}
             except MemoryGatewayError:
                 raise
             except Exception:
-                # A failed first attempt may have created the Dataset row or
-                # one embedded store. Retrying the same name resumes the
-                # deterministic owner-scoped provisioning path; no global
-                # cleanup or cross-dataset deletion is attempted.
                 raise MemoryGatewayError(
                     "Alice could not finish creating the private memory dataset."
                 ) from None
-
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
         """Delete exactly one owned dataset and its memory; never delete everything."""
         async with _MEMORY_OPERATION_LOCK:
