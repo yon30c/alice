@@ -18,6 +18,7 @@ from .memory import (
     MemoryAuthorization,
     MemoryIdentityContext,
     MemoryStorageTarget,
+    validate_memory_owner_scope,
     validate_memory_scope,
 )
 from .memory_db import read_only_memory_connection
@@ -105,7 +106,6 @@ _REQUIRED_IDENTITY_ENV = (
     "ALICE_MEMORY_HUMAN_USER_ID",
     "ALICE_MEMORY_TENANT_ID",
     "ALICE_MEMORY_SERVICE_USER_ID",
-    "ALICE_MEMORY_DATASET_ID",
 )
 
 
@@ -153,8 +153,6 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
     human_user_id = _read_uuid(_REQUIRED_IDENTITY_ENV[0])
     tenant_id = _read_uuid(_REQUIRED_IDENTITY_ENV[1])
     service_user_id = _read_uuid(_REQUIRED_IDENTITY_ENV[2])
-    dataset_id = _read_uuid(_REQUIRED_IDENTITY_ENV[3])
-
     if human_user_id == service_user_id:
         raise MemoryIdentityConfigurationError(
             "Configured human and service identities must be distinct."
@@ -183,7 +181,7 @@ def resolve_memory_identity() -> ResolvedMemoryIdentity:
         human_user_id=human_user_id,
         tenant_id=tenant_id,
         service_user_id=service_user_id,
-        dataset_id=dataset_id,
+        dataset_id=None,
         request_id=uuid4(),
     )
     return ResolvedMemoryIdentity(
@@ -247,8 +245,8 @@ def _read_database_identity(connection) -> MemoryDatabaseIdentity:
     )
 
 
-def authorize_memory_scope() -> AuthorizedMemoryContext:
-    """Resolve once and validate the owner scope in a read-only DB transaction.
+def authorize_memory_scope(dataset_id: UUID | None = None) -> AuthorizedMemoryContext:
+    """Resolve once and validate the owner or one owned dataset in a read-only DB transaction.
 
     The returned bundle carries the exact immutable context that was checked,
     its reviewed storage target, and the matching authorization proof. It
@@ -256,15 +254,21 @@ def authorize_memory_scope() -> AuthorizedMemoryContext:
     the Alice owner before invoking this function.
     """
     resolved = resolve_memory_identity()
+    if dataset_id is not None and not isinstance(dataset_id, UUID):
+        raise MemoryIdentityConfigurationError("Dataset scope must be a server-resolved UUID.")
+    context = resolved.context
+    if dataset_id is not None:
+        from dataclasses import replace
+
+        context = replace(context, dataset_id=dataset_id)
     with read_only_memory_connection(resolved.database_url) as connection:
         database_identity = _read_database_identity(connection)
-        authorization = validate_memory_scope(
-            connection,
-            resolved.context,
-            resolved.storage,
-        )
+        if dataset_id is None:
+            authorization = validate_memory_owner_scope(connection, context)
+        else:
+            authorization = validate_memory_scope(connection, context, resolved.storage)
     return AuthorizedMemoryContext(
-        context=resolved.context,
+        context=context,
         storage=resolved.storage,
         authorization=authorization,
         database_identity=database_identity,
