@@ -289,9 +289,12 @@ def validate_memory_scope(
     expected_acl = {
         (str(identity.service_user_id), "read"): 1,
         (str(identity.service_user_id), "write"): 1,
+        (str(identity.service_user_id), "delete"): 1,
     }
     if acl != expected_acl:
-        raise MemoryAuthorizationError("Dataset ACL is not the exact service read/write allowlist.")
+        raise MemoryAuthorizationError(
+            "Dataset ACL is not the exact service read/write/delete allowlist."
+        )
 
     duplicate_acl_count = (
         connection.execute(
