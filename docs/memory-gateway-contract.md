@@ -254,3 +254,10 @@ Cognee exposes use_graph_adapter() and use_dataset_database_handler() runtime re
 ### Hard gate: Neo4j Community is not an acceptable runtime
 
 The selected neo4j_community handler provisions neo4j:5-community and authenticates as the built-in neo4j user. Neo4j documents that Community Edition gives all users full access rights; fine-grained RBAC is Enterprise-only. A custom no-DDL adapter cannot make that privilege boundary enforceable. The runtime adapter now fails closed when the authorized graph handler is neo4j_community. MemoryGateway remains disabled until an edition/backend with enforceable least-privilege graph roles is selected and verified.
+### Graph backend decision
+
+Self-hosted Neo4j Enterprise is the current candidate when database-enforced least privilege is mandatory: a database-scoped custom runtime role can be limited to MATCH/WRITE/NAME MANAGEMENT/SHOW CONSTRAINT while withholding constraint/index and DBMS administration. The no-DDL adapter must still replace Cognee's CREATE CONSTRAINT initialization.
+
+Embedded Ladybug/Kuzu is a local alternative that removes Docker and remote graph-server lifecycle, but has no database-user RBAC; its security boundary is the Alice OS account and filesystem permissions. Its adapter creates graph tables on open and may fall back to remote JSON-extension installation if the matching bundled binary is absent. Accept only if process/file isolation is explicitly approved and the extension is verified local.
+
+Cognee's PostgresDemo graph backend is explicitly marked demo/not production-ready and is not selected as a shortcut to PostgreSQL grants. Memory remains disabled until the graph backend and its trust boundary are explicitly chosen.
