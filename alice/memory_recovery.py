@@ -20,6 +20,156 @@ from .memory_identity import (
 )
 
 
+_MAX_LANCEDB_DIAGNOSTIC_BYTES = 512 * 1024 * 1024
+_MAX_LANCEDB_DIAGNOSTIC_ROWS = 2_000_000
+_MAX_LANCEDB_TABLES = 1000
+
+
+def _inspect_ladybug_read_only(database_path: Path) -> dict[str, Any]:
+    """Open Ladybug directly in strict read-only mode; never use Cognee's adapter."""
+    try:
+        from importlib.metadata import version
+
+        if version("ladybug") != "0.22.3":
+            return {"status": "unsupported_version"}
+        from ladybug import Connection, Database
+
+        with Database(
+            str(database_path),
+            read_only=True,
+            buffer_pool_size=64 * 1024 * 1024,
+            max_num_threads=1,
+            auto_checkpoint=False,
+            throw_on_wal_replay_failure=True,
+            enable_checksums=True,
+        ) as database:
+            with Connection(database) as connection:
+                result = connection.execute("CALL show_tables() RETURN *")
+                try:
+                    rows = result.get_all()
+                finally:
+                    result.close()
+        return {
+            "status": "readable" if rows else "empty",
+            "table_count": len(rows),
+        }
+    except Exception:
+        # Native errors may contain local paths, query text or implementation details.
+        return {"status": "error"}
+
+
+def _inspect_lancedb_read_only(database_path: Path) -> dict[str, Any]:
+    """Scan version-pinned Lance tables using read-only table handles."""
+    connection = None
+    summaries: list[dict[str, Any]] = []
+    scanned_rows_total = 0
+    scanned_bytes_total = 0
+    try:
+        from importlib.metadata import version
+
+        if version("lancedb") != "0.39.0" or version("pylance") != "12.0.0":
+            return {"status": "unsupported_version"}
+
+        import lancedb
+
+        # The directory must already exist. Never connect to a missing path:
+        # LanceDB's local connect helper creates its root directory.
+        if not database_path.is_dir():
+            return {"status": "missing"}
+        connection = lancedb.connect(str(database_path))
+        table_names = list(connection.table_names(limit=_MAX_LANCEDB_TABLES + 1))
+        if len(table_names) > _MAX_LANCEDB_TABLES:
+            return {
+                "status": "table_limit_reached",
+                "table_count_at_least": len(table_names),
+            }
+        if not table_names:
+            return {"status": "empty", "table_count": 0}
+
+        for table_name in table_names:
+            latest = connection.open_table(table_name)
+            version_id = latest.version
+            # A version-pinned handle is read-only in LanceDB 0.39.0.
+            table = connection.open_table(table_name, version=version_id)
+            schema = table.schema
+            if len(schema) == 0:
+                return {
+                    "status": "invalid_schema",
+                    "table_count": len(table_names),
+                    "scanned_tables": len(summaries),
+                }
+            expected_rows = table.count_rows()
+            reader = table.query().to_batches(batch_size=128)
+            scanned_rows = 0
+            try:
+                for batch in reader:
+                    scanned_rows += batch.num_rows
+                    scanned_rows_total += batch.num_rows
+                    scanned_bytes_total += batch.nbytes
+                    if (
+                        scanned_bytes_total >= _MAX_LANCEDB_DIAGNOSTIC_BYTES
+                        or scanned_rows_total >= _MAX_LANCEDB_DIAGNOSTIC_ROWS
+                    ):
+                        summaries.append({
+                            "name": table_name,
+                            "version": version_id,
+                            "rows": expected_rows,
+                            "scanned_rows": scanned_rows,
+                        })
+                        return {
+                            "status": "scan_limit_reached",
+                            "table_count": len(table_names),
+                            "scanned_tables": len(summaries),
+                            "scanned_rows": scanned_rows_total,
+                            "scanned_bytes": scanned_bytes_total,
+                            "tables": summaries,
+                        }
+            finally:
+                close_reader = getattr(reader, "close", None)
+                if callable(close_reader):
+                    close_reader()
+
+            summaries.append({
+                "name": table_name,
+                "version": version_id,
+                "rows": expected_rows,
+                "scanned_rows": scanned_rows,
+            })
+            if scanned_rows != expected_rows:
+                return {
+                    "status": "row_count_mismatch",
+                    "table_count": len(table_names),
+                    "scanned_tables": len(summaries),
+                    "scanned_rows": scanned_rows_total,
+                    "scanned_bytes": scanned_bytes_total,
+                    "tables": summaries,
+                }
+
+        return {
+            "status": "readable",
+            "table_count": len(table_names),
+            "scanned_tables": len(summaries),
+            "scanned_rows": scanned_rows_total,
+            "scanned_bytes": scanned_bytes_total,
+            "tables": summaries,
+        }
+    except Exception:
+        return {
+            "status": "error",
+            "table_count": len(summaries),
+            "scanned_tables": len(summaries),
+            "scanned_rows": scanned_rows_total,
+            "scanned_bytes": scanned_bytes_total,
+            "tables": summaries,
+        }
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+
 def _normalize_dataset_selector(dataset_ref: str | UUID) -> tuple[str, str]:
     if isinstance(dataset_ref, UUID):
         return "id", str(dataset_ref)
@@ -316,6 +466,19 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "source_files": "verified" if source_files_verified else "missing_or_unverified",
     }
 
+    ladybug_native = {"status": "not_checked"}
+    lancedb_native = {"status": "not_checked"}
+    if (
+        acl_valid and metadata_valid and vector_path_valid and store_paths_safe
+        and not checkpoint_artifacts
+        and graph_state == "present" and vector_state == "present"
+    ):
+        ladybug_native = _inspect_ladybug_read_only(expected_graph)
+        lancedb_native = _inspect_lancedb_read_only(expected_vector)
+
+    components["ladybug_native_inspection"] = ladybug_native
+    components["lancedb_native_inspection"] = lancedb_native
+
     if (
         not acl_valid or not metadata_valid or not vector_path_valid
         or not store_paths_safe
@@ -328,14 +491,14 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     elif checkpoint_artifacts:
         recovery = "native_checkpoint_pending"
         reason = (
-            "Ladybug conserva artefactos de checkpoint o recuperación. No se abrirá "
-            "el almacén ni se tocarán esos archivos durante el diagnóstico."
+            "Ladybug conserva artefactos de checkpoint o recuperación. No se abrió "
+            "ningún almacén y esos archivos permanecen intactos."
         )
     elif graph_state == "missing" or vector_state == "missing":
         recovery = "store_missing_manual_recovery"
         reason = (
             "Falta un almacén derivado. Los datos originales se preservan; la "
-            "reconstrucción requiere una verificación adicional de ambos motores."
+            "reconstrucción aún requiere verificar la semántica de reprocesamiento."
         )
     elif source_count == 0:
         recovery = "no_source_records"
@@ -346,13 +509,29 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             "No se pudo verificar la existencia y pertenencia de todos los archivos "
             "originales; no se iniciará la reconstrucción."
         )
-    else:
-        recovery = "integrity_unverified"
+    elif (
+        ladybug_native.get("status") == "readable"
+        and lancedb_native.get("status") == "readable"
+    ):
+        recovery = "stores_readable_rebuild_unverified"
         reason = (
-            "Los archivos y metadatos están presentes. Ladybug ofrece apertura nativa "
-            "read-only con replay estricto del WAL, pero LanceDB no ofrece una conexión "
-            "de base de datos read-only; falta completar una verificación no mutante "
-            "de sus tablas y fragmentos antes de autorizar una reconstrucción."
+            "Ambos almacenes pudieron leerse sin operaciones de escritura y todos "
+            "los registros visibles de LanceDB se recorrieron. Aún no se habilita "
+            "la reconstrucción: falta demostrar que el reprocesamiento Cognee sea "
+            "idempotente y que el reemplazo de ambos almacenes sea recuperable ante "
+            "un fallo parcial."
+        )
+    elif lancedb_native.get("status") == "scan_limit_reached":
+        recovery = "lancedb_scan_incomplete"
+        reason = (
+            "La lectura de LanceDB alcanzó el límite de diagnóstico antes de recorrer "
+            "todos los registros; no se considera verificada la integridad del almacén."
+        )
+    else:
+        recovery = "native_store_unverified"
+        reason = (
+            "Al menos uno de los motores no pudo completar la inspección read-only. "
+            "No se modificó ningún almacén y la reconstrucción permanece bloqueada."
         )
 
     return {
