@@ -65,116 +65,13 @@ def _inspect_ladybug_read_only(database_path: Path) -> dict[str, Any]:
 
 
 def _inspect_lancedb_read_only(database_path: Path) -> dict[str, Any]:
-    """Scan version-pinned Lance tables using read-only table handles."""
-    connection = None
-    summaries: list[dict[str, Any]] = []
-    scanned_rows_total = 0
-    scanned_bytes_total = 0
-    try:
-        from importlib.metadata import version
+    """Refuse native LanceDB inspection until a no-write open mode is verified.
 
-        if version("lancedb") != "0.39.0" or version("pylance") != "12.0.0":
-            return {"status": "unsupported_version"}
-
-        import lancedb
-
-        # The directory must already exist. Never connect to a missing path:
-        # LanceDB's local connect helper creates its root directory.
-        if not database_path.is_dir():
-            return {"status": "missing"}
-        connection = lancedb.connect(str(database_path))
-        table_names = list(connection.table_names(limit=_MAX_LANCEDB_TABLES + 1))
-        if len(table_names) > _MAX_LANCEDB_TABLES:
-            return {
-                "status": "table_limit_reached",
-                "table_count_at_least": len(table_names),
-            }
-        if not table_names:
-            return {"status": "empty", "table_count": 0}
-
-        for table_name in table_names:
-            latest = connection.open_table(table_name)
-            version_id = latest.version
-            # A version-pinned handle is read-only in LanceDB 0.39.0.
-            table = connection.open_table(table_name, version=version_id)
-            schema = table.schema
-            if len(schema) == 0:
-                return {
-                    "status": "invalid_schema",
-                    "table_count": len(table_names),
-                    "scanned_tables": len(summaries),
-                }
-            expected_rows = table.count_rows()
-            reader = table.query().to_batches(128)
-            scanned_rows = 0
-            try:
-                for batch in reader:
-                    scanned_rows += batch.num_rows
-                    scanned_rows_total += batch.num_rows
-                    scanned_bytes_total += batch.nbytes
-                    if (
-                        scanned_bytes_total >= _MAX_LANCEDB_DIAGNOSTIC_BYTES
-                        or scanned_rows_total >= _MAX_LANCEDB_DIAGNOSTIC_ROWS
-                    ):
-                        summaries.append({
-                            "name": table_name,
-                            "version": version_id,
-                            "rows": expected_rows,
-                            "scanned_rows": scanned_rows,
-                        })
-                        return {
-                            "status": "scan_limit_reached",
-                            "table_count": len(table_names),
-                            "scanned_tables": len(summaries),
-                            "scanned_rows": scanned_rows_total,
-                            "scanned_bytes": scanned_bytes_total,
-                            "tables": summaries,
-                        }
-            finally:
-                close_reader = getattr(reader, "close", None)
-                if callable(close_reader):
-                    close_reader()
-
-            summaries.append({
-                "name": table_name,
-                "version": version_id,
-                "rows": expected_rows,
-                "scanned_rows": scanned_rows,
-            })
-            if scanned_rows != expected_rows:
-                return {
-                    "status": "row_count_mismatch",
-                    "table_count": len(table_names),
-                    "scanned_tables": len(summaries),
-                    "scanned_rows": scanned_rows_total,
-                    "scanned_bytes": scanned_bytes_total,
-                    "tables": summaries,
-                }
-
-        return {
-            "status": "readable",
-            "table_count": len(table_names),
-            "scanned_tables": len(summaries),
-            "scanned_rows": scanned_rows_total,
-            "scanned_bytes": scanned_bytes_total,
-            "tables": summaries,
-        }
-    except Exception:
-        return {
-            "status": "error",
-            "table_count": len(summaries),
-            "scanned_tables": len(summaries),
-            "scanned_rows": scanned_rows_total,
-            "scanned_bytes": scanned_bytes_total,
-            "tables": summaries,
-        }
-    finally:
-        if connection is not None:
-            try:
-                connection.close()
-            except Exception:
-                pass
-
+    lancedb.connect() in the pinned runtime has no proven read-only contract.
+    Query-only usage after connecting is not sufficient to establish that opening
+    the database itself cannot create or modify local metadata.
+    """
+    return {"status": "read_only_api_unverified"}
 
 def _normalize_dataset_selector(dataset_ref: str | UUID) -> tuple[str, str]:
     if isinstance(dataset_ref, UUID):
@@ -482,16 +379,14 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         )
     )
     ladybug_native = {"status": "not_checked"}
-    lancedb_native = {"status": "not_checked"}
+    lancedb_native = {"status": "read_only_api_unverified"}
     if (
         acl_valid and metadata_valid and vector_path_valid and store_paths_safe
         and not checkpoint_artifacts and not orphaned_graph_artifacts
         and source_count > 0 and source_files_verified
+        and graph_state == "present"
     ):
-        if graph_state == "present":
-            ladybug_native = _inspect_ladybug_read_only(expected_graph)
-        if vector_state == "present":
-            lancedb_native = _inspect_lancedb_read_only(expected_vector)
+        ladybug_native = _inspect_ladybug_read_only(expected_graph)
 
     components["ladybug_native_inspection"] = ladybug_native
     components["lancedb_native_inspection"] = lancedb_native
@@ -576,175 +471,25 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
 
 
 async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
-    """Rebuild only Alice-owned derived memory from verified, preserved sources."""
+    """Keep rebuilding blocked until both native stores have verified no-write inspection.
+
+    This deliberately does not initialize adapters, clear derived memory, or run
+    cognify. Alice retains autonomous control over ordinary memory operations.
+    """
     async with _MEMORY_OPERATION_LOCK:
         report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
-        if report.get("recovery") != "rebuild_available":
-            return {
-                "status": "blocked",
-                **report,
-                "message": (
-                    "No se modificó deliberadamente el dataset: el diagnóstico no "
-                    "habilitó una reconstrucción segura."
-                ),
-            }
-
-        dataset_id = UUID(report["dataset_id"])
-        try:
-            owner_authorized, user = await _authorize_owner()
-            resolved_id, dataset_name = await _resolve_owned_dataset(
-                user, owner_authorized.context.tenant_id, dataset_id
-            )
-            if resolved_id != dataset_id:
-                raise MemoryGatewayError("Dataset ownership changed during recovery.")
-            # This rechecks the Cognee adapter contract and provenance deletion
-            # boundary. Missing stores may be initialized as empty stores here.
-            await _verify_active_memory_store(dataset_id, user)
-        except Exception:
-            return {
-                "status": "preflight_failed",
-                "dataset_id": str(dataset_id),
-                "dataset_name": report["dataset_name"],
-                "raw_sources_preserved": True,
-                "message": (
-                    "La verificación operativa o de procedencia no pasó. No se inició "
-                    "la limpieza intencional; un almacén ausente podría haberse "
-                    "inicializado vacío durante la comprobación."
-                ),
-            }
-
-        try:
-            from cognee.api.v1.forget.forget import _forget_dataset_memory
-            from cognee.modules.operations import record_operation
-
-            async with record_operation("forget", user=user) as operation:
-                operation.set_dataset(dataset_id)
-                clear_result = await _forget_dataset_memory(dataset_id, user)
-            if not isinstance(clear_result, dict) or clear_result.get("status") != "success":
-                return {
-                    "status": "partial",
-                    "stage": "clear_derived_memory",
-                    "dataset_id": str(dataset_id),
-                    "dataset_name": dataset_name,
-                    "raw_sources_preserved": True,
-                    "message": (
-                        "La limpieza de memoria derivada no confirmó éxito. Los datos "
-                        "y archivos fuente se conservaron; el estado derivado puede "
-                        "haber quedado parcialmente limpio."
-                    ),
-                }
-        except Exception:
-            return {
-                "status": "partial",
-                "stage": "clear_derived_memory",
-                "dataset_id": str(dataset_id),
-                "dataset_name": dataset_name,
-                "raw_sources_preserved": True,
-                "message": (
-                    "La limpieza de memoria derivada falló. Los registros y archivos "
-                    "fuente se conservaron; el grafo o los vectores podrían haber "
-                    "quedado parcialmente limpios."
-                ),
-            }
-
-        try:
-            from cognee.api.v1.cognify.cognify import cognify
-
-            run_result = await cognify(
-                datasets=[dataset_id],
-                user=user,
-                run_in_background=False,
-                incremental_loading=True,
-                data_cache=False,
-                raise_on_error=True,
-                extractor="llm",
-            )
-        except Exception:
-            return {
-                "status": "partial",
-                "stage": "re_cognify",
-                "dataset_id": str(dataset_id),
-                "dataset_name": dataset_name,
-                "data_records_reset": clear_result.get("data_records_reset", 0),
-                "raw_sources_preserved": True,
-                "message": (
-                    "La limpieza terminó, pero Cognee no completó la reconstrucción. "
-                    "Los archivos fuente siguen disponibles y los fallos del pipeline "
-                    "se revierten por elemento cuando Cognee puede hacerlo; la memoria "
-                    "derivada puede estar incompleta y se puede reintentar."
-                ),
-            }
-
-        try:
-            await _verify_active_memory_store(dataset_id, user)
-            post_report = await asyncio.to_thread(
-                _inspect_dataset_recovery_sync, dataset_id
-            )
-            if post_report.get("recovery") != "rebuild_available":
-                return {
-                    "status": "partial",
-                    "stage": "post_rebuild_verification",
-                    "dataset_id": str(dataset_id),
-                    "dataset_name": dataset_name,
-                    "data_records_reset": clear_result.get("data_records_reset", 0),
-                    "raw_sources_preserved": True,
-                    "post_inspection": {
-                        "recovery": post_report.get("recovery"),
-                        "components": post_report.get("components"),
-                    },
-                    "message": (
-                        "Cognee terminó el reprocesamiento, pero la inspección "
-                        "read-only posterior no confirmó que ambos almacenes estén "
-                        "completamente legibles. No se declara la reconstrucción "
-                        "como completa."
-                    ),
-                }
-        except Exception:
-            return {
-                "status": "partial",
-                "stage": "post_rebuild_verification",
-                "dataset_id": str(dataset_id),
-                "dataset_name": dataset_name,
-                "data_records_reset": clear_result.get("data_records_reset", 0),
-                "raw_sources_preserved": True,
-                "message": (
-                    "Cognee terminó el reprocesamiento, pero la verificación final de "
-                    "los almacenes no pasó. La memoria se conserva para inspección; "
-                    "no se declara la reconstrucción como completa."
-                ),
-            }
-
-        run_summaries = []
-        if isinstance(run_result, dict):
-            run_items = run_result.items()
-        elif isinstance(run_result, (list, tuple)):
-            run_items = enumerate(run_result)
-        else:
-            run_items = []
-        for key, info in run_items:
-            run_status = getattr(info, "status", None)
-            if hasattr(run_status, "value"):
-                run_status = run_status.value
-            run_summaries.append({
-                "dataset": str(key),
-                "status": str(run_status) if run_status is not None else type(info).__name__,
-                "pipeline_run_id": (
-                    str(getattr(info, "pipeline_run_id"))
-                    if getattr(info, "pipeline_run_id", None) is not None
-                    else None
-                ),
-            })
-
         return {
-            "status": "rebuilt",
-            "dataset_id": str(dataset_id),
-            "dataset_name": dataset_name,
-            "data_records_reset": clear_result.get("data_records_reset", 0),
-            "raw_sources_preserved": True,
-            "pipeline_runs": run_summaries,
+            "status": "blocked",
+            **report,
+            "recovery": "native_store_unverified",
+            "reason": (
+                "La inspección nativa de LanceDB no tiene un contrato de apertura "
+                "sin escrituras verificado para la versión fijada. No se limpiaron "
+                "almacenes, no se inicializaron adaptadores y no se ejecutó cognify."
+            ),
             "message": (
-                "La memoria derivada se limpió y volvió a procesar desde los registros "
-                "y archivos fuente conservados. La verificación final de los almacenes "
-                "pasó correctamente."
+                "La reconstrucción automática permanece bloqueada para proteger "
+                "los recuerdos originales. Las operaciones normales de memoria "
+                "siguen disponibles."
             ),
         }
