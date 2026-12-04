@@ -109,6 +109,7 @@ async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
         user = await load_cognee_service_user(authorized)
+        _install_offline_ladybug_extension_guard()
         return authorized, user
     except Exception:
         raise MemoryGatewayError(
