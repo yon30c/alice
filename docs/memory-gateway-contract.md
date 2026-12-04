@@ -466,7 +466,7 @@ Inspection remains read-only: it validates the owner, exact dataset ACL, Cognee 
 
 When every remaining original source file is present and verified, the dataset metadata and ACL match, all graph/vector paths are confined to the dedicated memory root, and no Ladybug checkpoint-recovery artifacts are pending, Alice may autonomously:
 - evict the cached graph/vector engines for that dataset;
-- remove only that dataset's Ladybug graph file, known companion files and LanceDB directory through the pinned Cognee handlers;
+- remove only that dataset's Ladybug graph file and LanceDB directory through the pinned Cognee handlers, then clean up only the explicitly enumerated graph companion files beneath the same verified owner directory;
 - verify that those exact derived stores are gone;
 - initialize fresh stores and run a full, non-incremental cognify from the preserved source records.
 
