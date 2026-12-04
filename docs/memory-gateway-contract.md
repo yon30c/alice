@@ -400,3 +400,41 @@ Add these rows to the table above:
 | `queries`, `results` | Normally no reads/writes when search history is disabled | DELETE during dataset-level forget; no INSERT when `COGNEE_LOG_SEARCH_HISTORY=false` | Conditional on exposing dataset deletion through public `forget()`; individual data deletion leaves dataset history intact |
 
 The dataset-level public forget route also has session cleanup behavior. The initial Alice gateway should remain sessionless and must not expose `everything=True`; before enabling dataset deletion, trace and configure the session manager so that Cognee does not attempt external cache access or unbounded session cleanup. This is a separate requirement from PostgreSQL grants.
+
+
+## Cognify pipeline and rollback: confirmed relational effects
+
+The pinned Cognee source documents `cognify()` as two sequential pipelines per dataset:
+1. `indexing_pipeline`: classify Data, extract chunks, write document/chunk nodes to graph and embed chunk text.
+2. `cognify_pipeline`: classify/chunk again, reuse indexed chunks, extract entities/relations, summarize, and write graph/vector data points.
+
+After the run it reconciles document-structure edges and compacts the vector store. These graph/vector operations target the selected embedded stores, not PostgreSQL. Ladybug/LanceDB are the preferred local graph/vector candidates; PostgreSQL remains the relational metadata and operation store.
+
+### Confirmed PostgreSQL runtime DML for this path
+
+| Table | Required SQL operations | Why |
+|---|---|---|
+| `data` | SELECT, INSERT, UPDATE, DELETE | `add()` inserts/merges source records; indexing/cognify stamp or reset per-dataset `pipeline_status`; forget deletes source records |
+| `pipeline_runs` | SELECT, INSERT, UPDATE | Two pipeline runs are logged (indexing + cognify); STARTED/COMPLETED/ERRORED rows are inserted; progress updates the STARTED row |
+| `provenance_edge_evidence` | SELECT, INSERT, UPDATE, DELETE | Default-enabled edge evidence is inserted; failed-run rollback detaches retained evidence from the failed run by updating `pipeline_run_id` and `created_at`; forgetting deletes scoped evidence |
+| `queries`, `results` | DELETE only for dataset-level forget | Public dataset forget purges search history before removing dataset data; normal history logging should be disabled |
+| `pipeline_run_sessions` | No DML in the intended sessionless path | `add_run_sessions()` only inserts rows for non-empty current session IDs; Alice must pass no Cognee session ID and ensure no ambient session context |
+
+The `pipeline_runs` table receives separate rows for indexing and cognify, including failure records. Its progress helper updates the current STARTED row. This means INSERT and UPDATE are both needed; SELECT is used to find that row. A run that fails invokes rollback before writing its terminal error row.
+
+### Rollback behavior and backend-specific implications
+
+For Ladybug/LanceDB graph-provenance mode, Cognee reads affected data IDs from graph provenance, removes artifacts owned by the failed pipeline run through the unified graph/vector boundary, resets the corresponding `data.pipeline_status`, and updates retained edge-evidence rows in a relational transaction. The relational `Node`/`Edge` rollback-ledger fallback is for backends without graph-provenance support; do not grant those legacy tables by default for the Ladybug path. Reconfirm this against the exact selected adapter at runtime before issuing grants.
+
+The indexing and cognify pipelines are independent runs. A failed extraction can leave successfully indexed chunks searchable; rollback is scoped by pipeline-run ownership. Do not use broad dataset cleanup as the normal rollback strategy.
+
+### Initial v0.1 configuration constraints
+
+- Keep `early_chunk_indexing` at its reviewed default unless a later decision explicitly disables it; if enabled, expect both pipeline runs and their operation rows.
+- Use the fixed standard document route only. Do not accept custom task lists, DLT, code graph, arbitrary extractors, ontology files, chunkers or pipeline options from chat/model input.
+- Keep `EDGE_EVIDENCE_ENABLED=true` unless we deliberately choose to disable evidence and validate the effect on recall/citations/conflict review. With the default true, the table needs INSERT/UPDATE/DELETE.
+- Keep `PROVENANCE_TRACKING=false` (default) for v0.1 unless we decide to use its separate audit ledger. That feature is not the same as edge evidence and would add another relational write surface.
+- Disable search-history logging and telemetry; no session IDs, background workers or distributed execution.
+- Keep schema migrations and all DDL outside the runtime role.
+
+This is still a source-derived permission inventory, not a final GRANT plan. The installed schema and exact adapter behavior must be checked before any privilege changes.
