@@ -126,7 +126,7 @@ async def rebuild_memory_dataset(dataset_ref: str) -> dict[str, Any]:
 
 @_agent.tool_plain
 async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
-    """Permanently forget one memory item from an Alice-owned dataset."""
+    """Forget one memory item from an Alice-owned dataset."""
     try:
         return {"status": "success", **(await memory_gateway.forget_item(dataset_ref, data_id))}
     except MemoryGatewayError as error:
