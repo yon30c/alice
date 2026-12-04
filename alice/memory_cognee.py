@@ -49,10 +49,37 @@ _RUNTIME_TABLE_PRIVILEGES = (
 )
 
 
+def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
+    """Fail closed on any role elevation, ownership, temporary or definer path."""
+    denied_flags = (
+        "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
+        "rolbypassrls", "has_role_memberships", "can_create_schema",
+        "can_create_temp_objects", "can_create_objects",
+        "can_create_other_schema_objects", "owns_database", "owns_schema",
+        "owns_table", "owns_routine", "has_unsafe_table_privileges",
+        "has_sequence_write", "can_execute_security_definer",
+    )
+    return (
+        role.get("rolcanlogin") is not True
+        or role.get("can_use_schema") is not True
+        or any(bool(role.get(name)) for name in denied_flags)
+    )
+
+
 def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     """Enforce a non-admin runtime role with only reviewed table DML."""
     from sqlalchemy import text
 
+    connection.execute(
+        text("""
+            SELECT pg_catalog.set_config(
+                'search_path',
+                'pg_catalog,' || pg_catalog.quote_ident(:schema) || ',pg_temp',
+                true
+            )
+        """),
+        {"schema": schema},
+    )
     role = connection.execute(
         text(
             """
@@ -65,13 +92,15 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    ) AS has_role_memberships,
                    has_database_privilege(current_user, current_database(), 'CREATE')
                        AS can_create_schema,
+                   has_database_privilege(current_user, current_database(), 'TEMP')
+                       AS can_create_temp_objects,
                    has_schema_privilege(current_user, :schema, 'USAGE')
                        AS can_use_schema,
                    has_schema_privilege(current_user, :schema, 'CREATE')
                        AS can_create_objects,
                    EXISTS (
                        SELECT 1 FROM pg_namespace n
-                       WHERE n.nspname NOT LIKE 'pg_%'
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND n.nspname <> :schema
                          AND has_schema_privilege(current_user, n.oid, 'CREATE')
@@ -82,21 +111,39 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    ) AS owns_database,
                    EXISTS (
                        SELECT 1 FROM pg_namespace n
-                       WHERE n.nspname NOT LIKE 'pg_%'
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND n.nspowner = r.oid
                    ) AS owns_schema,
                    EXISTS (
                        SELECT 1 FROM pg_class c
                        JOIN pg_namespace n ON n.oid = c.relnamespace
-                       WHERE n.nspname NOT LIKE 'pg_%'
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND c.relowner = r.oid
                    ) AS owns_table,
                    EXISTS (
+                       SELECT 1 FROM pg_proc p
+                       JOIN pg_namespace n ON n.oid = p.pronamespace
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                         AND n.nspname <> 'information_schema'
+                         AND p.proowner = r.oid
+                   ) AS owns_routine,
+                   EXISTS (
+                       SELECT 1 FROM pg_proc p
+                       JOIN pg_namespace n ON n.oid = p.pronamespace
+                       WHERE p.prosecdef
+                         AND p.prokind IN ('f', 'p')
+                         AND pg_catalog.left(n.nspname, 3) <> 'pg_'
+                         AND n.nspname <> 'information_schema'
+                         AND pg_catalog.has_function_privilege(
+                             current_user, p.oid, 'EXECUTE'
+                         )
+                   ) AS can_execute_security_definer,
+                   EXISTS (
                        SELECT 1 FROM pg_class c
                        JOIN pg_namespace n ON n.oid = c.relnamespace
-                       WHERE n.nspname NOT LIKE 'pg_%'
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                          AND (
@@ -108,7 +155,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    EXISTS (
                        SELECT 1 FROM pg_class s
                        JOIN pg_namespace n ON n.oid = s.relnamespace
-                       WHERE n.nspname NOT LIKE 'pg_%'
+                       WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND s.relkind = 'S'
                          AND (
@@ -125,18 +172,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     if role is None:
         raise CogneeDatabaseIdentityError("Cognee runtime role could not be classified.")
 
-    denied_flags = (
-        "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
-        "rolbypassrls", "has_role_memberships", "can_create_schema",
-        "can_create_objects", "can_create_other_schema_objects", "owns_database",
-        "owns_schema", "owns_table", "has_unsafe_table_privileges",
-        "has_sequence_write",
-    )
-    if (
-        role["rolcanlogin"] is not True
-        or role["can_use_schema"] is not True
-        or any(bool(role[name]) for name in denied_flags)
-    ):
+    if _runtime_role_has_forbidden_privileges(dict(role)):
         raise CogneeDatabaseIdentityError(
             "Cognee runtime role has administrative, ownership or out-of-scope privileges."
         )
@@ -224,7 +260,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             SELECT EXISTS (
                 SELECT 1 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname NOT LIKE 'pg_%'
+                WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                   AND n.nspname <> 'information_schema'
                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                   AND NOT (n.nspname = :schema AND c.relname IN ({quoted_names}))
@@ -262,7 +298,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             SELECT EXISTS (
                 SELECT 1 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname NOT LIKE 'pg_%'
+                WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                   AND n.nspname <> 'information_schema'
                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                   AND NOT (n.nspname = :schema AND c.relname IN ({quoted_names}))

@@ -59,6 +59,16 @@ Do not implement yet:
 
 MemoryGateway may expose the narrowly scoped public `forget()` operations after the complete deletion and rollback paths are validated. It must always pass the server-allowlisted dataset UUID and explicit service User. It must not expose `everything=True`, `prune_system()`, vector `prune()`, arbitrary paths or any unscoped global cleanup. Alice's ordinary management of her own memories and datasets does not require human confirmation.
 
+## PostgreSQL runtime-role boundary
+
+Alice uses two different PostgreSQL identities and must never conflate them:
+
+- ALICE_MEMORY_DATABASE_URL is the dedicated SELECT-only authorization connection. It validates the owner, tenant, dataset and ACL before Cognee is called.
+- Cognee's own relational engine uses the separately configured ALICE_MEMORY_RUNTIME_DB_ROLE. The runtime login must be distinct from the authorization role and must be a non-admin, non-owner login with no role memberships, database/schema CREATE, TEMP, sequence-write, or callable user-defined SECURITY DEFINER privileges.
+- Runtime SELECT and DML are checked against the closed _RUNTIME_TABLE_PRIVILEGES matrix in alice.memory_cognee; no reads or writes outside its listed Cognee tables are accepted. Column-level write grants, TRUNCATE, REFERENCES and TRIGGER are rejected.
+- The role check is observational only. It does not create roles, grant/revoke privileges, migrate schema, or change server configuration. Provisioning and grants remain operator-controlled.
+- The exact table matrix is a source-reviewed minimum for the currently implemented memory lifecycle, not proof that every Cognee 1.6.11 path has been exercised. Revisit it before adding gateway operations or upgrading Cognee.
+
 ## Cognee 1.6.11 integration constraints
 
 - Use a dedicated service user with `is_superuser=False`, no `parent_user_id`, no role named `admin`, and no tenant capabilities (`manage_users`, `grant_capabilities`, `revoke_capabilities`).
