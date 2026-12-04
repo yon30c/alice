@@ -153,8 +153,16 @@ async def _verify_active_memory_store(
                 raise MemoryGatewayError(
                     "The selected graph/vector backend does not support scoped provenance deletion."
                 )
-            graph = unified.graph
-            vector = unified.vector
+            graph_handle = unified.graph
+            vector_handle = unified.vector
+            graph_resolver = getattr(graph_handle, "_engine", None)
+            vector_resolver = getattr(vector_handle, "_engine", None)
+            if not callable(graph_resolver) or not callable(vector_resolver):
+                raise MemoryGatewayError(
+                    "Cognee did not expose the reviewed local graph/vector engine handles."
+                )
+            graph = graph_resolver()
+            vector = vector_resolver()
             if (
                 type(graph).__name__ != "LadybugAdapter"
                 or type(graph).__module__ != "cognee.infrastructure.databases.graph.ladybug.adapter"
