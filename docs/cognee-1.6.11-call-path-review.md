@@ -215,3 +215,16 @@ This candidate still needs a final pass over every default pipeline task and the
 Passing session_id=None to recall() is not sufficient to guarantee a sessionless read. Cognee's SessionManager resolves a missing session id to its default session. The sequential retrieval path calls prepare_session_turn_for_retrieval(); when CACHING and AUTO_FEEDBACK are enabled (both default true), this can read the default session history and run automatic feedback/query analysis before memory retrieval. A no-answer turn can also be stored in the session cache.
 
 Alice's runtime adapter now requires both CACHING=false and AUTO_FEEDBACK=false. This disables Cognee's session-history layer and its per-turn analysis for Alice's long-term memory operations. It does not disable Cognee's graph/vector memory stores.
+### Preferred recall entry point candidate: pinned authorized_search()
+
+The pinned source exposes cognee.modules.search.methods.search.authorized_search(), which performs the explicit dataset read-ACL check and executes search_in_datasets_context() without the outer search() wrapper. Calling this internal function directly bypasses three side effects of the public recall()/search() path:
+
+- record_operation("recall") and its pipeline_runs INSERT;
+- send_telemetry() calls in search();
+- log_search_history() and its queries/results INSERTs.
+
+authorized_search() itself is not decorated with record_operation, does not send telemetry, and does not call log_search_history. It still performs the explicit read permission check through get_authorized_existing_datasets() and binds each dataset's graph/vector context. Its docstring says it must only be used while backend access control is active, which Alice already requires.
+
+Recommended source-pinned adapter shape for recall is therefore a narrow direct call to authorized_search() with exactly one server-resolved dataset UUID, the verified Cognee service user, SearchType.GRAPH_COMPLETION, a bounded query/top_k, session_id=None, include_references=False, and no arbitrary kwargs. Alice must own all input validation and result normalization because this internal function bypasses the public recall() argument-validation layer. Pin and re-check the function signature/contract on Cognee upgrades; if the contract differs, fail closed.
+
+This avoids the public recall() pipeline_runs write and makes the read call itself relationally read-only, subject to the no-DDL Neo4j adapter requirement and the explicit no-session/no-history/no-last-access gates. It does not make the shared Cognee process's database role read-only overall: the same process's remember path still requires DML. A truly separate read-only database principal would require a separate Cognee process/engine or another reviewed connection-isolation design.
