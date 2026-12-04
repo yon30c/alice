@@ -51,6 +51,8 @@ _RUNTIME_TABLE_PRIVILEGES = (
 
 def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     """Enforce a non-admin runtime role with only reviewed table DML."""
+    from sqlalchemy import text
+
     role = connection.execute(
         text(
             """
