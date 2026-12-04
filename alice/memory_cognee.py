@@ -56,10 +56,12 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
         "rolbypassrls", "has_role_memberships", "can_create_schema",
         "can_create_temp_objects", "can_create_objects",
         "can_create_other_schema_objects", "owns_database", "owns_schema",
-        "owns_table", "owns_routine", "has_unsafe_table_privileges",
-        "has_sequence_access", "has_large_object_access",
-        "can_execute_large_object_functions", "can_execute_user_defined_routines",
-        "has_foreign_server_usage", "can_execute_security_definer",
+        "owns_table", "owns_routine", "owns_extension",
+        "has_unsafe_table_privileges", "has_sequence_access",
+        "has_large_object_access", "can_execute_large_object_functions",
+        "can_execute_user_defined_routines", "has_foreign_server_usage",
+        "can_execute_security_definer", "can_alter_system_parameters",
+        "can_set_sensitive_parameters",
     )
     return (
         role.get("rolcanlogin") is not True
@@ -71,6 +73,15 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
 async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     """Enforce a non-admin runtime role with only reviewed table DML."""
     from sqlalchemy import text
+
+    version_result = await connection.execute(
+        text("SELECT pg_catalog.current_setting('server_version_num')::integer")
+    )
+    server_version_num = version_result.scalar_one()
+    if not isinstance(server_version_num, int) or server_version_num < 150000:
+        raise CogneeDatabaseIdentityError(
+            "PostgreSQL 15 or newer is required for the runtime privilege audit."
+        )
 
     await connection.execute(
         text("""
@@ -131,6 +142,27 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          AND n.nspname <> 'information_schema'
                          AND p.proowner = r.oid
                    ) AS owns_routine,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_extension e
+                       WHERE e.extowner = r.oid
+                   ) AS owns_extension,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_parameter_acl pa
+                       WHERE pg_catalog.has_parameter_privilege(
+                           current_user, pa.parname, 'ALTER SYSTEM'
+                       )
+                   ) AS can_alter_system_parameters,
+                   EXISTS (
+                       SELECT 1
+                       FROM (VALUES
+                           ('session_preload_libraries'),
+                           ('shared_preload_libraries'),
+                           ('dynamic_library_path')
+                       ) AS sensitive_parameter(name)
+                       WHERE pg_catalog.has_parameter_privilege(
+                           current_user, sensitive_parameter.name, 'SET'
+                       )
+                   ) AS can_set_sensitive_parameters,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_proc p
                        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace

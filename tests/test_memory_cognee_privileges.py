@@ -37,13 +37,16 @@ class _Result:
 
 
 class _AsyncConnection:
-    def __init__(self, role):
+    def __init__(self, role, server_version_num=170000):
         self.role = role
+        self.server_version_num = server_version_num
         self.statements = []
 
     async def execute(self, statement, parameters=None):
         sql = str(statement)
         self.statements.append(sql)
+        if "server_version_num" in sql:
+            return _Result(scalar=self.server_version_num)
         if "set_config" in sql:
             return _Result()
         if "FROM pg_catalog.pg_roles r" in sql:
@@ -87,6 +90,9 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "owns_schema": False,
             "owns_table": False,
             "owns_routine": False,
+            "owns_extension": False,
+            "can_alter_system_parameters": False,
+            "can_set_sensitive_parameters": False,
             "has_unsafe_table_privileges": False,
             "has_sequence_access": False,
             "has_large_object_access": False,
@@ -124,9 +130,10 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         import asyncio
 
         asyncio.run(_verify_runtime_role_privileges(connection, "public"))
-        self.assertEqual(len(connection.statements), 5)
-        self.assertIn("set_config", connection.statements[0])
-        role_query = connection.statements[1]
+        self.assertEqual(len(connection.statements), 6)
+        self.assertIn("server_version_num", connection.statements[0])
+        self.assertIn("set_config", connection.statements[1])
+        role_query = connection.statements[2]
         self.assertIn("'TEMP'", role_query)
         self.assertIn("can_execute_security_definer", role_query)
         self.assertIn("owns_routine", role_query)
@@ -134,6 +141,12 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("can_execute_large_object_functions", role_query)
         self.assertIn("can_execute_user_defined_routines", role_query)
         self.assertIn("has_foreign_server_usage", role_query)
+        self.assertIn("owns_extension", role_query)
+        self.assertIn("pg_catalog.pg_extension", role_query)
+        self.assertIn("can_alter_system_parameters", role_query)
+        self.assertIn("pg_catalog.pg_parameter_acl", role_query)
+        self.assertIn("has_parameter_privilege", role_query)
+        self.assertIn("can_set_sensitive_parameters", role_query)
         self.assertIn("pg_catalog.pg_foreign_server", role_query)
         self.assertIn("has_server_privilege", role_query)
         self.assertIn("pg_catalog.pg_namespace", role_query)
@@ -153,6 +166,29 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         role["can_execute_security_definer"] = True
         with self.assertRaises(CogneeDatabaseIdentityError):
             asyncio.run(_verify_runtime_role_privileges(_AsyncConnection(role), "public"))
+
+    def test_async_database_probe_rejects_postgresql_before_parameter_acl_support(self) -> None:
+        import asyncio
+        from alice.memory_cognee import CogneeDatabaseIdentityError
+
+        with self.assertRaises(CogneeDatabaseIdentityError):
+            asyncio.run(
+                _verify_runtime_role_privileges(
+                    _AsyncConnection(self.baseline(), server_version_num=140000),
+                    "public",
+                )
+            )
+
+    def test_extension_ownership_and_parameter_privileges_are_rejected(self) -> None:
+        for flag in (
+            "owns_extension",
+            "can_alter_system_parameters",
+            "can_set_sensitive_parameters",
+        ):
+            with self.subTest(privilege=flag):
+                observed = self.baseline()
+                observed[flag] = True
+                self.assertTrue(_runtime_role_has_forbidden_privileges(observed))
 
     def test_external_server_and_user_routine_privileges_are_rejected(self) -> None:
         for flag in ("has_foreign_server_usage", "can_execute_user_defined_routines"):
