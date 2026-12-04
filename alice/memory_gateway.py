@@ -595,6 +595,107 @@ class MemoryGateway:
                     for row in rows
                 ]
 
+    async def get_memory_item(
+        self, dataset_ref: str | UUID, data_id: UUID
+    ) -> dict[str, Any]:
+        """Read one bounded literal-text memory item from an Alice-owned dataset."""
+        if not isinstance(data_id, UUID):
+            raise MemoryGatewayError("Memory item selector must be a UUID.")
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            dataset_id, dataset_name = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _authorize_dataset(dataset_id)
+
+            from sqlalchemy import select
+            from cognee.infrastructure.databases.relational import get_relational_engine
+            from cognee.modules.data.models import Data
+
+            db_engine = get_relational_engine()
+            async with db_engine.get_async_session() as session:
+                row = (
+                    await session.execute(
+                        select(
+                            Data.id, Data.name, Data.extension, Data.mime_type,
+                            Data.raw_data_location, Data.data_size,
+                            Data.created_at, Data.content_hash,
+                        ).where(
+                            Data.id == data_id,
+                            Data.dataset_id == dataset_id,
+                            Data.owner_id == user.id,
+                            Data.tenant_id == owner_authorized.context.tenant_id,
+                        )
+                    )
+                ).one_or_none()
+
+            if row is None:
+                raise MemoryGatewayError(
+                    "The selected memory item does not exist in that owned dataset."
+                )
+            if (
+                (row.mime_type or "").lower() != "text/plain"
+                or (row.extension or "").lower().lstrip(".") != "txt"
+                or not row.raw_data_location
+                or row.data_size is None
+                or row.data_size < 0
+                or row.data_size > 65536
+            ):
+                raise MemoryGatewayError(
+                    "The selected item is not a supported bounded plain-text memory."
+                )
+
+            from urllib.parse import urlsplit
+            import os
+            from cognee.infrastructure.files.storage import get_file_storage
+
+            location = str(row.raw_data_location)
+            parsed = urlsplit(location)
+            if parsed.scheme != "file" or parsed.netloc:
+                raise MemoryGatewayError(
+                    "The selected memory does not use Alice's local managed text storage."
+                )
+            root = Path(owner_authorized.storage.data_root_directory).resolve(strict=True)
+            candidate = Path(parsed.path).resolve(strict=True)
+            if (
+                candidate == root
+                or root not in candidate.parents
+                or not candidate.is_file()
+                or os.path.commonpath((str(root), str(candidate))) != str(root)
+            ):
+                raise MemoryGatewayError(
+                    "The selected memory file is outside Alice's dedicated data root."
+                )
+
+            storage = get_file_storage(str(root))
+            try:
+                async with storage.open(str(candidate), "rb") as stored_file:
+                    content = await stored_file.read(65537)
+            except Exception:
+                raise MemoryGatewayError(
+                    "Alice could not safely read the selected memory item."
+                ) from None
+            if len(content) > 65536:
+                raise MemoryGatewayError(
+                    "The selected memory item exceeds Alice's read limit."
+                )
+            try:
+                decoded = content.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                raise MemoryGatewayError(
+                    "The selected memory item is not valid UTF-8 text."
+                ) from None
+
+            return {
+                "id": str(row.id),
+                "dataset_id": str(dataset_id),
+                "dataset_name": dataset_name,
+                "name": row.name,
+                "content": decoded,
+                "content_hash": row.content_hash,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+
     async def rebuild_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Rebuild graph/vector indexes from the dataset's retained source records."""
         async with _MEMORY_OPERATION_LOCK:
