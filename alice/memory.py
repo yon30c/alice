@@ -89,34 +89,43 @@ def validate_memory_scope(
     data_root = Path(storage.data_root_directory)
     if not system_root.is_absolute() or not data_root.is_absolute():
         raise MemoryAuthorizationError("Memory storage roots must be absolute paths.")
-    system_root = system_root.resolve()
-    data_root = data_root.resolve()
-    if (
-        system_root == data_root
-        or system_root in data_root.parents
-        or data_root in system_root.parents
-    ):
-        raise MemoryAuthorizationError("Memory data and system roots must be separate.")
+    try:
+        system_root = system_root.resolve()
+        data_root = data_root.resolve()
+        if (
+            system_root == data_root
+            or system_root in data_root.parents
+            or data_root in system_root.parents
+        ):
+            raise MemoryAuthorizationError("Memory data and system roots must be separate.")
 
-    owner_directory = (system_root / "databases" / str(identity.service_user_id)).resolve()
-    data_owner_directory = (data_root / str(identity.tenant_id)).resolve()
-    for candidate, root in (
-        (owner_directory, system_root),
-        (data_owner_directory, data_root),
-    ):
-        if candidate == root or root not in candidate.parents:
-            raise MemoryAuthorizationError("Memory owner directory escapes its configured root.")
+        owner_directory = (system_root / "databases" / str(identity.service_user_id)).resolve()
+        data_owner_directory = (data_root / str(identity.tenant_id)).resolve()
+        for candidate, root in (
+            (owner_directory, system_root),
+            (data_owner_directory, data_root),
+        ):
+            if candidate == root or root not in candidate.parents:
+                raise MemoryAuthorizationError(
+                    "Memory owner directory escapes its configured root."
+                )
 
-    expected_graph_name = f"{identity.dataset_id}.lbug"
-    expected_vector_name = f"{identity.dataset_id}.lance.db"
-    expected_graph_path = (owner_directory / expected_graph_name).resolve()
-    expected_vector_path = (owner_directory / expected_vector_name).resolve()
-    for candidate, root in (
-        (expected_graph_path, system_root),
-        (expected_vector_path, system_root),
-    ):
-        if root not in candidate.parents:
-            raise MemoryAuthorizationError("Memory dataset path escapes its configured root.")
+        expected_graph_name = f"{identity.dataset_id}.lbug"
+        expected_vector_name = f"{identity.dataset_id}.lance.db"
+        expected_graph_path = (owner_directory / expected_graph_name).resolve()
+        expected_vector_path = (owner_directory / expected_vector_name).resolve()
+        for candidate, root in (
+            (expected_graph_path, system_root),
+            (expected_vector_path, system_root),
+        ):
+            if root not in candidate.parents:
+                raise MemoryAuthorizationError(
+                    "Memory dataset path escapes its configured root."
+                )
+    except (OSError, RuntimeError, ValueError):
+        raise MemoryAuthorizationError(
+            "Memory storage paths could not be canonicalized safely."
+        ) from None
 
     params = {
         "human_id": str(identity.human_user_id),
@@ -305,10 +314,20 @@ def validate_memory_scope(
         or database_metadata["vector_database_provider"] != storage.vector_provider
         or database_metadata["vector_database_name"] != expected_vector_name
         or not isinstance(database_metadata["vector_database_url"], str)
-        or str(Path(database_metadata["vector_database_url"]).resolve()) != str(expected_vector_path)
         or database_metadata["vector_dataset_database_handler"] != storage.vector_handler
     ):
         raise MemoryAuthorizationError("Dataset storage metadata does not match the reviewed target.")
+
+    try:
+        actual_vector_path = str(Path(database_metadata["vector_database_url"]).resolve())
+    except (OSError, RuntimeError, ValueError):
+        raise MemoryAuthorizationError(
+            "Dataset vector storage path could not be canonicalized safely."
+        ) from None
+    if actual_vector_path != str(expected_vector_path):
+        raise MemoryAuthorizationError(
+            "Dataset vector storage path does not match the authorized local path."
+        )
 
     acl_rows = (
         connection.execute(
