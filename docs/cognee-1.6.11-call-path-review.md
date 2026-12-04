@@ -487,3 +487,13 @@ This section is based on Cognee 1.6.11 at pinned upstream commit `f63e43e4bc7df6
 4. Validate canonical graph/vector URLs against the dedicated root before any Cognee open/delete call.
 5. Confirm the actual LanceDB schema-evolution and compaction behavior on the installed versions, including interruption/recovery and storage growth.
 6. Only after these gates, complete the PostgreSQL DML matrix and runtime identity/ACL implementation. No database grants, provider settings, filesystem paths or server services are changed by this source review.
+
+
+
+### Text ingestion must be explicitly literal
+
+The pinned `remember()` signature accepts Cognee's `DataItem`. Its `literal_text=True` flag is specifically documented to prevent a string from being interpreted as an HTTP(S) URL, S3 path or local filesystem path. Plain strings can pass through source/path screening and, in a local SDK call, Cognee may admit local paths by default.
+
+Therefore MemoryGateway must wrap every model/user-authored memory string as `DataItem(data=bounded_text, literal_text=True)` before calling `remember()`. Do not pass raw text strings directly. This prevents content that happens to resemble a URL or existing filename from triggering network fetches or local file reads. The initial call remains pinned to the trusted dataset UUID and service User, with `session_id=None`, `run_in_background=False`, and `self_improvement=False`; do not pass caller-controlled `RememberKwargs`, custom loaders, content types or pipeline options.
+
+The content-file copy is stored below Cognee's separate `DATA_ROOT_DIRECTORY`, with a per-owner/tenant directory selected by the database context. This root must also be explicitly configured as a dedicated Alice-owned directory, checked for canonical containment, and included in backup, quota and deletion planning. `SYSTEM_ROOT_DIRECTORY` alone is not the complete local memory footprint.
