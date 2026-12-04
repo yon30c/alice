@@ -70,14 +70,60 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
                     {"dataset_id": str(dataset_id)},
                 )
             ).mappings().all()
-            source_count = int(
-                (
-                    await connection.execute(
-                        text("SELECT count(*) FROM data WHERE dataset_id = :dataset_id"),
-                        {"dataset_id": str(dataset_id)},
-                    )
-                ).scalar_one()
-            )
+            source_rows = (
+                await connection.execute(
+                    text(
+                        """
+                        SELECT raw_data_location
+                        FROM data
+                        WHERE dataset_id = :dataset_id
+                          AND owner_id = :owner_id
+                          AND tenant_id = :tenant_id
+                        ORDER BY id
+                        LIMIT 10001
+                        """
+                    ),
+                    {
+                        "dataset_id": str(dataset_id),
+                        "owner_id": str(user.id),
+                        "tenant_id": str(owner.context.tenant_id),
+                    },
+                )
+            ).mappings().all()
+
+        source_count = len(source_rows)
+        source_files_verified = source_count <= 10000
+        if source_files_verified:
+            from urllib.parse import unquote, urlsplit
+
+            data_root = Path(owner.storage.data_root_directory).resolve(strict=True)
+            for source_row in source_rows:
+                location = source_row["raw_data_location"]
+                if not isinstance(location, str):
+                    source_files_verified = False
+                    break
+                parsed = urlsplit(location)
+                if (
+                    parsed.scheme != "file"
+                    or parsed.netloc
+                    or parsed.query
+                    or parsed.fragment
+                    or not parsed.path.startswith("/")
+                ):
+                    source_files_verified = False
+                    break
+                try:
+                    source_path = Path(unquote(parsed.path)).resolve(strict=True)
+                except (OSError, RuntimeError, ValueError):
+                    source_files_verified = False
+                    break
+                if (
+                    source_path == data_root
+                    or data_root not in source_path.parents
+                    or not source_path.is_file()
+                ):
+                    source_files_verified = False
+                    break
 
         expected_acl = {
             (str(user.id), "read"): 1,
@@ -139,6 +185,7 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
                 "missing" if not vector_exists else "inconsistent"
             ),
             "source_records": source_count,
+            "source_files": "verified" if source_files_verified else "missing_or_unverified",
         }
 
         if not acl_valid or not metadata_valid or not vector_path_valid:
@@ -153,9 +200,12 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
         elif source_count == 0:
             recovery = "no_source_records"
             reason = "Los almacenes existen, pero no hay registros originales para reconstruirlos."
+        elif not source_files_verified:
+            recovery = "source_files_unverified"
+            reason = "No se pudo verificar la existencia y pertenencia de todos los archivos originales; no se iniciará la reconstrucción."
         else:
             recovery = "rebuild_available"
-            reason = "Los registros originales y ambos almacenes están presentes; se puede reconstruir la memoria derivada."
+            reason = "Los archivos originales, metadatos y ambos almacenes están presentes; se puede reconstruir la memoria derivada."
 
         return {
             "dataset_id": str(dataset_id),
