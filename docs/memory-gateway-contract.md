@@ -457,3 +457,13 @@ Ladybug initialization may create its local graph schema, but its upstream initi
 LanceDB normal writes may create a missing collection and evolve a collection schema after recognized drift; cognify also performs bounded local compaction. These are allowed only after the exact store path is authorized and remain confined to Alice's memory store. Cognee's broad vector `prune()` wipes every collection and the local store; it is not a MemoryGateway operation and must never be exposed.
 
 These controls preserve Alice's approved autonomy over her own memories and datasets. They do not introduce human confirmation for normal memory forgetting. They prevent memory operations from crossing the dedicated filesystem boundary.
+
+
+
+## Literal-text ingestion requirement
+
+MemoryGateway must wrap every bounded memory string in Cognee's `DataItem(data=text, literal_text=True)` before calling `remember()`. Do not pass raw strings directly: Cognee's normal ingestion path can interpret URL- or path-shaped strings as sources, and local SDK calls may accept local file paths by default. The literal-text flag ensures memory content is stored verbatim rather than fetched from the network or read from the filesystem.
+
+The gateway call must use the trusted existing dataset UUID and explicit service User, with no session ID, `run_in_background=False`, `self_improvement=False`, and no caller/model-controlled `RememberKwargs`, loaders, content types or pipeline options.
+
+Configure `DATA_ROOT_DIRECTORY` separately from `SYSTEM_ROOT_DIRECTORY`. Cognee stores the original memory content under a per-owner/tenant data directory, so this is also part of Alice's private memory footprint. Require a dedicated Alice-owned root, canonical path containment, disk quota/backup coverage and safe deletion semantics for this data root as well.
