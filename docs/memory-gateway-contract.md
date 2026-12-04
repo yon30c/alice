@@ -557,3 +557,21 @@ This makes retry safe after interruption before store removal, between graph/vec
 A pending Ladybug checkpoint/WAL-recovery artifact is a separate state. The automatic path preserves it and returns `native_checkpoint_pending`; it does not delete, rename, or attempt speculative native repair. That state requires a separately reviewed, dataset-scoped native recovery procedure. A process lock file alone is reported as an observed path artifact, not proof that a live process still owns it; the dataset lock and native engine checks remain required before any replacement.
 
 The success result is intentionally bounded: it confirms Cognee's full cognify call returned, the active graph/vector adapters and provenance marker were verified, and the authoritative PostgreSQL source ID set and source files still match the pre-rebuild snapshot. It does not claim a row-by-row forensic audit of graph nodes or vector embeddings; that requires a separately reviewed provenance-to-vector coverage audit. No new journal table, global cleanup, source-row reinsertion, or human approval gate is introduced.
+
+### Graph provenance and vector-point reconciliation
+
+Alice exposes a separate read-only dataset audit that compares three inventories without changing them:
+
+1. The authoritative PostgreSQL `data` IDs for the selected owner, tenant and dataset.
+2. Ladybug's per-dataset node/edge source-reference maps, checked against each artifact's delete-data snapshot and parsed source-ref dataset/data UUIDs.
+3. LanceDB point IDs in the exact collections implied by each graph node's persisted `node_type` and `indexed_fields`.
+
+The audit requires the exact reviewed Ladybug/LanceDB adapters, the persisted graph provenance marker, a stable dataset lock, verified ACL/storage metadata and verified original source files. It does not call Cognee `forget()`, the unified deletion planner, vector `delete_data_points()`, graph delete/update methods, `prune()`, or compaction.
+
+For each graph node index collection (`<node_type>_<indexed_field>`), the audit compares expected graph node IDs with actual LanceDB row IDs and reports missing or orphaned point IDs. It also checks edge source-ref snapshots. The legacy `Triplet_text` collection is treated specially: Cognee 1.6.11 no longer writes it on the normal path, so present rows are checked against deterministic IDs of existing graph edges, but absent rows are not reported as missing. Other collections unknown to the graph inventory are explicitly reported as unclassified; Alice does not guess their ownership or scan them as if their schema were known.
+
+Source records without any graph source-ref artifacts are reported separately because an empty/unsupported source may legitimately produce no graph nodes; this condition prevents an overall `consistent` result but does not by itself label the source record corrupt. Malformed or cross-dataset source refs, missing graph snapshots, graph/vector ID mismatches, duplicate vector IDs and unclassified collections remain visible as distinct findings.
+
+The audit is diagnostic only. It never deletes orphan-looking points, recreates missing vectors, changes source records, or repairs provenance. A native database open may still execute the pinned adapter's documented initialization/recovery behavior; the audit itself issues no explicit graph/vector writes. Its result is `consistent` only when all known graph/vector mappings reconcile and no source remains unrepresented; unknown collections or unrepresented sources produce `incomplete`, while concrete mapping discrepancies produce `inconsistent`. An unavailable or damaged store produces `unavailable` without a cleanup attempt.
+
+Any later repair must be a separate, dataset-scoped operation driven by these verified identities and Cognee's provenance ownership rules. Shared nodes/edges must retain every other source ref, and vector points must only be removed when the pinned planner proves the corresponding graph artifact is unowned. Unknown collections and ambiguous ownership must be preserved.

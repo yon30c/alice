@@ -500,6 +500,15 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
         return await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
 
 
+async def inspect_dataset_derived_consistency(
+    dataset_ref: str | UUID,
+) -> dict[str, Any]:
+    """Read-only graph-provenance and vector-point reconciliation for one dataset."""
+    from .memory_reconciliation import inspect_dataset_derived_consistency as inspect
+
+    return await inspect(dataset_ref)
+
+
 def _validate_derived_store_paths(
     authorized: AuthorizedMemoryContext,
     dataset_id: UUID,
