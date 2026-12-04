@@ -709,7 +709,7 @@ class MemoryGateway:
         return await recover_dataset_memory(dataset_ref)
 
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
-        """Remove one owned item and clean managed raw content when it is unreferenced."""
+        """Forget one source item; rebuild the remaining dataset if an index is damaged."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
         async with _MEMORY_OPERATION_LOCK:
@@ -717,20 +717,43 @@ class MemoryGateway:
             dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
-            await _authorize_dataset(dataset_id)
-            await _verify_active_memory_store(dataset_id, user)
-            try:
-                from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+            dataset_authorized = await _authorize_dataset(dataset_id)
+
+            from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+
+            async def delete_selected_item() -> dict[str, Any]:
                 return await cognee_datasets.delete_data(
                     dataset_id=dataset_id,
                     data_id=data_id,
                     user=user,
                     delete_dataset_if_empty=False,
                 )
+
+            try:
+                await _verify_active_memory_store(dataset_id, user)
+                return await delete_selected_item()
             except Exception:
-                raise MemoryGatewayError(
-                    "Alice could not completely forget the selected memory item."
-                ) from None
+                # The first attempt may have failed before or during index
+                # cleanup. Replace only this dataset's derived stores, retry
+                # the source deletion, then rebuild every remaining source item.
+                try:
+                    from .memory_recovery import (
+                        _drop_dataset_derived_stores,
+                        rebuild_dataset_from_sources,
+                    )
+
+                    await _drop_dataset_derived_stores(
+                        dataset_authorized, dataset_id
+                    )
+                    receipt = await delete_selected_item()
+                    await rebuild_dataset_from_sources(dataset_id, user)
+                    return {**receipt, "recovered_rebuild": True}
+                except Exception:
+                    raise MemoryGatewayError(
+                        "Alice could not confirm completion of the selected memory deletion. "
+                        "The original source records were preserved where they had not "
+                        "already been deleted; derived memory may require another rebuild."
+                    ) from None
 
     async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Clear derived memory while preserving every original data record and file."""
