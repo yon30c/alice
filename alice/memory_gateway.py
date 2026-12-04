@@ -20,6 +20,10 @@ class MemoryGatewayError(RuntimeError):
     """Sanitized failure from Alice's private memory gateway."""
 
 
+class MemoryDatasetNotFoundError(MemoryGatewayError):
+    """Raised when a dataset name or UUID is not owned by Alice."""
+
+
 # One process-local serialization boundary until Cognee's complete concurrency
 # behavior has been validated for Alice's embedded stores.
 _MEMORY_OPERATION_LOCK = asyncio.Lock()
@@ -165,11 +169,16 @@ async def _resolve_owned_dataset(user: Any, tenant_id: UUID, dataset_ref: str | 
         else:
             raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
         matches = (await session.execute(statement)).scalars().all()
-    if len(matches) != 1:
-        raise MemoryGatewayError(
-            "The requested Alice-owned dataset does not exist or is ambiguous."
+        resolved = [(dataset.id, dataset.name) for dataset in matches]
+    if not resolved:
+        raise MemoryDatasetNotFoundError(
+            "The requested Alice-owned dataset does not exist."
         )
-    return matches[0].id, matches[0].name
+    if len(resolved) != 1:
+        raise MemoryGatewayError(
+            "The requested Alice-owned dataset name is ambiguous."
+        )
+    return resolved[0]
 
 
 async def _create_dataset_locked(owner_authorized: AuthorizedMemoryContext, user: Any, name: str) -> tuple[UUID, str]:
@@ -266,10 +275,11 @@ class MemoryGateway:
                         .order_by(Dataset.name, Dataset.id)
                     )
                 ).scalars().all()
-            return [
-                {"id": str(dataset.id), "name": dataset.name}
-                for dataset in datasets
-            ]
+                result = [
+                    {"id": str(dataset.id), "name": dataset.name}
+                    for dataset in datasets
+                ]
+            return result
 
     async def create_dataset(self, dataset_name: str) -> dict[str, str]:
         """Create or resume provisioning of one private dataset, without share ACLs."""
@@ -299,7 +309,7 @@ class MemoryGateway:
                     dataset_id, resolved_name = await _resolve_owned_dataset(
                         user, owner_authorized.context.tenant_id, name
                     )
-                except MemoryGatewayError:
+                except MemoryDatasetNotFoundError:
                     dataset_id, resolved_name = await _create_dataset_locked(
                         owner_authorized, user, name
                     )
@@ -452,13 +462,13 @@ class MemoryGateway:
                 else:
                     raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
                 matches = (await session.execute(statement)).scalars().all()
+                resolved = [(dataset.id, dataset.name) for dataset in matches]
 
-            if len(matches) != 1:
+            if len(resolved) != 1:
                 raise MemoryGatewayError(
                     "The requested Alice-owned dataset does not exist or is ambiguous."
                 )
-            dataset_id = matches[0].id
-            dataset_name = matches[0].name
+            dataset_id, dataset_name = resolved[0]
 
             await _authorize_dataset(dataset_id)
             await _require_graph_provenance_delete_ready(dataset_id, user)
