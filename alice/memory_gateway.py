@@ -287,6 +287,148 @@ class MemoryGateway:
                 raise MemoryGatewayError(
                     "Alice could not finish creating the private memory dataset."
                 ) from None
+    async def remember(self, text: str, dataset_name: str = "personal") -> dict[str, Any]:
+        """Store bounded literal text in one owner-scoped permanent dataset."""
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            raise MemoryGatewayError("Memory text must contain 1–8000 characters.")
+        name = _validate_dataset_name(dataset_name)
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            try:
+                try:
+                    dataset_id, resolved_name = await _resolve_owned_dataset(
+                        user, owner_authorized.context.tenant_id, name
+                    )
+                except MemoryGatewayError:
+                    dataset_id, resolved_name = await _create_dataset_locked(
+                        owner_authorized, user, name
+                    )
+                await _authorize_dataset(dataset_id)
+                from cognee.api.v1.remember.remember import remember as cognee_remember
+                from cognee.tasks.ingestion.data_item import DataItem
+
+                result = await cognee_remember(
+                    DataItem(data=text, literal_text=True),
+                    dataset_name=resolved_name,
+                    dataset_id=dataset_id,
+                    session_id=None,
+                    run_in_background=False,
+                    self_improvement=False,
+                    user=user,
+                )
+                if getattr(result, "status", None) != "completed" or getattr(result, "error", None) is not None:
+                    raise MemoryGatewayError("Cognee did not complete the permanent memory ingestion.")
+                return {
+                    "status": "stored",
+                    "dataset_id": str(dataset_id),
+                    "dataset_name": resolved_name,
+                    "items_processed": int(getattr(result, "items_processed", 0)),
+                    "content_hash": getattr(result, "content_hash", None),
+                }
+            except MemoryGatewayError:
+                raise
+            except Exception:
+                raise MemoryGatewayError("Alice could not store the requested private memory.") from None
+
+    async def recall(
+        self, query: str, dataset_ref: str | UUID | None = None, top_k: int = 5
+    ) -> list[dict[str, Any]]:
+        """Search only explicitly authorized Alice-owned datasets."""
+        if not isinstance(query, str) or not query.strip() or len(query) > 2000:
+            raise MemoryGatewayError("Memory query must contain 1–2000 characters.")
+        if type(top_k) is not int or not 1 <= top_k <= 10:
+            raise MemoryGatewayError("Memory result limit must be between 1 and 10.")
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            try:
+                if dataset_ref is None:
+                    from sqlalchemy import select
+                    from cognee.infrastructure.databases.relational import get_relational_engine
+                    from cognee.modules.data.models import Dataset
+                    db_engine = get_relational_engine()
+                    async with db_engine.get_async_session() as session:
+                        dataset_ids = (
+                            await session.execute(
+                                select(Dataset.id).where(
+                                    Dataset.owner_id == user.id,
+                                    Dataset.tenant_id == owner_authorized.context.tenant_id,
+                                )
+                            )
+                        ).scalars().all()
+                else:
+                    dataset_id, _ = await _resolve_owned_dataset(
+                        user, owner_authorized.context.tenant_id, dataset_ref
+                    )
+                    dataset_ids = [dataset_id]
+                if not dataset_ids:
+                    return []
+                for dataset_id in dataset_ids:
+                    await _authorize_dataset(dataset_id)
+                from cognee.api.v1.recall.recall import recall as cognee_recall
+                from cognee.modules.search.types import SearchType
+                results = await cognee_recall(
+                    query.strip(),
+                    query_type=SearchType.GRAPH_COMPLETION,
+                    dataset_ids=list(dataset_ids),
+                    top_k=top_k,
+                    auto_route=False,
+                    scope=["graph"],
+                    session_id=None,
+                    record_context_usage=False,
+                    include_references=True,
+                    tool_connections=[],
+                    user=user,
+                )
+                return [
+                    item.model_dump(mode="json") if hasattr(item, "model_dump") else {"text": str(item)}
+                    for item in results[:top_k]
+                ]
+            except MemoryGatewayError:
+                raise
+            except Exception:
+                raise MemoryGatewayError("Alice could not retrieve the requested private memories.") from None
+
+    async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
+        """Forget one owned item, including its managed raw content."""
+        if not isinstance(data_id, UUID):
+            raise MemoryGatewayError("Memory item selector must be a UUID.")
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            dataset_id, _ = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _authorize_dataset(dataset_id)
+            await _require_graph_provenance_delete_ready(dataset_id, user)
+            try:
+                from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+                from cognee.modules.operations import record_operation
+                async with record_operation("forget", user=user) as operation:
+                    operation.set_dataset(dataset_id)
+                    return await cognee_datasets.delete_data(
+                        dataset_id=dataset_id, data_id=data_id, user=user,
+                        delete_dataset_if_empty=False,
+                    )
+            except Exception:
+                raise MemoryGatewayError("Alice could not completely forget the selected memory item.") from None
+
+    async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
+        """Clear graph/vector memory but retain raw data for rebuilding."""
+        async with _MEMORY_OPERATION_LOCK:
+            owner_authorized, user = await _authorize_owner()
+            dataset_id, _ = await _resolve_owned_dataset(
+                user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _authorize_dataset(dataset_id)
+            await _require_graph_provenance_delete_ready(dataset_id, user)
+            try:
+                from cognee.api.v1.forget.forget import _forget_dataset_memory
+                from cognee.modules.operations import record_operation
+                async with record_operation("forget", user=user) as operation:
+                    operation.set_dataset(dataset_id)
+                    return await _forget_dataset_memory(dataset_id, user)
+            except Exception:
+                raise MemoryGatewayError("Alice could not clear the selected dataset's derived memory.") from None
+
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
         """Delete exactly one owned dataset and its memory; never delete everything."""
         async with _MEMORY_OPERATION_LOCK:
