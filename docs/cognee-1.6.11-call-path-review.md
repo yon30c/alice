@@ -595,3 +595,15 @@ Additional DML observations:
 - Keep setup(), schema migrations, extensions, indexes, constraints, role/database management and provider reconfiguration outside the request path. ENABLE_AUTO_MIGRATIONS=false alone is not proof that every DDL path is disabled.
 
 No grants, schema objects, database roles, providers, memory paths, or host services were changed. This is source-level analysis only; the matrix remains provisional until compared with the installed schema and full selected call graph.
+
+### Alice-side enforcement for the shared route store
+
+The Cognee runtime configuration verifier now checks the deployment-global vector configuration in addition to the per-dataset provider/handler tuple:
+
+- The global vector provider must be LanceDB.
+- The global vector URL must canonicalize to exactly SYSTEM_ROOT_DIRECTORY/databases/cognee.lancedb.
+- A non-local URL, alternate filename, alternate directory or symlink-resolved path mismatch fails closed before any Cognee memory API is called.
+
+This matches the pinned VectorConfig default for LanceDB and keeps the route collection under Alice's dedicated system root. Explicit dataset-scoped recall still bypasses the route collection, but scoped forget invokes its cleanup, so the path remains part of the authorized storage boundary.
+
+The verifier change is source-only and has not been runtime-tested. The global route collection's actual existence, ownership, permissions and content have not been inspected on the host.
