@@ -340,9 +340,10 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(payload["counts"]["users"])
 
     def test_any_bootstrap_table_row_prevents_empty_classification(self) -> None:
+        # The permissions table is a global catalog, not bootstrap state.
         keys = (
             "principals", "users", "tenants", "memberships", "roles",
-            "capability_grants", "permissions", "datasets", "dataset_database_rows", "acl_rows",
+            "capability_grants", "datasets", "dataset_database_rows", "acl_rows",
         )
         for key in keys:
             counts = {name: 0 for name in keys}
@@ -350,6 +351,21 @@ class ReportTests(unittest.TestCase):
             with self.subTest(table=key):
                 self.assertTrue(has_bootstrap_records(counts))
         self.assertFalse(has_bootstrap_records({key: 0 for key in keys}))
+
+    def test_permission_catalog_rows_do_not_prevent_empty_classification(self) -> None:
+        counts = {
+            "principals": 0,
+            "users": 0,
+            "tenants": 0,
+            "memberships": 0,
+            "roles": 0,
+            "capability_grants": 0,
+            "permissions": 12,
+            "datasets": 0,
+            "dataset_database_rows": 0,
+            "acl_rows": 0,
+        }
+        self.assertFalse(has_bootstrap_records(counts))
 
     def test_report_requires_sorted_unique_check_ids(self) -> None:
         checks = (
