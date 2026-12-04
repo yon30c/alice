@@ -85,6 +85,45 @@ async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
         ) from None
 
 
+async def _require_graph_provenance_delete_ready(dataset_id: UUID, user: Any) -> None:
+    """Prevent Cognee's legacy relational-ledger delete fallback."""
+    try:
+        from cognee.context_global_variables import set_database_global_context_variables
+        from cognee.infrastructure.databases.provenance.markers import (
+            mark_graph_provenance_if_empty,
+            stores_provenance_in_graph,
+        )
+        from cognee.infrastructure.databases.unified import get_unified_engine
+
+        async with set_database_global_context_variables(dataset_id, user.id):
+            unified = await get_unified_engine()
+            if not unified.supports_graph_provenance_delete():
+                raise MemoryGatewayError(
+                    "The selected graph backend does not support scoped provenance deletion."
+                )
+            graph = unified.graph
+            if not await stores_provenance_in_graph(graph):
+                if not await graph.is_empty():
+                    raise MemoryGatewayError(
+                        "The existing graph lacks the required provenance marker; "
+                        "legacy deletion is disabled."
+                    )
+                if not await mark_graph_provenance_if_empty(graph):
+                    raise MemoryGatewayError(
+                        "The empty graph could not be marked for scoped provenance deletion."
+                    )
+            if not await stores_provenance_in_graph(graph):
+                raise MemoryGatewayError(
+                    "The graph provenance marker/version could not be verified."
+                )
+    except MemoryGatewayError:
+        raise
+    except Exception:
+        raise MemoryGatewayError(
+            "Alice could not verify the graph provenance deletion boundary."
+        ) from None
+
+
 async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
     """Add only read/write/delete ACLs; never create permission types or share."""
     from sqlalchemy import select
@@ -232,6 +271,7 @@ class MemoryGateway:
             dataset_name = matches[0].name
 
             await _authorize_dataset(dataset_id)
+            await _require_graph_provenance_delete_ready(dataset_id, user)
             try:
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
                 from cognee.modules.operations import record_operation
