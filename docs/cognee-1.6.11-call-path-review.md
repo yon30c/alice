@@ -179,3 +179,6 @@ Accordingly, the standard remember write role needs at least carefully scoped IN
 | Recall operation record | pipeline_runs: INSERT regardless of search-history setting |
 
 Do not grant schema CREATE, extension CREATE, collection/table/index DDL, migration privileges, or broad delete privileges to make these paths work. Missing required objects must fail rather than be repaired by a request.
+### Recall access timestamp write gate
+
+The sequential retrieval path calls update_node_access_timestamps() after a non-empty retrieval. In the pinned release this is a no-op by default, but ENABLE_LAST_ACCESSED=true causes a graph projection read followed by UPDATEs of the originating Data rows' last_accessed timestamps in PostgreSQL. The Alice runtime adapter therefore requires ENABLE_LAST_ACCESSED to remain explicitly false. This keeps recall from adding another Data UPDATE requirement and prevents access patterns from being recorded as a side effect.
