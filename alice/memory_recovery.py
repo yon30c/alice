@@ -141,8 +141,10 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
         owner_root = (
             system_root / "databases" / str(owner.context.service_user_id)
         ).resolve(strict=False)
-        expected_graph = (owner_root / f"{dataset_id}.lbug").resolve(strict=False)
-        expected_vector = (owner_root / f"{dataset_id}.lance.db").resolve(strict=False)
+        # Keep the final component lexical so lstat() below can detect a
+        # symlink instead of silently resolving through it.
+        expected_graph = owner_root / f"{dataset_id}.lbug"
+        expected_vector = owner_root / f"{dataset_id}.lance.db"
         for candidate in (owner_root, expected_graph, expected_vector):
             if candidate == system_root or system_root not in candidate.parents:
                 raise MemoryGatewayError(
