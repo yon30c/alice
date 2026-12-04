@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import posixpath
 from typing import Literal, Mapping
 from uuid import UUID
 
@@ -26,14 +27,13 @@ class PostgresTarget(StrictModel):
 
 
 class GraphTarget(StrictModel):
-    provider: Literal["neo4j"]
-    dataset_database_handler: Literal["neo4j_community"]
-    encryption_key_env_name: Literal["NEO4J_ENCRYPTION_KEY"]
+    provider: Literal["ladybug"]
+    dataset_database_handler: Literal["ladybug"]
 
 
 class VectorTarget(StrictModel):
-    provider: Literal["pgvector"]
-    dataset_database_handler: Literal["pgvector_shared"]
+    provider: Literal["lancedb"]
+    dataset_database_handler: Literal["lancedb"]
 
 
 class ModelTarget(StrictModel):
@@ -79,7 +79,7 @@ class IdentitySelectors(StrictModel):
 
 
 class PreflightConfig(StrictModel):
-    schema_version: Literal["1.1"]
+    schema_version: Literal["1.2"]
     expected_cognee_version: Literal["1.6.11"]
     postgres: PostgresTarget
     graph: GraphTarget
@@ -199,7 +199,25 @@ def evaluate_static_configuration(
     The caller supplies an environment snapshot. Secret values are inspected
     only for presence/placeholder status and are never copied into results.
     """
+    system_root = environment.get("SYSTEM_ROOT_DIRECTORY", "").strip()
+    data_root = environment.get("DATA_ROOT_DIRECTORY", "").strip()
+    roots_valid = False
+    if system_root and data_root and posixpath.isabs(system_root) and posixpath.isabs(data_root):
+        normalized_system = posixpath.normpath(system_root)
+        normalized_data = posixpath.normpath(data_root)
+        try:
+            common = posixpath.commonpath((normalized_system, normalized_data))
+            roots_valid = common not in {normalized_system, normalized_data}
+        except ValueError:
+            roots_valid = False
+
     checks = [
+        CheckResult(
+            id="config.local_storage_roots",
+            status="PASS" if roots_valid else "FAIL",
+            evidence=("System and data roots are absolute, normalized, and do not overlap." if roots_valid else "System and data roots are missing, non-absolute, or overlap."),
+            remediation=None if roots_valid else "Set distinct absolute SYSTEM_ROOT_DIRECTORY and DATA_ROOT_DIRECTORY paths.",
+        ),
         CheckResult(
             id="runtime.cognee_version",
             status="PASS" if observed_cognee_version == config.expected_cognee_version else "FAIL",
@@ -246,7 +264,7 @@ def evaluate_static_configuration(
             remediation=None if (
                 environment.get("GRAPH_DATABASE_PROVIDER") == config.graph.provider
                 and environment.get("GRAPH_DATASET_DATABASE_HANDLER") == config.graph.dataset_database_handler
-            ) else "Set the reviewed Neo4j Community provider and handler explicitly.",
+            ) else "Set GRAPH_DATABASE_PROVIDER=ladybug and GRAPH_DATASET_DATABASE_HANDLER=ladybug.",
         ),
         CheckResult(
             id="config.vector_provider",
@@ -265,7 +283,7 @@ def evaluate_static_configuration(
             remediation=None if (
                 environment.get("VECTOR_DB_PROVIDER") == config.vector.provider
                 and environment.get("VECTOR_DATASET_DATABASE_HANDLER") == config.vector.dataset_database_handler
-            ) else "Set VECTOR_DB_PROVIDER=pgvector and VECTOR_DATASET_DATABASE_HANDLER=pgvector_shared.",
+            ) else "Set VECTOR_DB_PROVIDER=lancedb and VECTOR_DATASET_DATABASE_HANDLER=lancedb.",
         ),
         CheckResult(
             id="config.local_models",
@@ -314,26 +332,6 @@ def evaluate_static_configuration(
         ),
     ]
 
-    key_value = environment.get(config.graph.encryption_key_env_name)
-    normalized_key = key_value.strip().lower() if isinstance(key_value, str) else ""
-    placeholders = {"", "test_key", "changeme", "change_me", "secret", "your_key_here"}
-    key_is_valid = (
-        normalized_key not in placeholders
-        and len(normalized_key) >= 32
-        and len(set(normalized_key)) >= 8
-    )
-    checks.append(
-        CheckResult(
-            id="config.neo4j_key",
-            status="PASS" if key_is_valid else "FAIL",
-            evidence=(
-                "Neo4j encryption key is present and is not a known placeholder."
-                if key_is_valid
-                else "Neo4j encryption key is missing, too short, low-diversity, or a known placeholder."
-            ),
-            remediation=None if key_is_valid else "Set a strong deployment-specific encryption key.",
-        )
-    )
     return tuple(sorted(checks, key=lambda item: item.id))
 
 

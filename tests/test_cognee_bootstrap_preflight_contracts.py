@@ -33,7 +33,7 @@ from scripts.cognee_bootstrap_preflight_db import _EXPECTED_CONSTRAINTS, _REQUIR
 
 def valid_config_dict() -> dict:
     return {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "expected_cognee_version": "1.6.11",
         "postgres": {
             "database_label": "alice",
@@ -41,13 +41,12 @@ def valid_config_dict() -> dict:
             "read_only_role_required": True,
         },
         "graph": {
-            "provider": "neo4j",
-            "dataset_database_handler": "neo4j_community",
-            "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY",
+            "provider": "ladybug",
+            "dataset_database_handler": "ladybug",
         },
         "vector": {
-            "provider": "pgvector",
-            "dataset_database_handler": "pgvector_shared",
+            "provider": "lancedb",
+            "dataset_database_handler": "lancedb",
         },
         "models": {
             "llm_provider": "ollama",
@@ -76,16 +75,17 @@ def valid_environment() -> dict[str, str]:
         "DB_NAME": "alice",
         "DB_HOST": "127.0.0.1",
         "DB_PORT": "5432",
-        "GRAPH_DATABASE_PROVIDER": "neo4j",
-        "GRAPH_DATASET_DATABASE_HANDLER": "neo4j_community",
-        "VECTOR_DB_PROVIDER": "pgvector",
-        "VECTOR_DATASET_DATABASE_HANDLER": "pgvector_shared",
+        "GRAPH_DATABASE_PROVIDER": "ladybug",
+        "GRAPH_DATASET_DATABASE_HANDLER": "ladybug",
+        "VECTOR_DB_PROVIDER": "lancedb",
+        "VECTOR_DATASET_DATABASE_HANDLER": "lancedb",
         "LLM_PROVIDER": "ollama",
         "LLM_MODEL": "gemma4:e2b-it-q4_K_M",
         "EMBEDDING_PROVIDER": "ollama",
         "EMBEDDING_MODEL": "embeddinggemma-2:740m-q8_0",
         "ENABLE_BACKEND_ACCESS_CONTROL": "true",
-        "NEO4J_ENCRYPTION_KEY": "Abcdef1234567890!@#$%^&*()_+-=[]{}:;,.?",
+        "SYSTEM_ROOT_DIRECTORY": "/srv/alice/system",
+        "DATA_ROOT_DIRECTORY": "/srv/alice/data",
     }
 
 
@@ -138,7 +138,7 @@ class StaticConfigurationTests(unittest.TestCase):
         )
         by_id = {check.id: check for check in checks}
         self.assertTrue(all(check.status in {"PASS", "NOT_APPLICABLE"} for check in checks))
-        self.assertEqual(by_id["config.neo4j_key"].status, "PASS")
+        self.assertEqual(by_id["config.local_storage_roots"].status, "PASS")
         self.assertEqual(by_id["config.vector_provider"].status, "PASS")
         self.assertEqual(by_id["config.http_auth"].status, "NOT_APPLICABLE")
 
@@ -169,19 +169,17 @@ class StaticConfigurationTests(unittest.TestCase):
         version_check = next(check for check in checks if check.id == "runtime.cognee_version")
         self.assertEqual(version_check.status, "FAIL")
 
-    def test_weak_or_placeholder_neo4j_key_fails_without_disclosing_value(self) -> None:
+    def test_missing_or_overlapping_local_roots_fail(self) -> None:
         config = PreflightConfig.model_validate(valid_config_dict())
-        env = valid_environment()
-        secret = "test_key"
-        env["NEO4J_ENCRYPTION_KEY"] = secret
-        checks = evaluate_static_configuration(
-            config,
-            observed_cognee_version="1.6.11",
-            environment=env,
-        )
-        key_check = next(check for check in checks if check.id == "config.neo4j_key")
-        self.assertEqual(key_check.status, "FAIL")
-        self.assertNotIn(secret, key_check.model_dump_json())
+        for system_root, data_root in (("", "/srv/alice/data"), ("relative/system", "/srv/alice/data"), ("/srv/alice", "/srv/alice/data"), ("/srv/alice/data", "/srv/alice/data")):
+            with self.subTest(system_root=system_root, data_root=data_root):
+                env = valid_environment()
+                env["SYSTEM_ROOT_DIRECTORY"] = system_root
+                env["DATA_ROOT_DIRECTORY"] = data_root
+                checks = evaluate_static_configuration(config, observed_cognee_version="1.6.11", environment=env)
+                roots_check = next(check for check in checks if check.id == "config.local_storage_roots")
+                self.assertEqual(roots_check.status, "FAIL")
+
 
 
 class ClassificationTests(unittest.TestCase):
@@ -255,10 +253,10 @@ class ReportTests(unittest.TestCase):
                 cognee_version="1.6.11",
                 database_label="alice",
                 schema_name="public",
-                graph_provider="neo4j",
-                dataset_database_handler="neo4j_community",
-                vector_provider="pgvector",
-                vector_dataset_database_handler="pgvector_shared",
+                graph_provider="ladybug",
+                dataset_database_handler="ladybug",
+                vector_provider="lancedb",
+                vector_dataset_database_handler="lancedb",
                 llm_provider="ollama",
                 embedding_provider="ollama",
             ),
@@ -295,8 +293,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn('"mutations_performed": false', serialized)
         payload = json.loads(serialized)
         self.assertEqual(payload["target"]["schema"], "public")
-        self.assertEqual(payload["target"]["vector_provider"], "pgvector")
-        self.assertEqual(payload["target"]["vector_dataset_database_handler"], "pgvector_shared")
+        self.assertEqual(payload["target"]["vector_provider"], "lancedb")
+        self.assertEqual(payload["target"]["vector_dataset_database_handler"], "lancedb")
         self.assertNotIn("schema_name", payload["target"])
         round_trip = PreflightReport.model_validate_json(serialized)
         self.assertEqual(round_trip.target.schema_name, "public")

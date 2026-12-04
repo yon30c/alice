@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "expected_cognee_version": "1.6.11",
   "postgres": {
     "database_label": "alice",
@@ -7,9 +7,8 @@
     "read_only_role_required": true
   },
   "graph": {
-    "provider": "neo4j",
-    "dataset_database_handler": "neo4j_community",
-    "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY"
+    "provider": "ladybug",
+    "dataset_database_handler": "ladybug"
   },
   "models": {
     "llm_provider": "ollama",
@@ -30,7 +29,7 @@
     "personal_dataset_id": null
   },
   "vector": {
-    "provider": "pgvector",
-    "dataset_database_handler": "pgvector_shared"
+    "provider": "lancedb",
+    "dataset_database_handler": "lancedb"
   }
 }

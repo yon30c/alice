@@ -30,7 +30,7 @@ IDS = (
 
 def config(*, complete: bool = True) -> PreflightConfig:
     return PreflightConfig.model_validate({
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "expected_cognee_version": "1.6.11",
         "postgres": {
             "database_label": "alice",
@@ -38,13 +38,12 @@ def config(*, complete: bool = True) -> PreflightConfig:
             "read_only_role_required": True,
         },
         "graph": {
-            "provider": "neo4j",
-            "dataset_database_handler": "neo4j_community",
-            "encryption_key_env_name": "NEO4J_ENCRYPTION_KEY",
+            "provider": "ladybug",
+            "dataset_database_handler": "ladybug",
         },
         "vector": {
-            "provider": "pgvector",
-            "dataset_database_handler": "pgvector_shared",
+            "provider": "lancedb",
+            "dataset_database_handler": "lancedb",
         },
         "models": {
             "llm_provider": "ollama",
@@ -83,10 +82,11 @@ def report(
     statuses = {
         "config.backend_acl": "PASS",
         "config.graph_provider": "PASS",
+        "config.local_storage_roots": "PASS",
         "config.vector_provider": "PASS",
         "config.http_auth": "NOT_APPLICABLE",
         "config.local_models": "PASS",
-        "config.neo4j_key": "PASS",
+        "config.local_storage_roots": "PASS",
         "config.postgres_target": "PASS",
         "db.records.inspection": "PASS",
         "db.role.read_only": "PASS",
@@ -129,10 +129,10 @@ def report(
             cognee_version="1.6.11",
             database_label="alice",
             schema_name="public",
-            graph_provider="neo4j",
-            dataset_database_handler="neo4j_community",
-            vector_provider="pgvector",
-            vector_dataset_database_handler="pgvector_shared",
+            graph_provider="ladybug",
+            dataset_database_handler="ladybug",
+            vector_provider="lancedb",
+            vector_dataset_database_handler="lancedb",
             llm_provider="ollama",
             embedding_provider="ollama",
         ),

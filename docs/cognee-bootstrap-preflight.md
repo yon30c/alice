@@ -1,7 +1,7 @@
 # Cognee bootstrap preflight: read-only specification
 
 **Status:** the graph-only preflight revision was validated by the user on 2026-12-02 (60 offline tests and both JSON Schemas, including the example config and saved report). A subsequent hardening adds explicit vector target validation and requires both graph and vector provider/handler metadata in `DatasetDatabase`. The updated config/report schema versions are 1.1/1.2. This revision is not yet user-validated. The database remains empty; no dataset, graph container, volume or other provisioning has been authorized or performed.
-**Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL/PGVector + Neo4j Community storage.  
+**Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL + Ladybug/LanceDB storage.  
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 ## 1. Purpose and guarantee
@@ -33,10 +33,10 @@ Required deployment inputs:
 
 - expected Cognee package version (exactly 1.6.11 for this review);
 - expected PostgreSQL database/schema identity;
-- expected graph provider/handler and vector provider/handler pairs;
+- expected graph provider/handler and vector provider/handler pairs; distinct absolute system/data roots;
 - required local LLM and embedding provider identifiers;
 - whether backend access control is enabled;
-- expected Neo4j encryption-key source/presence (never its value);
+- absolute, non-overlapping system/data roots;
 - a stable human principal selector;
 - a stable tenant selector owned by Alice;
 - a reserved Alice service-principal selector;
@@ -53,14 +53,14 @@ Selectors should be stable, explicit and unique. Human-readable email/name value
 Check and report:
 
 - installed Cognee version matches the reviewed version;
-- Cognee environment variables explicitly match PostgreSQL, Neo4j Community, backend ACL and the pinned local Ollama models;
+- Cognee environment variables explicitly match PostgreSQL, Ladybug, LanceDB, backend ACL and the pinned local Ollama models;
 - the configured PostgreSQL database label matches the database actually connected to;
 - the connected role has no superuser/role-management/database-creation privileges, inherited or transitive role memberships, or effective table-level/column-level write grants on protected schema objects;
 - expected graph and vector provider/handler configuration is explicitly present and matches the approved deployment;
 - backend access control is enabled;
 - any exposed Cognee HTTP API is configured to require authentication;
 - local LLM and embedding providers are explicitly configured (no implicit cloud default);
-- Neo4j encryption key is present, at least 32 characters, and not a known placeholder such as test_key;
+- system and data roots are absolute and do not overlap;
 - no required secret is emitted in output or logs.
 
 Do not attempt to repair configuration or decrypt credentials by starting a graph handler. If existing encrypted metadata is present, a future pure cryptographic validation may be added only if it cannot initialize containers, contact a database, or disclose plaintext. Report an unverified key/metadata relationship as REVIEW_REQUIRED, not as success.

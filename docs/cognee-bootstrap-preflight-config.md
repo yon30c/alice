@@ -1,6 +1,6 @@
 # Cognee bootstrap preflight: configuration and report contract
 
-**Status:** the original graph-only preflight contract was validated by the user on 2026-12-02: 60 offline tests passed, and both JSON Schemas plus the example config and saved report validated. A follow-up hardening now pins both halves of Cognee 1.6.11 `DatasetDatabase`: graph `neo4j` / `neo4j_community` and vector `pgvector` / `pgvector_shared`. The configuration schema is now 1.1 and the report schema 1.2; the live record inspector requires all four persisted provider/handler fields. These latest changes have not yet been run by the user. Graph persistence, memory ingestion/retrieval and provisioning remain unverified.
+**Status:** the original graph-only preflight contract was validated by the user on 2026-12-02: 60 offline tests passed, and both JSON Schemas plus the example config and saved report validated. A follow-up hardening now pins both halves of Cognee 1.6.11 `DatasetDatabase`: graph `ladybug` / `ladybug` and vector `lancedb` / `lancedb`. The configuration schema is now 1.1 and the report schema 1.2; the live record inspector requires all four persisted provider/handler fields. These latest changes have not yet been run by the user. Graph persistence, memory ingestion/retrieval and provisioning remain unverified.
 
 ## 1. Scope
 
@@ -16,8 +16,8 @@ The implementation should use immutable typed models (for example Pydantic BaseM
 |---|---|---|
 | PreflightConfig | schema version, expected Cognee version, PostgreSQL target, graph and vector targets, local model identifiers, security flags, selectors | Reject unknown fields and unsupported versions |
 | PostgresTarget | non-secret database label, schema, read_only_role_required | Schema is explicitly public; read-only role is mandatory |
-| GraphTarget | provider, dataset handler, encryption-key environment-variable name | Exact reviewed pair neo4j / neo4j_community; never store key value |
-| VectorTarget | provider and dataset handler | Exact reviewed pair pgvector / pgvector_shared |
+| GraphTarget | provider and dataset handler | Exact reviewed pair ladybug / ladybug |
+| VectorTarget | provider and dataset handler | Exact reviewed pair lancedb / lancedb |
 | ModelTarget | LLM provider/model and embedding provider/model | Both providers must be explicitly ollama |
 | SecurityTarget | backend ACL flag, HTTP API exposure/authentication state, API-key topology flag | Backend ACL must be true; exposed HTTP API requires auth; initial in-process topology does not use API keys |
 | IdentitySelectors | optional human user UUID, optional tenant UUID, optional service user UUID, optional dataset UUID | UUID selectors only; null selectors are allowed only for not-yet-created phases; never infer from first row, email, default user or Cognee state |
@@ -80,7 +80,7 @@ Use stable IDs so reports can be compared across runs. Initial catalogue:
 | config.local_models | Explicit local LLM and embedding providers | BLOCKED |
 | config.backend_acl | Backend access control enabled | BLOCKED |
 | config.http_auth | Exposed Cognee API requires auth | BLOCKED / NOT_APPLICABLE |
-| config.neo4j_key | Key present and not known placeholder | BLOCKED |
+| config.local_storage_roots | Absolute, non-overlapping system/data roots | BLOCKED |
 | db.schema.tables | Required Cognee tables exist | BLOCKED |
 | db.schema.columns | Required reviewed columns exist | BLOCKED |
 | db.schema.constraints | Expected constraint kinds, ordered columns, same-schema foreign-key targets and validation state match the reviewed contract | BLOCKED |
@@ -152,7 +152,7 @@ python -m scripts.cognee_bootstrap_preflight --config config/cognee-bootstrap-pr
 
 Use the example config with all selectors null only while the Cognee identity store is empty. Once a human or tenant exists, replace the corresponding selectors with their exact UUIDs. Never put credentials in the JSON file or command arguments.
 
-The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, and explicit `DB_HOST` / `DB_PORT` matching the preflight URL; `GRAPH_DATABASE_PROVIDER=neo4j` and `GRAPH_DATASET_DATABASE_HANDLER=neo4j_community`; `VECTOR_DB_PROVIDER=pgvector` and `VECTOR_DATASET_DATABASE_HANDLER=pgvector_shared`; `ENABLE_BACKEND_ACCESS_CONTROL=true`; the exact local Ollama model/provider identifiers; and a non-placeholder `NEO4J_ENCRYPTION_KEY` of at least 32 characters. The database name in the URL must match `postgres.database_label`.
+The environment checks require `DB_PROVIDER=postgres`, `DB_NAME` equal to the configured database label, and explicit `DB_HOST` / `DB_PORT` matching the preflight URL; `GRAPH_DATABASE_PROVIDER=ladybug` and `GRAPH_DATASET_DATABASE_HANDLER=ladybug`; `VECTOR_DB_PROVIDER=lancedb` and `VECTOR_DATASET_DATABASE_HANDLER=lancedb`; absolute, non-overlapping `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY`; `ENABLE_BACKEND_ACCESS_CONTROL=true`; and the exact local Ollama model/provider identifiers. The database name in the URL must match `postgres.database_label`.
 
 The PostgreSQL role check inspects effective privileges in the selected schema and rejects superuser, role/database administration, role memberships, schema creation, table-level and column-level write privileges (including effective grants), and sequence advancement privileges. The transaction is independently marked READ ONLY and verified server-side. Schema inspection runs only if the role and database target checks pass; scoped record inspection runs only if required tables, columns and constraints pass.
 

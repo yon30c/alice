@@ -17,7 +17,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "1.1"
+      "const": "1.2"
     },
     "expected_cognee_version": {
       "const": "1.6.11"
@@ -50,18 +50,14 @@
       "additionalProperties": false,
       "required": [
         "provider",
-        "dataset_database_handler",
-        "encryption_key_env_name"
+        "dataset_database_handler"
       ],
       "properties": {
         "provider": {
-          "const": "neo4j"
+          "const": "ladybug"
         },
         "dataset_database_handler": {
-          "const": "neo4j_community"
-        },
-        "encryption_key_env_name": {
-          "const": "NEO4J_ENCRYPTION_KEY"
+          "const": "ladybug"
         }
       }
     },
@@ -180,10 +176,10 @@
       ],
       "properties": {
         "provider": {
-          "const": "pgvector"
+          "const": "lancedb"
         },
         "dataset_database_handler": {
-          "const": "pgvector_shared"
+          "const": "lancedb"
         }
       }
     }

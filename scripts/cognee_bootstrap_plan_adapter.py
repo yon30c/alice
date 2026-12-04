@@ -176,7 +176,7 @@ def build_plan_from_preflight(
         "config.vector_provider",
         "config.local_models",
         "config.backend_acl",
-        "config.neo4j_key",
+        "config.local_storage_roots",
         "config.http_auth",
         "db.target.database",
         "db.target.endpoint",
