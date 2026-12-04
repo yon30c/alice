@@ -103,9 +103,43 @@ async def _require_graph_provenance_ready(dataset_id: UUID, user: Any) -> None:
             unified = await get_unified_engine()
             if not unified.supports_graph_provenance_delete():
                 raise MemoryGatewayError(
-                    "The selected graph backend does not support scoped provenance deletion."
+                    "The selected graph/vector backend does not support scoped provenance deletion."
                 )
             graph = unified.graph
+            vector = unified.vector
+            if (
+                type(graph).__name__ != "LadybugAdapter"
+                or type(graph).__module__ != "cognee.infrastructure.databases.graph.ladybug.adapter"
+                or type(vector).__name__ != "LanceDBAdapter"
+                or type(vector).__module__ != "cognee.infrastructure.databases.vector.lancedb.LanceDBAdapter"
+            ):
+                raise MemoryGatewayError(
+                    "The active graph/vector adapters differ from the reviewed embedded backends."
+                )
+            required_graph_methods = (
+                "find_node_source_refs_by_data",
+                "find_edge_source_refs_by_data",
+                "find_node_source_refs_by_dataset",
+                "find_edge_source_refs_by_dataset",
+                "get_node_delete_data",
+                "get_edge_delete_data",
+                "remove_node_source_refs",
+                "remove_edge_source_refs",
+                "delete_nodes",
+                "delete_edge_triples",
+                "find_edge_texts_in_use",
+                "is_empty",
+            )
+            if any(not callable(getattr(graph, name, None)) for name in required_graph_methods):
+                raise MemoryGatewayError(
+                    "The Ladybug adapter is missing a required provenance deletion capability."
+                )
+            if not callable(getattr(vector, "has_collection", None)) or not callable(
+                getattr(vector, "delete_data_points", None)
+            ):
+                raise MemoryGatewayError(
+                    "The LanceDB adapter is missing a required vector deletion capability."
+                )
             if not await stores_provenance_in_graph(graph):
                 if not await graph.is_empty():
                     raise MemoryGatewayError(
