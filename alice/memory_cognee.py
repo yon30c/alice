@@ -436,9 +436,13 @@ async def verify_cognee_runtime_configuration(
             raise CogneeStorageConfigurationError(
                 "The embedded Ladybug graph must not use a remote database URL."
             )
-        if graph_config.graph_database_subprocess_enabled or get_cache_config().shared_ladybug_lock:
+        if (
+            graph_config.graph_database_subprocess_enabled
+            or vector_config.vector_db_subprocess_enabled
+            or get_cache_config().shared_ladybug_lock
+        ):
             raise CogneeStorageConfigurationError(
-                "Ladybug subprocess/shared-lock mode is disabled for Alice's local memory."
+                "Graph/vector subprocess and shared-lock modes are disabled for Alice's local memory."
             )
 
         actual_storage = (
