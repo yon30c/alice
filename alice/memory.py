@@ -39,11 +39,12 @@ class MemoryIdentityContext:
             "human_user_id",
             "tenant_id",
             "service_user_id",
-            "dataset_id",
             "request_id",
         ):
             if not isinstance(getattr(self, field_name), UUID):
                 raise TypeError(f"{field_name} must be a UUID")
+        if self.dataset_id is not None and not isinstance(self.dataset_id, UUID):
+            raise TypeError("dataset_id must be a UUID or None")
 
         if self.human_user_id == self.service_user_id:
             raise ValueError("human and service identities must be distinct")
@@ -68,8 +69,130 @@ class MemoryAuthorization:
     human_user_id: UUID
     tenant_id: UUID
     service_user_id: UUID
-    dataset_id: UUID
+    dataset_id: UUID | None
     request_id: UUID
+
+
+def validate_memory_owner_scope(
+    connection: Connection,
+    identity: MemoryIdentityContext,
+) -> MemoryAuthorization:
+    """Validate Alice's owner/service/tenant boundary without requiring a dataset."""
+    params = {
+        "human_id": str(identity.human_user_id),
+        "tenant_id": str(identity.tenant_id),
+        "service_id": str(identity.service_user_id),
+    }
+
+    human = connection.execute(
+        text(
+            """
+            SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
+                   u.tenant_id::text AS tenant_id, u.is_active,
+                   u.is_superuser, u.parent_user_id::text AS parent_user_id
+            FROM users AS u
+            JOIN principals AS p ON p.id = u.id
+            WHERE u.id = :human_id
+            """
+        ), params
+    ).mappings().one_or_none()
+    tenant = connection.execute(
+        text(
+            """
+            SELECT t.id::text AS id, t.owner_id::text AS owner_id,
+                   lower(p.type) = 'tenant' AS is_tenant
+            FROM tenants AS t
+            JOIN principals AS p ON p.id = t.id
+            WHERE t.id = :tenant_id
+            """
+        ), params
+    ).mappings().one_or_none()
+    service = connection.execute(
+        text(
+            """
+            SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
+                   u.tenant_id::text AS tenant_id, u.is_active,
+                   u.is_superuser, u.parent_user_id::text AS parent_user_id
+            FROM users AS u
+            JOIN principals AS p ON p.id = u.id
+            WHERE u.id = :service_id
+            """
+        ), params
+    ).mappings().one_or_none()
+
+    if not human or not tenant or not service:
+        raise MemoryAuthorizationError("Memory identity or tenant could not be resolved.")
+    if (
+        not human["is_user"]
+        or not human["is_active"]
+        or human["is_superuser"]
+        or human["parent_user_id"] is not None
+        or human["tenant_id"] != str(identity.tenant_id)
+        or tenant["owner_id"] != str(identity.human_user_id)
+        or not tenant["is_tenant"]
+    ):
+        raise MemoryAuthorizationError("Human owner or tenant invariants failed.")
+    if (
+        not service["is_user"]
+        or not service["is_active"]
+        or service["is_superuser"]
+        or service["parent_user_id"] is not None
+        or service["tenant_id"] != str(identity.tenant_id)
+    ):
+        raise MemoryAuthorizationError("Alice service identity violates least privilege.")
+
+    membership_rows = connection.execute(
+        text(
+            """
+            SELECT user_id::text AS user_id
+            FROM user_tenants
+            WHERE tenant_id = :tenant_id
+              AND user_id IN (:human_id, :service_id)
+            """
+        ), params
+    ).mappings().all()
+    memberships = {str(row["user_id"]) for row in membership_rows}
+    if memberships != {str(identity.human_user_id), str(identity.service_user_id)}:
+        raise MemoryAuthorizationError("Required tenant memberships are missing.")
+
+    service_admin_role = connection.execute(
+        text(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM user_roles AS ur
+                JOIN roles AS r ON r.id = ur.role_id
+                WHERE ur.user_id = :service_id
+                  AND r.tenant_id = :tenant_id
+                  AND lower(r.name) = 'admin'
+            )
+            """
+        ), params
+    ).scalar_one()
+    service_admin_capabilities = connection.execute(
+        text(
+            """
+            SELECT
+              (SELECT count(*) FROM principal_capabilities
+               WHERE principal_id = :service_id AND tenant_id = :tenant_id
+                 AND capability IN ('manage_users', 'grant_capabilities', 'revoke_capabilities'))
+              +
+              (SELECT count(*) FROM user_roles AS ur
+               JOIN principal_capabilities AS pc ON pc.principal_id = ur.role_id
+               WHERE ur.user_id = :service_id AND pc.tenant_id = :tenant_id
+                 AND pc.capability IN ('manage_users', 'grant_capabilities', 'revoke_capabilities'))
+            """
+        ), params
+    ).scalar_one()
+    if service_admin_role or int(service_admin_capabilities) != 0:
+        raise MemoryAuthorizationError("Alice service identity has administrative privileges.")
+
+    return MemoryAuthorization(
+        human_user_id=identity.human_user_id,
+        tenant_id=identity.tenant_id,
+        service_user_id=identity.service_user_id,
+        dataset_id=None,
+        request_id=identity.request_id,
+    )
 
 
 def validate_memory_scope(
@@ -127,145 +250,15 @@ def validate_memory_scope(
             "Memory storage paths could not be canonicalized safely."
         ) from None
 
+    if identity.dataset_id is None:
+        raise MemoryAuthorizationError("A dataset identity is required for dataset authorization.")
+
+    validate_memory_owner_scope(connection, identity)
     params = {
-        "human_id": str(identity.human_user_id),
         "tenant_id": str(identity.tenant_id),
         "service_id": str(identity.service_user_id),
         "dataset_id": str(identity.dataset_id),
     }
-
-    human = (
-        connection.execute(
-            text(
-                """
-                SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
-                       u.tenant_id::text AS tenant_id, u.is_active,
-                       u.is_superuser, u.parent_user_id::text AS parent_user_id
-                FROM users AS u
-                JOIN principals AS p ON p.id = u.id
-                WHERE u.id = :human_id
-                """
-            ),
-            params,
-        )
-    ).mappings().one_or_none()
-
-    tenant = (
-        connection.execute(
-            text(
-                """
-                SELECT t.id::text AS id, t.owner_id::text AS owner_id,
-                       lower(p.type) = 'tenant' AS is_tenant
-                FROM tenants AS t
-                JOIN principals AS p ON p.id = t.id
-                WHERE t.id = :tenant_id
-                """
-            ),
-            params,
-        )
-    ).mappings().one_or_none()
-
-    service = (
-        connection.execute(
-            text(
-                """
-                SELECT u.id::text AS id, lower(p.type) = 'user' AS is_user,
-                       u.tenant_id::text AS tenant_id, u.is_active,
-                       u.is_superuser, u.parent_user_id::text AS parent_user_id
-                FROM users AS u
-                JOIN principals AS p ON p.id = u.id
-                WHERE u.id = :service_id
-                """
-            ),
-            params,
-        )
-    ).mappings().one_or_none()
-
-    if not human or not tenant or not service:
-        raise MemoryAuthorizationError("Memory identity or tenant could not be resolved.")
-
-    if (
-        not human["is_user"]
-        or not human["is_active"]
-        or human["is_superuser"]
-        or human["parent_user_id"] is not None
-        or human["tenant_id"] != str(identity.tenant_id)
-        or tenant["owner_id"] != str(identity.human_user_id)
-        or not tenant["is_tenant"]
-    ):
-        raise MemoryAuthorizationError("Human owner or tenant invariants failed.")
-
-    if (
-        not service["is_user"]
-        or not service["is_active"]
-        or service["is_superuser"]
-        or service["parent_user_id"] is not None
-        or service["tenant_id"] != str(identity.tenant_id)
-    ):
-        raise MemoryAuthorizationError("Alice service identity violates least privilege.")
-
-    membership_rows = (
-        connection.execute(
-            text(
-                """
-                SELECT user_id::text AS user_id
-                FROM user_tenants
-                WHERE tenant_id = :tenant_id
-                  AND user_id IN (:human_id, :service_id)
-                """
-            ),
-            params,
-        )
-    ).mappings().all()
-    memberships = {str(row["user_id"]) for row in membership_rows}
-    if memberships != {str(identity.human_user_id), str(identity.service_user_id)}:
-        raise MemoryAuthorizationError("Required tenant memberships are missing.")
-
-    service_admin_role = (
-        connection.execute(
-            text(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM user_roles AS ur
-                    JOIN roles AS r ON r.id = ur.role_id
-                    WHERE ur.user_id = :service_id
-                      AND r.tenant_id = :tenant_id
-                      AND lower(r.name) = 'admin'
-                )
-                """
-            ),
-            params,
-        )
-    ).scalar_one()
-    service_admin_capabilities = (
-        connection.execute(
-            text(
-                """
-                SELECT
-                  (SELECT count(*)
-                   FROM principal_capabilities
-                   WHERE principal_id = :service_id
-                     AND tenant_id = :tenant_id
-                     AND capability IN (
-                       'manage_users', 'grant_capabilities', 'revoke_capabilities'
-                     ))
-                  +
-                  (SELECT count(*)
-                   FROM user_roles AS ur
-                   JOIN principal_capabilities AS pc ON pc.principal_id = ur.role_id
-                   WHERE ur.user_id = :service_id
-                     AND pc.tenant_id = :tenant_id
-                     AND pc.capability IN (
-                       'manage_users', 'grant_capabilities', 'revoke_capabilities'
-                     ))
-                """
-            ),
-            params,
-        )
-    ).scalar_one()
-    if service_admin_role or int(service_admin_capabilities) != 0:
-        raise MemoryAuthorizationError("Alice service identity has administrative privileges.")
 
     dataset = (
         connection.execute(
