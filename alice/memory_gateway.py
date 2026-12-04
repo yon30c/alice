@@ -742,8 +742,21 @@ class MemoryGateway:
                 try:
                     from .memory_recovery import (
                         _drop_dataset_derived_stores,
+                        _inspect_dataset_recovery_sync,
                         rebuild_dataset_from_sources,
                     )
+
+                    recovery_report = await asyncio.to_thread(
+                        _inspect_dataset_recovery_sync, dataset_id
+                    )
+                    recovery_components = recovery_report["components"]
+                    if (
+                        recovery_components.get("source_paths") != "safe"
+                        or recovery_components.get("source_files") != "verified"
+                    ):
+                        raise MemoryGatewayError(
+                            "The remaining original source files could not be verified for rebuilding."
+                        )
 
                     from cognee.infrastructure.locks import dataset_lock
 
