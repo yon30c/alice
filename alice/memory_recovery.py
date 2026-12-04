@@ -194,7 +194,17 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
 
     source_paths_safe = True
     source_files_present = True
-    data_root = Path(authorized.storage.data_root_directory).resolve(strict=True)
+    configured_data_root = Path(authorized.storage.data_root_directory)
+    try:
+        data_root = configured_data_root.resolve(strict=True)
+    except FileNotFoundError:
+        data_root = configured_data_root.resolve(strict=False)
+        if source_rows:
+            source_paths_safe = False
+            source_files_present = False
+    if source_rows and (not source_paths_safe or not data_root.is_dir()):
+        source_paths_safe = False
+        source_files_present = False
     for source_row in source_rows:
         location = source_row["raw_data_location"]
         if not isinstance(location, str):
