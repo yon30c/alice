@@ -65,25 +65,40 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    ) AS has_role_memberships,
                    has_database_privilege(current_user, current_database(), 'CREATE')
                        AS can_create_schema,
+                   has_schema_privilege(current_user, :schema, 'USAGE')
+                       AS can_use_schema,
                    has_schema_privilege(current_user, :schema, 'CREATE')
                        AS can_create_objects,
+                   EXISTS (
+                       SELECT 1 FROM pg_namespace n
+                       WHERE n.nspname NOT LIKE 'pg_%'
+                         AND n.nspname <> 'information_schema'
+                         AND n.nspname <> :schema
+                         AND has_schema_privilege(current_user, n.oid, 'CREATE')
+                   ) AS can_create_other_schema_objects,
                    EXISTS (
                        SELECT 1 FROM pg_database d
                        WHERE d.datname = current_database() AND d.datdba = r.oid
                    ) AS owns_database,
                    EXISTS (
                        SELECT 1 FROM pg_namespace n
-                       WHERE n.nspname = :schema AND n.nspowner = r.oid
+                       WHERE n.nspname NOT LIKE 'pg_%'
+                         AND n.nspname <> 'information_schema'
+                         AND n.nspowner = r.oid
                    ) AS owns_schema,
                    EXISTS (
                        SELECT 1 FROM pg_class c
                        JOIN pg_namespace n ON n.oid = c.relnamespace
-                       WHERE n.nspname = :schema AND c.relowner = r.oid
+                       WHERE n.nspname NOT LIKE 'pg_%'
+                         AND n.nspname <> 'information_schema'
+                         AND c.relowner = r.oid
                    ) AS owns_table,
                    EXISTS (
                        SELECT 1 FROM pg_class c
                        JOIN pg_namespace n ON n.oid = c.relnamespace
-                       WHERE n.nspname = :schema AND c.relkind IN ('r', 'p')
+                       WHERE n.nspname NOT LIKE 'pg_%'
+                         AND n.nspname <> 'information_schema'
+                         AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                          AND (
                            has_table_privilege(current_user, c.oid, 'TRUNCATE')
                            OR has_table_privilege(current_user, c.oid, 'REFERENCES')
@@ -93,7 +108,9 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    EXISTS (
                        SELECT 1 FROM pg_class s
                        JOIN pg_namespace n ON n.oid = s.relnamespace
-                       WHERE n.nspname = :schema AND s.relkind = 'S'
+                       WHERE n.nspname NOT LIKE 'pg_%'
+                         AND n.nspname <> 'information_schema'
+                         AND s.relkind = 'S'
                          AND (
                            has_sequence_privilege(current_user, s.oid, 'USAGE')
                            OR has_sequence_privilege(current_user, s.oid, 'UPDATE')
@@ -111,11 +128,15 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     denied_flags = (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
         "rolbypassrls", "has_role_memberships", "can_create_schema",
-        "can_create_objects", "owns_database",
+        "can_create_objects", "can_create_other_schema_objects", "owns_database",
         "owns_schema", "owns_table", "has_unsafe_table_privileges",
         "has_sequence_write",
     )
-    if role["rolcanlogin"] is not True or any(bool(role[name]) for name in denied_flags):
+    if (
+        role["rolcanlogin"] is not True
+        or role["can_use_schema"] is not True
+        or any(bool(role[name]) for name in denied_flags)
+    ):
         raise CogneeDatabaseIdentityError(
             "Cognee runtime role has administrative, ownership or out-of-scope privileges."
         )
@@ -132,6 +153,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                 VALUES {values}
             )
             SELECT e.table_name, c.oid IS NOT NULL AS relation_exists,
+                   COALESCE(c.relkind IN ('r', 'p'), FALSE) AS relation_is_table,
                    COALESCE(has_table_privilege(current_user, c.oid, 'SELECT'), FALSE)
                        AS can_select,
                    COALESCE(has_table_privilege(current_user, c.oid, 'INSERT'), FALSE)
@@ -183,6 +205,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
         expected = (True, want_insert, want_update, want_delete)
         if (
             row["relation_exists"] is not True
+            or row["relation_is_table"] is not True
             or actual != expected
             or bool(row["can_truncate"])
             or bool(row["can_reference"])
@@ -201,8 +224,10 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             SELECT EXISTS (
                 SELECT 1 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = :schema AND c.relkind IN ('r', 'p')
-                  AND c.relname NOT IN ({quoted_names})
+                WHERE n.nspname NOT LIKE 'pg_%'
+                  AND n.nspname <> 'information_schema'
+                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                  AND NOT (n.nspname = :schema AND c.relname IN ({quoted_names}))
                   AND (
                     has_table_privilege(current_user, c.oid, 'INSERT')
                     OR has_table_privilege(current_user, c.oid, 'UPDATE')
