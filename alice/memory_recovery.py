@@ -179,7 +179,6 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                       AND owner_id = CAST(:owner_id AS uuid)
                       AND tenant_id = CAST(:tenant_id AS uuid)
                     ORDER BY id
-                    LIMIT 10001
                     """
                 ),
                 {
@@ -192,7 +191,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             .all()
         )
 
-    source_files_verified = source_count <= 10000
+    source_files_verified = True
     if source_files_verified:
         data_root = Path(authorized.storage.data_root_directory).resolve(strict=True)
         for source_row in source_rows:
@@ -501,6 +500,26 @@ async def _drop_dataset_derived_stores(
     await vector_handler["handler_instance"].delete_dataset(metadata)
 
 
+async def rebuild_dataset_from_sources(dataset_id: UUID, user: Any) -> None:
+    """Recreate verified empty stores and fully reprocess the dataset's source records."""
+    from .memory_gateway import _verify_active_memory_store
+
+    await _verify_active_memory_store(dataset_id, user)
+
+    from cognee.api.v1.cognify.cognify import cognify
+
+    await cognify(
+        datasets=[dataset_id],
+        user=user,
+        run_in_background=False,
+        incremental_loading=False,
+        data_cache=False,
+        raise_on_error=True,
+        extractor="llm",
+    )
+    await _verify_active_memory_store(dataset_id, user)
+
+
 async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
     """Rebuild one owned dataset by replacing only its verified derived stores."""
     async with _MEMORY_OPERATION_LOCK:
@@ -530,20 +549,7 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
 
             # Opening fresh, path-verified stores is now an intentional write:
             # the old derived state has been discarded and will be rebuilt.
-            await _verify_active_memory_store(dataset_id, user)
-
-            from cognee.api.v1.cognify.cognify import cognify
-
-            await cognify(
-                datasets=[dataset_id],
-                user=user,
-                run_in_background=False,
-                incremental_loading=False,
-                data_cache=False,
-                raise_on_error=True,
-                extractor="llm",
-            )
-            await _verify_active_memory_store(dataset_id, user)
+            await rebuild_dataset_from_sources(dataset_id, user)
         except Exception:
             return {
                 "status": "partial",
