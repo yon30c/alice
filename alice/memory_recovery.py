@@ -192,10 +192,10 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
             recovery = "blocked"
             reason = "La identidad, los permisos o los metadatos no permiten demostrar un alcance seguro."
         elif not graph_exists or not vector_exists:
-            recovery = "source_rebuild_not_safe"
+            recovery = "store_missing_manual_recovery"
             reason = (
-                "Falta al menos un almacén derivado. Alice no lo recreará automáticamente "
-                "porque primero debe verificarse la recuperación del backend sin sobrescribir restos."
+                "Falta un almacén derivado. No se recreará automáticamente: primero debe "
+                "preservarse y evaluarse cualquier archivo, WAL o residuo existente."
             )
         elif source_count == 0:
             recovery = "no_source_records"
@@ -204,8 +204,13 @@ async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
             recovery = "source_files_unverified"
             reason = "No se pudo verificar la existencia y pertenencia de todos los archivos originales; no se iniciará la reconstrucción."
         else:
-            recovery = "rebuild_available"
-            reason = "Los archivos originales, metadatos y ambos almacenes están presentes; se puede reconstruir la memoria derivada."
+            recovery = "integrity_unverified"
+            reason = (
+                "Los archivos y metadatos están presentes, pero Cognee 1.6.11 puede eliminar "
+                "un WAL que considere corrupto o iniciar una migración al abrir Ladybug. "
+                "La integridad nativa aún no está verificada de forma no destructiva; "
+                "por seguridad no se autoriza cognify ni una reconstrucción."
+            )
 
         return {
             "dataset_id": str(dataset_id),
