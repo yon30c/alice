@@ -233,3 +233,8 @@ Cognee's send_telemetry() sends events to a hosted endpoint unless TELEMETRY_DIS
 The current pgvector_shared handler obtains vector-store connection credentials from Cognee's relational configuration. In this selected topology, setting separate vector credential variables does not create an independent least-privilege vector identity. Any future role split needs a reviewed handler/adapter change or a different topology.
 
 The public Cognee recall() path remains blocked until its mandatory pipeline_runs write is handled deliberately: either a reviewed no-operation-record invocation is introduced, or a narrowly scoped insert permission is approved. Do not describe recall as read-only merely because Alice's authorization precheck uses a separate read-only connection.
+### Remember write-side relational effects
+
+Source review now confirms a standard plain-text remember() path also writes relational state beyond its operation record: it inserts a Data row, updates Data.pipeline_status, inserts/updates pipeline_runs for the add and cognify pipeline lifecycle, and writes provenance_edge_evidence rows. The edge-evidence feature is enabled by default. Neo4j supports in-graph provenance markers/source refs, so a fresh empty marked graph avoids the relational nodes/edges rollback ledger; an old or unmarked graph can still fall back to those tables. PROVENANCE_TRACKING is a separate opt-in ledger and defaults off.
+
+This is a confirmed subset, not yet a complete least-privilege grant specification. The exact DML table inventory and configuration-dependent paths must be finished before assigning Cognee runtime permissions.
