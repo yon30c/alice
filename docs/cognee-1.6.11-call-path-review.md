@@ -210,3 +210,8 @@ This is a source-derived candidate, not an approved GRANT script. It assumes an 
 Additional PostgreSQL requirements: USAGE on the existing dataset schema and SELECT on any extension/catalog metadata Cognee reads. No CREATE on database/schema, no CREATE EXTENSION, no table/index/partition DDL, no migration privileges, and no broad DELETE outside the existing vector collections. The runtime role must not own the schema or tables. Alice's separate identity precheck remains a distinct SELECT-only role.
 
 This candidate still needs a final pass over every default pipeline task and the exact rollback/vector adapter SQL before any role is provisioned. The current shared PGVector handler means the same Cognee relational credential carries these metadata and vector privileges; a separate role boundary is not available in this topology without a code/topology change.
+### Session and automatic-feedback isolation
+
+Passing session_id=None to recall() is not sufficient to guarantee a sessionless read. Cognee's SessionManager resolves a missing session id to its default session. The sequential retrieval path calls prepare_session_turn_for_retrieval(); when CACHING and AUTO_FEEDBACK are enabled (both default true), this can read the default session history and run automatic feedback/query analysis before memory retrieval. A no-answer turn can also be stored in the session cache.
+
+Alice's runtime adapter now requires both CACHING=false and AUTO_FEEDBACK=false. This disables Cognee's session-history layer and its per-turn analysis for Alice's long-term memory operations. It does not disable Cognee's graph/vector memory stores.
