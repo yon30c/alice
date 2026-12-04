@@ -633,18 +633,23 @@ async def recover_dataset_memory(dataset_ref: str | UUID) -> dict[str, Any]:
         from .memory_gateway import (
             _authorize_dataset,
             _authorize_owner,
-            _verify_active_memory_store,
         )
 
         _owner_authorized, user = await _authorize_owner()
         dataset_authorized = await _authorize_dataset(dataset_id)
 
         try:
-            await _drop_dataset_derived_stores(dataset_authorized, dataset_id)
+            from cognee.infrastructure.locks import dataset_lock
 
-            # Opening fresh, path-verified stores is now an intentional write:
-            # the old derived state has been discarded and will be rebuilt.
-            await rebuild_dataset_from_sources(dataset_id, user)
+            # Serialize store replacement with Cognee's own pipeline and
+            # deletion lifecycle for this exact dataset. Nested Cognee calls
+            # use the same re-entrant dataset lock.
+            async with dataset_lock(dataset_id):
+                await _drop_dataset_derived_stores(dataset_authorized, dataset_id)
+
+                # Opening fresh, path-verified stores is now an intentional write:
+                # the old derived state has been discarded and will be rebuilt.
+                await rebuild_dataset_from_sources(dataset_id, user)
         except Exception:
             return {
                 "status": "partial",
