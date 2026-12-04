@@ -1,8 +1,6 @@
 """Read-only diagnostics and guarded recovery for Alice-owned memory datasets."""
 
 from __future__ import annotations
-
-import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID
