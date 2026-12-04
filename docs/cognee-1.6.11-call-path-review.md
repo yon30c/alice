@@ -394,3 +394,21 @@ Identity and permission reference tables should be SELECT-only. Memory content a
 - The installed Cognee schema/migration head must be compared to the pinned model before any privilege plan is finalized.
 
 No grant changes or database actions have been performed.
+
+
+## Follow-up: remember/forget workflow refinements and missing relational tables
+
+Pinned documentation and source references clarify that the default non-session `remember()` workflow is `add()` → `cognify()` → optional `improve()`. Setting `self_improvement=False` skips only the final improve orchestrator; it does not skip ingestion, chunking, graph extraction or vector embedding. Thus Alice's normal memory creation still exercises both the relational Data lifecycle and embedded graph/vector stores.
+
+The pinned Cognee docs state `EDGE_EVIDENCE_ENABLED=true` by default. The ordinary extraction path therefore persists edge-to-chunk evidence in `provenance_edge_evidence`. Its cleanup helper deletes evidence by dataset and optional data ID. Include INSERT and scoped DELETE in the normal runtime matrix; do not classify it as an optional write unless Alice explicitly disables the feature and verifies that setting at startup.
+
+The unified `forget()` path adds a further dependency:
+- Item-level forget deletes the selected Data row, removes graph/vector/routing state, deletes its evidence rows, and resets processing status where applicable.
+- Dataset-level forget purges search-history rows for that dataset before removing the dataset and its stores.
+- Search-history ORM tables are `queries` and `results`. When `COGNEE_LOG_SEARCH_HISTORY=false`, normal recall/search history INSERTs are disabled, but dataset deletion can still DELETE existing history rows.
+
+Add `queries` and `results` to the potential dataset-delete DML inventory. They do not need INSERT/UPDATE grants for the initial configuration if search history remains disabled. Item-level forgetting does not purge dataset history.
+
+Dataset-level forgetting also attempts session cleanup. Keep the initial API sessionless, never pass session IDs, and never expose `forget(everything=True)`. Before enabling dataset deletion, verify the session manager configuration and confirm that cleanup cannot require a remote cache or touch unrelated sessions.
+
+This closes another gap in the earlier partial matrix; the full exact GRANT plan remains blocked on tracing the complete task graph, rollback and installed schema.
