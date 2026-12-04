@@ -16,7 +16,6 @@ from .memory_cognee import load_cognee_service_user
 from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
 
 
-
 class MemoryGatewayError(RuntimeError):
     """Sanitized failure from Alice's private memory gateway."""
 
@@ -106,7 +105,6 @@ def _validate_new_dataset_paths(
             )
 
 
-
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -119,7 +117,6 @@ async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
         ) from None
 
 
-
 async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
     try:
         return await asyncio.to_thread(authorize_memory_scope, dataset_id)
@@ -127,7 +124,6 @@ async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
         raise MemoryGatewayError(
             "The dataset is not an authorized Alice-owned memory dataset."
         ) from None
-
 
 
 async def _verify_active_memory_store(
@@ -233,7 +229,6 @@ async def _verify_active_memory_store(
         ) from None
 
 
-
 async def _require_permission_catalog() -> None:
     """Require fixed Cognee permission definitions to be pre-provisioned."""
     from sqlalchemy import select
@@ -258,7 +253,6 @@ async def _require_permission_catalog() -> None:
             "Cognee's fixed read/write/delete permission catalog must be provisioned "
             "before Alice can create datasets."
         )
-
 
 
 async def _resolve_owned_dataset(
@@ -299,7 +293,6 @@ async def _resolve_owned_dataset(
             "The requested Alice-owned dataset name is ambiguous."
         )
     return resolved[0]
-
 
 
 async def _create_dataset_locked(
@@ -384,7 +377,6 @@ async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
                     )
                 )
         await session.commit()
-
 
 
 class MemoryGateway:
