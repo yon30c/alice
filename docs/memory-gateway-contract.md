@@ -484,3 +484,10 @@ For the selected local providers, validate exact metadata values:
 - the dataset UUID is the already-authorized server-side UUID, never a request or model selector.
 
 Cognee's data-file root is independently derived as `<DATA_ROOT_DIRECTORY>/<owner tenant UUID or owner UUID>`. Require the expected owner-derived path to remain under the canonical dedicated data root. Only after these checks may Alice enter the Cognee dataset context. This ordering prevents a tampered `DatasetDatabase` row from redirecting Cognee's context setup or later deletion to another filesystem location.
+
+
+### Session/cache isolation for scoped forgetting
+
+Cognee's item- and dataset-scoped forget paths invoke session invalidation helpers. In Cognee 1.6.11 those helpers return without cache I/O only when the SessionManager has no cache engine. get_cache_engine() returns None only if both CACHING=false and USAGE_LOGGING=false; either flag being enabled constructs the selected cache backend.
+
+The Alice Cognee process must set and verify both flags as false. Keep Cognee session IDs absent. Under that configuration, scoped item/dataset forgetting does not connect to Redis, SQLite/Turso/PostgreSQL cache or Tapes. Never expose forget(everything=True) regardless; it has global cross-dataset semantics and is outside the MemoryGateway contract.
