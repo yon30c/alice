@@ -112,7 +112,7 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          AND pg_catalog.pg_has_role(current_user, granted.oid, 'MEMBER')
                    ) AS has_predefined_role_memberships,
                    pg_catalog.pg_has_role(
-                       current_user, 'pg_catalog.pg_database_owner', 'MEMBER'
+                       current_user, 'pg_database_owner', 'MEMBER'
                    ) AS is_implicit_database_owner,
                    pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
                        AS can_create_schema,

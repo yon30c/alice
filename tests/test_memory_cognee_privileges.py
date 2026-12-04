@@ -176,7 +176,7 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("has_server_privilege", role_query)
         self.assertIn("has_predefined_role_memberships", role_query)
         self.assertIn("pg_catalog.left(granted.rolname, 3) = 'pg_'", role_query)
-        self.assertIn("'pg_catalog.pg_database_owner'", role_query)
+        self.assertIn("'pg_database_owner'", role_query)
         self.assertIn("is_implicit_database_owner", role_query)
         self.assertIn("pg_catalog.pg_namespace", role_query)
         self.assertIn("pg_catalog.has_schema_privilege", role_query)
