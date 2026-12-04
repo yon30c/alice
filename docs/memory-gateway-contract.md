@@ -527,3 +527,15 @@ The required sequence is:
 A failed replacement ingestion leaves the selected source memories untouched. Because Cognee may fail after partially persisting an additional item, the failure must not be described as proof that no additional record exists; subsequent inspection/recovery remains owner- and dataset-scoped. A successful replacement with incomplete source deletion may temporarily leave both the replacement and one or more original memories. That is a truthful partial state, not a reason to delete more broadly or request human authorization.
 
 These operations never invoke global vector pruning, alter another dataset, change server permissions/configuration, or grant Alice server-administration capabilities. Recovery is autonomous only within the already-authorized personal-memory boundary.
+
+### PostgreSQL source reconciliation and derived-store consistency
+
+PostgreSQL's owner/tenant-scoped `data` rows are the authoritative inventory of source memories. A graph/vector database is derived state: its contents are not treated as proof that a source memory exists, nor as a reason to reject a valid PostgreSQL source record.
+
+The read-only recovery inspection must validate both `raw_data_location` and every non-null `original_data_location` for each source row. Each managed location must be a local `file://` URI whose normalized path remains below Alice's canonical `DATA_ROOT_DIRECTORY`; every path component must be free of symlinks, intermediate components must be directories, and the final component must be a regular file. A missing, unsupported, inaccessible, outside-root, symlinked or wrong-type location makes source verification incomplete and blocks destructive derived-store replacement. A null original location is permitted for literal-text memories.
+
+The inspection reports a reconciliation summary: authoritative PostgreSQL source-record count, verified/unverified item counts, IDs of items with an unverified source dependency, and the number of distinct referenced file locations. It deliberately does not claim to inspect graph/vector contents. Those embedded stores may be damaged or internally inconsistent, and opening them merely to diagnose corruption can itself fail or mutate them.
+
+When the exact owner, tenant, ACL, storage metadata, canonical paths, checkpoint state and every source dependency are verified, Alice may autonomously discard and rebuild only the selected dataset's graph/vector stores from the remaining PostgreSQL source records. If any prerequisite fails, preserve the derived stores and all surviving source records/files and report the incomplete reconciliation. Inspection itself remains read-only; it never deletes orphan-looking files or records, never guesses that an index entry is safe to prune, and never performs global cleanup.
+
+A successful rebuild means Cognee completed the selected dataset's rebuild from the verified PostgreSQL source inventory. It does not mean forensic erasure of prior database pages, backups or storage snapshots. No user confirmation is required for this own-memory recovery; server administration and cross-dataset operations remain outside the gateway.

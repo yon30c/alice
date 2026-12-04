@@ -141,7 +141,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             connection.execute(
                 text(
                     """
-                    SELECT raw_data_location
+                    SELECT id::text AS id, raw_data_location,
+                           original_data_location
                     FROM data
                     WHERE dataset_id = CAST(:dataset_id AS uuid)
                       AND owner_id = CAST(:owner_id AS uuid)
@@ -172,12 +173,14 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     if source_rows and (not source_paths_safe or not data_root.is_dir()):
         source_paths_safe = False
         source_files_present = False
-    for source_row in source_rows:
-        location = source_row["raw_data_location"]
-        if not isinstance(location, str):
-            source_paths_safe = False
-            source_files_present = False
-            break
+
+    source_file_audit: list[dict[str, str]] = []
+    referenced_locations: set[str] = set()
+
+    def inspect_source_location(location: Any) -> tuple[str, bool, bool]:
+        """Return a safe status for one Cognee-managed file URI."""
+        if not isinstance(location, str) or not location:
+            return "missing_location", False, False
         parsed = urlsplit(location)
         if (
             parsed.scheme != "file"
@@ -186,54 +189,66 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
             or parsed.fragment
             or not parsed.path.startswith("/")
         ):
-            source_paths_safe = False
-            source_files_present = False
-            break
+            return "unsupported_location", False, False
 
         # Normalize lexically without following symlinks, then inspect every
         # existing component beneath the dedicated data root.
         source_path = Path(os.path.normpath(unquote(parsed.path)))
         if source_path == data_root or data_root not in source_path.parents:
-            source_paths_safe = False
-            source_files_present = False
-            break
+            return "outside_data_root", False, False
 
         relative_parts = source_path.relative_to(data_root).parts
         current = data_root
-        missing = False
         for index, part in enumerate(relative_parts):
             current = current / part
             try:
                 mode = current.lstat().st_mode
             except FileNotFoundError:
-                missing = True
-                source_files_present = False
-                break
+                return "file_missing", True, False
             except OSError:
-                source_paths_safe = False
-                source_files_present = False
-                break
+                return "inaccessible", False, False
 
             if stat.S_ISLNK(mode):
-                source_paths_safe = False
-                source_files_present = False
-                break
+                return "symlink", False, False
             is_final = index == len(relative_parts) - 1
             if is_final and not stat.S_ISREG(mode):
-                source_paths_safe = False
-                source_files_present = False
-                break
+                return "wrong_type", False, False
             if not is_final and not stat.S_ISDIR(mode):
-                source_paths_safe = False
-                source_files_present = False
-                break
+                return "wrong_type", False, False
+        return "verified", True, True
 
-        if not source_paths_safe:
-            break
-        if missing:
-            continue
+    for source_row in source_rows:
+        item_id = str(source_row["id"])
+        item_audit: dict[str, str] = {"item_id": item_id}
+        for field in ("raw_data_location", "original_data_location"):
+            location = source_row[field]
+            # Cognee's original location is optional for literal text. When
+            # present, it is still a managed-source dependency and must pass
+            # the same canonical-root and regular-file checks as the raw copy.
+            if field == "original_data_location" and location is None:
+                item_audit[field] = "not_applicable"
+                continue
+            status, safe, present = inspect_source_location(location)
+            item_audit[field] = status
+            if isinstance(location, str) and location:
+                referenced_locations.add(location)
+            if not safe:
+                source_paths_safe = False
+            if not present:
+                source_files_present = False
+        source_file_audit.append(item_audit)
 
     source_files_verified = source_paths_safe and source_files_present
+    source_items_verified = sum(
+        1 for item in source_file_audit
+        if item.get("raw_data_location") == "verified"
+        and item.get("original_data_location") in ("verified", "not_applicable")
+    )
+    source_items_with_missing_files = [
+        item["item_id"] for item in source_file_audit
+        if item.get("raw_data_location") != "verified"
+        or item.get("original_data_location") not in ("verified", "not_applicable")
+    ]
 
     expected_acl = {
         (str(authorized.context.service_user_id), "read"): 1,
@@ -360,6 +375,8 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "ladybug_checkpoint_apply_lock": graph_checkpoint_apply_lock_state,
         "lancedb_store": vector_state if vector_path_valid else "inconsistent",
         "source_records": source_count,
+        "source_items_verified": source_items_verified,
+        "source_items_unverified": len(source_items_with_missing_files),
         "source_paths": "safe" if source_paths_safe else "unsafe",
         "source_files": "verified" if source_files_verified else (
             "missing" if source_paths_safe else "unsafe"
@@ -433,6 +450,20 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "dataset_id": str(dataset_id),
         "dataset_name": dataset_row["name"],
         "components": components,
+        "source_reconciliation": {
+            "authority": "postgresql_data_records",
+            "source_record_count": source_count,
+            "source_items_verified": source_items_verified,
+            "source_items_unverified": len(source_items_with_missing_files),
+            "source_item_ids_unverified": source_items_with_missing_files,
+            "referenced_file_count": len(referenced_locations),
+            "derived_store_content_inspected": False,
+            "derived_store_policy": (
+                "rebuild_from_verified_source_records"
+                if recovery == "rebuild_available"
+                else "preserve_until_source_and_scope_verification_passes"
+            ),
+        },
         "recovery": recovery,
         "reason": reason,
         "read_only_inspection": True,
