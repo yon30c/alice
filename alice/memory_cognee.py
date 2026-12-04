@@ -90,29 +90,29 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_roles granted
                        WHERE granted.oid <> r.oid
-                         AND pg_has_role(current_user, granted.oid, 'MEMBER')
+                         AND pg_catalog.pg_has_role(current_user, granted.oid, 'MEMBER')
                    ) AS has_role_memberships,
-                   has_database_privilege(current_user, current_database(), 'CREATE')
+                   pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
                        AS can_create_schema,
-                   has_database_privilege(current_user, current_database(), 'TEMP')
+                   pg_catalog.has_database_privilege(current_user, current_database(), 'TEMP')
                        AS can_create_temp_objects,
-                   has_schema_privilege(current_user, :schema, 'USAGE')
+                   pg_catalog.has_schema_privilege(current_user, :schema, 'USAGE')
                        AS can_use_schema,
-                   has_schema_privilege(current_user, :schema, 'CREATE')
+                   pg_catalog.has_schema_privilege(current_user, :schema, 'CREATE')
                        AS can_create_objects,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_namespace n
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND n.nspname <> :schema
-                         AND has_schema_privilege(current_user, n.oid, 'CREATE')
+                         AND pg_catalog.has_schema_privilege(current_user, n.oid, 'CREATE')
                    ) AS can_create_other_schema_objects,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_database d
                        WHERE d.datname = current_database() AND d.datdba = r.oid
                    ) AS owns_database,
                    EXISTS (
-                       SELECT 1 FROM pg_namespace n
+                       SELECT 1 FROM pg_catalog.pg_namespace n
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND n.nspowner = r.oid
@@ -132,8 +132,8 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          AND p.proowner = r.oid
                    ) AS owns_routine,
                    EXISTS (
-                       SELECT 1 FROM pg_proc p
-                       JOIN pg_namespace n ON n.oid = p.pronamespace
+                       SELECT 1 FROM pg_catalog.pg_proc p
+                       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                        WHERE p.prosecdef
                          AND p.prokind IN ('f', 'p')
                          AND pg_catalog.left(n.nspname, 3) <> 'pg_'
@@ -143,25 +143,25 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          )
                    ) AS can_execute_security_definer,
                    EXISTS (
-                       SELECT 1 FROM pg_class c
-                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                       SELECT 1 FROM pg_catalog.pg_class c
+                       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                          AND (
-                           has_table_privilege(current_user, c.oid, 'TRUNCATE')
-                           OR has_table_privilege(current_user, c.oid, 'REFERENCES')
-                           OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                           pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                           OR pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES')
+                           OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRIGGER')
                          )
                    ) AS has_unsafe_table_privileges,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_class s
-                       JOIN pg_namespace n ON n.oid = s.relnamespace
+                       JOIN pg_catalog.pg_namespace n ON n.oid = s.relnamespace
                        WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                          AND n.nspname <> 'information_schema'
                          AND s.relkind = 'S'
                          AND (
-                           has_sequence_privilege(current_user, s.oid, 'USAGE,SELECT,UPDATE')
+                           pg_catalog.has_sequence_privilege(current_user, s.oid, 'USAGE,SELECT,UPDATE')
                        )
                    ) AS has_sequence_access,
                    EXISTS (
@@ -229,37 +229,37 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             )
             SELECT e.table_name, c.oid IS NOT NULL AS relation_exists,
                    COALESCE(c.relkind IN ('r', 'p'), FALSE) AS relation_is_table,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'SELECT'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'SELECT'), FALSE)
                        AS can_select,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'INSERT'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT'), FALSE)
                        AS can_insert,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'UPDATE'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE'), FALSE)
                        AS can_update,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'DELETE'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'DELETE'), FALSE)
                        AS can_delete,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'TRUNCATE'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE'), FALSE)
                        AS can_truncate,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'REFERENCES'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES'), FALSE)
                        AS can_reference,
-                   COALESCE(has_table_privilege(current_user, c.oid, 'TRIGGER'), FALSE)
+                   COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'TRIGGER'), FALSE)
                        AS can_trigger,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_attribute a
                        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
                          AND (
-                           (has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
-                             AND NOT has_table_privilege(current_user, c.oid, 'INSERT'))
+                           (pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
+                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT'))
                            OR
-                           (has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
-                             AND NOT has_table_privilege(current_user, c.oid, 'UPDATE'))
+                           (pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
+                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE'))
                            OR
-                           (has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
-                             AND NOT has_table_privilege(current_user, c.oid, 'REFERENCES'))
+                           (pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
+                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES'))
                          )
                    ) AS has_column_write
             FROM expected e
-            LEFT JOIN pg_namespace n ON n.nspname = :schema
-            LEFT JOIN pg_class c
+            LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = :schema
+            LEFT JOIN pg_catalog.pg_class c
               ON c.relnamespace = n.oid AND c.relname = e.table_name
             """
         ),
@@ -298,27 +298,27 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
         text(
             f"""
             SELECT EXISTS (
-                SELECT 1 FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
+                SELECT 1 FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                   AND n.nspname <> 'information_schema'
                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                   AND NOT (n.nspname = :schema AND c.relname IN ({quoted_names}))
                   AND (
-                    has_table_privilege(current_user, c.oid, 'INSERT')
-                    OR has_table_privilege(current_user, c.oid, 'UPDATE')
-                    OR has_table_privilege(current_user, c.oid, 'DELETE')
-                    OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
-                    OR has_table_privilege(current_user, c.oid, 'REFERENCES')
-                    OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                    pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT')
+                    OR pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE')
+                    OR pg_catalog.has_table_privilege(current_user, c.oid, 'DELETE')
+                    OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                    OR pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES')
+                    OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRIGGER')
                     OR EXISTS (
-                        SELECT 1 FROM pg_attribute a
+                        SELECT 1 FROM pg_catalog.pg_attribute a
                         WHERE a.attrelid = c.oid AND a.attnum > 0
                           AND NOT a.attisdropped
                           AND (
-                            has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
-                            OR has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
-                            OR has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
+                            pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
+                            OR pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
+                            OR pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
                           )
                     )
                   )
@@ -337,19 +337,19 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
         text(
             f"""
             SELECT EXISTS (
-                SELECT 1 FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
+                SELECT 1 FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
                   AND n.nspname <> 'information_schema'
                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                   AND NOT (n.nspname = :schema AND c.relname IN ({quoted_names}))
                   AND (
-                    has_table_privilege(current_user, c.oid, 'SELECT')
+                    pg_catalog.has_table_privilege(current_user, c.oid, 'SELECT')
                     OR EXISTS (
-                        SELECT 1 FROM pg_attribute a
+                        SELECT 1 FROM pg_catalog.pg_attribute a
                         WHERE a.attrelid = c.oid AND a.attnum > 0
                           AND NOT a.attisdropped
-                          AND has_column_privilege(
+                          AND pg_catalog.has_column_privilege(
                               current_user, c.oid, a.attnum, 'SELECT'
                           )
                     )

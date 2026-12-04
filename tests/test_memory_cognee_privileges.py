@@ -136,6 +136,10 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("has_foreign_server_usage", role_query)
         self.assertIn("pg_catalog.pg_foreign_server", role_query)
         self.assertIn("has_server_privilege", role_query)
+        self.assertIn("pg_catalog.pg_namespace", role_query)
+        self.assertIn("pg_catalog.has_schema_privilege", role_query)
+        self.assertNotIn("FROM pg_namespace", role_query)
+        self.assertNotIn("FROM pg_proc", role_query)
         self.assertIn("pg_catalog.regnamespace", role_query)
         self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
         self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
