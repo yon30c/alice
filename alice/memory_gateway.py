@@ -895,6 +895,9 @@ class MemoryGateway:
                         operation.set_dataset(dataset_id)
                         await cognee_delete_dataset(dataset)
 
+                    from .memory_recovery import _remove_dropped_graph_files
+                    _remove_dropped_graph_files(owner_authorized, dataset_id)
+
                 return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
             except MemoryGatewayError:
                 raise
