@@ -901,8 +901,13 @@ async def recover_dataset_memory(
             }
 
         return {
-            "status": "rebuilt",
+            "status": "repaired" if _require_reconciliation else "rebuilt",
             **report,
+            **(
+                {"reconciliation_audit": post_audit}
+                if _require_reconciliation
+                else {}
+            ),
             "rebuild_verification": {
                 "cognee_pipeline_completed": True,
                 "source_inventory_unchanged": True,
