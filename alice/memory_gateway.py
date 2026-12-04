@@ -222,25 +222,29 @@ class MemoryGateway:
                     statement = statement.where(Dataset.name == name)
                 else:
                     raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
-                dataset = (await session.execute(statement)).scalars().first()
+                matches = (await session.execute(statement)).scalars().all()
 
-            if dataset is None:
-                raise MemoryGatewayError("The requested Alice-owned dataset does not exist.")
+            if len(matches) != 1:
+                raise MemoryGatewayError(
+                    "The requested Alice-owned dataset does not exist or is ambiguous."
+                )
+            dataset_id = matches[0].id
+            dataset_name = matches[0].name
 
-            await _authorize_dataset(dataset.id)
+            await _authorize_dataset(dataset_id)
             try:
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
                 from cognee.modules.operations import record_operation
 
                 async with record_operation("forget", user=user) as operation:
-                    operation.set_dataset(dataset.id)
-                    await cognee_datasets.empty_dataset(dataset.id, user=user)
+                    operation.set_dataset(dataset_id)
+                    await cognee_datasets.empty_dataset(dataset_id, user=user)
             except Exception:
                 raise MemoryGatewayError(
                     "Alice could not completely delete the selected memory dataset."
                 ) from None
 
-            return {"id": str(dataset.id), "name": dataset.name, "status": "deleted"}
+            return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
 
 
 memory_gateway = MemoryGateway()
