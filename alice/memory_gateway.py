@@ -89,7 +89,7 @@ async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
         ) from None
 
 
-async def _require_graph_provenance_delete_ready(dataset_id: UUID, user: Any) -> None:
+async def _require_graph_provenance_ready(dataset_id: UUID, user: Any) -> None:
     """Prevent Cognee's legacy relational-ledger delete fallback."""
     try:
         from cognee.context_global_variables import set_database_global_context_variables
@@ -323,6 +323,7 @@ class MemoryGateway:
                         owner_authorized, user, name
                     )
                 await _authorize_dataset(dataset_id)
+                await _require_graph_provenance_ready(dataset_id, user)
                 from cognee.api.v1.remember.remember import remember as cognee_remember
                 from cognee.tasks.ingestion.data_item import DataItem
 
@@ -460,6 +461,7 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
+            await _require_graph_provenance_ready(dataset_id, user)
             try:
                 from cognee.api.v1.cognify.cognify import cognify as cognee_cognify
                 result = await cognee_cognify(
@@ -490,7 +492,7 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
-            await _require_graph_provenance_delete_ready(dataset_id, user)
+            await _require_graph_provenance_ready(dataset_id, user)
             try:
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
                 from cognee.modules.operations import record_operation
@@ -511,7 +513,7 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
-            await _require_graph_provenance_delete_ready(dataset_id, user)
+            await _require_graph_provenance_ready(dataset_id, user)
             try:
                 from cognee.api.v1.forget.forget import _forget_dataset_memory
                 from cognee.modules.operations import record_operation
@@ -529,7 +531,7 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
-            await _require_graph_provenance_delete_ready(dataset_id, user)
+            await _require_graph_provenance_ready(dataset_id, user)
             try:
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
                 from cognee.modules.operations import record_operation
