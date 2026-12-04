@@ -146,7 +146,7 @@ def report(
             personal_dataset=entity(entity_ids[3]),
         ),
         counts=PreflightCounts(
-            principals=4 if present else 0,
+            principals=3 if present else 0,
             users=2 if present else 0,
             tenants=1 if present else 0,
             memberships=2 if present else 0,
