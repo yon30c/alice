@@ -78,6 +78,12 @@ async def verify_cognee_runtime_configuration(
         raise CogneeStorageConfigurationError(
             "Cognee session caching must be disabled for Alice memory operations."
         )
+    if os.getenv("USAGE_LOGGING", "true").strip().lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee usage logging must be disabled for Alice memory operations."
+        )
     if os.getenv("AUTO_FEEDBACK", "true").strip().lower() not in {
         "false", "0", "no"
     }:
