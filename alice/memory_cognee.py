@@ -128,7 +128,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
         for name, insert, update, delete in _RUNTIME_TABLE_PRIVILEGES
     )
     privilege_rows = connection.execute(
-        __import__("sqlalchemy").text(
+        text(
             f"""
             WITH expected(table_name, want_insert, want_update, want_delete) AS (
                 VALUES {values}
@@ -198,7 +198,7 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     allowed_names = tuple(name for name, *_ in _RUNTIME_TABLE_PRIVILEGES)
     quoted_names = ", ".join(f"'{name}'" for name in allowed_names)
     extra_writes = connection.execute(
-        __import__("sqlalchemy").text(
+        text(
             f"""
             SELECT EXISTS (
                 SELECT 1 FROM pg_class c
@@ -237,10 +237,10 @@ def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
 async def verify_cognee_runtime_configuration(
     authorized: AuthorizedMemoryContext,
 ) -> None:
-    """Require Cognee runtime storage and relational targets to match Alice's authorization.
+    """Require Cognee storage, database identity and runtime DML to match Alice's authorization.
 
-    The Cognee-side probe is a single read-only transaction. It does not run
-    migrations, initialize schemas, or perform any writes.
+    The probe issues only catalog/identity SELECT statements. It does not run
+    migrations, initialize schemas, change transaction roles, or perform writes.
     """
     if not isinstance(authorized, AuthorizedMemoryContext):
         raise TypeError("A validated Alice memory context is required.")
