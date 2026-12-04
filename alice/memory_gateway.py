@@ -144,7 +144,7 @@ async def _require_permission_catalog() -> None:
                 )
             )
         ).scalars().all()
-    if set(rows) != set(_ALLOWED_DATASET_PERMISSIONS):
+    if len(rows) != len(_ALLOWED_DATASET_PERMISSIONS) or set(rows) != set(_ALLOWED_DATASET_PERMISSIONS):
         raise MemoryGatewayError(
             "Cognee's fixed read/write/delete permission catalog must be provisioned "
             "before Alice can create datasets."
@@ -220,7 +220,10 @@ async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
             )
         ).scalars().all()
         permissions = {permission.name: permission for permission in permission_rows}
-        if set(permissions) != set(_ALLOWED_DATASET_PERMISSIONS):
+        if (
+            len(permission_rows) != len(_ALLOWED_DATASET_PERMISSIONS)
+            or set(permissions) != set(_ALLOWED_DATASET_PERMISSIONS)
+        ):
             raise MemoryGatewayError(
                 "Cognee's pre-provisioned read/write/delete permission records are incomplete."
             )
