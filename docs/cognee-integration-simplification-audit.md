@@ -42,12 +42,37 @@
 - `patches/cognee-1.6.11/0001-alice-adapter-factory-context.patch` is not applied. Its checker targets source commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, which is different from the official Cognee `v1.6.11` tag commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`.
 - **Disposition:** stop expanding these components. Keep them frozen until native Cognee integration has been tested; then remove the workers, proxies, custom protocol tests, factory patch and helper if no concrete requirement remains.
 
-### Identity, authorization, bootstrap and recovery
+### Identity and authorization: current source findings
 
-- `alice/memory_cognee.py`, `memory_identity.py`, `memory_db.py`, `memory_journal.py`, `memory_paths.py`, `memory_recovery.py`, the cleanup migration, and the bootstrap/preflight scripts collectively implement a substantial parallel lifecycle and authorization subsystem.
-- Some source findings remain useful (notably Cognee's implicit default-user behavior and its actual local storage configuration). They should inform the smallest necessary integration checks.
-- The current operator-controlled bootstrap model and default read/write-only ACL assumptions conflict with the user's explicit requirement that Alice manage her own memory, including modifications and deletions, without human approval.
-- **Disposition:** retain source findings temporarily, but simplify the implementation after direct runtime validation. Memory operations and memory-dataset lifecycle are autonomous; host/server administration is not.
+The single-user decision is now explicit: Alice is the only Cognee user and owns all personal-memory datasets. Alice's HTTP API authentication remains a separate boundary; it is not a second Cognee identity.
+
+The current source has not yet been simplified to that model:
+
+- `alice/memory_identity.py` still requires three Cognee/application selectors: `ALICE_MEMORY_HUMAN_USER_ID`, `ALICE_MEMORY_TENANT_ID`, and `ALICE_MEMORY_SERVICE_USER_ID`. It rejects equal human/service IDs and constructs a dual-principal authorization context.
+- Each Gateway operation opens a separate read-only PostgreSQL connection through `alice/memory_db.py`, validates a very broad set of role and column privileges, and repeats owner/dataset checks through `alice/memory.py`.
+- `alice/memory_gateway.py` additionally requires a distinct `ALICE_MEMORY_RUNTIME_DB_ROLE` and compares the runtime connection with the authorization connection.
+- `alice/memory_cognee.py` contains a large second PostgreSQL runtime-role/schema privilege audit, then loads and validates the service user, its tenant membership, role list, and administrative capabilities.
+- `alice/main.py` retains a memory authorization dependency that is not attached to an endpoint. The actual chat route is protected by the independent Alice API Bearer key.
+
+These checks were designed around a human principal plus a service principal and a separately constrained SQL authorization role. That is more machinery than the selected single-user, in-process Cognee integration requires. It is not evidence that the dual-principal design must remain.
+
+**Target simplification:**
+
+1. Keep Alice's API Bearer authentication unchanged.
+2. Configure exactly one Cognee user ID from trusted server-side configuration. Never accept it from model arguments or HTTP request data.
+3. Load that exact Cognee user through Cognee's user API and pass the resulting user explicitly to every memory operation. Never pass `None` or rely on Cognee's default-user fallback.
+4. Keep Cognee's native dataset authorization helpers and public `remember`, `recall`, and `forget` APIs. Do not reproduce Cognee's user/tenant/ACL model in a parallel Alice authorization subsystem.
+5. Keep only Alice-specific checks that remain necessary: bounded inputs/results, fixed local LadybugDB/LanceDB configuration and roots, safe local-file reads, and exact dataset/item scoping.
+6. Remove the separate read-only authorization connection, duplicate runtime-role/schema audit, and human/service identity split once the replacement path and its tests are in place.
+7. Do not use Cognee's implicit default-user creation as a production fallback. A missing or invalid configured Alice user must fail closed.
+
+Cognee may internally retain a tenant association for its own data model. That does not require Alice to maintain a second human identity or implement multi-user tenant isolation.
+
+### Recovery and mutation semantics
+
+- The native happy path does not prove upsert, rollback, or automatic recovery after partial failure.
+- Keep custom recovery/replacement/merge absent. On uncertain mutation outcomes, report the uncertainty and inspect native state before retrying; never replay mutations blindly.
+- Memory and dataset deletion remain autonomous Alice memory operations. Server, database, credential, permission, and infrastructure administration remain separately protected.
 
 ### Documentation drift
 
