@@ -8,7 +8,6 @@ Cognee users, tenant IDs, ACLs, or database configuration.
 from __future__ import annotations
 
 import asyncio
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -30,7 +29,6 @@ class MemoryDatasetNotFoundError(MemoryGatewayError):
 # The process-local lock prevents task overlap; the PostgreSQL advisory lock below
 # extends the serialization boundary across Alice workers sharing one Cognee database.
 _MEMORY_OPERATION_LOCK = asyncio.Lock()
-_ALLOWED_DATASET_PERMISSIONS = ("read", "write", "delete")
 
 
 @asynccontextmanager
@@ -100,27 +98,6 @@ def _validate_dataset_name(value: str) -> str:
     return name
 
 
-def _validate_new_dataset_paths(
-    authorized: AuthorizedMemoryContext,
-    dataset_id: UUID,
-) -> None:
-    """Prove future embedded-store paths stay inside Alice's canonical system root."""
-    system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
-    owner_root = system_root / "databases" / str(authorized.context.service_user_id)
-    graph_path = owner_root / f"{dataset_id}.lbug"
-    vector_path = owner_root / f"{dataset_id}.lance.db"
-
-    try:
-        validate_memory_path(owner_root, system_root, expected_kind="directory")
-        validate_memory_path(graph_path, system_root, expected_kind="file")
-        validate_memory_path(vector_path, system_root, expected_kind="directory")
-    except UnsafeMemoryPathError:
-        raise MemoryGatewayError(
-            "The new dataset's storage path is a symlink, has an unexpected type, "
-            "or escapes Alice's dedicated system root."
-        ) from None
-
-
 async def _verify_dataset_source_attribution(
     dataset_id: UUID,
     user: Any,
@@ -171,132 +148,6 @@ async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
         ) from None
 
 
-async def _create_or_verify_private_dataset_record(
-    user: Any,
-    tenant_id: UUID,
-    name: str,
-) -> UUID:
-    """Create Dataset plus its exact three ACL rows in one transaction.
-
-    Existing rows are accepted only when their ACL is already exact. A partial
-    or shared legacy dataset is not silently repaired or adopted.
-    """
-    from sqlalchemy import select
-    from sqlalchemy.exc import IntegrityError
-    from sqlalchemy.orm import joinedload
-
-    from cognee.infrastructure.databases.relational import get_relational_engine
-    from cognee.modules.data.methods.get_unique_dataset_id import get_unique_dataset_id
-    from cognee.modules.data.models import Dataset
-    from cognee.modules.users.models import ACL, Permission
-
-    db_engine = get_relational_engine()
-
-    def require_exact_acl(acl_rows: list[Any]) -> None:
-        names: list[str] = []
-        for acl in acl_rows:
-            permission_name = getattr(acl.permission, "name", None)
-            if (
-                acl.principal_id != user.id
-                or permission_name not in _ALLOWED_DATASET_PERMISSIONS
-            ):
-                raise MemoryGatewayError(
-                    "The dataset has an unexpected or duplicate access-control entry."
-                )
-            names.append(permission_name)
-        if (
-            len(names) != len(_ALLOWED_DATASET_PERMISSIONS)
-            or len(set(names)) != len(_ALLOWED_DATASET_PERMISSIONS)
-            or set(names) != set(_ALLOWED_DATASET_PERMISSIONS)
-        ):
-            raise MemoryGatewayError(
-                "The dataset does not have the exact private read/write/delete ACL."
-            )
-
-    async def load_existing(session: Any) -> Any:
-        matches = (
-            await session.execute(
-                select(Dataset).where(
-                    Dataset.name == name,
-                    Dataset.owner_id == user.id,
-                    Dataset.tenant_id == tenant_id,
-                )
-            )
-        ).scalars().all()
-        if len(matches) > 1:
-            raise MemoryGatewayError(
-                "The requested private dataset name is ambiguous."
-            )
-        return matches[0] if matches else None
-
-    async def verify_existing(session: Any, dataset: Any) -> UUID:
-        acl_rows = (
-            await session.execute(
-                select(ACL)
-                .options(joinedload(ACL.permission))
-                .where(ACL.dataset_id == dataset.id)
-            )
-        ).unique().scalars().all()
-        require_exact_acl(acl_rows)
-        return dataset.id
-
-    dataset_id = await get_unique_dataset_id(name, user)
-    try:
-        async with db_engine.get_async_session() as session:
-            existing = await load_existing(session)
-            if existing is not None:
-                return await verify_existing(session, existing)
-
-            permission_rows = (
-                await session.execute(
-                    select(Permission).where(
-                        Permission.name.in_(_ALLOWED_DATASET_PERMISSIONS)
-                    )
-                )
-            ).scalars().all()
-            permissions = {permission.name: permission for permission in permission_rows}
-            if (
-                len(permission_rows) != len(_ALLOWED_DATASET_PERMISSIONS)
-                or set(permissions) != set(_ALLOWED_DATASET_PERMISSIONS)
-            ):
-                raise MemoryGatewayError(
-                    "Cognee's fixed read/write/delete permission catalog must be "
-                    "provisioned before Alice can create datasets."
-                )
-
-            dataset = Dataset(
-                id=dataset_id,
-                name=name,
-                owner_id=user.id,
-                tenant_id=tenant_id,
-            )
-            session.add(dataset)
-            session.add_all(
-                [
-                    ACL(
-                        principal_id=user.id,
-                        dataset_id=dataset_id,
-                        permission_id=permissions[permission_name].id,
-                    )
-                    for permission_name in _ALLOWED_DATASET_PERMISSIONS
-                ]
-            )
-            await session.commit()
-            return dataset_id
-    except IntegrityError:
-        # Another process may have committed the deterministic dataset first.
-        # Adopt it only if the owner/tenant/name and complete ACL now verify.
-        async with db_engine.get_async_session() as session:
-            existing = await load_existing(session)
-            if existing is None:
-                raise MemoryGatewayError(
-                    "The private dataset could not be created atomically."
-                ) from None
-            return await verify_existing(session, existing)
-
-
-
-
 async def _resolve_owned_dataset(
     user: Any,
     tenant_id: UUID,
@@ -337,31 +188,6 @@ async def _resolve_owned_dataset(
     return resolved[0]
 
 
-async def _create_dataset_locked(
-    owner_authorized: AuthorizedMemoryContext,
-    user: Any,
-    name: str,
-) -> tuple[UUID, str]:
-    from cognee.infrastructure.databases.utils.get_or_create_dataset_database import (
-        get_or_create_dataset_database,
-    )
-    from cognee.modules.operations import record_operation
-
-    async with record_operation("create_dataset", user=user) as operation:
-        dataset_id = await _create_or_verify_private_dataset_record(
-            user, owner_authorized.context.tenant_id, name
-        )
-        await _resolve_owned_dataset(user, owner_authorized.context.tenant_id, dataset_id)
-        operation.set_dataset(dataset_id)
-        _validate_new_dataset_paths(owner_authorized, dataset_id)
-        await get_or_create_dataset_database(dataset_id, user)
-        await _authorize_dataset(dataset_id)
-        await _verify_dataset_source_attribution(
-            dataset_id, user, owner_authorized.context.tenant_id
-        )
-        return dataset_id, name
-
-
 class MemoryGateway:
     """Manage only datasets owned by Alice's configured Cognee service identity."""
 
@@ -398,63 +224,28 @@ class MemoryGateway:
                 result.append({"id": str(dataset.id), "name": dataset.name})
             return result
 
-    async def create_dataset(self, dataset_name: str) -> dict[str, str]:
-        """Create or resume provisioning of one private dataset, without share ACLs."""
-        name = _validate_dataset_name(dataset_name)
-        async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            try:
-                dataset_id, resolved_name = await _create_dataset_locked(
-                    owner_authorized, user, name
-                )
-                return {"id": str(dataset_id), "name": resolved_name}
-            except MemoryGatewayError:
-                raise
-            except Exception:
-                raise MemoryGatewayError(
-                    "Alice could not finish creating the private memory dataset."
-                ) from None
-
     async def remember(self, text: str, dataset_name: str = "personal") -> dict[str, Any]:
-        """Store bounded literal text in one owner-scoped permanent dataset."""
+        """Store text using Cognee's native permanent-memory API."""
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise MemoryGatewayError("Memory text must contain 1–8000 characters.")
         name = _validate_dataset_name(dataset_name)
-        async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            try:
-                try:
-                    dataset_id, resolved_name = await _resolve_owned_dataset(
-                        user, owner_authorized.context.tenant_id, name
-                    )
-                except MemoryDatasetNotFoundError:
-                    dataset_id, resolved_name = await _create_dataset_locked(
-                        owner_authorized, user, name
-                    )
-                await _authorize_dataset(dataset_id)
-                await _verify_dataset_source_attribution(
-                    dataset_id, user, owner_authorized.context.tenant_id
-                )
-                from cognee.api.v1.remember.remember import remember as cognee_remember
-                from cognee.tasks.ingestion.data_item import DataItem
 
-                result = await cognee_remember(
-                    DataItem(data=text, literal_text=True),
-                    dataset_name=resolved_name,
-                    dataset_id=dataset_id,
-                    session_id=None,
+        async with _memory_operation_guard():
+            _owner_authorized, user = await _authorize_owner()
+            try:
+                import cognee
+
+                result = await cognee.remember(
+                    text,
+                    dataset_name=name,
                     run_in_background=False,
                     self_improvement=False,
-                    data_cache=False,
+                    raise_on_error=True,
                     user=user,
                 )
-                if (
-                    getattr(result, "status", None) != "completed"
-                    or getattr(result, "error", None) is not None
-                ):
-                    raise MemoryGatewayError(
-                        "Cognee did not complete the permanent memory ingestion."
-                    )
+                dataset_id, resolved_name = await _resolve_owned_dataset(
+                    user, _owner_authorized.context.tenant_id, name
+                )
                 result_items = getattr(result, "items", []) or []
                 item_ids = [
                     str(item["id"])
