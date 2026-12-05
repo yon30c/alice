@@ -1436,7 +1436,7 @@ class MemoryGateway:
             raise MemoryGatewayError("Memory item limit must be between 1 and 100.")
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
-            dataset_id, _ = await _resolve_owned_dataset(
+            dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
@@ -1644,6 +1644,7 @@ class MemoryGateway:
                         dataset_id=dataset_id,
                         operation_kind="forget_item",
                         source_snapshot={
+                            "dataset_name": dataset_name,
                             "items": [
                                 {
                                     "data_id": str(item_id),
@@ -1867,9 +1868,13 @@ class MemoryGateway:
             if selected_dataset_name is not None:
                 pending = [
                     record for record in pending
-                    if record.get("operation_kind") == "delete_dataset"
-                    and isinstance(record.get("storage_snapshot"), dict)
-                    and record["storage_snapshot"].get("dataset_name") == selected_dataset_name
+                    if (
+                        isinstance(record.get("source_snapshot"), dict)
+                        and record["source_snapshot"].get("dataset_name") == selected_dataset_name
+                    ) or (
+                        isinstance(record.get("storage_snapshot"), dict)
+                        and record["storage_snapshot"].get("dataset_name") == selected_dataset_name
+                    )
                 ]
             results: list[dict[str, Any]] = []
 
@@ -2641,6 +2646,7 @@ class MemoryGateway:
                     dataset_id=dataset_id,
                     operation_kind="replace_merge",
                     source_snapshot={
+                        "dataset_name": dataset_name,
                         "items": [
                             {
                                 "data_id": str(item_id),
