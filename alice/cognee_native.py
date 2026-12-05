@@ -7,6 +7,7 @@ not create databases, datasets, users, workers, subprocesses, or memory records.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from types import ModuleType
 
@@ -44,6 +45,23 @@ def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime
     if actual != expected:
         raise CogneeNativeConfigurationError(
             "Alice memory requires the configured LadybugDB and LanceDB backends."
+        )
+
+    if os.environ.get("DB_PROVIDER", "").lower() != "postgres":
+        raise CogneeNativeConfigurationError(
+            "Alice memory requires PostgreSQL for Cognee relational metadata."
+        )
+    if os.environ.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() not in {
+        "true", "1", "yes"
+    }:
+        raise CogneeNativeConfigurationError(
+            "Cognee backend access control must be explicitly enabled."
+        )
+    if os.environ.get("ENABLE_AUTO_MIGRATIONS", "").lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeNativeConfigurationError(
+            "Cognee automatic migrations must be disabled for Alice runtime operations."
         )
 
     try:
