@@ -129,6 +129,8 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
             "cognee.modules.users.methods.get_user",
         )
         modules = {name: ModuleType(name) for name in module_names}
+        for name in module_names[:-1]:
+            modules[name].__path__ = []
         modules["cognee.modules.users.methods.get_user"].get_user = get_user
 
         with (
@@ -168,6 +170,8 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
             "cognee.modules.users.methods.get_user",
         )
         modules = {name: ModuleType(name) for name in module_names}
+        for name in module_names[:-1]:
+            modules[name].__path__ = []
         modules["cognee.modules.users.methods.get_user"].get_user = AsyncMock(
             return_value=user
         )
