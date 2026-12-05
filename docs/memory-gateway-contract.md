@@ -1005,3 +1005,12 @@ If the Gateway encounters a missing routing row or physical store during ordinar
 - Ordinary recall/remember still passes ownership, tenant, dataset, source-attribution, journal, and cleanup-race guards.
 
 No adapters, workers, dependency patches, registries, stores, or runtime configuration were changed as part of this design.
+
+
+## Implementation transition gate — custom embedded workers
+
+The target architecture requires Alice-owned Ladybug and LanceDB adapters to run through Alice-controlled subprocess workers. This requirement is not yet implemented. The current source has a deliberate transitional mismatch: `verify_cognee_runtime_configuration()` in `alice/memory_cognee.py` rejects either graph or vector subprocess mode, and `_verify_active_memory_store()` in `alice/memory_gateway.py` accepts only the exact upstream adapter classes. Do not weaken either guard or enable subprocess configuration until Alice's custom workers, factories, adapter markers, and worker-ownership checks are implemented and tested.
+
+The stock Ladybug worker is not an acceptable substitute: its open path may delete a WAL file or invoke an overwrite migration, and its dispatch exposes extension installation with a remote JSON-install fallback. The upstream Ladybug adapter also creates parent directories and creates graph schema during initialization, including in subprocess mode. The stock LanceDB adapter creates a missing collection during normal ingestion. Subprocess isolation alone therefore does not establish the no-provisioning contract.
+
+The implementation order and acceptance gates are specified in [Cognee 1.6.11 embedded worker implementation gates](cognee-adapter-worker-contract.md). The first implementation unit is the Ladybug worker boundary; LanceDB worker, Alice adapter factories, Gateway transition, and dataset handler lifecycle follow only after that boundary is proven. The current in-process runtime remains disabled for deployment until the transition is complete.

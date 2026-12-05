@@ -787,3 +787,12 @@ Delete remains coordinated through cache eviction/close and the MemoryGateway jo
 The implementation must test registration conflict/idempotence, factory argument forwarding, exact path validation, worker import hygiene, no directory/database/collection creation on missing resources, no WAL deletion/migration/remote extension install, normal existing-store operation, cache-close ordering, and preservation of all Gateway ownership/tenant/dataset/journal/source-attribution guards.
 
 This is a design decision only. No adapter, worker, registry, Cognee installation, database or runtime state was changed.
+
+
+## Embedded worker transition audit
+
+The exact pinned source inspection confirms that stock subprocess mode is not safe enough to enable unchanged. The Ladybug worker can remove WAL files or invoke overwrite migrations after database-open errors; it also exposes extension installation and remote JSON extension fallback. The upstream Ladybug adapter creates parent directories and initializes graph schema even when subprocess mode is selected. LanceDB's normal ingestion path creates missing collections. These behaviors conflict with Alice's rule that ordinary memory operations must not provision or migrate storage.
+
+A second discrepancy is present in Alice's current implementation: `verify_cognee_runtime_configuration()` rejects graph/vector subprocess mode, while the target adapter contract requires subprocess isolation. The Gateway still verifies exact upstream adapter module/type names. This is a transitional implementation state, not a reason to change the target contract or enable stock workers.
+
+See [Cognee 1.6.11 embedded worker implementation gates](cognee-adapter-worker-contract.md) for the staged design and acceptance requirements. No worker, adapter, registry, dependency, database, or runtime was changed during this audit.
