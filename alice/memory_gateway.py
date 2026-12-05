@@ -436,10 +436,19 @@ class MemoryGateway:
                         .order_by(Dataset.name, Dataset.id)
                     )
                 ).scalars().all()
-                result = [
-                    {"id": str(dataset.id), "name": dataset.name}
-                    for dataset in datasets
-                ]
+                result = []
+                for dataset in datasets:
+                    authorized_dataset = await _authorize_dataset(dataset.id)
+                    if (
+                        authorized_dataset.context.service_user_id != user.id
+                        or authorized_dataset.context.tenant_id != owner_authorized.context.tenant_id
+                    ):
+                        raise MemoryGatewayError(
+                            "A listed dataset no longer matches Alice's authorized owner scope."
+                        )
+                    result.append(
+                        {"id": str(dataset.id), "name": dataset.name}
+                    )
             return result
 
     async def create_dataset(self, dataset_name: str) -> dict[str, str]:
@@ -1089,10 +1098,13 @@ class MemoryGateway:
         if (
             not isinstance(source_ids, list)
             or not source_ids
+            or len(source_ids) > 50
             or any(not isinstance(item_id, UUID) for item_id in source_ids)
             or len(set(source_ids)) != len(source_ids)
         ):
-            raise MemoryGatewayError("Source memory item IDs must be unique UUIDs.")
+            raise MemoryGatewayError(
+                "Source memory item IDs must be 1–50 unique UUIDs."
+            )
 
         async with _MEMORY_OPERATION_LOCK:
             owner_authorized, user = await _authorize_owner()
