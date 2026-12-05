@@ -673,3 +673,43 @@ This trace corrects an earlier risk assumption: first-use handler execution for 
 - Data IDs and both locations must be snapshotted before the first destructive call. Because the reviewed DML matrix does not include a lifecycle journal table, a process crash can lose that in-memory snapshot. In that case, use only independently reconstructable dataset-scoped evidence and current Data references; any file location that cannot be proven safe remains untouched and the result stays partial.
 
 This means deletion success requires more than a missing Data row or missing graph/vector files: routing rows, graph/vector stores, every snapshotted Data row, associated edge evidence, managed source-file reference cleanup, and final Dataset/ACL/configuration cascades must each reach their verified terminal state.
+
+
+## Pinned Ladybug/LanceDB runtime provisioning audit
+
+Source inspected at Cognee commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805` (the repository's pinned 1.6.11 source):
+
+### Ladybug graph adapter
+
+`cognee/infrastructure/databases/graph/ladybug/adapter.py` does not have a read-only/no-DDL initialization mode in the reviewed implementation.
+
+- `_ensure_schema()` issues `CREATE NODE TABLE IF NOT EXISTS` for `Node`, `CREATE REL TABLE IF NOT EXISTS` for `EDGE`, and `CREATE NODE TABLE IF NOT EXISTS` for `GraphMetadata`.
+- `_initialize_connection()` calls `ensure_directory_exists()` for the graph parent path.
+- A WAL-related open error can cause the adapter to remove the WAL file and retry. A different open error can trigger `needs_migration()` and `ladybug_migration(... overwrite=True)` before retrying.
+- The adapter calls `install_json_extension_local()` before opening the real database. In `cognee_db_workers/_kuzu_helpers.py`, if no bundled extension is present, that helper opens a temporary database and attempts `INSTALL JSON`.
+- The live `load_json_extension()` helper tries `LOAD EXTENSION JSON`, then a version/platform-matched bundled extension, then remote `INSTALL JSON`. Its bundled-load failure path also falls through to remote installation.
+- `get_graph_engine()` resolves a handle and invokes `_ensure_initialized()`; a newly resolved engine with `initialize()` runs initialization before the requested graph operation.
+
+Consequently the current graph adapter can perform schema DDL, filesystem creation, WAL deletion, database migration and network-dependent extension installation as part of normal engine resolution. The separate Cognee auto-migration flag does not guard these adapter-local paths.
+
+### LanceDB vector adapter
+
+`cognee/infrastructure/databases/vector/lancedb/LanceDBAdapter.py` lazily calls `lancedb.connect_async(self.url, api_key=...)` when it has no connection. The ordinary `create_data_points()` path explicitly checks whether the target collection exists and calls `create_collection()` when absent; `create_collection()` invokes LanceDB's `connection.create_table(..., exist_ok=True)`.
+
+Thus normal ingestion may create a missing collection. The local database open/create behavior of the exact pinned LanceDB library still needs a direct version-pinned test; do not assume that opening a path is non-creating. The `LanceDBDatasetDatabaseHandler.create_dataset()` also creates the owner database directory, but that belongs to dataset provisioning and must not be confused with ordinary access to an existing dataset.
+
+### Required Alice adapter contract
+
+Do not patch upstream behavior by setting more environment variables: the reviewed code paths are internal adapter methods and helper calls. The next implementation should introduce an Alice-owned adapter boundary with:
+
+- A separate, explicitly invoked provisioning path for graph schema, extension and vector collections.
+- Runtime graph initialization that verifies the exact `Node`, `EDGE`, and `GraphMetadata` schema and never issues CREATE statements.
+- Runtime WAL and version handling that reports damaged/old stores without deleting recovery artifacts or migrating them automatically.
+- A local extension preflight that resolves the exact binary requested by the installed Ladybug engine, verifies the bundled file is present and compatible, loads only that local file, and has no remote-install fallback.
+- Runtime LanceDB writes that fail with an explicit missing-collection error instead of calling `create_collection()`; the provisioner alone creates approved collections.
+- Canonical path, owner, dataset, lock and source-provenance checks preserved from MemoryGateway.
+- Tests proving that runtime open/recall/remember cannot call schema creation, migration, WAL deletion, remote extension installation, directory creation or vector table creation when a prerequisite is absent.
+
+A custom graph adapter may reuse reviewed upstream query and mutation methods, but it must override initialization and error recovery rather than call upstream `_initialize_connection()` or `_ensure_schema()`. A custom vector adapter must override the missing-collection write path and validate the existing database path before connecting. Exact integration points and registry lifecycle must be verified before code is written.
+
+No host command, Cognee operation, network request from Alice, schema change, extension installation, migration or test execution was performed by this source review. The adapter design remains unimplemented and the MemoryGateway remains blocked from activation.

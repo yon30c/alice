@@ -861,3 +861,32 @@ This is source-level wiring coverage only. It does not execute Cognee, prove dep
 ## Destructive-operation journal race guard
 
 Destructive lifecycle methods first attempt pending-intent recovery, then acquire the cross-process memory operation lock. Because another worker could create a new cleanup intent between those two lock acquisitions, each mutating lifecycle entry re-reads the exact owner/tenant/dataset journal scope **after** acquiring the operation lock and before changing memory. Forget, replacement/merge and dataset deletion stop if any pending or blocked intent exists. Memory ingestion also rechecks its exact dataset scope and blocks unresolved intents, except for the same verified preserved-file residue. Clearing, rebuilding and repairing derived stores retain the narrow exception for pending item-forget or replacement/merge intents already at `evidence_reconciled`, and only when a fresh source-file check confirms that the sole remaining condition is a preserved zero-reference file. This closes the recovery-to-operation race without widening any dataset or filesystem scope.
+
+
+## Embedded storage adapter gate — pinned Cognee 1.6.11
+
+A source review of Cognee commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805` confirms that selecting Ladybug/LanceDB does **not** yet provide a no-provisioning runtime.
+
+The pinned Ladybug adapter performs the following during engine initialization:
+
+- Creates the `Node`, `EDGE` and `GraphMetadata` tables through `CREATE ... IF NOT EXISTS` in `_ensure_schema()`.
+- Ensures the graph parent directory exists before opening the database.
+- If database open fails, it may remove a WAL after a WAL-related error, or detect and run a Ladybug version migration before retrying.
+- Calls `install_json_extension_local()`; when no bundled extension directory is present, that helper creates a temporary database and attempts `INSTALL JSON`.
+- The live connection's `load_json_extension()` tries the named extension, then a bundled binary, then falls back to `INSTALL JSON` from the remote repository. A missing/incompatible binary can therefore cause a network attempt.
+- Graph-engine resolution calls `initialize()` for a newly resolved engine, so these behaviors are not confined to an explicit bootstrap command.
+
+The pinned LanceDB adapter lazily opens its configured URL through `lancedb.connect_async()`. Its normal `create_data_points()` write path checks for a missing collection and calls `create_collection()`, which creates a LanceDB table. A missing collection is therefore currently treated as a provisioning opportunity rather than an integrity error. The dataset handler also creates the owner database directory during dataset metadata provisioning; that lifecycle action must remain distinct from ordinary access to an already-provisioned dataset.
+
+**Decision:** do not enable the current upstream Ladybug/LanceDB adapters as Alice's runtime adapters. `ENABLE_AUTO_MIGRATIONS=false` does not disable the graph adapter's own schema setup, WAL recovery, version migration, extension installation or LanceDB collection creation.
+
+The next implementation must supply Alice-owned, version-pinned adapters (or a narrowly maintained Cognee patch) with two distinct modes:
+
+1. **Operator/bootstrap mode:** explicitly provisions the exact graph tables, graph metadata table, compatible local JSON extension, per-dataset vector collections and required directories. It is never callable by model-facing memory tools.
+2. **Alice runtime mode:** verifies the existing graph schema, graph metadata/provenance marker, extension binary/version, exact graph/vector paths and required LanceDB collections; it opens existing stores without creating missing resources. Missing or incompatible resources fail closed. It must not delete WAL files, run Ladybug migrations, download extensions, create LanceDB collections, or create directories as a side effect of ordinary recall/remember.
+
+This adapter boundary must preserve the existing MemoryGateway owner/tenant/dataset authorization, journal, lock, source-attribution and recovery contracts. Alice's autonomous repair authority applies to her memory data and derived stores only within the reviewed dataset scope; it does not authorize an implicit schema upgrade, package installation, extension download or host-level provisioning.
+
+The exact Ladybug catalog queries and bundled-extension resolution must be tested against the installed pinned Ladybug build before implementation is accepted. LanceDB's local open semantics and the exact collection inventory must likewise be verified against the pinned LanceDB version. Do not infer either from a different Cognee release or its current default branch.
+
+**Status:** source-level blockers confirmed; no adapter patch, provider change, host configuration, database change or runtime operation was performed. This is a design gate, not a claim that the embedded backend is ready.
