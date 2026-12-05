@@ -37,17 +37,15 @@ References:
 Upstream Lance now documents a supported pre-Haswell source-build baseline. Ivy Bridge supports the x86-64-v2 instruction baseline; it does not support the default Haswell baseline.
 
 1. Confirm the host CPU flags include the complete x86-64-v2 baseline. Do not infer this only from the CPU model.
-2. Obtain the exact LanceDB 0.39.0 source distribution and verify its published hash.
-3. Inspect its Rust/Cargo build configuration and bundled Lance core version.
-4. Build the 0.39.0 wheel from source using the documented lower baseline:
-   `RUSTFLAGS="-C target-cpu=x86-64-v2" maturin build --release`.
-   Verify no package-specific Cargo configuration overrides this baseline.
+2. Obtain the exact upstream source tree at the official LanceDB tag `v0.39.0`. The PyPI lock entry contains wheels but no source-distribution artifact, so do not assume `pip download --no-binary` can provide the source.
+3. Inspect the tag's Rust/Cargo build configuration and bundled Lance core version. The tag pins Lance 12.0.0 and declares Rust 1.91.0 as its minimum toolchain.
+4. Build from the `python/` directory at that tag using the documented lower baseline: `RUSTFLAGS="-C target-cpu=x86-64-v2" maturin build --release`. The tag's `.cargo/config.toml` explicitly sets Haswell for x86-64 Linux, so verify that the environment `RUSTFLAGS` override is actually applied in the build log/artifacts; do not assume it.
 5. Inspect the resulting wheel's native extension and metadata. Confirm it still reports LanceDB 0.39.0 and preserves the expected Python API.
 6. Check the embedded Lance core against Cognee 1.6.11's pinned `pylance==12.0.x` expectation. Cognee documents that LanceDB 0.39.x bundles Lance 12.0 and pairs it with pylance 12.0.x for bounded compaction. Do not mix core versions.
 7. Install only in a disposable project environment on Debian, then verify import, SIMD selection and a minimal local table create/write/read/delete round trip. The user performs and reports these runtime checks.
 8. Only after those checks, test Cognee's native LanceDB adapter against a disposable Cognee dataset.
 
-The source build needs a Rust toolchain, maturin and Protocol Buffers compiler (`protoc`); it may take time and is not guaranteed until built and tested on the target.
+The source build needs Rust 1.91.0 or newer, maturin, Protocol Buffers compiler (`protoc`) and the native build toolchain (C/C++ compiler, linker and required system development libraries); it may take time and is not guaranteed until built and tested on the target.
 
 ## PGVector comparison and fallback
 
