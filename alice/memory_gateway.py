@@ -314,6 +314,7 @@ async def _snapshot_source_files(
 
 async def _verify_source_file_cleanup(
     snapshot: dict[UUID, tuple[str, ...]],
+    data_root: str | Path,
 ) -> dict[str, Any]:
     """Verify shared references and file presence without unlinking any file."""
     import os
@@ -355,6 +356,7 @@ async def _verify_source_file_cleanup(
             parsed = urlsplit(location)
             candidate = Path(os.path.normpath(unquote(parsed.path)))
             try:
+                validate_memory_path(candidate, data_root, expected_kind="file")
                 mode = candidate.lstat().st_mode
             except FileNotFoundError:
                 mode = None
@@ -1127,11 +1129,16 @@ class MemoryGateway:
                 await _reconcile_deleted_item_evidence(
                     dataset_id, data_id, user, owner_authorized.context.tenant_id
                 )
-                file_cleanup = await _verify_source_file_cleanup(source_file_snapshot or {})
+                if not isinstance(receipt, dict):
+                    raise MemoryGatewayError(
+                        "Cognee returned an invalid source-deletion receipt."
+                    )
+                file_cleanup = await _verify_source_file_cleanup(
+                    source_file_snapshot or {}, owner_authorized.storage.data_root_directory
+                )
                 receipt["source_file_cleanup"] = file_cleanup["status"]
                 receipt["source_file_cleanup_details"] = file_cleanup
                 if (
-                    not isinstance(receipt, dict)
                     or receipt.get("status") != "success"
                     or receipt.get("data_record_found") is not True
                     or receipt.get("data_remaining") is not False
@@ -1158,6 +1165,23 @@ class MemoryGateway:
                     ):
                         raise MemoryGatewayError(
                             "The selected dataset authorization changed before deletion."
+                        )
+                    from .memory_recovery import _inspect_dataset_recovery_sync
+
+                    delete_report = await asyncio.to_thread(
+                        _inspect_dataset_recovery_sync, dataset_id
+                    )
+                    delete_components = delete_report.get("components", {})
+                    if (
+                        delete_components.get("source_scope_consistent") is not True
+                        or delete_components.get("source_inventory_consistent") is not True
+                        or delete_components.get("access_control") != "valid"
+                        or delete_components.get("storage_metadata") != "valid"
+                        or delete_components.get("source_paths") != "safe"
+                    ):
+                        raise MemoryGatewayError(
+                            "The dataset source ownership, ACL, metadata or paths "
+                            "could not be verified before item deletion."
                         )
                     await _verify_active_memory_store(dataset_id, user)
                     return await delete_selected_item()
@@ -1484,7 +1508,7 @@ class MemoryGateway:
                     from .memory_recovery import _remove_dropped_graph_files
                     _remove_dropped_graph_files(locked_authorized, dataset_id)
                     await _verify_dataset_relational_cleanup(dataset_id)
-                    file_cleanup = await _verify_source_file_cleanup(source_file_snapshot)
+                    file_cleanup = await _verify_source_file_cleanup(source_file_snapshot, locked_authorized.storage.data_root_directory)
 
                 if file_cleanup["status"] == "pending":
                     return {
@@ -1714,7 +1738,7 @@ class MemoryGateway:
                         item_id: source_file_snapshot[item_id]
                         for item_id in set(target_ids)
                     }
-                    file_cleanup = await _verify_source_file_cleanup(removed_snapshot)
+                    file_cleanup = await _verify_source_file_cleanup(removed_snapshot, owner_authorized.storage.data_root_directory)
                     if file_cleanup["status"] == "pending":
                         return {
                             "status": "partial",
@@ -1849,7 +1873,7 @@ class MemoryGateway:
                         item_id: source_file_snapshot[item_id]
                         for item_id in set(target_ids) - remaining_ids
                     }
-                    file_cleanup = await _verify_source_file_cleanup(removed_snapshot)
+                    file_cleanup = await _verify_source_file_cleanup(removed_snapshot, owner_authorized.storage.data_root_directory)
                     if remaining_ids & set(target_ids):
                         return partial_result(
                             remaining_ids,
