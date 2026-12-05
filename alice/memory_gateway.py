@@ -1595,6 +1595,13 @@ class MemoryGateway:
                     raise MemoryGatewayError(
                         "Every source memory item must exist in the selected Alice-owned dataset."
                     )
+                source_file_snapshot = await _snapshot_source_files(
+                    dataset_id,
+                    user,
+                    owner_authorized.context.tenant_id,
+                    owner_authorized.storage.data_root_directory,
+                    set(source_ids),
+                )
 
                 await _verify_active_memory_store(dataset_id, user)
                 from cognee.api.v1.remember.remember import remember as cognee_remember
@@ -1703,6 +1710,23 @@ class MemoryGateway:
                         dataset_id, removed_id, user, owner_authorized.context.tenant_id
                     )
                 if not deletion_problem and not (remaining_ids & set(target_ids)):
+                    removed_snapshot = {
+                        item_id: source_file_snapshot[item_id]
+                        for item_id in set(target_ids)
+                    }
+                    file_cleanup = await _verify_source_file_cleanup(removed_snapshot)
+                    if file_cleanup["status"] == "pending":
+                        return {
+                            "status": "partial",
+                            "dataset_id": str(dataset_id),
+                            "dataset_name": dataset_name,
+                            "replacement_item_id": str(replacement_id),
+                            "removed_item_ids": [str(item_id) for item_id in target_ids],
+                            "retained_existing_item_ids": retained_ids,
+                            "source_file_cleanup": file_cleanup,
+                            "recovery": "unreferenced_source_file_preserved",
+                            "recovered_rebuild": False,
+                        }
                     return {
                         "status": "replaced" if len(source_ids) == 1 else "merged",
                         "dataset_id": str(dataset_id),
@@ -1710,6 +1734,7 @@ class MemoryGateway:
                         "replacement_item_id": str(replacement_id),
                         "removed_item_ids": [str(item_id) for item_id in target_ids],
                         "retained_existing_item_ids": retained_ids,
+                        "source_file_cleanup": file_cleanup,
                     }
 
                 # A Cognee delete can fail after changing one backend, or its
@@ -1721,6 +1746,7 @@ class MemoryGateway:
                     *,
                     recovery_status: str,
                     recovered_rebuild: bool,
+                    source_file_cleanup: dict[str, Any] | None = None,
                 ) -> dict[str, Any]:
                     removed = [
                         str(item_id) for item_id in target_ids
@@ -1739,6 +1765,7 @@ class MemoryGateway:
                         "retained_existing_item_ids": retained_ids,
                         "recovery": recovery_status,
                         "recovered_rebuild": recovered_rebuild,
+                        "source_file_cleanup": source_file_cleanup,
                         "message": (
                             "The replacement is retained. The listed source IDs "
                             "remain in the dataset; derived memory was rebuilt only "
@@ -1818,11 +1845,24 @@ class MemoryGateway:
 
                     await rebuild_dataset_from_sources(dataset_id, user)
                     remaining_ids = await existing_source_ids()
+                    removed_snapshot = {
+                        item_id: source_file_snapshot[item_id]
+                        for item_id in set(target_ids) - remaining_ids
+                    }
+                    file_cleanup = await _verify_source_file_cleanup(removed_snapshot)
                     if remaining_ids & set(target_ids):
                         return partial_result(
                             remaining_ids,
                             recovery_status="rebuilt_with_sources_retained",
                             recovered_rebuild=True,
+                            source_file_cleanup=file_cleanup,
+                        )
+                    if file_cleanup["status"] == "pending":
+                        return partial_result(
+                            remaining_ids,
+                            recovery_status="unreferenced_source_file_preserved",
+                            recovered_rebuild=True,
+                            source_file_cleanup=file_cleanup,
                         )
 
                     return {
@@ -1833,6 +1873,7 @@ class MemoryGateway:
                         "removed_item_ids": [str(item_id) for item_id in target_ids],
                         "retained_existing_item_ids": retained_ids,
                         "recovered_rebuild": True,
+                        "source_file_cleanup": file_cleanup,
                     }
                 except Exception:
                     remaining_ids = await existing_source_ids()
