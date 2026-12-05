@@ -98,3 +98,24 @@ Neither global operation may be registered as an Alice tool, called by the Gatew
 - Implement the required graph/vector interface methods with Alice-owned semantics; do not subclass upstream adapters if inherited initialization or lifecycle methods reintroduce unsafe behavior.
 - Preserve dataset handler cache eviction and exact-path deletion for authorized dataset removal.
 - Inspect the actual locked wheel and run later disposable-store integration acceptance before runtime registration. No runtime guard is relaxed by this inspection.
+
+
+## Alice Gateway and dataset-context integration gaps
+
+The current Alice implementation has additional integration assumptions that must be resolved before replacing the upstream adapters:
+
+1. `MemoryGateway._verify_active_memory_store()` enters Cognee's `set_database_global_context_variables(dataset_id, user.id)`, resolves the unified graph/vector engines, and requires the exact upstream class names/modules `LadybugAdapter` and `LanceDBAdapter`. It also checks a list of graph-provenance methods. An Alice-owned adapter will be rejected until this gate is changed to verify an Alice adapter marker/version and explicit capability set instead of upstream class identity.
+2. `MemoryGateway._create_dataset_locked()` is an explicit dataset-creation flow: it creates the private Dataset/ACL records, validates expected paths, calls `get_or_create_dataset_database()`, then verifies the store. This is the correct place to coordinate explicit physical-store/schema provisioning.
+3. The same Cognee context manager is also entered by ordinary verification and memory requests. Upstream `set_database_global_context_variables()` documents that, when backend access control is enabled, it looks up the DatasetDatabase row and provisions graph/vector databases through the handlers on first use. Thus a missing row during a recall/ordinary request can trigger provisioning unless Alice checks it first or the handler rejects provisioning outside the explicit creation context.
+4. The current Alice factory patch forwards Cognee's per-dataset graph/vector configuration to community adapter constructors (paths, provider, subprocess settings, handlers, limits). It does not itself carry the complete `AuthorizedMemoryContext` proof object. The future Alice adapter needs an explicit trusted context bridge, or an equally strong derivation/verification against the active Cognee dataset context, before it can calculate `allowed_root` and accept a worker path. It must not infer owner scope from an arbitrary model argument or unverified path string.
+5. The current MemoryGateway invokes the public `cognee.remember()` and public `cognee.recall()` wrappers. The recall wrapper's operation record and telemetry/search-history side effects remain part of the active integration path; the Gateway currently relies on its runtime configuration and database privilege checks. Any switch to the narrower internal `authorized_search()` path would be a separately reviewed behavior change, not an automatic consequence of adapter replacement.
+
+### Required context and provisioning sequence
+
+- Before any ordinary request enters Cognee's dataset context, Alice must verify that the exact Dataset row, DatasetDatabase row, owner, tenant, ACL and four graph/vector provider-handler fields already exist and match the authorized scope. Missing or contradictory state must stop; it must not fall through to Cognee's automatic first-use provisioning.
+- During explicit Alice dataset creation, a request-scoped, non-model-selectable provisioning context may authorize the handlers to create only that dataset's two stores. It should be bound to the authorized owner UUID, tenant UUID, dataset UUID, canonical system root and expected paths, and cleared on exit.
+- The adapter factory must require this context and bind its worker to the exact owner-root path. If the adapter cannot obtain and verify that proof, construction fails closed.
+- New Ladybug schema and LanceDB collections must be provisioned through explicit memory-storage operations. These are part of Alice's autonomous memory lifecycle, not server administration, but they must not occur as side effects of ordinary recall or an untrusted collection name.
+- After provisioning, the normal adapter path is verification-only for schema/catalog and collection existence. Runtime construction must not silently initialize, migrate or repair stores.
+
+This is a pre-implementation contract. No context bridge, adapter marker, handler gate or Gateway change has been implemented yet.

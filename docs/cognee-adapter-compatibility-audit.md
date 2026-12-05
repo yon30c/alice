@@ -100,3 +100,10 @@ The source inspection also distinguishes three different lifecycles:
 - `prune_system()` is explicitly documented upstream as unsuitable for API exposure because it has no permission checks and can delete every dataset's graph/vector stores and optional metadata/cache. `prune_data()` removes the configured data root. Neither is an acceptable Gateway operation.
 
 The full source-level path inventory, including the explicit provisioning requirement for new Ladybug schema and LanceDB collections, is in [the lifecycle inspection](cognee-ladybug-lancedb-call-path-inspection.md).
+
+
+## Follow-up: Alice Gateway integration gates
+
+The source inspection of Alice's current Gateway found that `_verify_active_memory_store()` requires the exact upstream Ladybug/LanceDB adapter classes and enters Cognee's dataset context while doing so. It must be updated to require Alice-owned adapter markers/capabilities when those adapters are implemented. More importantly, Cognee's `set_database_global_context_variables()` automatically provisions graph/vector stores through the handlers when the DatasetDatabase row is missing. Alice must verify that row before ordinary recall/write context entry, and handler provisioning must require a request-scoped explicit dataset-creation context. The factory-context patch forwards Cognee's per-dataset config but does not carry Alice's `AuthorizedMemoryContext`; a trusted context bridge is still required for owner-root validation and worker construction.
+
+The current Gateway also calls the public `cognee.remember()` and `cognee.recall()` APIs. Their operation-record and telemetry/history behavior must remain part of the reviewed runtime contract unless a separate, deliberate switch to narrower internal calls is approved. See [the lifecycle inspection](cognee-ladybug-lancedb-call-path-inspection.md) for the exact sequence and required gates.
