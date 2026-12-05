@@ -1,6 +1,6 @@
 # Cognee integration simplification audit
 
-**Status:** source audit completed on 2026-12-05. This document records the current repository state and the simplification direction. No tests, Cognee runtime operations, server changes, database changes or personal-memory changes were performed.
+**Status:** updated 2026-12-05 after disposable native Cognee validation. Repository source review and user-run runtime checks are distinguished below. No tests were run by the assistant and no production server, database, or personal-memory state was changed.
 
 ## 1. Confirmed target
 
@@ -23,10 +23,11 @@
 
 ### Cognee Gateway
 
-- `alice/memory_gateway.py` is approximately 150 KB. It already calls Cognee's high-level `remember()` and `recall()` APIs, but also directly uses numerous Cognee internal models, database functions, provenance APIs, ACL logic, lifecycle journaling, file snapshots, cleanup, routing and search-history internals.
+- `alice/memory_gateway.py` was approximately 150 KB / 3,171 lines at the start of this review. It calls Cognee's high-level `remember()` and `recall()` APIs but also implements extensive custom authorization, SQL catalog checks, provenance deletion, lifecycle journaling, file snapshots, cleanup, routing, search-history handling, store inspection, rebuild and repair workflows.
 - The Gateway's runtime check insists on Cognee's native `LadybugAdapter` and `LanceDBAdapter` classes and rejects shared-Ladybug-lock/subprocess mode.
-- The Gateway currently implements much more policy and lifecycle machinery than is justified by a first direct integration. The desired end state is a thin Gateway that invokes Cognee and adds only the minimum Alice-specific identity/context handling and result adaptation that tests prove necessary.
-- Do not rewrite the Gateway destructively before a direct Cognee path is demonstrated. First establish a disposable native Cognee remember/recall round trip, then remove obsolete paths safely.
+- The Gateway currently implements much more policy and lifecycle machinery than is justified by the validated native path. The desired end state is a thin Gateway that invokes Cognee and adds only the minimum Alice-specific identity/context handling and result adaptation that a concrete requirement proves necessary.
+- The first simplification commit removed Alice's monkey patch of the private `cognee_db_workers._kuzu_helpers` functions. The bundled Ladybug JSON extension was independently loaded from the installed package, and native `LadybugAdapter` creation succeeded; Cognee's native loader should be used instead of mutating private helpers.
+- Keep the explicit owner identity and canonical storage boundary under review, but remove duplicate store/provenance/recovery logic where native Cognee operations cover the lifecycle.
 
 ### Custom workers, proxies and factory patch
 
@@ -64,16 +65,23 @@
 | Large ACL/bootstrap/preflight framework | Simplify after direct test | More machinery than the current integration requires |
 | Targeted safeguards | Add only when demonstrated | Proportional to actual failure modes |
 
-## 4. Direct integration acceptance sequence
+## 4. Runtime validation already completed by the user
 
-1. Run the new configuration-only smoke gate in the disposable Python environment. It applies Cognee's public root/subprocess setters and verifies the effective LadybugDB/LanceDB configuration. It does not connect to PostgreSQL or create engines/datasets. The helper is additive and is not wired into the active MemoryGateway.
-2. Retain the LanceDB 0.39.0 CPU-compatible build for the i7-3770, which lacks AVX2. The user has already validated imports and basic LanceDB vector CRUD/search in the disposable venv.
-3. Prepare a dedicated disposable PostgreSQL database and test identity; then test native Cognee dataset creation, ingestion, persistence and recall without using the active database or personal dataset.
-4. Verify local Ollama is used for generation and embeddings and that no cloud provider is selected.
-5. Test update/replace, exact-item deletion, derived-memory reset/rebuild and dataset deletion against disposable data.
-6. Record actual behavior and failures. Add a targeted Alice safeguard only where a reproducible issue justifies it; simplify/remove duplicate workers, proxies and lifecycle machinery where native Cognee covers the requirement.
-7. Enable the simplified Gateway only after the user validates the complete local acceptance sequence.
+All operations below used the disposable Cognee environment, temporary PostgreSQL database, and test identity; they did not use Alice's production memory.
 
-## 5. Validation boundary
+1. Cognee 1.6.11, LanceDB 0.39.0, and Lance 12.0.0 imported successfully in the Python 3.13.5 disposable environment. The LanceDB/Pylance CPU-compatible wheels passed import, dependency checks, and a basic vector insert/search check on the i7-3770.
+2. Native `LadybugAdapter` and `LanceDBAdapter` instances were created with subprocess mode disabled.
+3. Native `cognee.remember()` followed by `cognee.recall()` completed; recall returned the expected LadybugDB/LanceDB architecture fact.
+4. Native `cognee.forget(dataset=..., user=...)` deleted the exact test dataset. A subsequent read-only check confirmed that the dataset row was absent and the test user remained active.
+5. The local Ladybug JSON extension was found and loaded from the installed bundled extension path. No Alice monkey patch is required for this tested environment.
 
-This audit is based on repository source and lockfile inspection only. It does not establish that Cognee, LadybugDB or LanceDB imports or runs successfully on Debian. No tests were executed, no Cognee package was imported, no database or dataset was opened, and no server or personal-memory state was changed.
+These checks validate the basic native create/recall/dataset-forget path. They do **not** validate native upsert/replacement semantics, exact-item deletion, or automatic recovery after an interrupted/partially completed ingestion or deletion.
+
+## 5. Remaining simplification and validation boundary
+
+- Simplify `MemoryGateway` around the operations Alice actually needs: remember, recall, inspect/list existing memories where useful, forget one item, and forget the personal dataset. Cognee remains responsible for graph/vector derivation and its own native lifecycle.
+- Remove custom pending-cleanup journals, mandatory reconciliation/rebuild workflows, private adapter introspection, and direct graph/vector manipulation unless a concrete, reproducible failure demonstrates a missing Cognee capability.
+- Alice has one personal user. Multiuser isolation workflows and cross-user recovery are not product requirements. Keep only the identity binding Cognee needs to associate Alice's memories with the correct user.
+- `remember()` is an ingestion/add operation, not a proven upsert. Do not claim that it automatically replaces an older memory. Until native replacement behavior is established from Cognee's API, a correction can be expressed as a new memory plus a separately scoped forget operation; do not make this a custom transactional subsystem.
+- Native happy-path tests do not prove rollback or automatic recovery after partial failures. On uncertain outcomes, report the error and inspect the actual native dataset state before retrying; do not replay mutations blindly.
+- The assistant did not execute tests. The runtime checks above were executed by the user in the disposable environment. No production server, database, or personal-memory state was changed.
