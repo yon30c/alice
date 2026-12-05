@@ -36,3 +36,18 @@ Pinned runtime versions are Cognee 1.6.11 and LanceDB 0.39.0. Alice's spawn-safe
 7. Keep dataset provisioning/deletion separate from ordinary memory resolution and operations.
 
 No runtime enablement is permitted until all stages are implemented and the user validates the full suite on Debian.
+
+
+## Provenance and semantic worker capabilities (pending)
+
+The current Ladybug worker's generic `execute(query, params)` operation is limited to a validated database connection handle but is not a semantic read-only or operation allowlist. The current LanceDB table `delete(predicate)` accepts a predicate string and does not independently inject or enforce a dataset ownership filter. These interfaces must not be treated as complete security boundaries.
+
+Before adapter registration, replace generic raw query/delete requests with typed operations or a reviewed policy enforcing:
+- exact dataset and source-ref ownership,
+- allowed graph/vector operations,
+- no implicit table/schema creation, migration, drop, compaction or global prune,
+- refcounted shared-artifact deletion,
+- pipeline-run-scoped rollback,
+- explicit reporting of deferred/best-effort cleanup.
+
+The physical graph and vector store deletion handlers run sequentially and are not transactionally atomic. A dataset deletion workflow therefore needs durable progress and exact-dataset recovery. No such workflow is implemented by this worker contract yet.

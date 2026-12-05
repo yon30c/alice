@@ -119,3 +119,63 @@ The current Alice implementation has additional integration assumptions that mus
 - After provisioning, the normal adapter path is verification-only for schema/catalog and collection existence. Runtime construction must not silently initialize, migrate or repair stores.
 
 This is a pre-implementation contract. No context bridge, adapter marker, handler gate or Gateway change has been implemented yet.
+
+
+## Follow-up: provenance ownership, deletion ordering and rollback
+
+### Source-reference ownership model
+
+Cognee's graph-provenance path uses stable source refs for both document and chunk ownership:
+
+- v1 document key: `source_ref:v1:<dataset UUID>:<data UUID>`
+- v2 chunk key: `chunk_source_ref:v2:<dataset UUID>:<data UUID>:<chunk UUID>`
+- rollback attachment: `source_run_ref:v1:<pipeline-run UUID>:<source-ref key>`
+
+A document delete must select its v1 key AND all v2 chunk keys for that exact dataset/document. Selecting only the v1 key strands chunk-owned graph artifacts. A rollback must select only the refs newly attached by the exact pipeline run.
+
+### Graph-provenance deletion algorithm
+
+Cognee's unified `execute_source_ref_removal()` snapshots matching graph nodes/edges and partitions them by remaining owners:
+
+- If another source ref remains, remove only the targeted refs; preserve the graph artifact and its vector row.
+- If no source ref remains, delete the corresponding vector points first, then hard-delete the graph node/edge.
+- Keep source refs on unowned graph artifacts until the hard delete succeeds. If graph deletion fails after vector deletion, retry can rediscover the still-provenanced graph artifact and repeat the idempotent vector delete.
+- Shared `EdgeType` relationship vectors/nodes are deleted only when no surviving edge uses the same relationship text.
+- NodeSet tags are reconciled after hard deletion. Some of these post-delete cleanup steps are explicitly best-effort/non-fatal.
+
+This ordering is retry-oriented, not a cross-store transaction. It requires the graph adapter to implement source-ref reads, selective ref removal, node/edge hard deletes, metadata markers, edge-text checks, and NodeSet tag operations with exact semantics. The current Alice Ladybug worker exposes only database/connection lifecycle, extension loading and a generic query operation; its current proxy has no typed provenance or graph-interface methods. It is therefore not yet a complete implementation of the required contract.
+
+### Legacy relational-ledger deletion
+
+Unmarked legacy graphs take a different path. Cognee authorizes the user for the exact dataset, snapshots data-related nodes/edges and their shared ownership, deletes graph/vector artifacts considered unique, removes relational ownership rows, then reconciles shared slug and NodeSet tags. A deletion implementation must preserve the distinction between:
+- a graph artifact uniquely owned by the deleted document,
+- a shared slug that remains because another document/dataset owns it,
+- NodeSet membership tags that must be removed from surviving shared slugs when their dataset anchor disappears.
+
+The legacy cleanup path has non-fatal graph/vector tag-reconciliation branches. Alice should not silently report full cleanup success if it needs stronger integrity guarantees; the adapter/Gateway contract must distinguish a completed deletion from a deletion with deferred cleanup.
+
+### Pipeline rollback
+
+The graph-provenance rollback path reads affected data IDs before removing run refs, determines which documents completed durably, calls `rollback_by_pipeline_run_id(run_id, keep_data_ids)`, then resets only the unfinished documents' pipeline status and preserves edge evidence for completed documents. The legacy path selects graph ledger rows by exact pipeline run and dataset, excludes shared graph artifacts, deletes unique graph/vector rows first, and only then commits relational ledger/status cleanup.
+
+Important implications:
+- Rollback is not equivalent to deleting the dataset or all data from a collection.
+- It needs run-ref lookup, source-ref detachment, refcounted hard deletion and precise per-item completion handling.
+- A partial rollback must be retryable without deleting artifacts from earlier runs or completed items.
+- The current Alice workers do not expose the required graph provenance or rollback operations, and the current vector worker's generic delete operation does not independently enforce a dataset predicate.
+
+### Physical dataset deletion is not atomic across the two stores
+
+Cognee's Ladybug handler evicts cached graph engines and removes the graph file plus lock/WAL companions. Its LanceDB handler separately evicts cached vector engines and removes the dataset store directory. The dataset deletion function calls graph-handler deletion and then vector-handler deletion before committing relational metadata.
+
+Those filesystem operations cannot participate in one relational transaction. If graph-store removal succeeds but vector-store removal fails, the metadata transaction can roll back while the graph store is already gone. The operation must therefore be treated as a recoverable multi-step lifecycle, not an atomic delete. Alice needs a durable deletion intent/state or an equivalent reconciliation procedure that can resume the exact dataset deletion without touching sibling datasets. The current handlers are not sufficient proof of all-or-nothing deletion.
+
+### Newly identified worker boundary issue
+
+The current Alice Ladybug worker accepts a generic query string and passes it directly to `connection.execute()`. The current LanceDB worker accepts an arbitrary delete predicate string and executes it against the opened table. These operations are bounded to a validated store/table handle, but the worker protocol itself does not enforce semantic read/write capabilities, source-ref ownership, dataset predicates, or prohibition of schema/DDL operations.
+
+This is not a claim that the current Gateway exposes these strings to the model. It is a finding about the worker boundary: a compromised or incorrectly implemented parent adapter could issue broader operations than the documented capability intent. Before these workers are treated as a security boundary, replace generic raw-query/delete requests with typed operations or add a reviewed statement/predicate policy that enforces the same constraints. Keep owner-root and store-inode validation as independent path controls.
+
+## Updated implementation gate
+
+The adapters cannot be implemented safely by adding only method-name shims. The graph adapter must expose the exact provenance and legacy graph semantics needed by the selected Cognee deletion mode. The vector adapter must preserve the DataPoint schema, collection ownership rules and exact deletion predicates. Both must surface partial cleanup/recovery state. Physical dataset deletion needs its own resumable lifecycle. Until those capabilities exist and are verified against the pinned artifact, do not register the adapters or relax Gateway guards.
