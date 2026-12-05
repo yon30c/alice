@@ -1,6 +1,6 @@
 # Cognee 1.6.11 embedded worker implementation gates
 
-**Status:** Alice-owned Ladybug and LanceDB workers, a shared fail-closed parent session, and restricted parent-side proxy interfaces are implemented in source. Cognee adapters/factories and runtime enablement remain disabled. No tests were run, no installed Cognee package was patched, and no host/database/runtime state was changed.
+**Status:** Alice-owned Ladybug and LanceDB workers, a shared fail-closed parent session, and restricted parent-side proxy interfaces are implemented in source. A source-level adapter compatibility audit is documented in [Cognee adapter compatibility audit](cognee-adapter-compatibility-audit.md). Cognee adapters/factories and runtime enablement remain disabled. No tests were run, no installed Cognee package was patched, and no host/database/runtime state was changed.
 
 ## Parent-side proxies
 
