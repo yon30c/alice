@@ -28,11 +28,11 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 
 ## ADR-004 — Long-term memory
 
-**Decision:** use Cognee behind a MemoryGateway; use SQLite for Alice-owned conversation and transactional state.
+**Decision:** use Cognee directly through its native APIs and native storage adapters: LadybugDB for graph memory and LanceDB for vector memory. PostgreSQL may serve Cognee's relational metadata if required; it is not the vector backend. Use SQLite for Alice-owned conversation and transactional state.
 
-**Reason:** separate knowledge/memory processing from reliable session and approval records.
+**Reason:** delegate memory processing and storage to the mature external component instead of maintaining parallel database adapters and memory orchestration.
 
-**Open item:** verify the current PostgreSQL/PGVector + Neo4j storage configuration end to end, including persistence and local-only inference. Do not assume defaults are local.
+**Constraint:** Alice keeps only a thin integration boundary. Add operation-specific safeguards only when direct integration tests demonstrate a concrete need. Neo4j and PGVector are not selected memory backends.
 
 ## ADR-005 — API and tool interoperability
 
@@ -62,13 +62,15 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 
 ## ADR-009 — Reproducible local A1 integration
 
-**Decision:** pin `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11` as direct A1 dependencies. Use uv for the isolated environment and generate the transitive lockfile on the target Debian host.
+**Decision:** pin `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11` as direct A1 dependencies. Cognee's pinned transitive storage versions are LadybugDB 0.22.3 and LanceDB 0.39.0. Use uv for the isolated environment and generate the lockfile on the target Debian host.
 
-**Reason:** PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee is configured to use local Ollama for both generation and embeddings. The current host storage configuration uses PostgreSQL/PGVector for relational/vector data and Neo4j for graph storage; it supersedes the original embedded Ladybug/LanceDB proposal.
+**Reason:** PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee uses local Ollama for generation and embeddings, LadybugDB for graph storage and LanceDB for vector storage. PostgreSQL is retained only for Cognee relational metadata if required; it is not PGVector storage. The former Neo4j/PGVector configuration is superseded.
 
 **Constraints:** configure both Cognee providers explicitly to prevent default OpenAI routing; keep the existing models and Ollama service unchanged; verify the live embedding dimension before ingesting; do not claim A1 complete until the user supplies host output.
 
 ## ADR-010 — Explicit Cognee service identity and least-privilege memory access
+
+**Status:** superseded for memory-content autonomy and initial integration simplicity by ADR-012. Retain source findings as cautions, not as a requirement to build a parallel authorization framework.
 
 **Decision:** all Alice MemoryGateway operations must use an explicit, non-superuser Cognee service identity. The human user owns the personal tenant; the Alice service identity is only a tenant member. The service receives no tenant-administration capabilities and no role named `admin`. Dataset access is explicitly provisioned for the operations Alice actually needs.
 
@@ -86,6 +88,8 @@ See [Cognee authorization review](cognee-authorization-review.md) for source ref
 
 ## ADR-011 — Operator-controlled, recoverable Cognee bootstrap
 
+**Status:** superseded for Alice-owned memory lifecycle by ADR-012. Server, infrastructure, credentials and deployment administration remain operator-controlled; ordinary memory provisioning and management do not require human approval.
+
 **Decision:** Cognee identity, tenant, membership, dataset and ACL provisioning is a separate operator-controlled administrative workflow. It is not part of chat, a MemoryGateway request or a model-accessible tool. Bootstrap must be read-before-write, idempotent, serialized, phase-based and fail closed on conflicting or ambiguous state.
 
 **Identity model:** the human is a normal user and owner of the personal tenant. Alice is a distinct active non-superuser service user, an explicit tenant member but not owner, with `parent_user_id=NULL`, no `admin` role and no tenant-administration capabilities. Both explicit membership and active `tenant_id` selection must be verified.
@@ -99,3 +103,24 @@ See [Cognee authorization review](cognee-authorization-review.md) for source ref
 **Reason:** source inspection of Cognee 1.6.11 revealed default-user fallback, broad helper ACLs, tenant membership/selection separation, a non-atomic tenant creation sequence, raw API-key storage by default and an incomplete same-tenant sharing check. A repeatable reconciler is safer than a one-shot provisioning script.
 
 See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for state transitions, recovery and acceptance criteria, and [Cognee bootstrap preflight](cognee-bootstrap-preflight.md) for the strictly read-only first implementation step.
+
+
+## ADR-012 — Cognee-first memory integration and proportional safeguards
+
+**Decision:** connect Alice directly to Cognee 1.6.11 and use Cognee's native APIs and native LadybugDB/LanceDB adapters. Do not build custom graph/vector workers, query protocols, adapter factories or a second memory orchestration layer unless direct integration evidence requires a specific extension.
+
+**Storage:** LadybugDB 0.22.3 is the graph backend; LanceDB 0.39.0 is the vector backend. PostgreSQL may remain the relational metadata backend required by Cognee. Neo4j and PGVector are not selected memory backends.
+
+**Autonomy:** Alice may create, read, update, reorganize, consolidate and delete her own memories and datasets without human approval. Human approval remains reserved for administration of the host, infrastructure, services, credentials, permissions and deployment configuration.
+
+**Implementation constraints:**
+- Start with Cognee's public/high-level APIs and native backends.
+- Keep Alice's Gateway thin: request integration, identity/context handoff where required, and result adaptation.
+- Do not duplicate Cognee's memory processing, indexing, graph/vector orchestration or lifecycle behavior.
+- Do not add broad preventive security layers. If a direct integration test reveals a concrete risk or failure, add the smallest targeted safeguard at that operation.
+- Test against disposable datasets before using personal memory.
+- Resolve the pinned LanceDB 0.39.0 compatibility issue on the i7-3770 without silently changing the selected backend or lockfile versions.
+- Keep unvalidated custom workers, proxies, factory patches and bootstrap machinery disabled/frozen until the direct path is proven; remove them after confirming they are unnecessary.
+- Do not enable the Gateway runtime or claim compatibility until the user has run the local acceptance checks.
+
+**Reason:** Alice should reuse mature external tools and remain simple. The initial goal is to establish what Cognee already does correctly, then address demonstrated gaps rather than preemptively implementing a parallel memory platform.
