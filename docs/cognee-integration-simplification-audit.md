@@ -24,15 +24,15 @@
 ### Cognee Gateway
 
 - `alice/memory_gateway.py` began at 3,171 lines. The first simplification pass reduced it to 490 lines. The remaining Gateway exposes dataset listing, remember, recall, item listing/reading, exact-item forget, and dataset forget. It no longer contains custom recovery, replacement/merge, rebuild/repair, derived-store clearing, source-file cleanup journals, or graph provenance deletion.
-- The Gateway's runtime check insists on Cognee's native `LadybugAdapter` and `LanceDBAdapter` classes and rejects shared-Ladybug-lock/subprocess mode.
-- The Gateway currently implements much more policy and lifecycle machinery than is justified by the validated native path. The desired end state is a thin Gateway that invokes Cognee and adds only the minimum Alice-specific identity/context handling and result adaptation that a concrete requirement proves necessary.
+- `alice/cognee_native.py` verifies the effective LadybugDB/LanceDB provider and dataset handlers, local roots, embedded graph URL, and disabled subprocess/shared-lock settings through Cognee's public configuration API.
+- The active Gateway now loads one configured Cognee user and delegates dataset permissions to Cognee's native authorized-dataset helper. Its remaining custom work is bounded input/result handling and safe local source-file access.
 - The first simplification commits removed Alice's monkey patch of the private `cognee_db_workers._kuzu_helpers` functions. The bundled Ladybug JSON extension was independently loaded from the installed package, and native `LadybugAdapter` creation succeeded.
 - Item and dataset deletion now delegate to public `cognee.forget()` with explicit item/dataset IDs and user identity.
 - Remember and recall now use Cognee's public top-level APIs. Dataset listing uses Cognee's native authorized-dataset helper.
 - The Gateway no longer holds a global PostgreSQL advisory lock; Cognee owns its operation lifecycle.
 - Permanent memory ingestion now calls public `cognee.remember()` and relies on its native first-use dataset creation instead of manually creating Cognee Dataset/ACL rows.
 - The model-facing memory tools were reduced to seven essential operations. Custom recovery, replacement/merge, clear, rebuild, and repair tools were removed.
-- The explicit owner identity and canonical storage boundary remain under review. The remaining authorization/configuration layer is not yet considered minimal.
+- The single-user identity and local storage boundary are implemented in `memory_single_user.py`, `memory_storage.py`, and `cognee_native.py`; runtime validation of the reduced Gateway remains pending user-run disposable tests.
 
 ### Custom workers, proxies and factory patch
 
