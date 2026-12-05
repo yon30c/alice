@@ -83,6 +83,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [PostgreSQL catalog inspection offline tests](tests/test_cognee_bootstrap_preflight_db_catalog.py)
 - [DatasetDatabase graph/vector metadata offline tests](tests/test_cognee_bootstrap_preflight_records.py)
 - [Bootstrap planner offline tests](tests/test_cognee_bootstrap_planner.py)
+- [Pinned Cognee factory patch and application procedure](docs/cognee-downstream-patch.md)
+- [Pinned Cognee factory patch offline tests](tests/test_cognee_factory_patch.py)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -113,5 +115,6 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
 - Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
 - Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. A pure planner and preflight adapter fail closed on stale or contradictory evidence. The previous graph-only revision passed the complete 60-test offline suite and its schemas/config/report validation on 2026-12-02. The current revision pins and inspects both graph and vector `DatasetDatabase` provider/handler pairs; this vector-metadata expansion has not yet been run by the user. The adapter and planner still have no apply capability. End-to-end runtime validation, graph persistence and memory ingestion/retrieval remain pending.
+- The embedded memory-store audit found upstream Ladybug and LanceDB runtime provisioning side effects. A pinned downstream Cognee factory-context patch and a check/apply helper now preserve local graph/vector subprocess context for Alice-owned factories; see [patch procedure](docs/cognee-downstream-patch.md). The helper has offline fixture tests committed but not yet run. The patch remains separate from the installed Cognee package; no dependency or runtime was changed.
 - `uv.lock` must be generated on Debian and committed after dependency resolution.
 - A minimal FastAPI app now exposes `/health`, `/v1/models` and non-streaming `/v1/chat/completions` through the selected local Ollama model. This code has not yet been run on Debian; streaming, authentication, session persistence, Open WebUI network integration and Cognee memory remain pending. Regenerate `uv.lock` after the FastAPI/Uvicorn dependency addition. No container deployment or completed A1 validation is claimed.

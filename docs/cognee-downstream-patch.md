@@ -38,6 +38,18 @@ Then build/install Cognee from that patched source as a downstream deployment ar
 
 If upstream source differs, the helper fails closed. Do not use `git apply --3way`, force the patch, or relax the revision check; review the new upstream call path and create a separately reviewed patch.
 
+## Offline test coverage
+
+`tests/test_cognee_factory_patch.py` uses a disposable local Git fixture and does not import Cognee or access a database. It covers:
+
+- check-only verification leaves the source files byte-for-byte unchanged;
+- explicit application modifies the two factory files and a second check recognizes the complete applied state;
+- a mismatched Git revision is rejected;
+- a mismatched declared package version is rejected;
+- a partial patch state is rejected.
+
+These tests are committed for the user to run locally. They were not executed during repository work.
+
 ## Validation boundary
 
-The patch and helper have not been executed or tested in this change. The next implementation step should add offline tests for exact revision/version rejection, clean check-only behavior, partial-patch rejection, and successful application in a disposable source fixture. Runtime factory tests follow only after Alice-owned factories exist.
+The patch and helper have not been executed against a real Cognee checkout in this change. The offline fixture tests verify the helper's control flow and patch application mechanics, not the upstream source's runtime behavior. Before deployment, the helper must be run in check-only mode against a separate checkout of the exact pinned Cognee commit, reviewed, and only then explicitly applied. Build the patched Cognee artifact separately; no runtime factory or adapter should be enabled until the subsequent adapter/worker acceptance tests pass.
