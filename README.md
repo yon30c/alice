@@ -72,6 +72,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Native Cognee configuration smoke script](scripts/cognee_native_config_smoke.py)
 - [Single-user Cognee identity provisioning](docs/cognee-identity-provisioning.md)
 - [Identity provisioning command](scripts/provision_alice_memory_identity.py)
+- [Guarded final MemoryGateway smoke procedure](docs/cognee-memory-gateway-smoke.md)
+- [Final disposable MemoryGateway smoke runner](scripts/cognee_memory_gateway_smoke.py)
 - [Cognee adapter compatibility audit](docs/cognee-adapter-compatibility-audit.md)
 - [Cognee 1.6.11 Ladybug/LanceDB lifecycle inspection](docs/cognee-ladybug-lancedb-call-path-inspection.md)
 - [Exact Cognee wheel download and integrity inspector](scripts/inspect_cognee_wheel.py)
@@ -104,6 +106,7 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - Native `cognee.update()` was validated through the Gateway for incremental update and full rebuild, preserving the original source-item ID. The user also ran two controlled failure/retry checks; these are documented evidence, not a requirement to exhaustively inject hypothetical Cognee failures.
 - The single-user Gateway binds one configured non-superuser Cognee identity, delegates dataset permissions to Cognee, and keeps bounded input/result handling and safe local source-file access in Alice.
 - Unused custom Ladybug/LanceDB workers, proxies, their dedicated tests, and the unapplied downstream factory patch/helper have been removed. Historical worker/protocol documents remain for provenance only.
-- The targeted 20-test Gateway unit suite passed in the user's earlier revision. The latest identity-policy and runtime-configuration guards have not yet been run by the user; tests remain user-run on Debian.
+- The targeted 23-test Gateway/configuration suite passed before the latest reserved-email identity binding; the updated suite must be rerun by the user on Debian.
+- A final disposable MemoryGateway runner is prepared. It is pinned to the existing smoke PostgreSQL database and non-production Cognee identity, verifies remember/read/update/recall/forget/dataset deletion, and cleans up only its unique dataset. It has not yet been run.
 - The minimal, operator-only identity provisioning command is prepared. It creates or verifies one passwordless non-superuser Cognee user through Cognee's public API; it does not run migrations, create datasets, or alter host storage.
 - No production Cognee user, production memory, server configuration, or Gateway runtime has been changed or activated. The user must review and explicitly run identity provisioning, then separately approve production memory validation and Gateway activation.
