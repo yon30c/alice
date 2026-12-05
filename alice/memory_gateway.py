@@ -940,9 +940,27 @@ async def _recover_deleted_dataset_cleanup_intent(
                 operation.set_dataset(dataset_id)
                 await cognee_delete_dataset(dataset)
     else:
-        # A missing Dataset row is not enough on its own. Prove that every
-        # relational child is gone before treating the low-level deletion as
-        # reconciled and cleaning its deterministic store companions.
+        # A missing Dataset row is not enough on its own. Before touching
+        # history/evidence, prove the source and storage/ACL ownership records
+        # are already absent; those records cannot be safely inferred later.
+        from cognee.modules.data.models import (
+            DatasetConfiguration,
+        )
+        from cognee.modules.users.models import ACL, DatasetDatabase
+        async with db_engine.get_async_session() as session:
+            for model, column, label in (
+                (Data, Data.dataset_id, "source records"),
+                (DatasetDatabase, DatasetDatabase.dataset_id, "storage metadata"),
+                (ACL, ACL.dataset_id, "ACL records"),
+                (DatasetConfiguration, DatasetConfiguration.dataset_id, "dataset configuration"),
+            ):
+                remaining = await session.scalar(
+                    select(column).where(column == dataset_id).limit(1)
+                )
+                if remaining is not None:
+                    raise MemoryGatewayError(
+                        f"The deleted dataset still has relational {label}; cleanup was preserved."
+                    )
         from cognee.modules.search.dataset_routing import remove_dataset_routes
         await remove_dataset_routes(dataset_id, list(source_snapshot))
         from cognee.modules.search.operations import delete_dataset_search_history
