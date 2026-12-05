@@ -868,6 +868,11 @@ async def _recover_deleted_dataset_cleanup_intent(
             raise MemoryGatewayError("The pending dataset authorization changed.")
         async with dataset_lock(dataset_id):
             authorized = await _authorize_dataset(dataset_id)
+            if (
+                authorized.context.service_user_id != user.id
+                or authorized.context.tenant_id != tenant_id
+            ):
+                raise MemoryGatewayError("The pending dataset authorization changed under lock.")
             report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_id)
             components = report.get("components", {})
             safe_path_fields = (
