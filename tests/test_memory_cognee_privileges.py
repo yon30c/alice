@@ -64,7 +64,7 @@ class _AsyncConnection:
         self.statements.append(sql)
         if "server_version_num" in sql:
             return _Result(scalar=self.server_version_num)
-        if "set_config" in sql:
+        if "pg_catalog.set_config(" in normalized_sql:
             return _Result()
         if "FROM pg_catalog.pg_roles r" in normalized_sql and "WITH expected(" not in normalized_sql:
             return _Result(one=self.role)
