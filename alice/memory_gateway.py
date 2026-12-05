@@ -276,7 +276,10 @@ async def _snapshot_source_files(
             "The source-file snapshot could not prove every selected item belongs to Alice."
         )
 
-    root = Path(data_root).resolve(strict=True)
+    try:
+        root = Path(data_root).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        raise MemoryGatewayError("Alice's canonical data root could not be verified.") from None
     snapshot: dict[UUID, tuple[str, ...]] = {}
     for row in rows:
         locations: list[str] = []
@@ -360,9 +363,9 @@ async def _verify_source_file_cleanup(
                 mode = candidate.lstat().st_mode
             except FileNotFoundError:
                 mode = None
-            except OSError:
+            except (OSError, RuntimeError, ValueError):
                 raise MemoryGatewayError(
-                    "A source file could not be inspected after deletion."
+                    "A source file could not be safely inspected after deletion."
                 ) from None
 
             if mode is not None and not stat.S_ISREG(mode):
