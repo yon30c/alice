@@ -36,22 +36,15 @@ Until Cognee's native update semantics are independently established, Alice must
 
 This is not an atomic transaction. If either result is uncertain, Alice stops and reports the uncertainty rather than guessing or replaying a mutation.
 
-## 4. Alice-specific boundary retained for the next refactor
+## 4. Current single-user Gateway boundary
 
-The final model is one Cognee user: Alice. The current implementation has not yet caught up with that decision.
+The active Gateway now resolves one trusted Cognee user from `ALICE_MEMORY_USER_ID`. It configures the local LadybugDB/LanceDB adapters and loads that exact user. Missing, inactive, mismatched, and superuser identities fail closed; Cognee's implicit default-user fallback is never used.
 
-The current Gateway still resolves separate human, tenant, and service-user identities; opens a second read-only PostgreSQL connection; and requires a distinct runtime database role. The Cognee adapter repeats PostgreSQL privilege/schema audits and service-user tenant/role checks. These are legacy dual-principal controls, not requirements of the selected single-user product model.
+Dataset listing and selection use Cognee's native authorized-dataset helper with the operation's permission (`read`, `write`, or `delete`). Alice no longer maintains a separate human principal, service principal, tenant selector, read-only SQL authorization connection, or parallel dataset ACL validator in the active Gateway.
 
-The next implementation pass should:
+Alice-specific safeguards remain limited to bounded arguments/results, fixed local storage roots and backends, exact dataset/item selectors, and safe reads of bounded local text files. The HTTP Bearer key remains an independent API authentication boundary.
 
-- preserve Alice's HTTP Bearer authentication exactly as it is;
-- replace the human/service/tenant selector set with one trusted Cognee user ID;
-- load that user explicitly through Cognee and pass it to every native memory call;
-- retain Cognee's native dataset permission checks rather than recreating them in Alice;
-- retain bounded inputs/results, fixed local storage configuration, and safe path checks for individual source-file reads;
-- remove the separate read-only database connection and duplicate PostgreSQL privilege audit only after the new tests cover identity binding, dataset scoping, and refusal to use the default-user fallback.
-
-The Cognee user may still have its own internal tenant association. Alice does not need to maintain a separate human Cognee principal or multi-user isolation framework.
+The former `memory_identity.py`, `memory_db.py`, and `memory_cognee.py` implementations remain temporarily as unused legacy modules because their old tests have not yet been retired. The next cleanup pass should remove these modules and obsolete privilege tests after a final import/reference inventory.
 
 ## 5. Removed from the active Gateway surface
 
