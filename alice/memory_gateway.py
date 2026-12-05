@@ -1780,233 +1780,43 @@ class MemoryGateway:
         return await repair_dataset_derived_memory(dataset_ref)
 
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
-        """Forget one source item; rebuild the remaining dataset if an index is damaged."""
+        """Forget one exact source item through Cognee's native API."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
-        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
-        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
-            raise MemoryGatewayError(
-                "A previous cleanup intent remains pending; Alice could not safely start another deletion."
-            )
+
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
-            await _assert_no_pending_cleanup_intents(
-                user.id, owner_authorized.context.tenant_id, dataset_id
-            )
-            dataset_authorized = await _authorize_dataset(dataset_id)
-
-            from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
-
-            source_file_snapshot: dict[UUID, tuple[str, ...]] | None = None
-            cleanup_intent = None
-
-            async def delete_selected_item() -> dict[str, Any]:
-                nonlocal source_file_snapshot, cleanup_intent
-                await _verify_dataset_auxiliary_attribution(
-                    dataset_id, user, owner_authorized.context.tenant_id
-                )
-                if source_file_snapshot is None:
-                    source_file_snapshot = await _snapshot_source_files(
-                        dataset_id,
-                        user,
-                        owner_authorized.context.tenant_id,
-                        owner_authorized.storage.data_root_directory,
-                        {data_id},
-                    )
-                if cleanup_intent is None:
-                    from .memory_journal import create_cleanup_intent
-                    cleanup_intent = await create_cleanup_intent(
-                        owner_id=user.id,
-                        tenant_id=owner_authorized.context.tenant_id,
-                        dataset_id=dataset_id,
-                        operation_kind="forget_item",
-                        source_snapshot={
-                            "dataset_name": dataset_name,
-                            "items": [
-                                {
-                                    "data_id": str(item_id),
-                                    "locations": list(locations),
-                                }
-                                for item_id, locations in source_file_snapshot.items()
-                            ]
-                        },
-                    )
-                try:
-                    receipt = await cognee_datasets.delete_data(
-                        dataset_id=dataset_id,
-                        data_id=data_id,
-                        user=user,
-                        delete_dataset_if_empty=False,
-                    )
-                except Exception:
-                    # Cognee commits the Data row before best-effort evidence cleanup.
-                    # Reconcile only this exact item if that first commit succeeded.
-                    await _reconcile_deleted_item_evidence(
-                        dataset_id, data_id, user, owner_authorized.context.tenant_id
-                    )
-                    raise
-                if (
-                    not isinstance(receipt, dict)
-                    or receipt.get("status") != "success"
-                    or receipt.get("data_record_found") is not True
-                    or receipt.get("data_remaining") is not False
-                ):
-                    raise MemoryGatewayError(
-                        "Cognee did not confirm deletion of the selected source record."
-                    )
-                from .memory_journal import advance_cleanup_intent
-                cleanup_intent = await advance_cleanup_intent(
-                    cleanup_intent, phase="source_deleted"
-                )
-                await _reconcile_deleted_item_evidence(
-                    dataset_id, data_id, user, owner_authorized.context.tenant_id
-                )
-                cleanup_intent = await advance_cleanup_intent(
-                    cleanup_intent, phase="evidence_reconciled"
-                )
-                file_cleanup = await _verify_source_file_cleanup(
-                    source_file_snapshot or {}, owner_authorized.storage.data_root_directory
-                )
-                receipt["source_file_cleanup"] = file_cleanup["status"]
-                receipt["source_file_cleanup_details"] = file_cleanup
-                cleanup_intent = await advance_cleanup_intent(
-                    cleanup_intent,
-                    phase="files_verified" if file_cleanup["status"] == "verified" else "evidence_reconciled",
-                )
-                if file_cleanup["status"] == "verified":
-                    cleanup_intent = await advance_cleanup_intent(
-                        cleanup_intent, phase="completed", status="completed"
-                    )
-                if file_cleanup["status"] == "pending":
-                    return {
-                        **receipt,
-                        "status": "partial",
-                        "item_deletion_status": receipt.get("status"),
-                    }
-                return receipt
+            await _authorize_dataset(dataset_id)
 
             try:
-                from cognee.infrastructure.locks import dataset_lock
+                import cognee
 
-                async with dataset_lock(dataset_id):
-                    dataset_authorized = await _authorize_dataset(dataset_id)
-                    if (
-                        dataset_authorized.context.service_user_id != user.id
-                        or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
-                    ):
-                        raise MemoryGatewayError(
-                            "The selected dataset authorization changed before deletion."
-                        )
-                    from .memory_recovery import _inspect_dataset_recovery_sync
-
-                    delete_report = await asyncio.to_thread(
-                        _inspect_dataset_recovery_sync, dataset_id
-                    )
-                    delete_components = delete_report.get("components", {})
-                    if (
-                        delete_components.get("source_scope_consistent") is not True
-                        or delete_components.get("source_inventory_consistent") is not True
-                        or delete_components.get("access_control") != "valid"
-                        or delete_components.get("storage_metadata") != "valid"
-                        or delete_components.get("source_paths") != "safe"
-                    ):
-                        raise MemoryGatewayError(
-                            "The dataset source ownership, ACL, metadata or paths "
-                            "could not be verified before item deletion."
-                        )
-                    await _verify_active_memory_store(dataset_id, user)
-                    return await delete_selected_item()
+                result = await cognee.forget(
+                    data_id=data_id,
+                    dataset_id=dataset_id,
+                    user=user,
+                )
             except Exception:
-                # The first attempt may have failed before or during index
-                # cleanup. Replace only this dataset's derived stores, retry
-                # the source deletion, then rebuild every remaining source item.
-                try:
-                    from .memory_recovery import (
-                        _drop_dataset_derived_stores,
-                        _inspect_dataset_recovery_sync,
-                        rebuild_dataset_from_sources,
-                    )
+                raise MemoryGatewayError(
+                    "Cognee could not complete the requested memory deletion."
+                ) from None
 
-                    recovery_report = await asyncio.to_thread(
-                        _inspect_dataset_recovery_sync, dataset_id
-                    )
-                    recovery_components = recovery_report["components"]
-                    if recovery_components.get("source_paths") != "safe":
-                        raise MemoryGatewayError(
-                            "The selected dataset contains a source path outside Alice's dedicated data root."
-                        )
+            if not isinstance(result, dict) or result.get("status") not in {
+                "success",
+                "not_found",
+            }:
+                raise MemoryGatewayError(
+                    "Cognee did not return a confirmed result for the memory deletion."
+                )
 
-                    from cognee.infrastructure.locks import dataset_lock
+            return {
+                **result,
+                "dataset_name": dataset_name,
+            }
 
-                    async with dataset_lock(dataset_id):
-                        dataset_authorized = await _authorize_dataset(dataset_id)
-                        if (
-                            dataset_authorized.context.service_user_id != user.id
-                            or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
-                        ):
-                            raise MemoryGatewayError(
-                                "The selected dataset authorization changed before recovery."
-                            )
-                        locked_report = await asyncio.to_thread(
-                            _inspect_dataset_recovery_sync, dataset_id
-                        )
-                        locked_components = locked_report.get("components", {})
-                        if (
-                            locked_report.get("recovery") != "rebuild_available"
-                            or locked_components.get("access_control") != "valid"
-                            or locked_components.get("storage_metadata") != "valid"
-                            or locked_components.get("source_paths") != "safe"
-                            or locked_components.get("source_scope_consistent") is not True
-                        ):
-                            raise MemoryGatewayError(
-                                "The selected dataset no longer meets the recovery preflight."
-                            )
-                        await _verify_dataset_auxiliary_attribution(
-                            dataset_id, user, owner_authorized.context.tenant_id
-                        )
-                        await _drop_dataset_derived_stores(
-                            dataset_authorized, dataset_id
-                        )
-                        await _verify_active_memory_store(dataset_id, user)
-                        receipt = await delete_selected_item()
-
-                        remaining_report = await asyncio.to_thread(
-                            _inspect_dataset_recovery_sync, dataset_id
-                        )
-                        remaining_components = remaining_report["components"]
-                        if (
-                            remaining_report.get("recovery") != "rebuild_available"
-                            or remaining_components.get("source_scope_consistent") is not True
-                            or remaining_components.get("source_inventory_consistent") is not True
-                            or remaining_components.get("source_paths") != "safe"
-                            or remaining_components.get("source_files") != "verified"
-                        ):
-                            return {
-                                **receipt,
-                                "status": "partial",
-                                "item_deletion_status": receipt.get("status"),
-                                "recovered_rebuild": False,
-                                "recovery": "remaining_sources_unavailable",
-                                "message": (
-                                    "No se reconstruyó el índice porque no todos los "
-                                    "archivos originales restantes están disponibles. "
-                                    "Consulta item_deletion_status para conocer el resultado "
-                                    "de la eliminación del elemento; los demás registros "
-                                    "y archivos fuente no se eliminaron."
-                                ),
-                            }
-
-                        await rebuild_dataset_from_sources(dataset_id, user)
-                    return {**receipt, "recovered_rebuild": True}
-                except Exception:
-                    raise MemoryGatewayError(
-                        "Alice could not confirm completion of the selected memory deletion. "
-                        "The original source records were preserved where they had not "
-                        "already been deleted; derived memory may require another rebuild."
-                    ) from None
 
     async def recover_pending_cleanup_intents(
         self, dataset_ref: str | UUID | None = None
@@ -2412,252 +2222,39 @@ class MemoryGateway:
                             ) from None
             raise MemoryGatewayError("Alice could not clear the selected dataset's memory.")
 
-    async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
-        """Delete one owned dataset without opening its potentially damaged stores."""
-        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
-        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
-            raise MemoryGatewayError(
-                "A previous cleanup intent remains pending; Alice could not safely start dataset deletion."
-            )
-        for recovered in recovery.get("results", []):
-            if recovered.get("status") != "recovered" or not recovered.get("dataset_id"):
-                continue
-            if (
-                str(dataset_ref) == recovered.get("dataset_name")
-                or str(dataset_ref) == recovered.get("dataset_id")
-            ):
-                return {
-                    "id": recovered["dataset_id"],
-                    "name": recovered.get("dataset_name", str(dataset_ref)),
-                    "status": "deleted",
-                    "recovered": "true",
-                }
+    async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, Any]:
+        """Delete one Alice-owned dataset through Cognee's native forget API."""
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
-            await _assert_no_pending_cleanup_intents(
-                user.id, owner_authorized.context.tenant_id, dataset_id
-            )
             await _authorize_dataset(dataset_id)
 
             try:
-                from .memory_recovery import _inspect_dataset_recovery_sync
+                import cognee
 
-                report = await asyncio.to_thread(
-                    _inspect_dataset_recovery_sync, dataset_id
+                result = await cognee.forget(
+                    dataset_id=dataset_id,
+                    user=user,
                 )
-                components = report["components"]
-                safe_path_fields = (
-                    "memory_databases_root",
-                    "memory_owner_root",
-                    "ladybug_store",
-                    "ladybug_wal",
-                    "ladybug_checkpoint_wal",
-                    "ladybug_shadow",
-                    "ladybug_pinned_checkpoint_marker",
-                    "ladybug_lock",
-                    "ladybug_checkpoint_intent_lock",
-                    "ladybug_checkpoint_apply_lock",
-                    "lancedb_store",
-                )
-                if (
-                    components.get("storage_metadata") != "valid"
-                    or components.get("access_control") != "valid"
-                    or components.get("source_paths") != "safe"
-                    or report.get("recovery") == "native_checkpoint_pending"
-                    or any(
-                        components.get(field) not in ("present", "missing")
-                        for field in safe_path_fields
-                    )
-                ):
-                    raise MemoryGatewayError(
-                        "The dataset's storage paths or source-file ownership could not be verified."
-                    )
-
-                from sqlalchemy import select
-                from cognee.infrastructure.databases.relational import get_relational_engine
-                from cognee.modules.data.models import Dataset
-
-                db_engine = get_relational_engine()
-                async with db_engine.get_async_session() as session:
-                    dataset = await session.scalar(
-                        select(Dataset).where(
-                            Dataset.id == dataset_id,
-                            Dataset.owner_id == user.id,
-                            Dataset.tenant_id == owner_authorized.context.tenant_id,
-                        )
-                    )
-                if dataset is None:
-                    raise MemoryDatasetNotFoundError(
-                        "The requested Alice-owned dataset does not exist."
-                    )
-
-                # This pinned low-level Cognee lifecycle path removes routing
-                # entries, evicts cached engines and drops the exact per-dataset
-                # graph/vector stores before deleting source records and files.
-                # Unlike empty_dataset(), it does not open a damaged graph/vector
-                # store merely to delete it.
-                from cognee.modules.data.methods.delete_dataset import (
-                    delete_dataset as cognee_delete_dataset,
-                )
-                from cognee.modules.search.operations import delete_dataset_search_history
-                from cognee.modules.operations import record_operation
-                from cognee.modules.session_lifecycle.invalidate_sessions import (
-                    invalidate_sessions_for_dataset,
-                )
-
-                from cognee.infrastructure.locks import dataset_lock
-
-                async with dataset_lock(dataset_id):
-                    locked_authorized = await _authorize_dataset(dataset_id)
-                    if (
-                        locked_authorized.context.service_user_id != user.id
-                        or locked_authorized.context.tenant_id != owner_authorized.context.tenant_id
-                    ):
-                        raise MemoryGatewayError(
-                            "The selected dataset authorization changed before deletion."
-                        )
-                    locked_report = await asyncio.to_thread(
-                        _inspect_dataset_recovery_sync, dataset_id
-                    )
-                    locked_components = locked_report.get("components", {})
-                    if (
-                        locked_components.get("storage_metadata") != "valid"
-                        or locked_components.get("access_control") != "valid"
-                        or locked_components.get("source_paths") != "safe"
-                        or locked_components.get("source_scope_consistent") is not True
-                        or locked_components.get("source_inventory_consistent") is not True
-                        or locked_report.get("recovery") == "native_checkpoint_pending"
-                        or any(
-                            locked_components.get(field) not in ("present", "missing")
-                            for field in safe_path_fields
-                        )
-                    ):
-                        raise MemoryGatewayError(
-                            "The dataset's deletion preflight changed while waiting for its lock."
-                        )
-                    async with db_engine.get_async_session() as session:
-                        dataset = await session.scalar(
-                            select(Dataset).where(
-                                Dataset.id == dataset_id,
-                                Dataset.owner_id == user.id,
-                                Dataset.tenant_id == owner_authorized.context.tenant_id,
-                            )
-                        )
-                    if dataset is None:
-                        raise MemoryDatasetNotFoundError(
-                            "The requested Alice-owned dataset does not exist."
-                        )
-                    source_file_snapshot = await _snapshot_source_files(
-                        dataset_id,
-                        user,
-                        owner_authorized.context.tenant_id,
-                        locked_authorized.storage.data_root_directory,
-                    )
-                    await _verify_dataset_auxiliary_attribution(
-                        dataset_id, user, owner_authorized.context.tenant_id
-                    )
-                    from .memory_journal import create_cleanup_intent, advance_cleanup_intent
-                    cleanup_intent = await create_cleanup_intent(
-                        owner_id=user.id,
-                        tenant_id=owner_authorized.context.tenant_id,
-                        dataset_id=dataset_id,
-                        operation_kind="delete_dataset",
-                        source_snapshot={
-                            "items": [
-                                {
-                                    "data_id": str(item_id),
-                                    "locations": list(locations),
-                                }
-                                for item_id, locations in source_file_snapshot.items()
-                            ]
-                        },
-                        storage_snapshot={
-                            "graph_provider": locked_authorized.storage.graph_provider,
-                            "graph_handler": locked_authorized.storage.graph_handler,
-                            "vector_provider": locked_authorized.storage.vector_provider,
-                            "vector_handler": locked_authorized.storage.vector_handler,
-                            "dataset_name": dataset_name,
-                            "system_root_directory": locked_authorized.storage.system_root_directory,
-                            "data_root_directory": locked_authorized.storage.data_root_directory,
-                            "dataset_store_paths": {
-                                "ladybug": str(
-                                    Path(locked_authorized.storage.system_root_directory)
-                                    / "databases" / str(user.id) / f"{dataset_id}.lbug"
-                                ),
-                                "lancedb": str(
-                                    Path(locked_authorized.storage.system_root_directory)
-                                    / "databases" / str(user.id) / f"{dataset_id}.lance.db"
-                                ),
-                            },
-                            "dataset_store_state": {
-                                field: locked_components.get(field)
-                                for field in safe_path_fields
-                            },
-                        },
-                    )
-                    # Remove only the dataset-derived routing IDs first. Cognee's
-                    # delete_dataset() repeats this idempotent scoped removal before
-                    # dropping physical stores; doing it here ensures a routing-store
-                    # failure does not erase history/evidence while the dataset remains.
-                    from cognee.modules.search.dataset_routing import remove_dataset_routes
-
-                    route_data_ids = list(source_file_snapshot)
-                    await remove_dataset_routes(dataset_id, route_data_ids)
-                    cleanup_intent = await advance_cleanup_intent(
-                        cleanup_intent, phase="routing_removed"
-                    )
-                    await delete_dataset_search_history(dataset_id)
-                    await _delete_dataset_edge_evidence(
-                        dataset_id, user, owner_authorized.context.tenant_id
-                    )
-                    cleanup_intent = await advance_cleanup_intent(
-                        cleanup_intent, phase="auxiliary_removed"
-                    )
-                    try:
-                        await invalidate_sessions_for_dataset(dataset_id)
-                    except Exception:
-                        # Session caching is disabled in Alice's reviewed runtime;
-                        # this best-effort cleanup must not block memory deletion.
-                        pass
-                    async with record_operation("forget", user=user) as operation:
-                        operation.set_dataset(dataset_id)
-                        await cognee_delete_dataset(dataset)
-                    from cognee.modules.provenance.tombstones import tombstone_dataset
-                    await tombstone_dataset(dataset_id, user=user)
-
-                    from .memory_recovery import _remove_dropped_graph_files
-                    _remove_dropped_graph_files(locked_authorized, dataset_id)
-                    await _verify_dataset_relational_cleanup(dataset_id)
-                    cleanup_intent = await advance_cleanup_intent(
-                        cleanup_intent, phase="cognee_delete_reconciled"
-                    )
-                    file_cleanup = await _verify_source_file_cleanup(source_file_snapshot, locked_authorized.storage.data_root_directory)
-                    if file_cleanup["status"] == "verified":
-                        cleanup_intent = await advance_cleanup_intent(
-                            cleanup_intent, phase="files_verified"
-                        )
-                        cleanup_intent = await advance_cleanup_intent(
-                            cleanup_intent, phase="completed", status="completed"
-                        )
-
-                if file_cleanup["status"] == "pending":
-                    return {
-                        "id": str(dataset_id),
-                        "name": dataset_name,
-                        "status": "partial",
-                        "source_file_cleanup": "pending",
-                    }
-                return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
-            except MemoryGatewayError:
-                raise
             except Exception:
                 raise MemoryGatewayError(
-                    "Alice could not completely delete the selected memory dataset. "
-                    "No success was reported; the operation can be retried."
+                    "Cognee could not complete deletion of the selected memory dataset."
                 ) from None
+
+            if not isinstance(result, dict) or result.get("status") != "success":
+                raise MemoryGatewayError(
+                    "Cognee did not confirm deletion of the selected memory dataset."
+                )
+
+            return {
+                "id": str(dataset_id),
+                "name": dataset_name,
+                "status": "deleted",
+                "search_history_removed": result.get("search_history_removed", False),
+            }
+
 
     async def _replace_or_merge_items(
         self,
