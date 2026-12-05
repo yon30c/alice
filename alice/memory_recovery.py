@@ -127,6 +127,16 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                 SELECT count(*)
                 FROM data
                 WHERE dataset_id = CAST(:dataset_id AS uuid)
+                """
+            ),
+            {"dataset_id": str(dataset_id)},
+        ).scalar_one()
+        attributed_source_count = connection.execute(
+            text(
+                """
+                SELECT count(*)
+                FROM data
+                WHERE dataset_id = CAST(:dataset_id AS uuid)
                   AND owner_id = CAST(:owner_id AS uuid)
                   AND tenant_id = CAST(:tenant_id AS uuid)
                 """
@@ -238,7 +248,15 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
                 source_files_present = False
         source_file_audit.append(item_audit)
 
-    source_inventory_consistent = len(source_rows) == source_count
+    # Cognee's Dataset delete path selects every Data row by dataset_id only.
+    # Since Data.dataset_id has no FK and legacy rows may be misattributed, the
+    # complete dataset inventory must equal the exact owner/tenant inventory.
+    source_scope_consistent = (
+        int(source_count) == int(attributed_source_count)
+    )
+    source_inventory_consistent = (
+        source_scope_consistent and len(source_rows) == int(attributed_source_count)
+    )
     source_files_verified = source_paths_safe and source_files_present
     source_items_verified = sum(
         1 for item in source_file_audit
@@ -389,6 +407,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "ladybug_checkpoint_apply_lock": graph_checkpoint_apply_lock_state,
         "lancedb_store": vector_state if vector_path_valid else "inconsistent",
         "source_records": source_count,
+        "source_scope_consistent": source_scope_consistent,
         "source_inventory_consistent": source_inventory_consistent,
         "source_items_verified": source_items_verified,
         "source_items_unverified": len(source_items_with_missing_files),
@@ -474,8 +493,10 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
         "source_reconciliation": {
             "authority": "postgresql_data_records",
             "source_record_count": source_count,
+            "attributed_source_record_count": int(attributed_source_count),
             "source_item_ids": [item["item_id"] for item in source_file_audit],
             "source_inventory_rows": len(source_rows),
+            "source_scope_consistent": source_scope_consistent,
             "source_inventory_consistent": source_inventory_consistent,
             "source_items_verified": source_items_verified,
             "source_items_unverified": len(source_items_with_missing_files),

@@ -198,7 +198,7 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("has_required_column_select", privilege_query)
         self.assertIn("has_unexpected_column_select", privilege_query)
         self.assertIn("required.column_name, 'SELECT'", privilege_query)
-        self.assertIn("ARRAY['dataset_id']::text[]", privilege_query)
+        self.assertIn("ARRAY['dataset_id', 'user_id']::text[]", privilege_query)
         self.assertIn("pg_catalog.regnamespace", role_query)
         self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
         self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
@@ -283,8 +283,8 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
                 ("data", True, (), True, True, True),
                 ("pipeline_runs", True, (), True, True, False),
                 ("provenance_edge_evidence", True, (), True, True, True),
-                ("queries", False, ("dataset_id",), False, False, True),
-                ("results", False, ("dataset_id",), False, False, True),
+                ("queries", False, ("dataset_id", "user_id"), False, False, True),
+                ("results", False, ("dataset_id", "user_id"), False, False, True),
                 ("dataset_configurations", True, (), False, False, True),
             ),
         )

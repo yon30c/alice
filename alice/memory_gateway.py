@@ -101,6 +101,50 @@ def _validate_new_dataset_paths(
         ) from None
 
 
+async def _verify_dataset_auxiliary_attribution(
+    dataset_id: UUID,
+    user: Any,
+    tenant_id: UUID,
+) -> None:
+    """Reject unowned search-history or edge-evidence rows before scoped cleanup."""
+    from sqlalchemy import func, or_, select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.provenance.edge_evidence.models import ProvenanceEdgeEvidence
+    from cognee.modules.search.models.Query import Query
+    from cognee.modules.search.models.Result import Result
+
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        for model, label in ((Query, "query history"), (Result, "result history")):
+            foreign_count = await session.scalar(
+                select(func.count()).select_from(model).where(
+                    model.dataset_id == dataset_id,
+                    model.user_id.is_distinct_from(user.id),
+                )
+            )
+            if int(foreign_count or 0) != 0:
+                raise MemoryGatewayError(
+                    f"The dataset contains {label} rows outside Alice's private owner scope."
+                )
+
+        foreign_evidence = await session.scalar(
+            select(func.count())
+            .select_from(ProvenanceEdgeEvidence)
+            .where(
+                ProvenanceEdgeEvidence.dataset_id == dataset_id,
+                or_(
+                    ProvenanceEdgeEvidence.user_id.is_distinct_from(user.id),
+                    ProvenanceEdgeEvidence.tenant_id.is_distinct_from(tenant_id),
+                ),
+            )
+        )
+        if int(foreign_evidence or 0) != 0:
+            raise MemoryGatewayError(
+                "The dataset contains edge-evidence rows outside Alice's private owner/tenant scope."
+            )
+
+
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -486,6 +530,9 @@ class MemoryGateway:
                         owner_authorized, user, name
                     )
                 await _authorize_dataset(dataset_id)
+                await _verify_dataset_auxiliary_attribution(
+                    dataset_id, user, owner_authorized.context.tenant_id
+                )
                 await _verify_active_memory_store(dataset_id, user)
                 from cognee.api.v1.remember.remember import remember as cognee_remember
                 from cognee.tasks.ingestion.data_item import DataItem
@@ -772,6 +819,9 @@ class MemoryGateway:
             from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
 
             async def delete_selected_item() -> dict[str, Any]:
+                await _verify_dataset_auxiliary_attribution(
+                    dataset_id, user, owner_authorized.context.tenant_id
+                )
                 return await cognee_datasets.delete_data(
                     dataset_id=dataset_id,
                     data_id=data_id,
@@ -833,10 +883,14 @@ class MemoryGateway:
                             or locked_components.get("access_control") != "valid"
                             or locked_components.get("storage_metadata") != "valid"
                             or locked_components.get("source_paths") != "safe"
+                            or locked_components.get("source_scope_consistent") is not True
                         ):
                             raise MemoryGatewayError(
                                 "The selected dataset no longer meets the recovery preflight."
                             )
+                        await _verify_dataset_auxiliary_attribution(
+                            dataset_id, user, owner_authorized.context.tenant_id
+                        )
                         await _drop_dataset_derived_stores(
                             dataset_authorized, dataset_id
                         )
@@ -1028,6 +1082,7 @@ class MemoryGateway:
                         locked_components.get("storage_metadata") != "valid"
                         or locked_components.get("access_control") != "valid"
                         or locked_components.get("source_paths") != "safe"
+                        or locked_components.get("source_scope_consistent") is not True
                         or locked_report.get("recovery") == "native_checkpoint_pending"
                         or any(
                             locked_components.get(field) not in ("present", "missing")
@@ -1049,6 +1104,9 @@ class MemoryGateway:
                         raise MemoryDatasetNotFoundError(
                             "The requested Alice-owned dataset does not exist."
                         )
+                    await _verify_dataset_auxiliary_attribution(
+                        dataset_id, user, owner_authorized.context.tenant_id
+                    )
                     await delete_dataset_search_history(dataset_id)
                     try:
                         await invalidate_sessions_for_dataset(dataset_id)
@@ -1156,6 +1214,7 @@ class MemoryGateway:
                     initial_report.get("recovery") != "rebuild_available"
                     or initial_components.get("source_paths") != "safe"
                     or initial_components.get("source_files") != "verified"
+                    or initial_components.get("source_scope_consistent") is not True
                     or initial_components.get("storage_metadata") != "valid"
                     or initial_components.get("access_control") != "valid"
                 ):

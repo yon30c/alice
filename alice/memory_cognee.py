@@ -45,8 +45,8 @@ _RUNTIME_TABLE_PRIVILEGES = (
     ("data", True, (), True, True, True),
     ("pipeline_runs", True, (), True, True, False),
     ("provenance_edge_evidence", True, (), True, True, True),
-    ("queries", False, ("dataset_id",), False, False, True),
-    ("results", False, ("dataset_id",), False, False, True),
+    ("queries", False, ("dataset_id", "user_id"), False, False, True),
+    ("results", False, ("dataset_id", "user_id"), False, False, True),
     ("dataset_configurations", True, (), False, False, True),
 )
 
