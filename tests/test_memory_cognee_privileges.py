@@ -65,7 +65,7 @@ class _AsyncConnection:
             return _Result(scalar=self.server_version_num)
         if "set_config" in sql:
             return _Result()
-        if "FROM pg_catalog.pg_roles r" in sql:
+        if "FROM pg_catalog.pg_roles r" in sql and "WITH expected(" not in sql:
             return _Result(one=self.role)
         if "WITH expected(" in sql:
             rows = [
