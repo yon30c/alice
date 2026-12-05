@@ -850,3 +850,10 @@ The model-facing recover-memory tool must enter through MemoryGateway.rebuild_da
 ### Blocked cleanup intents remain visible
 
 A journal intent with status blocked is unresolved state, not an absent intent. Pending-intent inspection includes both pending and blocked records; recovery reports blocked records as partial without attempting to mutate them. This keeps subsequent destructive operations fail-closed instead of silently proceeding because a blocked journal row was filtered out.
+
+
+## Model-facing memory tool boundary audit
+
+Every model-facing memory read or mutation tool delegates to the corresponding `MemoryGateway` method. The recovery-inspection tool is the sole exception: it calls the read-only `inspect_dataset_recovery` entry point, which independently acquires the memory operation guard and uses the restricted authorization path. Model-facing tool functions do not import Cognee directly. AST regression tests cover this routing boundary so a future tool cannot accidentally bypass owner, tenant, dataset, journal, or lifecycle checks.
+
+This is source-level wiring coverage only. It does not execute Cognee, prove deployed PostgreSQL grants, or replace the runtime authorization and dataset-attribution checks inside the gateway.
