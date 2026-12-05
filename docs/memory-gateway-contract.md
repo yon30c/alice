@@ -620,3 +620,39 @@ No retry may invoke global `prune()`, remove an owner-level directory, inspect/d
 Cognee's per-item delete has an additional non-atomic boundary: it commits the exact Data-row deletion first, then deletes edge evidence, then attempts reference-counted cleanup of the raw and original managed files. MemoryGateway must snapshot both file locations and the selected Data IDs before deletion. If evidence cleanup fails, reconcile only the evidence for those exact deleted IDs in the same dataset. If file cleanup fails, retry only after rechecking all-dataset references, concurrent file claims, canonical data-root containment and symlink safety. Cognee's own managed-file check is weaker than Alice's canonical-path policy and is not an authorization check.
 
 If a process interruption loses the pre-delete file-location snapshot, Alice must not scan the data root or delete files merely because they appear unreferenced. Preserve any location whose ownership cannot be independently proven and return a partial outcome. Deletion is complete only after routing state, both derived stores, selected source rows, associated evidence, managed-file cleanup, and final Dataset/ACL/configuration cascades are all verified.
+
+## Session 1 review — memory call paths and tenant isolation
+
+**Review baseline:** Alice branch `work/memory-gateway-contract-and-legacy-smoke-guard`; Cognee source pinned to `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805` (1.6.11). This is a source-level review. No tests or host operations were run.
+
+### Approved call shapes
+
+- **Permanent remember:** MemoryGateway passes one bounded `DataItem(data=text, literal_text=True)`, an explicit service `User`, the server-resolved dataset UUID/name, `session_id=None`, `run_in_background=False`, `self_improvement=False`, and `data_cache=False`. This keeps the operation on the ordinary text add+cognify path and prevents automatic `improve()/memify`, session writes, background execution, and model-selected loader/content-type paths.
+- **Recall:** MemoryGateway passes only server-resolved dataset UUIDs that have passed Alice's owner/tenant/ACL checks. It pins `SearchType.GRAPH_COMPLETION`, `scope=["graph"]`, `auto_route=False`, `session_id=None`, `record_context_usage=False`, `tool_connections=[]`, and a bounded `top_k`. Cognee's internal `authorized_search()` independently checks `read` permission for every supplied dataset.
+- **Recall operation records:** The public Cognee `recall()` wrapper records a `pipeline_runs` operation row. The current runtime privilege matrix explicitly allows the required `pipeline_runs` INSERT/UPDATE. This supersedes the earlier proposal to block the public wrapper solely because it records an operation. It does not authorize query/answer history: `COGNEE_LOG_SEARCH_HISTORY=false` remains mandatory, as does `TELEMETRY_DISABLED=1`.
+- **Additional recall lane:** Cognee 1.6.11 can launch an additive `SearchType.SKILLS` lookup for procedural-looking queries even when the caller explicitly requests `scope=["graph"]`. The `SKILL_GATE_ENABLED` default is true. Alice now requires `SKILL_GATE_ENABLED=false` in runtime configuration and fails closed otherwise. This prevents the extra skill lookup from silently broadening the approved recall source scope.
+- **Cognify:** Alice calls `cognify()` only from the guarded dataset-recovery/rebuild path, with one explicit dataset UUID, the loaded service user, foreground execution, non-incremental processing and error propagation. It rebuilds derived state from existing verified source records; it is not a model-facing general-purpose operation.
+- **Memify/update:** Alice does not call Cognee `memify()` or `update()`. Automatic self-improvement is disabled. Corrections and merges use replacement-first literal ingestion followed by deletion of exact selected source IDs after verifying their owner, tenant and dataset.
+- **Forget:** Single-item deletion passes the exact dataset UUID, data UUID, explicit service user and `delete_dataset_if_empty=False`. Dataset deletion uses the separately reviewed dataset-scoped lifecycle path; no global `prune()`, `everything=True` or unscoped cleanup is exposed.
+
+### Isolation checks
+
+- Dataset-name and UUID resolution is constrained by both `Dataset.owner_id == service_user_id` and `Dataset.tenant_id == expected_tenant_id`; a model-supplied UUID is only a selector, never authorization.
+- Alice's read-only authorization path verifies the authenticated human, service principal, tenant ownership and membership, active tenant, administrative-role/capability exclusions, dataset owner/tenant, storage metadata and the exact service-only `read`/`write`/`delete` ACL.
+- Source-item reads and replacement/merge source inventories are constrained by the exact dataset, service owner and tenant. Cognee then independently enforces the corresponding dataset ACL on its public read/write/delete operations.
+- Dataset listing now validates each returned dataset against the same exact Alice authorization scope before exposing its ID/name.
+- Destructive forget, clear, delete, replacement and recovery paths repeat dataset authorization after acquiring the Cognee dataset lock before proceeding with their scoped operation or derived-store replacement.
+- Merge inputs are bounded to 50 unique source UUIDs; every selected ID must exist in the same authorized owner/tenant/dataset.
+
+### Implementation corrections made
+
+1. Dataset creation now resolves the pre-existing `read`, `write`, and `delete` Permission rows and inserts the Dataset plus exactly three ACL rows in one PostgreSQL transaction. Existing datasets are adopted only if their owner, tenant/name lookup and complete ACL already match; partial or shared ACL state is rejected rather than silently repaired.
+2. Dataset authorization is refreshed under the dataset lock before destructive operations and derived-store recovery.
+3. Cognee's additive recall skill-search gate is now an explicit fail-closed runtime configuration requirement.
+
+### Remaining boundaries
+
+This session does not close the file/evidence cleanup review. Cognee's per-item delete commits the Data row before edge-evidence and managed-file cleanup; Alice's pre-delete source-location snapshot, reference-count recheck and exact evidence reconciliation remain part of the storage/lifecycle review in Session 2. The actual PostgreSQL schema/cascade behavior and embedded-store filesystem behavior also remain unverified on the host.
+
+No tests were executed. The user will run the test suite in the later validation phase.
+
