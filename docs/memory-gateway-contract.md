@@ -934,3 +934,74 @@ The dataset-handler registry is more promising for routing, but its lifecycle ha
 5. keep explicit operator bootstrap separate from model-facing dataset creation and recall/remember.
 
 **Updated decision:** keep the Cognee registries as candidate extension points, but do not register adapters yet. First define and prove an Alice factory contract that preserves subprocess isolation, exact path delivery, Ladybug resource limits, and version-pinned worker setup. If the registered factory signatures cannot provide these without repurposing untrusted connection fields or silently changing isolation, use a narrowly maintained, version-pinned integration patch at the engine-factory boundary rather than accepting the registry shortcut. No factory, handler, registry, or runtime state was changed in this audit.
+
+
+## Alice embedded-engine factory contract (Cognee 1.6.11)
+
+### Decision
+
+Use Cognee's official graph/vector adapter registries, but **not** by directly registering the upstream adapter classes. Register Alice-owned factory callables under the existing `ladybug` and `lancedb` provider keys. Because Cognee's pinned registry branch omits critical local-engine arguments, ship a small, exact-version downstream patch to the two engine-factory registry calls. Do not monkey-patch Python functions at runtime, repurpose URL fields as filesystem paths, change provider names, or fork the full Cognee package.
+
+The patch is limited to forwarding the already-resolved engine context to registered factories:
+
+- Graph: `graph_file_path`, `graph_database_subprocess_enabled`, `kuzu_num_threads`, `kuzu_buffer_pool_size`, `kuzu_max_db_size`, and `graph_dataset_database_handler`, in addition to the existing provider, database name, URL and credential arguments.
+- Vector: `vector_db_subprocess_enabled`, `vector_dataset_database_handler`, and the existing `vector_db_name`, URL, key and embedding engine arguments.
+
+The patch must be pinned to Cognee commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, applied during dependency build/deployment (not dynamically in the Alice process), and fail the build if the expected upstream context does not match. The exact patch and dependency packaging are implementation work, not part of this design-only change.
+
+### Factory contract
+
+Each Alice factory must:
+
+1. Accept only the exact pinned Cognee call signature and validate every required argument.
+2. Require subprocess mode to be enabled. No silent fallback to in-process database drivers.
+3. Resolve the database path from Alice's authorized owner/dataset context and the handler's canonical metadata; reject relative paths, symlinks, unexpected parents, and path/name mismatches.
+4. Require the existing parent directory and physical store to be present. No `mkdir`, database creation, or implicit first-use provisioning in a recall/remember operation.
+5. Return an adapter with a versioned marker (e.g. `alice_runtime_adapter_version`) and a concrete upstream base class. The Gateway verifies the marker, exact Cognee version, expected base class, subprocess session ownership, and required capability flags.
+6. Fail closed on an unexpected registry occupant. Registration is idempotent only when the current value is the exact Alice factory; replace only the exact known upstream registration state, never an unknown extension.
+7. Be installed before any dataset-handler lookup or engine resolution. Registry state is process-global and must be validated after installation.
+
+### Worker boundary: Ladybug
+
+The upstream `KuzuSubprocessSession` starts `cognee_db_workers.kuzu_worker.worker_main`. That worker is not safe as Alice's runtime worker: its open path deletes a WAL after certain errors and invokes Ladybug migration with overwrite for other open errors. Its JSON extension loader can fall back to `INSTALL JSON` from the remote repository. Its optional warm-up path also creates a temporary database and attempts `INSTALL JSON`.
+
+Alice therefore needs a dedicated worker entrypoint/dispatch, using the existing protocol and remote proxy types where compatible, with these rules:
+
+- Opening an existing database is a plain open. Only narrowly classified transient lock contention may be retried; all other errors propagate without touching files or attempting migrations.
+- WAL files are never deleted or rewritten by runtime startup.
+- `OP_INSTALL_JSON` is disabled and fails closed.
+- JSON loading permits only an already-available static extension or the exact locally bundled binary verified against the installed Ladybug version/platform. No remote `INSTALL` fallback.
+- Database parent existence and exact path are checked before the worker opens it. The worker never creates directories or a new database.
+- Adapter initialization verifies the pre-existing schema and metadata. It must not call upstream `_ensure_schema()` or `_initialize_connection()` where those methods create tables, directories, install extensions, or recover/migrate automatically.
+
+The Alice session must own worker lifecycle, shutdown, replay, and proxy handles. If upstream proxy internals cannot be reused without invoking unsafe setup, Alice should copy only the minimal protocol/proxy boundary needed and pin it to the exact Cognee commit.
+
+### Worker boundary: LanceDB
+
+The upstream LanceDB worker's connect operation calls `lancedb.connect_async(url, api_key=...)` without proving the local store already exists. The upstream adapter also creates a collection when ingestion sees one missing. Alice needs:
+
+- A dedicated worker connect operation that verifies the exact canonical local store exists before connecting and rejects a missing path. The precise behavior of local `connect_async` must be confirmed with version-pinned tests; prechecking is mandatory regardless.
+- An adapter write path that treats a missing collection as corruption/incomplete bootstrap and raises a typed error. It must never call `create_table` during normal remember/ingestion.
+- No directory creation, collection creation, schema evolution, or implicit store initialization in runtime open/recall/remember unless the specific operation is an authorized memory-data repair within the exact dataset and the repair contract explicitly permits it. Schema and collection provisioning remains operator bootstrap.
+- A custom subprocess session/worker with lifecycle parity to the pinned upstream proxy. If the upstream LanceDB proxy cannot be reused safely, copy only its minimal protocol boundary.
+
+### Dataset lifecycle
+
+Cognee's `get_or_create_dataset_database()` provisions physical graph/vector resources on first use, then persists a `DatasetDatabase` row. The model-facing memory runtime must not treat that first-use path as ordinary recall/remember.
+
+Alice's dataset handlers must provide a separate, explicit operator/bootstrap path that creates the directories, empty stores, schema and collections, and writes the routing metadata. Runtime handlers must only validate and resolve existing rows/stores. Their delete path must coordinate engine-cache eviction/close with the MemoryGateway cleanup journal and exact canonical paths; it must not call stock handlers' broad `remove_all()`.
+
+If the Gateway encounters a missing routing row or physical store during ordinary memory work, it returns a typed not-provisioned/integrity error. It does not silently bootstrap. Alice may autonomously repair memory data and derived stores within an existing authorized dataset, but cannot use that authority to install extensions, migrate schemas, create owner roots, or provision infrastructure.
+
+### Required acceptance tests before enabling memory
+
+- Factory registration is idempotent, rejects unknown overrides, and precedes all factory/cache access.
+- Patched factory arguments exactly preserve graph path, subprocess flags and resource limits; vector subprocess flag and store URL are preserved.
+- Both adapters are Alice-marked, inherit the exact pinned base classes, and own live subprocess sessions.
+- Worker import hygiene: child workers do not import the Alice application, Gateway, PostgreSQL auth or Cognee application modules.
+- Ladybug: missing parent/store, wrong path, symlink, malformed schema, incompatible local JSON extension, WAL-open error, and migration-required error all fail without creating/removing/modifying files or downloading anything.
+- LanceDB: missing path and missing collection fail without creating a directory, database or collection; existing store/table opens normally.
+- Dataset: existing row resolution is read-only; absent row/store never triggers implicit provisioning; delete evicts/closes engines before journal-authorized exact-path cleanup.
+- Ordinary recall/remember still passes ownership, tenant, dataset, source-attribution, journal, and cleanup-race guards.
+
+No adapters, workers, dependency patches, registries, stores, or runtime configuration were changed as part of this design.

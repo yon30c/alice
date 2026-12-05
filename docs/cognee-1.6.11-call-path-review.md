@@ -757,3 +757,33 @@ Alice-specific handlers must enforce all of the following:
 **Integration decision:** do not install the adapters through the registries yet. Implement and test a version-pinned Alice engine factory contract that preserves subprocess isolation and supplies exact local paths and Ladybug limits. If Cognee's registry signatures cannot support that contract without repurposing untrusted metadata or changing runtime isolation, use a narrowly scoped, version-pinned integration patch at the factory boundary. The registry remains useful for handler dispatch, but it is not independently sufficient for safe graph/vector adapter injection.
 
 No code, Cognee registry, dataset handler, database, or runtime state was changed. No tests were executed.
+
+
+## Downstream engine-factory and worker design
+
+### Chosen integration shape
+
+The official adapter registries remain the entrypoint, but Alice registers factory callables rather than upstream classes. The pinned registry call signatures omit the local path and subprocess settings, so a narrowly scoped downstream patch is required at the graph and vector registry branches. It forwards existing Cognee arguments; it does not change database semantics or provider names.
+
+The patch must target only Cognee commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, be applied at dependency build/deployment time, and fail closed if its expected source context differs. Runtime monkey-patching and reinterpretation of `graph_database_url` as a local file path are rejected.
+
+### Why stock subprocess workers cannot be reused unchanged
+
+- `cognee_db_workers.kuzu_worker._open_database()` deletes the WAL after some open errors and invokes Ladybug migration with `overwrite=True` for other errors. That is incompatible with Alice's no-implicit-repair/no-data-loss startup rule.
+- The stock Kuzu worker's JSON extension loader can execute `INSTALL JSON` remotely. Its warm-up operation may create a temporary database and install JSON. Alice must load only a locally verified bundled/static extension and otherwise fail closed.
+- The stock LanceDB worker's connect operation calls `lancedb.connect_async()` without a prior existing-store check. The adapter's ingestion path can create a missing collection. Alice must preflight the path in the worker and override missing-collection behavior.
+- The upstream graph `create_subprocess()` creates parent directories and sends the JSON warm-up operation; it is not a safe Alice factory entrypoint.
+
+Alice should own the worker entrypoints and the smallest required session/factory glue, while reusing the pinned protocol/proxy code only where it does not reintroduce unsafe initialization. Child workers must remain minimal and must not import the Alice application or its authorization/Gateway layers.
+
+### Dataset provisioning boundary
+
+Cognee's `get_or_create_dataset_database()` provisions graph/vector backing resources when a `DatasetDatabase` row is absent. This is not acceptable as an implicit side effect of model-facing recall/remember. Alice's explicit operator bootstrap creates directories, stores, schema, collections and routing rows; runtime resolution only verifies existing metadata and storage. Missing row/store is a typed fail-closed condition.
+
+Delete remains coordinated through cache eviction/close and the MemoryGateway journal, using exact authorized paths only. Stock broad `remove_all()` deletion is not reused.
+
+### Acceptance criteria
+
+The implementation must test registration conflict/idempotence, factory argument forwarding, exact path validation, worker import hygiene, no directory/database/collection creation on missing resources, no WAL deletion/migration/remote extension install, normal existing-store operation, cache-close ordering, and preservation of all Gateway ownership/tenant/dataset/journal/source-attribution guards.
+
+This is a design decision only. No adapter, worker, registry, Cognee installation, database or runtime state was changed.
