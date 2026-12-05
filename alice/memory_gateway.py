@@ -846,8 +846,10 @@ async def _recover_deleted_dataset_cleanup_intent(
         revision=int(record["revision"]),
     )
 
-    # The journal phase proves Cognee's delete_dataset call returned. Recheck
-    # relational absence, then remove only deterministic graph companions.
+    # The journal phase proves Cognee's delete_dataset call returned. Resume
+    # its idempotent append-only tombstone step before removing store companions.
+    from cognee.modules.provenance.tombstones import tombstone_dataset
+    await tombstone_dataset(dataset_id, user=user)
     await _verify_dataset_relational_cleanup(dataset_id)
     _remove_dropped_graph_files_for_scope(
         owner_authorized.storage.system_root_directory,
