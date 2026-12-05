@@ -840,3 +840,8 @@ The public remember, recall, list_memory_items and get_memory_item paths now ver
 The item-detail response also resolves and returns the selected dataset's actual name; it must not rely on an unbound local variable.
 
 These are source-level changes with offline unit coverage for the attribution guard. They do not inspect or modify the deployed database, run Cognee, or change PostgreSQL privileges. The operator runs the test suite locally.
+
+
+## Recovery tool routing audit
+
+The model-facing recover-memory tool must enter through MemoryGateway.rebuild_dataset_memory, not call the lower-level recovery module directly. The gateway first resumes pending durable cleanup intents and blocks an ambiguous destructive operation before delegating to the guarded rebuild path. Read-only inspection may continue to call the recovery inspection module directly because that entry point independently acquires the operation guard and uses the read-only authorization connection.

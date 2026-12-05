@@ -102,8 +102,7 @@ async def inspect_memory_dataset_recovery(dataset_ref: str) -> dict[str, Any]:
 async def recover_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Rebuild one owned dataset from verified original records and source files."""
     try:
-        from .memory_recovery import recover_dataset_memory
-        return await recover_dataset_memory(dataset_ref)
+        return await memory_gateway.rebuild_dataset_memory(dataset_ref)
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
     except Exception:
