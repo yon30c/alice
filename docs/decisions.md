@@ -64,9 +64,7 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 
 **Decision:** pin `pydantic-ai-slim[openai]==2.77.0` and `cognee==1.6.11` as direct A1 dependencies. Cognee's pinned transitive storage versions are LadybugDB 0.22.3 and LanceDB 0.39.0. Use uv for the isolated environment and generate the lockfile on the target Debian host.
 
-**Reason:** PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee uses local Ollama for generation and embeddings, LadybugDB for graph storage and LanceDB for vector storage. PostgreSQL is retained only for Cognee relational metadata if required; it is not PGVector storage. The former Neo4j/PGVector configuration is superseded.
-
-**Constraints:** configure both Cognee providers explicitly to prevent default OpenAI routing; keep the existing models and Ollama service unchanged; verify the live embedding dimension before ingesting; do not claim A1 complete until the user supplies host output.
+**Reason:** PydanticAI's Ollama provider uses Ollama's OpenAI-compatible chat endpoint. Cognee uses local Ollama for generation and embeddings, LadybugDB for graph storage and LanceDB for vector storage. PostgreSQL is retained only for Cognee relational metadata if required; it is not PGVector storage. Configure both Cognee providers explicitly to prevent default OpenAI routing; keep the existing models and Ollama service unchanged; verify the live embedding dimension before ingesting; do not claim A1 complete until the user supplies host output.
 
 ## ADR-010 — Explicit Cognee service identity and least-privilege memory access
 
@@ -104,7 +102,6 @@ See [Cognee authorization review](cognee-authorization-review.md) for source ref
 
 See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for state transitions, recovery and acceptance criteria, and [Cognee bootstrap preflight](cognee-bootstrap-preflight.md) for the strictly read-only first implementation step.
 
-
 ## ADR-012 — Cognee-first memory integration and proportional safeguards
 
 **Decision:** connect Alice directly to Cognee 1.6.11 and use Cognee's native APIs and native LadybugDB/LanceDB adapters. Do not build custom graph/vector workers, query protocols, adapter factories or a second memory orchestration layer unless direct integration evidence requires a specific extension.
@@ -119,23 +116,22 @@ See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for s
 - Do not duplicate Cognee's memory processing, indexing, graph/vector orchestration or lifecycle behavior.
 - Do not add broad preventive security layers. If a direct integration test reveals a concrete risk or failure, add the smallest targeted safeguard at that operation.
 - Test against disposable datasets before using personal memory.
-- Resolve the pinned LanceDB 0.39.0 compatibility issue on the i7-3770 without silently changing the selected backend or lockfile versions.
+- Resolve the pinned LanceDB 0.39.0 and matching Pylance 12.0.0 CPU compatibility on the i7-3770 before enabling the Cognee memory path.
 - Keep unvalidated custom workers, proxies, factory patches and bootstrap machinery disabled/frozen until the direct path is proven; remove them after confirming they are unnecessary.
 - Do not enable the Gateway runtime or claim compatibility until the user has run the local acceptance checks.
 
 **Reason:** Alice should reuse mature external tools and remain simple. The initial goal is to establish what Cognee already does correctly, then address demonstrated gaps rather than preemptively implementing a parallel memory platform.
 
-
-## ADR-013 — Preserve LanceDB while testing the upstream legacy-CPU build path
+## ADR-013 — Preserve LanceDB while validating the complete Lance 12 CPU build path
 
 **Status:** active; supersedes only the vector-backend fallback wording in ADR-004/009/012. LadybugDB remains the graph backend.
 
-**Decision:** keep Cognee 1.6.11 and LanceDB 0.39.0 as the initial vector stack. First build the exact pinned LanceDB source with the upstream-documented `x86-64-v2` CPU baseline for the i7-3770, then validate it on the target host. Do not change the lockfile or substitute a different LanceDB version to bypass the constraint.
+**Decision:** keep Cognee 1.6.11, LanceDB 0.39.0 and its matching Pylance 12.0.0 dependency. The user successfully built the exact LanceDB 0.39.0 source with the upstream-documented `x86-64-v2` baseline, imported it in a disposable environment, and completed a local vector-table create/insert/search check on the i7-3770. Pylance 12.0.0 is a separate native extension whose upstream Cargo configuration also targets Haswell by default; build it from the exact `v12.0.0` source tag with the same lower baseline before installing Cognee.
 
-**PGVector fallback:** Cognee 1.6.11 includes a native PGVector adapter and handlers, and Alice already has the Python dependencies through `cognee[postgres-binary]`. However, the default handler needs a PostgreSQL server with per-dataset database-creation and extension-install privileges. The shared handler requires PostgreSQL as Cognee's relational database plus backend access control; Alice's documented relational store is SQLite. Therefore PGVector would add or require PostgreSQL infrastructure and is not currently simpler than one compatible LanceDB build.
+**PGVector fallback:** Cognee 1.6.11 includes a native PGVector adapter and handlers, and Alice already has the Python dependencies through `cognee[postgres-binary]`. However, the default handler needs a PostgreSQL server with per-dataset database-creation and extension-install privileges. The shared handler requires PostgreSQL as Cognee's relational database plus backend access control; Alice's documented relational store is SQLite. Therefore PGVector would add or require PostgreSQL infrastructure and is not currently simpler than completing the compatible Lance build path.
 
-**Switch condition:** if the exact 0.39.0 source build fails or cannot be validated, inspect actual PostgreSQL availability, version, extension and privileges on Debian, then decide whether to switch. Do not install/start PostgreSQL, alter relational storage, change the lockfile or modify server configuration without explicit approval.
+**Switch condition:** if either the LanceDB or Pylance source build cannot be validated, inspect actual PostgreSQL availability, version, extension and privileges on Debian, then decide whether to switch. Do not install/start PostgreSQL, alter relational storage, change the lockfile or modify server configuration without explicit approval.
 
-**Reason:** upstream Lance documents a supported pre-Haswell source-build target. This keeps the selected Cognee dependency contract and avoids introducing a second database service before there is evidence it is needed.
+**Reason:** upstream Lance documents a supported pre-Haswell source-build target. Building both pinned native components preserves the selected Cognee dependency contract and avoids introducing a second database service before there is evidence it is needed.
 
-**Validation boundary:** no source build, package import, tests, database operations or server changes are authorized or claimed by this ADR. The user runs target-host validation.
+**Validation boundary:** only LanceDB 0.39.0 has passed the limited user-run import and vector CRUD/search checks. Pylance 12.0.0 and the complete Cognee/LadybugDB/LanceDB runtime remain unvalidated. No project tests or server changes are claimed. See [LanceDB CPU compatibility investigation](lancedb-cpu-compatibility-investigation.md) and `scripts/build_pylance_cpu_compat.sh`.
