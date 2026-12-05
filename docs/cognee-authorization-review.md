@@ -1,7 +1,27 @@
 # Cognee authorization review
 
-**Status:** source review completed for Cognee 1.6.11; no provisioning or runtime authorization tests performed.  
-**Upstream version:** Cognee 1.6.11.
+**Status:** historical source review; its dual-principal provisioning policy is superseded by the single-Cognee-user decision recorded on 2026-12-05.  
+**Upstream version reviewed:** Cognee 1.6.11.
+
+> Historical note: the original review assumed a separate human Cognee principal and Alice service principal, with operator-controlled tenant provisioning and restrictive dataset ACLs. That is no longer Alice's target architecture. Alice will use one Cognee user for its personal memory. The Alice HTTP Bearer key remains an independent API access boundary. Cognee's own tenant and dataset authorization behavior still applies internally, but Alice will not reproduce a multi-user identity/tenant/role system around it.
+
+## Current target policy
+
+| Area | Current decision |
+|---|---|
+| Cognee identity | One fixed, trusted Cognee user belonging to Alice |
+| Human/service Cognee principals | No separate pair |
+| Alice API authentication | Retained independently |
+| Tenant association | Cognee-native internal requirement; no parallel Alice tenant framework |
+| Dataset access | Cognee native authorized-dataset APIs and public memory APIs |
+| User argument | Always pass the explicitly loaded Alice Cognee user; never pass `None` |
+| Default-user fallback | Forbidden in production because it may create/select a privileged default user |
+| Memory autonomy | Alice may create, organize, correct, and delete its own memories and datasets |
+| Server administration | Remains outside memory autonomy and requires authorization |
+| Sharing | Not exposed to the model |
+| Recovery | No custom recovery/replay; inspect native state after uncertain mutations |
+
+The remainder of this file records the earlier source findings for historical reference. Do not treat the old human/service split, operator-controlled bootstrap model, read/write-only ACL policy, or confirmation-gated deletion policy as current requirements.
 
 ## Scope
 
