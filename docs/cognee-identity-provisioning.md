@@ -14,7 +14,7 @@ There is no separate human Cognee principal, personal tenant, service-user membe
 The identity must be:
 
 - created through Cognee's public create_user() API;
-- active and verified;
+- active and verified (is_active=True, is_verified=True);
 - is_superuser=False;
 - parent_user_id=None;
 - without the admin role;
@@ -37,7 +37,7 @@ The private file selected by COGNEE_ENV_FILE must contain the production Cognee 
 - ALICE_COGNEE_USER_EMAIL=alice-memory@example.invalid;
 - ALICE_MEMORY_USER_ID after the first successful creation.
 
-The script and runtime helper require COGNEE_ENV_FILE to point to the exact absolute private environment file; they do not rely on Cognee's working-directory search. They check the PostgreSQL provider, backend access control, disabled automatic migrations, local Ollama endpoints and native local storage configuration. It does not create directories, run migrations, create datasets, alter ACLs, or modify server services. The PostgreSQL schema must already be migrated to the pinned Cognee version by a separately approved administrative action.
+The script and runtime helper require COGNEE_ENV_FILE to point to the exact absolute private environment file; they do not rely on Cognee's working-directory search. They check the PostgreSQL provider, backend access control, disabled automatic migrations, local Ollama endpoints and native local storage configuration. The provisioning command is additionally pinned to the approved production PostgreSQL target (127.0.0.1 or localhost, port 5432, database alice, role alice_app) and requires both Cognee storage roots to be existing directories beneath /srv/alice/cognee. It refuses the disposable smoke target (port 55432, database alice_cognee_smoke, role alice_smoke) and smoke storage roots. It does not create directories, run migrations, create datasets, alter ACLs, or modify server services. The PostgreSQL schema must already be migrated to the pinned Cognee version by a separately approved administrative action.
 
 ## Operator procedure
 
@@ -52,7 +52,7 @@ Run from the Alice repository with the project's installed Python environment. D
    .venv/bin/python scripts/provision_alice_memory_identity.py --create
    ~~~
 
-4. The command either creates the one missing non-login Cognee user or verifies the existing reserved identity. It prints the generated UUID, never a password.
+4. The command either creates the one missing non-login Cognee user or verifies the existing reserved identity. Creation sets is_verified=True; verification rejects identities whose active or verified flags are not true. It prints the generated UUID, never a password.
 5. Copy the printed UUID into the private environment file as ALICE_MEMORY_USER_ID=....
 6. Run the read-only verification:
 
