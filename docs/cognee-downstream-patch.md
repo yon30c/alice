@@ -1,6 +1,8 @@
 # Cognee downstream patch: adapter factory context
 
-**Status:** patch artifact and source-checking helper only. It is not yet wired into Alice's dependency installation or deployment. No Cognee source checkout, installed package, host configuration, database, or runtime was changed.
+**Status:** superseded historical patch proposal. The patch artifact, checker and application helper were removed on 2026-12-05 because the patch targeted a different source commit from the official Cognee 1.6.11 tag and native adapters worked without it.
+
+> Do not recreate or apply this patch. Alice's active integration uses Cognee's public configuration and native adapters directly.
 
 ## Pin
 
