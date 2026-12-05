@@ -497,7 +497,7 @@ MemoryGateway must wrap every bounded memory string in Cognee's `DataItem(data=t
 
 The gateway call must use the trusted existing dataset UUID and explicit service User, with no session ID, `run_in_background=False`, `self_improvement=False`, and no caller/model-controlled `RememberKwargs`, loaders, content types or pipeline options.
 
-Configure `DATA_ROOT_DIRECTORY` separately from `SYSTEM_ROOT_DIRECTORY`. Cognee stores the original memory content under a per-owner/tenant data directory, so this is also part of Alice's private memory footprint. Require a dedicated Alice-owned root, canonical path containment, disk quota/backup coverage and safe deletion semantics for this data root as well.
+Configure `DATA_ROOT_DIRECTORY` separately from `SYSTEM_ROOT_DIRECTORY`. In pinned Cognee 1.6.11, literal text is stored content-addressed as `text_<md5>.txt` directly below the configured data root; non-text stored payloads use a `<content-hash>/<filename>` key. This is a deployment-wide shared file namespace, not a per-owner or per-tenant directory tree. Cognee's stored-file claim/refcount cleanup protects files still referenced by any Data row. Require a dedicated Alice-owned root, canonical path containment, symlink rejection, disk quota/backup coverage and global reference-count-aware deletion semantics.
 
 
 
@@ -512,7 +512,7 @@ For the selected local providers, validate exact metadata values:
 - graph path, vector path and configured root all resolve beneath the canonical dedicated system root, with no symlink escape;
 - the dataset UUID is the already-authorized server-side UUID, never a request or model selector.
 
-Cognee's data-file root is independently derived as `<DATA_ROOT_DIRECTORY>/<owner tenant UUID or owner UUID>`. Require the expected owner-derived path to remain under the canonical dedicated data root. Only after these checks may Alice enter the Cognee dataset context. This ordering prevents a tampered `DatasetDatabase` row from redirecting Cognee's context setup or later deletion to another filesystem location.
+Cognee's file-storage adapter receives the configured `DATA_ROOT_DIRECTORY` directly; it does not append an owner or tenant UUID. Alice therefore validates every selected `raw_data_location` and non-null `original_data_location` against that one canonical root, checks every existing path component with `lstat()`, rejects symlinks (including links that point back inside the root), and requires regular files. Dataset graph/vector paths remain separate and deterministic beneath `SYSTEM_ROOT_DIRECTORY/databases/<service-user UUID>/`. Only after the relational metadata and these paths are validated may Alice enter the Cognee dataset context.
 
 
 ### Session/cache isolation for scoped forgetting
@@ -655,4 +655,57 @@ If a process interruption loses the pre-delete file-location snapshot, Alice mus
 This session does not close the file/evidence cleanup review. Cognee's per-item delete commits the Data row before edge-evidence and managed-file cleanup; Alice's pre-delete source-location snapshot, reference-count recheck and exact evidence reconciliation remain part of the storage/lifecycle review in Session 2. The actual PostgreSQL schema/cascade behavior and embedded-store filesystem behavior also remain unverified on the host.
 
 No tests were executed. The user will run the test suite in the later validation phase.
+
+## Session 2 review — local storage, shared routing and PostgreSQL schema
+
+**Review baseline:** Alice branch `work/memory-gateway-contract-and-legacy-smoke-guard`; Cognee 1.6.11 source pinned to `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. This is a source-level review; no database or filesystem on the host was inspected and no tests were executed.
+
+### Local file storage and path validation
+
+- Cognee's pinned `save_data_to_file_detailed()` writes literal text under the configured data root using its deterministic `text_<md5>.txt` name. Non-text payloads are stored using `<content hash>/<filename>`. These paths are shared across datasets and owners; the layout is not partitioned by tenant.
+- Shared physical files do not grant shared memory access. Authorization remains tied to the owner/tenant-scoped Data row. Cognee's stored-file claim/refcount mechanism checks references across Data rows before unlinking a shared file and protects concurrent claims. Alice must not remove a data-root directory or unlink a file based only on one dataset's ownership.
+- Alice's read-only source inventory validates both `raw_data_location` and non-null `original_data_location` as local file URIs under the canonical data root. Every existing component is inspected without following symlinks; intermediate components must be directories and the final path a regular file. Missing or unsafe source dependencies block rebuilds; unsafe paths also block destructive cleanup.
+- Added `alice/memory_paths.py` as a shared lexical-containment and `lstat()` validator. Dataset store paths, the shared routing store, metadata-provided LanceDB URLs and direct memory-item reads now reject symlink components even when a symlink resolves to another location inside Alice's root.
+- Dataset creation no longer assumes Cognee creates a tenant-specific data subdirectory. The configured data root is checked as a dedicated root; actual per-item file locations are checked when selected or inventoried.
+
+### Deployment-global dataset routing
+
+- Cognee's `dataset_routing` module maintains one deployment-global LanceDB collection named `DatasetRoute_text` in the default vector store, not in each dataset's `<dataset UUID>.lance.db`.
+- The shared store is configured at exactly `<SYSTEM_ROOT_DIRECTORY>/databases/cognee.lancedb`. Alice's runtime configuration check now validates the exact absolute path and rejects symlinked path components before Cognee operations can open the global store.
+- Routing row IDs are deterministic from the dataset UUID and its Data IDs. Search derives the candidate row IDs only from the already-authorized readable dataset UUIDs, then scores only those IDs; route rows belonging to other datasets are not retrieved by that query. A routing miss or routing failure falls back to searching all authorized candidate datasets.
+- Dataset deletion removes only that dataset's root and document-bucket route IDs through `remove_dataset_routes()`. `prune_dataset_routes()` / global `prune()` remain outside Alice's gateway. The routing store is nevertheless a shared resource: its exact path, backup/quota coverage, and recovery must be managed as a deployment-level store, never as a per-dataset resource.
+
+### PostgreSQL schema and migration findings
+
+The following describes the pinned Cognee model and migration source, not a claim that the deployed PostgreSQL database has these exact constraints.
+
+| Relation | Source-level structure | Important lifecycle boundary |
+|---|---|---|
+| `datasets` | UUID primary key; owner/tenant indexed, no FK from owner/tenant in the model/frozen base | Alice enforces owner and tenant in every lookup |
+| `data` | UUID primary key; nullable `dataset_id`, owner and tenant columns; lookup and listing indexes; no FK from `dataset_id` to `datasets` | Cognee dataset deletion selects all Data rows by dataset_id only |
+| `dataset_database` | dataset_id primary key and FK to datasets with `ON DELETE CASCADE`; owner FK to principals with cascade | Dataset deletion removes the metadata row through FK cascade |
+| `acls` | dataset FK with `ON DELETE CASCADE`; principal and permission FKs | Dataset ORM relationship also declares `cascade="all, delete-orphan"` |
+| `dataset_configurations` | unique, non-null dataset_id FK with `ON DELETE CASCADE` | Dataset ORM relationship declares delete-orphan cascade |
+| `provenance_edge_evidence` | indexes on dataset/edge, dataset/data/chunk, and pipeline_run; no FK to Data or Dataset | Evidence cleanup is a separate commit and must verify row attribution |
+| `queries`, `results` | nullable indexed dataset_id; no FK between history rows and their parent dataset/query | Dataset history cleanup deletes every row matching dataset_id, regardless of user |
+
+- Migration `c5d7e9f1a3b5` adds nullable `data.dataset_id` and a non-unique content lookup index. Migration `d6e8f0a2b4c6` backfills/splits legacy rows and drops `dataset_data`, but does not add a Data-to-Dataset foreign key or make `dataset_id` non-null. Rows with null dataset IDs can remain as unassigned legacy/orphan records.
+- The Data model's `data_dataset_content_lookup` index is non-unique. It is a dedup lookup, not a database uniqueness or ownership constraint. The listing index `ix_data_dataset_created` supports dataset-scoped listing. Owner/tenant isolation is not enforced by a composite FK or row-level security in these models.
+- The edge-evidence migration creates indexes but no foreign keys. The `Query` and `Result` models/migration add dataset_id indexes but no FK constraints; `Result.query_id` is not a database-enforced FK. These relations therefore require application-level attribution checks before broad dataset-scoped cleanup.
+- The Dataset ORM declares delete-orphan cascades for ACL and DatasetConfiguration. DatasetDatabase relies on its database FK cascade. The ACL FK also has `ON DELETE CASCADE` in the migration. These are distinct mechanisms and must not be conflated.
+- Cognee's `1c22e6cb5aec` reconciliation migration explicitly leaves missing constraints on existing tables out of scope. A database can therefore be stamped/reconciled for columns and indexes without proving that all expected foreign keys exist. The deployed schema's FK definitions, delete actions, nullability, and indexes still require a read-only catalog audit before enabling destructive lifecycle operations.
+
+### Attribution guards added
+
+- Recovery now counts **all** Data rows with the selected dataset_id and compares that count with the rows attributed to Alice's exact service owner and tenant. Any extra or misattributed row makes `source_scope_consistent=false` and blocks rebuild, clear/reset, replacement recovery, item deletion recovery and dataset deletion.
+- Before forgetting a source item, replacing/merging memories, or deleting a dataset, Alice checks that every matching query/result history row belongs to its configured service user and that every edge-evidence row matches the service user and tenant. Evidence rows that point to an existing Data row in another dataset or owner scope also block cleanup.
+- Runtime PostgreSQL privileges for `queries` and `results` now permit column SELECT only on `dataset_id` and `user_id`; broad table SELECT remains prohibited. The exact matrix test was updated accordingly.
+- Added focused unit tests for memory-path traversal, symlink rejection, path type and missing-path behavior. They were added but not run.
+
+### Remaining deployment-level requirements
+
+- Inspect the actual PostgreSQL catalogs read-only: verify `alembic_version`, table/column inventory, all FK definitions and `ON DELETE` actions, unique constraints, nullability and index validity against the pinned models/migrations. Do not repair or migrate the database during this review.
+- Verify that the global `cognee.lancedb` routing store exists at the exact canonical path, is a directory rather than a symlink, and is included in backup/quota/recovery policy. No host filesystem inspection was performed here.
+- The content-addressed data root is physically shared across owners by Cognee design. Keep its permissions private to the Alice service account; never expose direct path selection to the model. Per-owner/tenant logical isolation is enforced by Data-row attribution and the gateway, not by separate directory names.
+- A path check followed by a later filesystem open is not an OS-level file-descriptor capability boundary. The deployment must prevent untrusted local processes from replacing storage directories between validation and use; the Alice service account/root ownership model is part of that protection.
 
