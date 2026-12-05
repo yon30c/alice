@@ -8,6 +8,7 @@
 - The upstream Git tag `v1.6.11` resolves to commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`.
 - The Ladybug adapter source reviewed is `cognee/infrastructure/databases/graph/ladybug/adapter.py`.
 - The LanceDB adapter source reviewed is `cognee/infrastructure/databases/vector/lancedb/LanceDBAdapter.py`.
+- The graph interface reviewed is `cognee/infrastructure/databases/graph/graph_db_interface.py`; the vector contract is `cognee/infrastructure/databases/vector/vector_db_interface.py`.
 - The installed lock resolves Ladybug `0.22.3` and LanceDB `0.39.0`.
 
 The older worker-contract note refers to source commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. That SHA is not the `v1.6.11` Cognee tag commit above, and the current `uv.lock` does not encode a Cognee Git source. Before implementation is treated as source-pinned, identify which upstream component that SHA belongs to and align the documentation with the actual installed artifacts. Do not silently treat the two SHAs as interchangeable.
@@ -23,7 +24,7 @@ The upstream `LadybugAdapter` is a large implementation (over 4,000 lines) of `G
 - `has_edge`, `has_edges`, `get_edges`, `get_neighbors`
 - `get_nodeset_subgraph`, `get_connections`, `get_neighborhood`, `get_filtered_graph_data`
 
-It also implements provenance, graph metadata, feedback/truth state, temporal queries, subgraph extraction, and other methods used by current Cognee flows.
+The current graph interface also carries optional-but-operationally-important contracts for membership-tag cleanup, chunk-index-only updates, source-reference attachment/removal, run provenance, and code-graph accessors. The adapter cannot claim those capabilities merely because a generic Cypher query method exists: callers inspect capability flags and rely on method-specific semantics.
 
 Unsafe or incompatible upstream behavior:
 
@@ -35,9 +36,17 @@ Unsafe or incompatible upstream behavior:
 
 Alice's current Ladybug proxy supports database/connection open and close, query execution with materialized rows, and JSON extension loading. It does not yet implement the graph interface or its lifecycle semantics. It must not be registered as a Cognee graph adapter.
 
+### Graph deletion and provenance boundary
+
+Memory deletion is allowed to be autonomous, but it must remain data-scoped. A graph adapter may implement record/node/edge deletion and membership/provenance reconciliation only when the target identities are resolved from the active owner and dataset context. It must not map a user request to clear a dataset, clear all graph state, or reset storage onto `delete_graph()`, store-directory removal, or schema recreation.
+
+The graph adapter must preserve the exact semantics of node/edge identity, cascade behavior, source-reference indexes, dataset membership tags, pipeline-run rollback indexes, and any supported temporal metadata. If an operation cannot preserve those invariants through the restricted worker, the adapter must report that capability as unsupported and fail closed; it must not silently fall back to broad graph deletion or lossy rewrites.
+
 ## LanceDB vector adapter
 
 The upstream `LanceDBAdapter` implements `VectorDBInterface` plus Cognee-specific behavior for embedding, payload conversion, collection schema synthesis, scoring, retrieval, provenance tags, migrations and compaction.
+
+The contract used by Cognee includes collection inspection, data-point upsert, retrieval, search and deletion, plus optional operations such as raw-vector upsert, id-scoped scoring, payload updates, collection enumeration and membership-tag cleanup. Its result contract is not just raw LanceDB rows: callers expect Cognee `ScoredResult` values, parsed IDs, payload shape, raw distance ordering (lower is better), and optional vector inclusion.
 
 Unsafe or incompatible upstream behavior:
 
@@ -49,18 +58,31 @@ Unsafe or incompatible upstream behavior:
 6. Schema-drift handling can migrate/evolve an existing collection in place.
 7. `compact()` and version pruning perform maintenance outside the currently exposed Alice worker operation set.
 
-Alice's current LanceDB proxy exposes restricted existing-store connection/table operations, Arrow IPC reads, query/vector-search builders, and table add/delete/merge-insert. It does not yet implement Cognee's vector interface, model/Arrow conversion, typed missing-collection semantics, embedding integration, or the full concurrency/maintenance contract.
+Alice's current LanceDB proxy exposes restricted existing-store connection/table operations, Arrow IPC reads, query/vector-search builders, and existing-table add/delete/merge-insert. It does not yet implement Cognee's vector interface, model/Arrow conversion, typed missing-collection semantics, embedding integration, or the full concurrency/maintenance contract.
 
-The adapter must override ordinary write paths so missing collections produce a typed not-provisioned/integrity error. No implicit create, schema evolution, drop, compaction or prune may be reachable through the ordinary memory adapter. Explicit provisioning must remain a separate, authorized workflow.
+### Vector deletion and provisioning boundary
 
-## Required next implementation work
+A collection is a physical table, not automatically the same thing as a user's logical dataset. Cognee may store rows from multiple datasets in the same type/field collection and distinguish membership through payload tags such as `belongs_to_set`. Therefore:
+
+- A logical memory/dataset deletion must resolve the exact affected point IDs and update membership tags consistently; it must not drop a shared collection.
+- `delete_data_points` may be exposed only with exact, validated IDs derived from the active owner/dataset scope and with idempotent missing-ID behavior.
+- `remove_belongs_to_set_tags` must preserve tags belonging to other datasets and delete a row only when its membership semantics say it is no longer owned.
+- `delete_collection`, store-directory removal and `prune()` are not ordinary memory operations and must not be exposed through the normal adapter.
+- Missing collections are integrity/not-provisioned errors on write paths. Reads may return the interface-defined empty result only where the caller contract explicitly defines that behavior.
+- Existing-table schema drift must be reported as an integrity error. The normal adapter must not silently migrate a live collection.
+
+This distinction preserves Alice's autonomy to forget individual memories or remove a dataset without granting the memory layer authority to destroy or recreate the underlying storage infrastructure.
+
+## Adapter implementation requirements
 
 1. Reconcile the Cognee source SHA with the actual PyPI wheel and the separate worker/protocol source pin; record each dependency's identity independently.
 2. Build an Alice-owned graph adapter against the exact abstract interface, preserving required data conversion and query semantics while making construction strictly read-only with respect to schema.
 3. Build an Alice-owned vector adapter against the exact protocol and Cognee call paths, preserving DataPoint serialization, Arrow schemas, embedding behavior, search/retrieve result types and typed missing-store/table errors.
-4. Keep destructive and provisioning capabilities out of the ordinary adapters; add explicit capability markers and session-ownership checks.
-5. Add offline contract tests for every exposed method and every denied side effect. Then the user validates the complete suite and actual wheels on Debian.
-6. Do not alter Gateway registration, factories, runtime guards, database state, permissions or configuration until the adapters and acceptance gates are complete and validated.
+4. Implement only capabilities whose scope and semantics can be enforced by the worker. Publish explicit capability markers; do not advertise optional graph/vector features that are not implemented.
+5. Bind each adapter instance to one validated owner root, dataset context, worker session and exact store path. Reject mismatched or missing context rather than falling back to global/default stores.
+6. Keep provisioning, whole-store deletion, collection drop, migration, compaction and prune outside ordinary adapters. Any future administrative storage lifecycle must be a separate workflow with its own authorization boundary.
+7. Add offline contract tests for every exposed method, owner/dataset isolation, shared membership behavior, missing stores/collections, lifecycle cleanup, and every denied side effect. Then the user validates the complete suite and actual wheels on Debian.
+8. Do not alter Gateway registration, factories, runtime guards, database state, permissions or configuration until the adapters and acceptance gates are complete and validated.
 
 ## Conclusion
 
