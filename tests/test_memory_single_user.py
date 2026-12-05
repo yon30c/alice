@@ -125,7 +125,7 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
 
         user = SimpleNamespace(
             id=user_id, email="alice-memory@example.invalid",
-            is_active=True, is_superuser=False,
+            is_active=True, is_verified=True, is_superuser=False,
         )
         get_user = AsyncMock(return_value=user)
         module_names = (
@@ -176,16 +176,16 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
         for user in (
             SimpleNamespace(
                 id=user_id, email="alice-memory@example.invalid",
-                is_active=True, is_superuser=False, parent_user_id=uuid4(), roles=[],
+                is_active=True, is_verified=True, is_superuser=False, parent_user_id=uuid4(), roles=[],
             ),
             SimpleNamespace(
                 id=user_id, email="alice-memory@example.invalid",
-                is_active=True, is_superuser=False, parent_user_id=None,
+                is_active=True, is_verified=True, is_superuser=False, parent_user_id=None,
                 roles=[SimpleNamespace(name="admin")],
             ),
             SimpleNamespace(
                 id=user_id, email="someone-else@example.invalid",
-                is_active=True, is_superuser=False, parent_user_id=None, roles=[],
+                is_active=True, is_verified=True, is_superuser=False, parent_user_id=None, roles=[],
             ),
         ):
             module_names = (
@@ -212,6 +212,42 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(AliceMemoryIdentityError):
                     await load_alice_cognee_user(identity)
 
+    async def test_rejects_unverified_cognee_user(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            system, data = root / "system", root / "data"
+            system.mkdir()
+            data.mkdir()
+            user_id = uuid4()
+            with patch.dict(os.environ, {
+                "ALICE_MEMORY_USER_ID": str(user_id),
+                "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
+                "SYSTEM_ROOT_DIRECTORY": str(system),
+                "DATA_ROOT_DIRECTORY": str(data),
+            }, clear=True):
+                identity = resolve_alice_memory_identity()
+
+        user = SimpleNamespace(
+            id=user_id, email="alice-memory@example.invalid",
+            is_active=True, is_verified=False, is_superuser=False,
+            parent_user_id=None, roles=[],
+        )
+        module_names = (
+            "cognee", "cognee.modules", "cognee.modules.users",
+            "cognee.modules.users.methods", "cognee.modules.users.methods.get_user",
+        )
+        modules = {name: ModuleType(name) for name in module_names}
+        for name in module_names[:-1]:
+            modules[name].__path__ = []
+        modules["cognee.modules.users.methods.get_user"].get_user = AsyncMock(return_value=user)
+        with (
+            patch("alice.cognee_native.configure_native_cognee"),
+            patch.dict("sys.modules", modules),
+            patch.dict(os.environ, {"ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid"}),
+        ):
+            with self.assertRaises(AliceMemoryIdentityError):
+                await load_alice_cognee_user(identity)
+
     async def test_rejects_privileged_cognee_user(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -233,7 +269,7 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
 
         user = SimpleNamespace(
             id=user_id, email="alice-memory@example.invalid",
-            is_active=True, is_superuser=True,
+            is_active=True, is_verified=True, is_superuser=True,
         )
         module_names = (
             "cognee",
