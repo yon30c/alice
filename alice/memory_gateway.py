@@ -243,6 +243,7 @@ async def _snapshot_source_files(
     dataset_id: UUID,
     user: Any,
     tenant_id: UUID,
+    data_root: str | Path,
     data_ids: set[UUID] | None = None,
 ) -> dict[UUID, tuple[str, ...]]:
     """Capture exact local source locations before Cognee commits source deletion."""
@@ -275,12 +276,7 @@ async def _snapshot_source_files(
             "The source-file snapshot could not prove every selected item belongs to Alice."
         )
 
-    root = Path(user._alice_memory_data_root) if hasattr(user, "_alice_memory_data_root") else None
-    if root is None:
-        # The storage root is passed through the authorized context by the caller.
-        raise MemoryGatewayError("The canonical memory data root was not supplied.")
-
-    root = root.resolve(strict=True)
+    root = Path(data_root).resolve(strict=True)
     snapshot: dict[UUID, tuple[str, ...]] = {}
     for row in rows:
         locations: list[str] = []
@@ -320,6 +316,7 @@ async def _verify_source_file_cleanup(
     snapshot: dict[UUID, tuple[str, ...]],
 ) -> dict[str, Any]:
     """Verify shared references and file presence without unlinking any file."""
+    import os
     import stat
     from urllib.parse import unquote, urlsplit
 
