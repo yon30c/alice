@@ -1142,7 +1142,7 @@ class MemoryGateway:
                 receipt["source_file_cleanup"] = file_cleanup["status"]
                 receipt["source_file_cleanup_details"] = file_cleanup
                 if (
-                    or receipt.get("status") != "success"
+                    receipt.get("status") != "success"
                     or receipt.get("data_record_found") is not True
                     or receipt.get("data_remaining") is not False
                 ):
