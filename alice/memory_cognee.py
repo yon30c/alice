@@ -524,6 +524,12 @@ async def verify_cognee_runtime_configuration(
         raise CogneeStorageConfigurationError(
             "Cognee search history must be explicitly disabled."
         )
+    if os.getenv("SKILL_GATE_ENABLED", "true").strip().lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeStorageConfigurationError(
+            "Cognee's additive recall skill-search gate must be explicitly disabled."
+        )
     if os.getenv("PROVENANCE_TRACKING", "false").strip().lower() not in {
         "false", "0", "no"
     }:
