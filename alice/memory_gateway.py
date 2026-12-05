@@ -849,6 +849,7 @@ async def _recover_replace_merge_cleanup_intent(
             or components.get("storage_metadata") != "valid"
         ):
             raise MemoryGatewayError("The pending replacement dataset failed recovery preflight.")
+        await _verify_dataset_auxiliary_attribution(dataset_id, user, tenant_id)
 
         if phases.index(intent.phase) < phases.index("source_deletion_started"):
             intent = await advance_cleanup_intent(
