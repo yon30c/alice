@@ -1018,6 +1018,7 @@ class MemoryGateway:
                         remaining_components = remaining_report["components"]
                         if (
                             remaining_components.get("source_scope_consistent") is not True
+                            or remaining_components.get("source_inventory_consistent") is not True
                             or remaining_components.get("source_paths") != "safe"
                             or remaining_components.get("source_files") != "verified"
                         ):
@@ -1076,6 +1077,7 @@ class MemoryGateway:
                         clear_components = clear_report.get("components", {})
                         if (
                             clear_components.get("source_scope_consistent") is not True
+                            or clear_components.get("source_inventory_consistent") is not True
                             or clear_components.get("access_control") != "valid"
                             or clear_components.get("storage_metadata") != "valid"
                             or clear_components.get("source_paths") != "safe"
@@ -1115,6 +1117,7 @@ class MemoryGateway:
                             reset_components = reset_report.get("components", {})
                             if (
                                 reset_components.get("source_scope_consistent") is not True
+                                or reset_components.get("source_inventory_consistent") is not True
                                 or reset_components.get("access_control") != "valid"
                                 or reset_components.get("storage_metadata") != "valid"
                                 or reset_components.get("source_paths") != "safe"
@@ -1227,6 +1230,7 @@ class MemoryGateway:
                         or locked_components.get("access_control") != "valid"
                         or locked_components.get("source_paths") != "safe"
                         or locked_components.get("source_scope_consistent") is not True
+                        or locked_components.get("source_inventory_consistent") is not True
                         or locked_report.get("recovery") == "native_checkpoint_pending"
                         or any(
                             locked_components.get(field) not in ("present", "missing")
