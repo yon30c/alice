@@ -7,7 +7,8 @@
 | Alice tool | Gateway operation | Cognee path |
 |---|---|---|
 | List datasets | `list_datasets()` | Cognee native authorized-dataset helper, scoped to Alice's one user |
-| Remember | `remember(text, dataset_name)` | Public `cognee.remember()`; creates the named dataset on first use |
+| Remember | `remember(text, dataset_name)` | Public `cognee.remember()`; adds new source data and creates the named dataset on first use |
+| Update item | `update_memory_item(dataset_ref, data_id, text)` | Public `cognee.update()`; replaces one existing source item while preserving its `data_id` |
 | Recall | `recall(query, dataset_ref, top_k)` | Cognee recall API with explicit dataset scope and bounded results |
 | List items | `list_memory_items(dataset_ref, limit)` | Cognee-authorized dataset plus bounded Data metadata lookup |
 | Read item | `get_memory_item(dataset_ref, data_id)` | Cognee-authorized dataset plus validated local managed-file read |
@@ -27,14 +28,11 @@ The model-facing memory surface is intentionally small. Alice has one personal s
 
 ## 3. Correction and update semantics
 
-The tested `remember()` path adds permanent memory. That test does not establish an upsert contract or automatic replacement of an older fact.
-
-Until Cognee's native update semantics are independently established, Alice must treat a correction as two distinct operations:
-
-1. Store the corrected fact with `remember()`.
-2. Only after the first operation reports success, forget the obsolete source item by its exact ID.
-
-This is not an atomic transaction. If either result is uncertain, Alice stops and reports the uncertainty rather than guessing or replaying a mutation.
+- `remember()` adds new permanent memory; it is not an upsert.
+- To correct an existing source item, Alice first identifies and reads it using the exact dataset and `data_id`, then calls `update_memory_item()`. The Gateway checks native write and delete authorization, verifies that the source row belongs to Alice and the selected dataset, and delegates to Cognee's public `update()`.
+- The user validated the incremental path on the disposable LadybugDB/LanceDB environment: Cognee returned `incremental`, preserved the source `data_id`, replaced the source text, and graph recall returned the new fact. The temporary dataset was deleted afterwards.
+- Treat `incremental` and `unchanged` as completed updates. A `full_rebuild` result must be reported with its fallback reason. A `failed` result is not success; report it and inspect native state before retrying.
+- Cognee's incremental path stages and validates content, then publishes the source metadata in a relational transaction. Its full-rebuild fallback first removes derived memory and can leave the item without complete graph/vector state if rebuilding fails. These paths must not be described as having identical failure guarantees.
 
 ## 4. Current single-user Gateway boundary
 
@@ -66,6 +64,7 @@ User-run disposable checks completed:
 
 - native Cognee 1.6.11 import and native Ladybug/LanceDB adapter creation;
 - native `remember()` and `recall()` round trip;
+- native `update()` incremental replacement, stable source ID, updated source content, and recall of the new fact;
 - native dataset `forget()`, followed by verification that the dataset row was gone and the test identity remained active;
 - local bundled Ladybug JSON extension loading.
 
@@ -83,7 +82,7 @@ Observed non-fatal Cognee/Ladybug warnings during exact-item deletion: the adapt
 
 Still not validated:
 
-- native upsert/replacement semantics;
+- interrupted full-rebuild recovery and all graph/vector partial-failure modes;
 - interruption and partial-failure behavior, including uncertain mutation outcomes;
 - physical secure erasure of deleted vector/graph storage fragments.
 
