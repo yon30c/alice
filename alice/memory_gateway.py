@@ -1018,6 +1018,7 @@ async def _recover_deleted_dataset_cleanup_intent(
         "operation_id": str(intent.operation_id),
         "status": "recovered",
         "dataset_id": str(dataset_id),
+        "dataset_name": storage.get("dataset_name", ""),
         "source_file_cleanup": file_cleanup,
     }
 
@@ -2216,6 +2217,19 @@ class MemoryGateway:
             raise MemoryGatewayError(
                 "A previous cleanup intent remains pending; Alice could not safely start dataset deletion."
             )
+        for recovered in recovery.get("results", []):
+            if recovered.get("status") != "recovered" or not recovered.get("dataset_id"):
+                continue
+            if (
+                str(dataset_ref) == recovered.get("dataset_name")
+                or str(dataset_ref) == recovered.get("dataset_id")
+            ):
+                return {
+                    "id": recovered["dataset_id"],
+                    "name": recovered.get("dataset_name", str(dataset_ref)),
+                    "status": "deleted",
+                    "recovered": "true",
+                }
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
