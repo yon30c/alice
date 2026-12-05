@@ -76,7 +76,7 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 ## Validation status
 
-The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 20-test Gateway unit suite also passed in the user's environment. The assistant did not run tests.
+The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 20-test Gateway unit suite passed in the earlier revision. The latest identity-policy and runtime-configuration guards have not yet been run by the user. The assistant did not run tests.
 
 These checks validate the native API integration and Gateway behavior against disposable data. They do not prove production credentials, schema state, filesystem ownership or persistence across a production process restart.
 
