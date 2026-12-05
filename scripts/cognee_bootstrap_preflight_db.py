@@ -329,6 +329,34 @@ def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckR
         WHERE n.nspname = :schema AND c.relname = 'alice_memory_cleanup_intents'
           AND c.relkind = 'r'
     """), {"schema": schema}).mappings().one_or_none()
+    constraint_rows = connection.execute(text("""
+        SELECT con.conname, con.contype, con.convalidated
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema
+          AND c.relname = 'alice_memory_cleanup_intents'
+    """), {"schema": schema}).mappings().all()
+    expected_constraints = {
+        "alice_memory_cleanup_intents_pkey": "p",
+        "alice_memory_cleanup_intents_operation_kind_check": "c",
+        "alice_memory_cleanup_intents_phase_check": "c",
+        "alice_memory_cleanup_intents_status_check": "c",
+        "alice_memory_cleanup_intents_source_snapshot_check": "c",
+        "alice_memory_cleanup_intents_storage_snapshot_check": "c",
+        "alice_memory_cleanup_intents_revision_check": "c",
+        "alice_memory_cleanup_intents_completed_consistent": "c",
+    }
+    observed_constraints = {
+        str(row["conname"]): str(row["contype"])
+        for row in constraint_rows
+        if row["convalidated"] is True
+    }
+    constraints_ok = (
+        len(constraint_rows) == len(expected_constraints)
+        and observed_constraints == expected_constraints
+        and all(row["convalidated"] is True for row in constraint_rows)
+    )
     index_ok = connection.execute(text("""
         SELECT EXISTS (
             SELECT 1
@@ -349,15 +377,16 @@ def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckR
         and relation["rls_enabled"] is False
         and relation["has_foreign_keys"] is False
         and relation["has_user_triggers"] is False
+        and constraints_ok is True
         and index_ok is True
     )
     return CheckResult(
         id="db.schema.alice_cleanup_journal",
         status="PASS" if valid else "FAIL",
         evidence=(
-            "The Alice cleanup journal has the reviewed columns, no foreign keys/triggers/RLS, and its pending-scope unique index."
+            "The Alice cleanup journal has the reviewed columns and validated constraints, no foreign keys/triggers/RLS, and its pending-scope unique index."
             if valid else
-            "The Alice cleanup journal is missing or differs from the reviewed durable-intent contract."
+            "The Alice cleanup journal is missing or differs from the reviewed columns, constraints, indexes or isolation contract."
         ),
         remediation=(
             None if valid else
