@@ -1,6 +1,6 @@
 # Cognee integration simplification audit
 
-**Status:** updated 2026-12-05 after disposable native Cognee validation. Repository source review and user-run runtime checks are distinguished below. No tests were run by the assistant and no production server, database, or personal-memory state was changed.
+**Status:** updated 2026-12-05 after disposable native Cognee validation and single-user Gateway refactor. Repository source review and user-run runtime checks are distinguished below. No tests were run by the assistant and no production server, database, or personal-memory state was changed.
 
 ## 1. Confirmed target
 
@@ -54,7 +54,7 @@ The active Gateway path now uses a single configured Cognee user:
 - `alice/main.py` retains Bearer authentication for the HTTP API and no longer imports or exposes the obsolete owner-authorization dependency.
 - New tests cover the single configured user, local storage roots, exact Cognee UUID lookup, rejection of superuser identity, and failure before Cognee import when identity configuration is absent. Tests have not been run by the assistant.
 
-The previous dual-principal implementation files (`memory_identity.py`, `memory_db.py`, and `memory_cognee.py`) remain in the repository as legacy code because their old unit tests and historical references have not yet been retired. They are no longer imported by the active Gateway or API path. Their removal and the corresponding obsolete privilege tests are a separate cleanup step; do not mistake their presence for active authorization behavior.
+Retired the dual-principal implementation modules (`memory_identity.py`, `memory_db.py`, `memory_cognee.py`, and the old SQL authorization models in `memory.py`) together with their obsolete PostgreSQL privilege tests. `MemoryStorageTarget` now lives in the small `memory_storage.py` module. The native configuration smoke script and Cognee adapter use that standalone type.
 
 **Required deployment configuration change:** set `ALICE_MEMORY_USER_ID` to the UUID of the existing Cognee user Alice will own (the prior service identity), and ensure `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` point to the existing, separate local directories. Do not copy the disposable smoke-test user UUID into production. The old human/tenant/service selectors and read-only authorization database URL are no longer consumed by the active Gateway.
 
