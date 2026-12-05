@@ -55,7 +55,7 @@ The active Gateway path now uses a single configured Cognee user:
 
 Retired the dual-principal implementation modules (`memory_identity.py`, `memory_db.py`, `memory_cognee.py`, and the old SQL authorization models in `memory.py`) together with their obsolete PostgreSQL privilege tests. `MemoryStorageTarget` now lives in the small `memory_storage.py` module. The native configuration smoke script and Cognee adapter use that standalone type.
 
-**Required deployment configuration change:** set `ALICE_MEMORY_USER_ID` to the UUID of the existing Cognee user Alice will own (the prior service identity), and ensure `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` point to the existing, separate local directories. Do not copy the disposable smoke-test user UUID into production. The old human/tenant/service selectors and read-only authorization database URL are no longer consumed by the active Gateway.
+**Pending production configuration:** provision a dedicated non-superuser Cognee identity for Alice through the approved administrative process, then set `ALICE_MEMORY_USER_ID` to that identity's UUID and point `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` to separate dedicated local directories. No production Cognee identity or memory was created during this work. Never copy a disposable smoke-test UUID into production. The old human/tenant/service selectors and read-only authorization database URL are no longer consumed by the active Gateway.
 
 ### Native item replacement: validated
 
