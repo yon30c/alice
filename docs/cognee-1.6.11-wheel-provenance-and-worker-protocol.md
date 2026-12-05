@@ -1,6 +1,8 @@
 # Cognee 1.6.11 wheel provenance and worker protocol audit
 
-**Status:** source/provenance audit. The locked wheel was not downloaded or unpacked in this environment. Its PyPI provenance, release workflow, package inclusion rules and exact source files at the attested publishing commit were inspected. This is stronger than tag-only inference, but it is not a byte-for-byte archive inspection.
+**Status:** historical source/provenance audit. The artifact provenance findings remain useful; the proposed custom worker/protocol direction was superseded by direct native Cognee integration.
+
+> No custom Alice worker/proxy layer is active. Keep only the artifact provenance and CPU-compatibility findings relevant to the selected Cognee/Ladybug/LanceDB versions.
 
 ## 1. Locked artifact identity
 
