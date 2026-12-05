@@ -69,11 +69,22 @@ User-run disposable checks completed:
 - native dataset `forget()`, followed by verification that the dataset row was gone and the test identity remained active;
 - local bundled Ladybug JSON extension loading.
 
-Not yet validated:
+Validated by the user in the disposable environment:
 
-- exact-item `forget(data_id=..., dataset_id=...)` through the reduced Gateway;
-- the new `remember()` automatic dataset-creation path under Alice's configured non-superuser service identity;
-- the reduced Gateway end-to-end against the disposable database;
-- partial-failure behavior. No automatic recovery is assumed.
+- Alice's configured Cognee identity loads by exact UUID and is active/non-superuser;
+- the new `remember()` path creates a dataset and stores one item under that identity;
+- `recall()` retrieves the expected graph-backed fact from the scoped dataset;
+- item listing and bounded local plain-text read return the stored source item;
+- exact-item `forget(data_id=..., dataset_id=...)` succeeds and reports `data_remaining: false`;
+- dataset deletion succeeds, and a subsequent listing confirms that the dataset is absent;
+- targeted unit suite: 20 tests passed.
+
+Observed non-fatal Cognee/Ladybug warnings during exact-item deletion: the adapter's missing `find_edge_texts_in_use` implementation causes a whole-graph read when removing edges (O(graph) memory); cleanup also reported that the source file was already gone. The deletion returned success and the subsequent dataset deletion/absence check passed.
+
+Still not validated:
+
+- native upsert/replacement semantics;
+- interruption and partial-failure behavior, including uncertain mutation outcomes;
+- physical secure erasure of deleted vector/graph storage fragments.
 
 No tests were run by the assistant. The user runs tests locally.
