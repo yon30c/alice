@@ -257,7 +257,7 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Delete one Alice-owned dataset and all memory data it contains."""
     try:
         result = await memory_gateway.delete_dataset(dataset_ref)
-        return {**result, "status": "success"}
+        return {"status": result.get("status", "success"), **result}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
     except Exception:
