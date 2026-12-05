@@ -66,7 +66,7 @@ If this role previously received table-level SELECT, the operator must remove th
 
 ## Read/write scope
 
-The two read-only roles are intentionally distinct from Cognee's runtime login. `alice_preflight_ro` uses a narrow column list documented in [the preflight role procedure](cognee-bootstrap-preflight-readonly-role.md). `alice_memory_ro` validates the owner/tenant/dataset/ACL boundary using the closed table allowlist in `alice/memory_db.py`. The Cognee login uses the exact DML matrix and journal column grants documented in [the MemoryGateway contract](memory-gateway-contract.md).
+The two read-only roles are intentionally distinct from Cognee's runtime login. `alice_preflight_ro` uses a narrow column list documented in [the preflight role procedure](cognee-bootstrap-preflight-readonly-role.md). `alice_memory_ro` validates the owner/tenant/dataset/ACL boundary using the exact column-level allowlist in `alice/memory_db.py`. The Cognee login uses the exact DML matrix and journal column grants documented in [the MemoryGateway contract](memory-gateway-contract.md).
 
 The runtime matrix is not a grant script. It must be reconciled with the installed Cognee schema, exact deployed role, extension inventory, and observed SQL call paths before an operator applies any grants. No broad `GRANT ALL`, schema ownership, default privileges or migration execution is permitted.
 

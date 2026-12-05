@@ -259,8 +259,8 @@ def authorized_owner_connection() -> Iterator[tuple[AuthorizedMemoryContext, Con
 
     The connection is backed by ALICE_MEMORY_DATABASE_URL, never Cognee's
     runtime role. Its effective privileges are checked before it is yielded.
-    Callers may perform only SELECT queries allowed by memory_db's table
-    allowlist; the connection is rolled back and closed on exit.
+    Callers may perform only SELECT queries allowed by memory_db's exact
+    column-level allowlist; the connection is rolled back and closed on exit.
     """
     resolved = resolve_memory_identity()
     with read_only_memory_connection(resolved.database_url) as connection:
