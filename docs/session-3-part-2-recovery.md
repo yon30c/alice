@@ -62,3 +62,19 @@ The deployment-wide PostgreSQL advisory lock holds one connection from Cognee's 
 - Defined the minimum separate Alice-owned journal and preflight contract.
 - Identified the advisory-lock pool-size prerequisite.
 - No tests, migrations, grants, server operations or configuration changes were performed.
+
+
+## Follow-up implementation on the same branch
+
+The review above established the journal requirement. Subsequent commits in the same work branch implement that design:
+
+- Added `migrations/001_alice_memory_cleanup_intents.sql` for a separate Alice-owned journal with no Cognee foreign keys, a single pending intent per owner/tenant/dataset, and exact pending lookup indexes. The migration is operator-controlled and has not been applied.
+- Added `alice/memory_journal.py` with immutable owner/tenant/dataset scope, durable source/storage snapshots, monotonic phase transitions and revision compare-and-swap.
+- Connected `forget_item`, replacement/merge and dataset deletion to journal creation before destructive steps. A failed journal insert prevents the corresponding deletion.
+- Added restart recovery for item forget, replacement/merge and dataset deletion. Dataset deletion recovery resumes only after revalidating the dataset/ACL/storage when the row remains, or proving relational-child absence when the Dataset row is already gone.
+- Added the `recover_pending_memory_cleanup` agent tool and invoke recovery before new memory mutations. There is no background startup scheduler yet.
+- Source files with zero Data references are still preserved if Cognee may hold a concurrent stored-file claim. The intent remains partial; non-destructive memory work can continue, but further destructive work on that dataset is blocked.
+- Runtime preflight now verifies journal structure and exact column-level grants. The runtime role receives table SELECT, narrowly scoped INSERT/UPDATE columns, and no DELETE or DDL. Bootstrap preflight verifies types, nullability, constraints, isolation and both indexes.
+- Fixed the configured-root symlink validation gap described above.
+
+The operator must apply the migration in the configured PostgreSQL schema and grant the exact column-level privileges documented in `docs/memory-gateway-contract.md` before runtime preflight can pass. No migration, grant, server change or test execution was performed during this GitHub work.
