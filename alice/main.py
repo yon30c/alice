@@ -56,8 +56,10 @@ _agent = Agent(
         "is damaged or inconsistent, inspect it and use the dedicated recovery tool when "
         "the report says rebuilding is available. Recovery may replace only that dataset's "
         "verified derived stores; it must preserve the original Data records and source files. "
-        "If recovery reports blocked or partial, do not claim success or bypass the boundary "
-        "with another tool. Normal memory creation, recall, correction, organization, and "
+        "If recovery reports blocked or partial, use recover_pending_memory_cleanup to resume "
+        "any durable pending deletion intent before starting another destructive operation. "
+        "Do not claim success or bypass the boundary with another tool. Normal memory creation, "
+        "recall, correction, organization, and "
         "forgetting remain autonomous. "
         "These tools cannot administer the server, "
         "PostgreSQL, Docker, accounts, credentials, or infrastructure. "
@@ -260,6 +262,20 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
         return {"status": "error", "message": str(error)}
     except Exception:
         return {"status": "error", "message": "Alice could not delete the selected dataset."}
+
+
+@_agent.tool_plain
+async def recover_pending_memory_cleanup(dataset_ref: str | None = None) -> dict[str, Any]:
+    """Resume exact pending Alice-owned cleanup intents without human approval."""
+    try:
+        return await memory_gateway.recover_pending_cleanup_intents(dataset_ref)
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {
+            "status": "error",
+            "message": "Alice could not safely resume the pending memory cleanup.",
+        }
 
 
 app = FastAPI(
