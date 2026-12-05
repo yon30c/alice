@@ -19,7 +19,7 @@ CREATE TABLE alice_memory_cleanup_intents (
             'evidence_reconciled',
             'routing_removed',
             'auxiliary_removed',
-            'cognee_delete_returned',
+            'cognee_delete_reconciled',
             'files_verified',
             'completed'
         )),

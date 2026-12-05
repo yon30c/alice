@@ -47,7 +47,7 @@ _PHASES = {
         "prepared",
         "routing_removed",
         "auxiliary_removed",
-        "cognee_delete_returned",
+        "cognee_delete_reconciled",
         "files_verified",
         "completed",
     ),

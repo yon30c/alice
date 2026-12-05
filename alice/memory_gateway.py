@@ -773,23 +773,21 @@ async def _recover_deleted_dataset_cleanup_intent(
     user: Any,
     owner_authorized: Any,
 ) -> dict[str, Any]:
-    """Finish post-Cognee cleanup only after the durable phase proves store deletion returned."""
+    """Resume a dataset deletion from its exact journaled owner and source snapshot."""
     from .memory_journal import CleanupIntent, advance_cleanup_intent
-    from .memory_recovery import _remove_dropped_graph_files_for_scope
+    from .memory_recovery import (
+        _inspect_dataset_recovery_sync,
+        _remove_dropped_graph_files_for_scope,
+    )
     from cognee.infrastructure.databases.relational import get_relational_engine
-    from cognee.modules.data.models import Dataset
+    from cognee.infrastructure.locks import dataset_lock
+    from cognee.modules.data.models import Data, Dataset
     from sqlalchemy import select
 
     dataset_id = record["dataset_id"]
     tenant_id = owner_authorized.context.tenant_id
     if record["owner_id"] != user.id or record["tenant_id"] != tenant_id:
         raise MemoryGatewayError("The pending dataset intent is outside the authorized owner scope.")
-    if record.get("phase") not in {"cognee_delete_returned", "files_verified"}:
-        return {
-            "operation_id": str(record["operation_id"]),
-            "status": "partial",
-            "reason": "dataset_delete_interrupted_before_cognee_return",
-        }
 
     storage = record.get("storage_snapshot")
     if not isinstance(storage, dict) or any((
@@ -821,16 +819,6 @@ async def _recover_deleted_dataset_cleanup_intent(
             raise MemoryGatewayError("The pending dataset source snapshot is ambiguous.")
         source_snapshot[data_id] = tuple(locations)
 
-    db_engine = get_relational_engine()
-    async with db_engine.get_async_session() as session:
-        remaining_dataset = await session.scalar(
-            select(Dataset.id).where(Dataset.id == dataset_id)
-        )
-    if remaining_dataset is not None:
-        raise MemoryGatewayError(
-            "The Cognee dataset still exists; post-delete filesystem cleanup is not authorized."
-        )
-
     intent = CleanupIntent(
         operation_id=record["operation_id"],
         owner_id=record["owner_id"],
@@ -841,16 +829,145 @@ async def _recover_deleted_dataset_cleanup_intent(
         status=record["status"],
         revision=int(record["revision"]),
     )
+    phases = (
+        "prepared",
+        "routing_removed",
+        "auxiliary_removed",
+        "cognee_delete_reconciled",
+        "files_verified",
+        "completed",
+    )
+    if intent.phase not in phases:
+        raise MemoryGatewayError("The pending dataset intent has an unknown lifecycle phase.")
 
-    # The journal phase proves Cognee's delete_dataset call returned. Resume
-    # its idempotent append-only tombstone step before removing store companions.
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        dataset = await session.scalar(select(Dataset).where(Dataset.id == dataset_id))
+
+    if dataset is not None and (
+        dataset.owner_id != user.id or dataset.tenant_id != tenant_id
+    ):
+        raise MemoryGatewayError("The journaled dataset ID now resolves outside its recorded scope.")
+    if dataset is not None and phases.index(intent.phase) >= phases.index("cognee_delete_reconciled"):
+        raise MemoryGatewayError("The dataset row reappeared after deletion was journaled as reconciled.")
+
+    if dataset is not None:
+        authorized = await _authorize_dataset(dataset_id)
+        if authorized.context.service_user_id != user.id or authorized.context.tenant_id != tenant_id:
+            raise MemoryGatewayError("The pending dataset authorization changed.")
+        async with dataset_lock(dataset_id):
+            authorized = await _authorize_dataset(dataset_id)
+            report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_id)
+            components = report.get("components", {})
+            safe_path_fields = (
+                "memory_databases_root", "memory_owner_root", "ladybug_store",
+                "ladybug_wal", "ladybug_checkpoint_wal", "ladybug_shadow",
+                "ladybug_pinned_checkpoint_marker", "ladybug_lock",
+                "ladybug_checkpoint_intent_lock", "ladybug_checkpoint_apply_lock",
+                "lancedb_store",
+            )
+            if (
+                components.get("storage_metadata") != "valid"
+                or components.get("access_control") != "valid"
+                or components.get("source_paths") != "safe"
+                or components.get("source_scope_consistent") is not True
+                or report.get("recovery") == "native_checkpoint_pending"
+                or any(components.get(field) not in ("present", "missing") for field in safe_path_fields)
+            ):
+                raise MemoryGatewayError("The pending dataset no longer passes its storage and ACL checks.")
+
+            async with db_engine.get_async_session() as session:
+                data_rows = (
+                    await session.execute(
+                        select(
+                            Data.id, Data.owner_id, Data.tenant_id,
+                        ).where(Data.dataset_id == dataset_id)
+                    )
+                ).all()
+            current_ids = {row.id for row in data_rows}
+            if (
+                any(row.owner_id != user.id or row.tenant_id != tenant_id for row in data_rows)
+                or not current_ids.issubset(set(source_snapshot))
+                or (
+                    phases.index(intent.phase) < phases.index("auxiliary_removed")
+                    and current_ids != set(source_snapshot)
+                )
+            ):
+                raise MemoryGatewayError("The current dataset source inventory differs from its durable snapshot.")
+            if current_ids:
+                current_snapshot = await _snapshot_source_files(
+                    dataset_id, user, tenant_id,
+                    owner_authorized.storage.data_root_directory, current_ids
+                )
+                if any(current_snapshot.get(data_id) != source_snapshot[data_id] for data_id in current_ids):
+                    raise MemoryGatewayError("A dataset source location changed after its deletion intent was recorded.")
+
+            from cognee.modules.search.dataset_routing import remove_dataset_routes
+            from cognee.modules.search.operations import delete_dataset_search_history
+            from cognee.modules.operations import record_operation
+            from cognee.modules.session_lifecycle.invalidate_sessions import invalidate_sessions_for_dataset
+
+            route_ids = list(source_snapshot)
+            await remove_dataset_routes(dataset_id, route_ids)
+            if phases.index(intent.phase) < phases.index("routing_removed"):
+                intent = await advance_cleanup_intent(intent, phase="routing_removed")
+
+            if phases.index(intent.phase) < phases.index("auxiliary_removed"):
+                await _verify_dataset_auxiliary_attribution(dataset_id, user, tenant_id)
+                await delete_dataset_search_history(dataset_id)
+                await _delete_dataset_edge_evidence(dataset_id, user, tenant_id)
+                intent = await advance_cleanup_intent(intent, phase="auxiliary_removed")
+
+            try:
+                await invalidate_sessions_for_dataset(dataset_id)
+            except Exception:
+                pass
+
+            async with db_engine.get_async_session() as session:
+                dataset = await session.scalar(
+                    select(Dataset).where(
+                        Dataset.id == dataset_id,
+                        Dataset.owner_id == user.id,
+                        Dataset.tenant_id == tenant_id,
+                    )
+                )
+            if dataset is None:
+                raise MemoryGatewayError("The authorized dataset disappeared before Cognee deletion resumed.")
+            from cognee.modules.data.methods.delete_dataset import (
+                delete_dataset as cognee_delete_dataset,
+            )
+            async with record_operation("forget", user=user) as operation:
+                operation.set_dataset(dataset_id)
+                await cognee_delete_dataset(dataset)
+            if phases.index(intent.phase) < phases.index("cognee_delete_reconciled"):
+                intent = await advance_cleanup_intent(
+                    intent, phase="cognee_delete_reconciled"
+                )
+    else:
+        # A missing Dataset row is not enough on its own. Prove that every
+        # relational child is gone before treating the low-level deletion as
+        # reconciled and cleaning its deterministic store companions.
+        from cognee.modules.search.dataset_routing import remove_dataset_routes
+        await remove_dataset_routes(dataset_id, list(source_snapshot))
+        from cognee.modules.search.operations import delete_dataset_search_history
+        await delete_dataset_search_history(dataset_id)
+        await _delete_dataset_edge_evidence(dataset_id, user, tenant_id)
+        if phases.index(intent.phase) < phases.index("routing_removed"):
+            intent = await advance_cleanup_intent(intent, phase="routing_removed")
+        if phases.index(intent.phase) < phases.index("auxiliary_removed"):
+            intent = await advance_cleanup_intent(intent, phase="auxiliary_removed")
+        if phases.index(intent.phase) < phases.index("cognee_delete_reconciled"):
+            intent = await advance_cleanup_intent(
+                intent, phase="cognee_delete_reconciled"
+            )
+
+    # Recheck relational absence and resume the append-only tombstone regardless
+    # of whether the original worker or this recovery worker removed the row.
+    await _verify_dataset_relational_cleanup(dataset_id)
     from cognee.modules.provenance.tombstones import tombstone_dataset
     await tombstone_dataset(dataset_id, user=user)
-    await _verify_dataset_relational_cleanup(dataset_id)
     _remove_dropped_graph_files_for_scope(
-        owner_authorized.storage.system_root_directory,
-        user.id,
-        dataset_id,
+        owner_authorized.storage.system_root_directory, user.id, dataset_id
     )
     file_cleanup = await _verify_source_file_cleanup(
         source_snapshot, owner_authorized.storage.data_root_directory
@@ -862,8 +979,7 @@ async def _recover_deleted_dataset_cleanup_intent(
             "reason": "unreferenced_source_file_preserved",
             "source_file_cleanup": file_cleanup,
         }
-
-    if intent.phase == "cognee_delete_returned":
+    if phases.index(intent.phase) < phases.index("files_verified"):
         intent = await advance_cleanup_intent(intent, phase="files_verified")
     await advance_cleanup_intent(intent, phase="completed", status="completed")
     return {
@@ -872,6 +988,8 @@ async def _recover_deleted_dataset_cleanup_intent(
         "dataset_id": str(dataset_id),
         "source_file_cleanup": file_cleanup,
     }
+
+
 
 
 async def _recover_replace_merge_cleanup_intent(
@@ -2226,7 +2344,7 @@ class MemoryGateway:
                         operation.set_dataset(dataset_id)
                         await cognee_delete_dataset(dataset)
                     cleanup_intent = await advance_cleanup_intent(
-                        cleanup_intent, phase="cognee_delete_returned"
+                        cleanup_intent, phase="cognee_delete_reconciled"
                     )
 
                     from cognee.modules.provenance.tombstones import tombstone_dataset
