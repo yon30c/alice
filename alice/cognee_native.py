@@ -47,6 +47,33 @@ def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime
             "Alice memory requires the configured LadybugDB and LanceDB backends."
         )
 
+    env_file_value = os.environ.get("COGNEE_ENV_FILE", "")
+    if not env_file_value or env_file_value != env_file_value.strip():
+        raise CogneeNativeConfigurationError(
+            "COGNEE_ENV_FILE must select Alice's private Cognee environment file."
+        )
+    env_file = Path(env_file_value).expanduser()
+    if not env_file.is_absolute() or not env_file.is_file():
+        raise CogneeNativeConfigurationError(
+            "COGNEE_ENV_FILE must name an existing absolute file."
+        )
+
+    try:
+        import cognee
+        from cognee.shared.env_file import resolve_env_file
+
+        resolved_env_file = resolve_env_file()
+        if resolved_env_file is None or Path(resolved_env_file) != env_file.resolve():
+            raise CogneeNativeConfigurationError(
+                "Cognee did not load Alice's explicitly selected environment file."
+            )
+    except CogneeNativeConfigurationError:
+        raise
+    except Exception:
+        raise CogneeNativeConfigurationError(
+            "Cognee could not load Alice's selected environment file."
+        ) from None
+
     if os.environ.get("DB_PROVIDER", "").lower() != "postgres":
         raise CogneeNativeConfigurationError(
             "Alice memory requires PostgreSQL for Cognee relational metadata."
@@ -82,8 +109,6 @@ def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime
         )
 
     try:
-        import cognee
-
         # Cognee's public configuration API; call before engine creation.
         cognee.config.system_root_directory(str(system_root))
         cognee.config.data_root_directory(str(data_root))
