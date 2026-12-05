@@ -1436,7 +1436,7 @@ class MemoryGateway:
             raise MemoryGatewayError("Memory item limit must be between 1 and 100.")
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
-            dataset_id, dataset_name = await _resolve_owned_dataset(
+            dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
@@ -1478,14 +1478,9 @@ class MemoryGateway:
         """Read one bounded literal-text memory item from an Alice-owned dataset."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
-        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
-        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
-            raise MemoryGatewayError(
-                "A previous cleanup intent remains pending; Alice could not safely start another deletion."
-            )
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
-            dataset_id, dataset_name = await _resolve_owned_dataset(
+            dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
@@ -1613,7 +1608,7 @@ class MemoryGateway:
             )
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
-            dataset_id, _ = await _resolve_owned_dataset(
+            dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             dataset_authorized = await _authorize_dataset(dataset_id)
