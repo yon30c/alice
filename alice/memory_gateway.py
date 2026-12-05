@@ -337,13 +337,13 @@ async def _verify_source_file_cleanup(
     if not locations:
         return {
             "status": "verified",
-            "files_removed": 0,
+            "files_absent": 0,
             "files_still_shared": 0,
             "files_cleanup_pending": 0,
         }
 
     db_engine = get_relational_engine()
-    removed = 0
+    absent = 0
     shared = 0
     pending = 0
     async with db_engine.get_async_session() as session:
@@ -380,7 +380,7 @@ async def _verify_source_file_cleanup(
             if reference_count:
                 shared += 1
             elif mode is None:
-                removed += 1
+                absent += 1
             else:
                 # A zero-reference file may still be protected by Cognee's concurrent
                 # stored-file claim. Preserve it for a separately reviewed exact reconciliation.
@@ -388,7 +388,7 @@ async def _verify_source_file_cleanup(
 
     return {
         "status": "pending" if pending else "verified",
-        "files_removed": removed,
+        "files_absent": absent,
         "files_still_shared": shared,
         "files_cleanup_pending": pending,
     }
