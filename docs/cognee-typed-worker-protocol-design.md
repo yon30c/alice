@@ -147,3 +147,17 @@ Errors must not be flattened into empty results or collection-missing errors whe
 - The exact wheel archive has not been downloaded or inspected; the new script is a reproducible acquisition/verification mechanism, not a claim that inspection has occurred.
 - Exact operation templates and LanceDB schema fields must be derived from the pinned wheel, existing Alice contract, and pinned engine behavior; they are not guessed in this design.
 - No typed protocol implementation, adapter registration, factory change, runtime enablement, server/database operation, package installation, or test execution is claimed.
+
+## 11. Complexity budget and autonomy boundary
+
+The typed protocol is a safety boundary, not a second database framework. Implementation must stay proportional to the operations Alice actually invokes.
+
+- Do not implement the entire Cognee graph/vector interface speculatively. First derive the required method set from Alice's current Gateway call paths, then implement that smallest complete set. Optional methods remain explicitly unsupported until a real caller needs them.
+- Prefer a small set of named, typed worker methods with fixed query templates over a generic operation-builder framework, plugin registry, policy language, or runtime schema engine.
+- Bind the immutable owner/tenant/dataset context once when a worker session is created. Per-operation requests carry only operation-specific arguments; they cannot override the bound identity or storage paths.
+- Keep checks at the correct boundary: the trusted parent resolves and authorizes identity; the worker verifies its bound context, handle and typed arguments. Do not duplicate the full authorization workflow in every method.
+- Use finite limits that protect the process and storage, but avoid arbitrary low limits that prevent normal personal-memory use. A limit must have a documented resource reason and a test.
+- Keep memory lifecycle authority separate from server administration. Alice may autonomously provision, reorganize, repair, and delete her own memory/datasets through exact owner-scoped lifecycle operations. These operations do not require human approval. The worker still rejects cross-owner/dataset access and broad store-wide maintenance.
+- Do not introduce a separate approval capability for ordinary memory provisioning or deletion. The trusted Alice memory context is the authorization; explicit lifecycle intent is an internal correctness/recovery mechanism, not a request for user permission.
+
+The acceptance target is therefore not maximum restriction. It is full autonomous memory management with the smallest enforceable boundary that prevents scope escape, accidental broad deletion, implicit provisioning during ordinary access, and unsafe replay after uncertain writes.
