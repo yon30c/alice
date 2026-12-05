@@ -128,6 +128,20 @@ async def _verify_dataset_auxiliary_attribution(
                     f"The dataset contains {label} rows outside Alice's private owner scope."
                 )
 
+        from cognee.modules.data.models import Data
+
+        foreign_data_reference = (
+            select(Data.id)
+            .where(
+                Data.id == ProvenanceEdgeEvidence.data_id,
+                or_(
+                    Data.dataset_id.is_distinct_from(dataset_id),
+                    Data.owner_id.is_distinct_from(user.id),
+                    Data.tenant_id.is_distinct_from(tenant_id),
+                ),
+            )
+            .exists()
+        )
         foreign_evidence = await session.scalar(
             select(func.count())
             .select_from(ProvenanceEdgeEvidence)
@@ -136,6 +150,7 @@ async def _verify_dataset_auxiliary_attribution(
                 or_(
                     ProvenanceEdgeEvidence.user_id.is_distinct_from(user.id),
                     ProvenanceEdgeEvidence.tenant_id.is_distinct_from(tenant_id),
+                    foreign_data_reference,
                 ),
             )
         )
@@ -902,7 +917,8 @@ class MemoryGateway:
                         )
                         remaining_components = remaining_report["components"]
                         if (
-                            remaining_components.get("source_paths") != "safe"
+                            remaining_components.get("source_scope_consistent") is not True
+                            or remaining_components.get("source_paths") != "safe"
                             or remaining_components.get("source_files") != "verified"
                         ):
                             return {
@@ -952,6 +968,22 @@ class MemoryGateway:
                             raise MemoryGatewayError(
                                 "The selected dataset authorization changed before clearing."
                             )
+                        from .memory_recovery import _inspect_dataset_recovery_sync
+
+                        clear_report = await asyncio.to_thread(
+                            _inspect_dataset_recovery_sync, dataset_id
+                        )
+                        clear_components = clear_report.get("components", {})
+                        if (
+                            clear_components.get("source_scope_consistent") is not True
+                            or clear_components.get("access_control") != "valid"
+                            or clear_components.get("storage_metadata") != "valid"
+                            or clear_components.get("source_paths") != "safe"
+                        ):
+                            raise MemoryGatewayError(
+                                "The dataset's source ownership, ACL, metadata or paths "
+                                "could not be verified before clearing derived memory."
+                            )
                         await _verify_active_memory_store(dataset_id, user)
                         from cognee.api.v1.forget.forget import _forget_dataset_memory
                         from cognee.modules.operations import record_operation
@@ -976,6 +1008,19 @@ class MemoryGateway:
                             ):
                                 raise MemoryGatewayError(
                                     "The selected dataset authorization changed before reset."
+                                )
+                            reset_report = await asyncio.to_thread(
+                                _inspect_dataset_recovery_sync, dataset_id
+                            )
+                            reset_components = reset_report.get("components", {})
+                            if (
+                                reset_components.get("source_scope_consistent") is not True
+                                or reset_components.get("access_control") != "valid"
+                                or reset_components.get("storage_metadata") != "valid"
+                                or reset_components.get("source_paths") != "safe"
+                            ):
+                                raise MemoryGatewayError(
+                                    "The dataset no longer meets the scoped reset preflight."
                                 )
                             await _drop_dataset_derived_stores(
                                 dataset_authorized, dataset_id
