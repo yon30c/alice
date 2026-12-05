@@ -806,3 +806,8 @@ Replace both placeholders with the deployment's reviewed schema and exact runtim
 
 
 The migration intentionally contains no runtime grant. The operator grant is separate and exact; the preflight will reject an absent table or a runtime role whose effective privileges differ from the reviewed DML allowlist. The authorization connection configured by `ALICE_MEMORY_DATABASE_URL` remains a distinct read-only role.
+
+
+### Pending-intent behavior and retention
+
+The partial unique index allows at most one pending destructive lifecycle intent per owner/tenant/dataset. New destructive operations on that dataset first try to recover the existing intent; they stop if its state is ambiguous. If the only remaining condition is an exact zero-reference source file that Cognee may still claim, Alice preserves that file and reports partial. Non-destructive memory operations may continue in that narrow case; further destructive operations remain blocked until recovery can verify the file absent or shared. The runtime role cannot delete journal history. Any retention/archival policy for completed intents is an operator-controlled administrative task and must preserve auditability.
