@@ -219,6 +219,10 @@ class MemoryGateway:
                 dataset_id, resolved_name = await _resolve_owned_dataset(
                     user, _owner_authorized.context.tenant_id, name
                 )
+                await _authorize_dataset(dataset_id)
+                await _verify_dataset_source_attribution(
+                    dataset_id, user, _owner_authorized.context.tenant_id
+                )
                 result_items = getattr(result, "items", []) or []
                 item_ids = [
                     str(item["id"])
