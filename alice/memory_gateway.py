@@ -71,36 +71,6 @@ def _validate_dataset_name(value: str) -> str:
     return name
 
 
-async def _verify_dataset_source_attribution(
-    dataset_id: UUID,
-    user: Any,
-    tenant_id: UUID,
-) -> None:
-    """Fail closed if any source row in the dataset belongs to another scope."""
-    from sqlalchemy import func, or_, select
-
-    from cognee.infrastructure.databases.relational import get_relational_engine
-    from cognee.modules.data.models import Data
-
-    db_engine = get_relational_engine()
-    async with db_engine.get_async_session() as session:
-        foreign_count = await session.scalar(
-            select(func.count())
-            .select_from(Data)
-            .where(
-                Data.dataset_id == dataset_id,
-                or_(
-                    Data.owner_id.is_distinct_from(user.id),
-                    Data.tenant_id.is_distinct_from(tenant_id),
-                ),
-            )
-        )
-    if int(foreign_count or 0) != 0:
-        raise MemoryGatewayError(
-            "The dataset contains source records outside Alice's private owner/tenant scope."
-        )
-
-
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -167,23 +137,14 @@ class MemoryGateway:
     async def list_datasets(self) -> list[dict[str, str]]:
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
-            from sqlalchemy import select
+            from cognee.modules.data.methods import get_authorized_existing_datasets
 
-            from cognee.infrastructure.databases.relational import get_relational_engine
-            from cognee.modules.data.models import Dataset
-
-            db_engine = get_relational_engine()
-            async with db_engine.get_async_session() as session:
-                datasets = (
-                    await session.execute(
-                        select(Dataset)
-                        .where(
-                            Dataset.owner_id == user.id,
-                            Dataset.tenant_id == owner_authorized.context.tenant_id,
-                        )
-                        .order_by(Dataset.name, Dataset.id)
-                    )
-                ).scalars().all()
+            datasets = await get_authorized_existing_datasets([], "read", user)
+            datasets = [
+                dataset for dataset in datasets
+                if dataset.owner_id == user.id
+                and dataset.tenant_id == owner_authorized.context.tenant_id
+            ]
             result = []
             for dataset in datasets:
                 authorized_dataset = await _authorize_dataset(dataset.id)
@@ -220,9 +181,6 @@ class MemoryGateway:
                     user, _owner_authorized.context.tenant_id, name
                 )
                 await _authorize_dataset(dataset_id)
-                await _verify_dataset_source_attribution(
-                    dataset_id, user, _owner_authorized.context.tenant_id
-                )
                 result_items = getattr(result, "items", []) or []
                 item_ids = [
                     str(item["id"])
@@ -256,19 +214,14 @@ class MemoryGateway:
             owner_authorized, user = await _authorize_owner()
             try:
                 if dataset_ref is None:
-                    from sqlalchemy import select
-                    from cognee.infrastructure.databases.relational import get_relational_engine
-                    from cognee.modules.data.models import Dataset
-                    db_engine = get_relational_engine()
-                    async with db_engine.get_async_session() as session:
-                        dataset_ids = (
-                            await session.execute(
-                                select(Dataset.id).where(
-                                    Dataset.owner_id == user.id,
-                                    Dataset.tenant_id == owner_authorized.context.tenant_id,
-                                )
-                            )
-                        ).scalars().all()
+                    from cognee.modules.data.methods import get_authorized_existing_datasets
+
+                    datasets = await get_authorized_existing_datasets([], "read", user)
+                    dataset_ids = [
+                        dataset.id for dataset in datasets
+                        if dataset.owner_id == user.id
+                        and dataset.tenant_id == owner_authorized.context.tenant_id
+                    ]
                 else:
                     dataset_id, _ = await _resolve_owned_dataset(
                         user, owner_authorized.context.tenant_id, dataset_ref
@@ -278,9 +231,6 @@ class MemoryGateway:
                     return []
                 for dataset_id in dataset_ids:
                     await _authorize_dataset(dataset_id)
-                    await _verify_dataset_source_attribution(
-                        dataset_id, user, owner_authorized.context.tenant_id
-                    )
                 import cognee
                 from cognee.modules.search.types import SearchType
 
@@ -324,9 +274,6 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
-            await _verify_dataset_source_attribution(
-                dataset_id, user, owner_authorized.context.tenant_id
-            )
             from sqlalchemy import select
             from cognee.infrastructure.databases.relational import get_relational_engine
             from cognee.modules.data.models import Data
