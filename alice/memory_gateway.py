@@ -1247,7 +1247,8 @@ class MemoryGateway:
                         )
                         remaining_components = remaining_report["components"]
                         if (
-                            remaining_components.get("source_scope_consistent") is not True
+                            remaining_report.get("recovery") != "rebuild_available"
+                            or remaining_components.get("source_scope_consistent") is not True
                             or remaining_components.get("source_inventory_consistent") is not True
                             or remaining_components.get("source_paths") != "safe"
                             or remaining_components.get("source_files") != "verified"
