@@ -41,6 +41,7 @@ def _source_ref_findings(
     *,
     dataset_id: UUID,
     source_ids: set[str],
+    parse_source_ref_key: Any,
 ) -> tuple[dict[str, int], list[str]]:
     represented: dict[str, int] = {}
     invalid: list[str] = []
@@ -233,10 +234,16 @@ async def inspect_dataset_derived_consistency(
                     edge_snapshot_extra = set(edge_data) - set(edge_refs)
 
                     represented_nodes, invalid_node_refs = _source_ref_findings(
-                        node_refs, dataset_id=dataset_id, source_ids=source_ids
+                        node_refs,
+                        dataset_id=dataset_id,
+                        source_ids=source_ids,
+                        parse_source_ref_key=parse_source_ref_key,
                     )
                     represented_edges, invalid_edge_refs = _source_ref_findings(
-                        edge_refs, dataset_id=dataset_id, source_ids=source_ids
+                        edge_refs,
+                        dataset_id=dataset_id,
+                        source_ids=source_ids,
+                        parse_source_ref_key=parse_source_ref_key,
                     )
 
                     snapshot_mismatches: list[str] = []

@@ -828,3 +828,6 @@ The derived-store reconciliation module now defers its Cognee source-reference i
 The public recovery wrapper imports the reconciliation module only after entering the guarded reconciliation function; importing the module itself no longer imports Cognee. The reconciliation audit remains read-only: unknown collections are classified as unverified and are never pruned or modified.
 
 This is a source-level call-path audit. No tests were run, and no deployed Cognee engine, PostgreSQL connection, or filesystem state was inspected.
+
+
+The source-reference parser is passed explicitly into the pure inventory helper. This keeps the Cognee import lazy while avoiding accidental dependence on a function-local import being visible as a module global.

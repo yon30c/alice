@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from alice.memory_gateway import MemoryGatewayError, _memory_operation_guard
+from alice.memory_reconciliation import _source_ref_findings
 
 
 class MemoryGatewayAuthorizationOrderTests(unittest.IsolatedAsyncioTestCase):
@@ -115,3 +116,23 @@ class MemoryReconciliationImportOrderTests(unittest.TestCase):
             )
         ]
         self.assertEqual(top_level_cognee_imports, [])
+
+
+class MemoryReconciliationSourceReferenceTests(unittest.TestCase):
+    def test_source_ref_parser_is_passed_to_the_pure_inventory_helper(self):
+        dataset_id = __import__("uuid").UUID("11111111-1111-1111-1111-111111111111")
+        source_id = "22222222-2222-2222-2222-222222222222"
+
+        def parse_source_ref_key(value):
+            self.assertEqual(value, "valid-reference")
+            return SimpleNamespace(dataset_id=dataset_id, data_id=source_id)
+
+        represented, invalid = _source_ref_findings(
+            {"node-1": ["valid-reference"]},
+            dataset_id=dataset_id,
+            source_ids={source_id},
+            parse_source_ref_key=parse_source_ref_key,
+        )
+
+        self.assertEqual(represented, {source_id: 1})
+        self.assertEqual(invalid, [])
