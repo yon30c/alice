@@ -383,7 +383,7 @@ async def _verify_source_file_cleanup(
                 removed += 1
             else:
                 # A zero-reference file may still be protected by Cognee's concurrent
-                # stored-file claim. Preserve it; a later exact reconciliation may retry.
+                # stored-file claim. Preserve it for a separately reviewed exact reconciliation.
                 pending += 1
 
     return {
