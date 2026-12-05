@@ -824,11 +824,7 @@ async def _recover_deleted_dataset_cleanup_intent(
     db_engine = get_relational_engine()
     async with db_engine.get_async_session() as session:
         remaining_dataset = await session.scalar(
-            select(Dataset.id).where(
-                Dataset.id == dataset_id,
-                Dataset.owner_id == user.id,
-                Dataset.tenant_id == tenant_id,
-            )
+            select(Dataset.id).where(Dataset.id == dataset_id)
         )
     if remaining_dataset is not None:
         raise MemoryGatewayError(
