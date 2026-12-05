@@ -49,7 +49,7 @@ The active Gateway path now uses a single configured Cognee user:
 - New `alice/memory_single_user.py` resolves `ALICE_MEMORY_USER_ID` from process configuration and validates the existing local system/data roots.
 - The loader configures Cognee's native LadybugDB/LanceDB adapters, loads the exact user by UUID, and rejects missing, inactive, mismatched, or superuser identities. It never calls `get_default_user()`.
 - New `alice/memory_storage.py` holds the storage target independently of the legacy authorization module.
-- `alice/memory_gateway.py` delegates dataset permission filtering to Cognee's `get_authorized_existing_datasets()` for read, write, and delete operations. It no longer opens the second read-only authorization connection, compares human/service principals, or checks tenant membership itself.
+- `alice/memory_gateway.py` delegates dataset permission filtering to Cognee's `get_authorized_existing_datasets()` for read and delete operations. It no longer opens the second read-only authorization connection, compares human/service principals, or checks tenant membership itself.
 - Dataset item listing and reading remain bounded and scoped to the resolved dataset and Alice's exact Cognee user. Local source-file reads still reject non-file URLs, traversal, symlinks, non-text data, and oversized content.
 - `alice/main.py` retains Bearer authentication for the HTTP API and no longer imports or exposes the obsolete owner-authorization dependency.
 - New tests cover the single configured user, local storage roots, exact Cognee UUID lookup, rejection of superuser identity, and failure before Cognee import when identity configuration is absent. Tests have not been run by the assistant.
