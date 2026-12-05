@@ -21,6 +21,8 @@ class CogneeNativeDatasetAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             "cognee.modules.data.methods",
         )
         modules = {name: ModuleType(name) for name in names}
+        for name in names[:-1]:
+            modules[name].__path__ = []
         modules["cognee.modules.data.methods"].get_authorized_existing_datasets = callback
         return modules
 
