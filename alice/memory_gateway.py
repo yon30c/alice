@@ -53,7 +53,7 @@ async def _authorize_owner() -> tuple[AliceMemoryIdentity, Any]:
 
 
 async def _authorized_datasets(user: Any, permission: str) -> list[Any]:
-    if permission not in {"read", "delete"}:
+    if permission not in {"read", "write", "delete"}:
         raise MemoryGatewayError("Unsupported memory dataset operation.")
     try:
         from cognee.modules.data.methods import get_authorized_existing_datasets
@@ -149,6 +149,104 @@ class MemoryGateway:
             raise MemoryGatewayError(
                 "Alice could not store the requested private memory."
             ) from None
+
+    async def update_memory_item(
+        self, dataset_ref: str | UUID, data_id: UUID, text: str
+    ) -> dict[str, Any]:
+        """Replace one existing plain-text source item through Cognee's native update API."""
+        if not isinstance(data_id, UUID):
+            raise MemoryGatewayError("Memory item selector must be a UUID.")
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            raise MemoryGatewayError("Updated memory text must contain 1–8000 characters.")
+
+        _, user = await _authorize_owner()
+        dataset_id, dataset_name = await _resolve_authorized_dataset(
+            user, dataset_ref, "write"
+        )
+        delete_dataset_id, _ = await _resolve_authorized_dataset(
+            user, dataset_ref, "delete"
+        )
+        if delete_dataset_id != dataset_id:
+            raise MemoryGatewayError("Cognee returned inconsistent permissions for the selected dataset.")
+
+        try:
+            from sqlalchemy import select
+            from cognee.infrastructure.databases.relational import get_relational_engine
+            from cognee.modules.data.models import Data
+
+            db_engine = get_relational_engine()
+            async with db_engine.get_async_session() as session:
+                row = (
+                    await session.execute(
+                        select(Data.id).where(
+                            Data.id == data_id,
+                            Data.dataset_id == dataset_id,
+                            Data.owner_id == user.id,
+                        )
+                    )
+                ).one_or_none()
+            if row is None:
+                raise MemoryGatewayError(
+                    "The selected memory item does not exist in that dataset."
+                )
+
+            import cognee
+
+            result = await cognee.update(
+                data_id=data_id,
+                data=text,
+                dataset_id=dataset_id,
+                user=user,
+            )
+        except MemoryGatewayError:
+            raise
+        except Exception:
+            raise MemoryGatewayError(
+                "Cognee could not complete the requested memory update."
+            ) from None
+
+        if not isinstance(result, dict) or result.get("status") not in {
+            "incremental", "unchanged", "full_rebuild", "failed"
+        }:
+            raise MemoryGatewayError(
+                "Cognee did not return a recognized result for the memory update."
+            )
+        try:
+            returned_data_id = UUID(str(result.get("data_id")))
+            returned_dataset_id = UUID(str(result.get("dataset_id")))
+        except (TypeError, ValueError):
+            raise MemoryGatewayError(
+                "Cognee returned an invalid identity for the memory update."
+            ) from None
+        if returned_data_id != data_id or returned_dataset_id != dataset_id:
+            raise MemoryGatewayError(
+                "Cognee returned an unexpected target for the memory update."
+            )
+
+        response = {
+            "status": result["status"],
+            "data_id": str(data_id),
+            "dataset_id": str(dataset_id),
+            "dataset_name": dataset_name,
+            "duration_seconds": result.get("duration_seconds"),
+        }
+        if result.get("fallback") is not None:
+            fallback = result["fallback"]
+            response["fallback"] = (
+                fallback.model_dump(mode="json")
+                if hasattr(fallback, "model_dump")
+                else fallback
+            )
+        if result.get("error") is not None:
+            error = result["error"]
+            response["error"] = (
+                {"error_class": getattr(error, "error_class", None)}
+                if not isinstance(error, dict)
+                else {"error_class": error.get("error_class")}
+            )
+        if result.get("after_run_error"):
+            response["after_run_error"] = "A post-run operation reported an error."
+        return response
 
     async def recall(
         self, query: str, dataset_ref: str | UUID | None = None, top_k: int = 5
