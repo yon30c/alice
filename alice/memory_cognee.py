@@ -75,6 +75,117 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
     )
 
 
+_RUNTIME_SCHEMA_FOREIGN_KEYS = frozenset(
+    {
+        ("dataset_database", ("dataset_id",), "datasets", ("id",), "c"),
+        ("dataset_database", ("owner_id",), "principals", ("id",), "c"),
+        ("acls", ("dataset_id",), "datasets", ("id",), "c"),
+        ("acls", ("principal_id",), "principals", ("id",), "a"),
+        ("acls", ("permission_id",), "permissions", ("id",), "a"),
+        ("dataset_configurations", ("dataset_id",), "datasets", ("id",), "c"),
+    }
+)
+_RUNTIME_SCHEMA_LIFECYCLE_TABLES = (
+    "datasets",
+    "data",
+    "dataset_database",
+    "acls",
+    "dataset_configurations",
+    "provenance_edge_evidence",
+    "queries",
+    "results",
+)
+
+
+async def _verify_runtime_schema_contract(connection: Any, schema: str) -> None:
+    """Require the exact lifecycle FK contract from the pinned Cognee schema."""
+    from sqlalchemy import text
+
+    table_names = ", ".join(f"'{name}'" for name in _RUNTIME_SCHEMA_LIFECYCLE_TABLES)
+    result = await connection.execute(
+        text(
+            f"""
+            SELECT child.relname AS child_table,
+                   pg_catalog.array_agg(child_column.attname ORDER BY child_key.ordinality)
+                       AS child_columns,
+                   parent.relname AS parent_table,
+                   pg_catalog.array_agg(parent_column.attname ORDER BY child_key.ordinality)
+                       AS parent_columns,
+                   constraint_row.confdeltype::text AS delete_action,
+                   constraint_row.convalidated AS validated
+            FROM pg_catalog.pg_constraint AS constraint_row
+            JOIN pg_catalog.pg_class AS child
+              ON child.oid = constraint_row.conrelid
+            JOIN pg_catalog.pg_namespace AS child_namespace
+              ON child_namespace.oid = child.relnamespace
+            JOIN pg_catalog.pg_class AS parent
+              ON parent.oid = constraint_row.confrelid
+            JOIN LATERAL pg_catalog.unnest(constraint_row.conkey)
+                 WITH ORDINALITY AS child_key(attnum, ordinality) ON TRUE
+            JOIN LATERAL pg_catalog.unnest(constraint_row.confkey)
+                 WITH ORDINALITY AS parent_key(attnum, ordinality)
+              ON parent_key.ordinality = child_key.ordinality
+            JOIN pg_catalog.pg_attribute AS child_column
+              ON child_column.attrelid = child.oid
+             AND child_column.attnum = child_key.attnum
+            JOIN pg_catalog.pg_attribute AS parent_column
+              ON parent_column.attrelid = parent.oid
+             AND parent_column.attnum = parent_key.attnum
+            WHERE constraint_row.contype = 'f'
+              AND child_namespace.nspname = :schema
+              AND child.relname IN ({table_names})
+            GROUP BY constraint_row.oid, child.relname, parent.relname,
+                     constraint_row.confdeltype, constraint_row.convalidated
+            """
+        ),
+        {"schema": schema},
+    )
+    rows = result.mappings().all()
+    actual = {
+        (
+            row["child_table"],
+            tuple(row["child_columns"]),
+            row["parent_table"],
+            tuple(row["parent_columns"]),
+            row["delete_action"],
+        )
+        for row in rows
+        if row["validated"] is True
+    }
+    if len(rows) != len(_RUNTIME_SCHEMA_FOREIGN_KEYS) or actual != _RUNTIME_SCHEMA_FOREIGN_KEYS:
+        raise CogneeDatabaseIdentityError(
+            "Cognee lifecycle foreign keys or delete actions do not match the reviewed schema."
+        )
+
+    data_dataset_fk = await connection.execute(
+        text(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_constraint AS constraint_row
+                JOIN pg_catalog.pg_class AS child
+                  ON child.oid = constraint_row.conrelid
+                JOIN pg_catalog.pg_namespace AS namespace
+                  ON namespace.oid = child.relnamespace
+                JOIN LATERAL pg_catalog.unnest(constraint_row.conkey) AS key(attnum)
+                  ON TRUE
+                JOIN pg_catalog.pg_attribute AS attribute
+                  ON attribute.attrelid = child.oid AND attribute.attnum = key.attnum
+                WHERE constraint_row.contype = 'f'
+                  AND namespace.nspname = :schema
+                  AND child.relname = 'data'
+                  AND attribute.attname = 'dataset_id'
+            )
+            """
+        ),
+        {"schema": schema},
+    )
+    if data_dataset_fk.scalar_one() is True:
+        raise CogneeDatabaseIdentityError(
+            "Cognee data.dataset_id unexpectedly has a foreign key; lifecycle semantics changed."
+        )
+
+
 async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     """Enforce a non-admin runtime role with only reviewed table DML."""
     from sqlalchemy import text
@@ -806,6 +917,10 @@ async def verify_cognee_runtime_configuration(
 
         async with engine.connect() as privilege_connection:
             await privilege_connection.execute(text("SET TRANSACTION READ ONLY"))
+            await _verify_runtime_schema_contract(
+                privilege_connection,
+                authorized.database_identity.schema_name,
+            )
             await _verify_runtime_role_privileges(
                 privilege_connection,
                 authorized.database_identity.schema_name,
