@@ -25,6 +25,7 @@ command -v protoc >/dev/null || fail "Protocol Buffers compiler (protoc) is requ
 command -v python3 >/dev/null || fail "python3 is required."
 command -v cc >/dev/null || fail "A C compiler is required."
 command -v c++ >/dev/null || fail "A C++ compiler is required."
+command -v pkg-config >/dev/null || fail "pkg-config is required."
 
 [[ "$(uname -s)" == "Linux" ]] || fail "This build script currently targets Linux only."
 [[ "$(uname -m)" == "x86_64" ]] || fail "This build script targets x86_64 only."
@@ -65,14 +66,13 @@ if [[ ! -d "$SOURCE_DIR/.git" ]]; then
     git clone --filter=blob:none --no-checkout "$REPO_URL" "$SOURCE_DIR"
 fi
 
-git -C "$SOURCE_DIR" fetch --depth 1 origin "$SOURCE_COMMIT"
+git -C "$SOURCE_DIR" fetch --depth 1 origin "refs/tags/$SOURCE_TAG:refs/tags/$SOURCE_TAG"
+tag_commit="$(git -C "$SOURCE_DIR" rev-parse "${SOURCE_TAG}^{commit}")"
+[[ "$tag_commit" == "$SOURCE_COMMIT" ]] || fail "The upstream tag no longer resolves to the expected commit."
 git -C "$SOURCE_DIR" checkout --detach "$SOURCE_COMMIT"
 
 actual_commit="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
 [[ "$actual_commit" == "$SOURCE_COMMIT" ]] || fail "Unexpected source commit: $actual_commit"
-
-tag_commit="$(git -C "$SOURCE_DIR" rev-parse "${SOURCE_TAG}^{commit}")"
-[[ "$tag_commit" == "$SOURCE_COMMIT" ]] || fail "The upstream tag no longer resolves to the expected commit."
 
 [[ -f "$SOURCE_DIR/Cargo.lock" ]] || fail "Pinned source checkout is missing Cargo.lock."
 [[ -f "$SOURCE_DIR/.cargo/config.toml" ]] || fail "Pinned source checkout is missing .cargo/config.toml."
