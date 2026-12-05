@@ -1,39 +1,31 @@
 # Cognee 1.6.11 embedded worker implementation gates
 
-**Status:** source audit and implementation sequencing only. No worker, adapter, registry, installed Cognee package, database, or runtime was changed.
+**Status:** Ladybug worker boundary implemented in source; integration remains disabled. No tests were run, no installed Cognee package was patched, and no host/database/runtime state was changed.
 
-## Why workers precede adapter factories
+## Ladybug worker boundary
 
-The approved embedded-store design requires Alice-owned graph and vector factories to use subprocess isolation. A registered factory must not silently fall back to the in-process Ladybug or LanceDB clients. The pinned Cognee integration patch now forwards the local-engine context needed by those factories, but it does not make the stock workers safe.
+Alice now has a spawn-safe worker entrypoint at `alice.cognee_workers.ladybug`. It reuses only Cognee 1.6.11's stdlib subprocess harness and compatible Kuzu protocol operation numbers; it does not call the upstream `worker_main`.
 
-There is a current implementation mismatch that must remain visible until the custom workers and adapters are ready:
+The allowlisted operations are database open/close, connection open/close, query execution, JSON extension load, and the harness's garbage-collection operation. The upstream database-init and JSON-install opcodes are absent. The worker:
 
-- `alice/memory_cognee.py` currently rejects `graph_database_subprocess_enabled=True` and `vector_db_subprocess_enabled=True`.
-- `alice/memory_gateway.py::_verify_active_memory_store()` rejects the shared Ladybug lock mode and accepts only the exact upstream `LadybugAdapter` and `LanceDBAdapter` concrete types.
-- The downstream adapter contract in `docs/memory-gateway-contract.md` requires Alice-owned adapters, a versioned Alice marker, and subprocess isolation.
+- requires the dataset store to be an existing direct child of the authorized owner directory;
+- rejects symlinked paths/catalogs and requires an existing regular `catalog.kz` with the pinned Ladybug 0.22.3 storage version code (49);
+- performs no mkdir, database initialization, migration, WAL deletion, or extension installation;
+- retries only the exact Ladybug lock-contention message, with a fixed bounded retry count;
+- binds the reviewed `Node`, `EDGE`, and `GraphMetadata` labels/properties using read-only `LIMIT 0` projections before returning a connection;
+- loads JSON by name first; if unavailable, it uses Cognee's invalid-local-source ABI probe to identify the exact engine-requested version/platform binary, then loads only that packaged local file. It never runs a plain remote `INSTALL JSON` fallback;
+- retains the catalog file descriptor for the lifetime of the database handle and releases it on close.
 
-This is not a supported dual mode. It is an unfinished transition. Do not enable subprocess in configuration, relax the current checks, or deploy the patched Cognee wheel until the custom workers, factories, marker verification, and acceptance tests are complete.
+The worker does not yet create its own parent-side session/proxy, nor is it registered as an Alice Cognee adapter. Those are deliberately deferred until the worker protocol and pinned-runtime behavior have been validated on Debian. Existing Gateway/configuration guards remain unchanged.
 
-## Ladybug worker findings
+### Remaining Ladybug acceptance gates
 
-Pinned upstream files:
-
-- `cognee_db_workers/kuzu_worker.py`
-- `cognee/infrastructure/databases/graph/kuzu/subprocess/proxy.py`
-- `cognee/infrastructure/databases/graph/ladybug/adapter.py`
-
-The upstream worker's open path retries a narrowly recognized lock-contention error, but its general error branch is unsafe for Alice: WAL-related failures can remove the database WAL file; other failures can invoke a Ladybug migration with overwrite enabled before retrying the open. The upstream dispatch also exposes an install-JSON operation, and its JSON load path can fall back to a remote extension installation. The upstream proxy's subprocess startup hardcodes the stock worker entrypoint.
-
-The upstream Ladybug adapter's subprocess constructor also creates the parent directory, asks the worker to install/load JSON, opens the database, and calls initialization. Its subprocess-mode constructor still calls `_ensure_schema()`, which creates missing graph tables. Merely reusing `create_subprocess()` therefore does not satisfy Alice's no-provisioning runtime contract.
-
-### Alice worker requirements
-
-1. Use a dedicated top-level spawn-safe worker entrypoint and dispatch table. Reuse the upstream request/response protocol or proxy primitives only after their imports and lifecycle are proven safe; do not call the stock `worker_main`.
-2. Before spawning, validate the exact canonical graph path against the already-authorized owner and dataset IDs, reject symlinks and unexpected parent directories, and require the graph database to exist. Do not create parent directories or a new database.
-3. Open the existing database without deleting, truncating, renaming, migrating, or repairing its WAL or database files. Retry only a narrowly identified transient lock-contention error with bounded retries. All other errors propagate unchanged to a sanitized gateway error.
-4. Do not expose the install-JSON protocol operation. Load JSON only when it is already built in or from a locally bundled binary whose compatibility with the exact Ladybug version and platform is verified. No network access or remote extension installation.
-5. Verify the expected graph schema and Alice metadata read-only before serving requests. Do not call upstream schema bootstrap or any path that executes `CREATE NODE TABLE IF NOT EXISTS`.
-6. Preserve explicit resource limits and own the entire worker/session/proxy lifecycle. Shutdown and failure paths must not orphan workers or resurrect closed handles.
+1. Run the new offline unit tests and existing suite on Debian; no tests were executed during this GitHub change.
+2. Against the installed pinned Ladybug 0.22.3 wheel, verify the catalog header assumptions and that `Database(database_path=...)` opens an existing catalog without provisioning when called after the guard.
+3. Verify the three `LIMIT 0` probes bind correctly on the pinned engine and add exact column-type checks if the engine exposes a stable read-only schema-introspection API.
+4. Verify the engine-announced JSON extension binary is present and loadable from the packaged local artifact on the target Linux platform; absence/incompatibility must remain a hard failure.
+5. Implement and test the Alice-owned session/proxy lifecycle, including spawn, crash, bounded respawn, handle replay, close, and cancellation.
+6. Only after the LanceDB worker and Alice adapters/factories are complete may Gateway/configuration transition.
 
 ## LanceDB worker findings
 
@@ -56,7 +48,7 @@ The upstream adapter supports subprocess mode by injecting both a remote connect
 
 ## Implementation order
 
-1. **Ladybug worker boundary:** define the spawn-safe entrypoint, safe dispatch table, read-only open/schema verification, local-only JSON extension loading, and worker lifecycle tests.
+1. **Ladybug worker boundary:** completed as source implementation; pending Debian validation and custom session/proxy.
 2. **LanceDB worker boundary:** define the spawn-safe worker/session, pre-existing-store guard, and tests proving open does not provision.
 3. **Alice adapters/factories:** subclass the exact pinned upstream adapter bases, use the custom worker sessions, validate all factory arguments and canonical paths, set a versioned Alice marker, and register idempotently without overwriting unknown registry occupants.
 4. **Gateway and configuration transition:** replace exact-upstream-type checks with exact pinned base-class + marker + capability + session ownership checks; update configuration validation so subprocess is required rather than forbidden. Do this only after both workers and factories exist.
@@ -64,13 +56,3 @@ The upstream adapter supports subprocess mode by injecting both a remote connect
 6. **Acceptance gate:** add offline tests for worker imports, forbidden operations, missing path/schema/collection behavior, WAL preservation, extension/network prohibition, subprocess ownership, registry conflicts, and all existing Gateway identity/journal/provenance guards.
 
 No runtime enablement is permitted until all six stages are implemented and the user validates the full suite on Debian.
-
-## Known unresolved verification
-
-- The exact LanceDB pinned dependency version and `connect_async` missing-path behavior must be established from Alice's resolved lock/dependency metadata and a controlled temporary-store test.
-- The minimum Ladybug schema/metadata verification queries must be derived from the pinned adapter's actual schema and provenance marker contract. Do not invent a partial schema check.
-- Reusing upstream proxy classes is conditional. If their startup or replay lifecycle cannot target an Alice worker without monkey-patching or unsafe assumptions, implement a narrow Alice-owned protocol/session rather than modifying Cognee at runtime.
-
-## Validation boundary
-
-This document records source-level findings and a staged implementation contract. No tests were run, no Cognee source was patched or installed, and no host/database/runtime state was changed.
