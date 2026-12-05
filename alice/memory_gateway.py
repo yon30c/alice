@@ -531,6 +531,75 @@ def _pending_cleanup_only_preserves_unreferenced_files(
     )
 
 
+async def _assert_no_pending_cleanup_intents(
+    owner_id: UUID,
+    tenant_id: UUID,
+    dataset_id: UUID,
+    *,
+    allow_preserved_unreferenced_files: bool = False,
+    data_root: str | Path | None = None,
+) -> None:
+    """Recheck the durable journal while the cross-process operation lock is held.
+
+    Recovery is intentionally attempted before entering a new operation. This
+    second check closes the gap in which another worker could create an intent
+    after recovery released its lock but before this operation acquired it.
+    """
+    from .memory_journal import list_pending_cleanup_intents
+
+    records = await list_pending_cleanup_intents(
+        owner_id=owner_id,
+        tenant_id=tenant_id,
+        dataset_id=dataset_id,
+    )
+    if not records:
+        return
+
+    if allow_preserved_unreferenced_files and data_root is not None:
+        only_preserved_files = True
+        for record in records:
+            if (
+                record.get("status") != "pending"
+                or record.get("phase") != "evidence_reconciled"
+                or record.get("operation_kind") not in {"forget_item", "replace_merge"}
+            ):
+                only_preserved_files = False
+                break
+            snapshot = record.get("source_snapshot")
+            items = snapshot.get("items") if isinstance(snapshot, dict) else None
+            if not isinstance(items, list) or not items:
+                only_preserved_files = False
+                break
+            source_snapshot: dict[UUID, tuple[str, ...]] = {}
+            try:
+                for item in items:
+                    if not isinstance(item, dict):
+                        raise ValueError
+                    data_id = UUID(str(item.get("data_id")))
+                    locations = item.get("locations")
+                    if (
+                        data_id in source_snapshot
+                        or not isinstance(locations, list)
+                        or any(not isinstance(value, str) or not value for value in locations)
+                        or len(set(locations)) != len(locations)
+                    ):
+                        raise ValueError
+                    source_snapshot[data_id] = tuple(locations)
+            except (TypeError, ValueError):
+                only_preserved_files = False
+                break
+            cleanup = await _verify_source_file_cleanup(source_snapshot, data_root)
+            if cleanup.get("status") != "pending":
+                only_preserved_files = False
+                break
+        if only_preserved_files:
+            return
+
+    raise MemoryGatewayError(
+        "An unresolved memory cleanup intent appeared before the operation acquired its lock."
+    )
+
+
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -1720,6 +1789,9 @@ class MemoryGateway:
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
+            await _assert_no_pending_cleanup_intents(
+                user.id, owner_authorized.context.tenant_id, dataset_id
+            )
             dataset_authorized = await _authorize_dataset(dataset_id)
 
             from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
@@ -2247,6 +2319,13 @@ class MemoryGateway:
             dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
+            await _assert_no_pending_cleanup_intents(
+                user.id,
+                owner_authorized.context.tenant_id,
+                dataset_id,
+                allow_preserved_unreferenced_files=True,
+                data_root=owner_authorized.storage.data_root_directory,
+            )
             dataset_authorized = await _authorize_dataset(dataset_id)
 
             from .memory_recovery import _drop_dataset_derived_stores
@@ -2353,6 +2432,9 @@ class MemoryGateway:
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _assert_no_pending_cleanup_intents(
+                user.id, owner_authorized.context.tenant_id, dataset_id
             )
             await _authorize_dataset(dataset_id)
 
@@ -2612,6 +2694,9 @@ class MemoryGateway:
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
+            )
+            await _assert_no_pending_cleanup_intents(
+                user.id, owner_authorized.context.tenant_id, dataset_id
             )
             dataset_authorized = await _authorize_dataset(dataset_id)
 
