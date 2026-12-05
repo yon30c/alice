@@ -2,6 +2,19 @@
 
 **Status:** design baseline only. This document does not change worker dispatch, proxies, adapters, factories, Gateway guards, database schema, or runtime configuration. The operation inventory is a contract target; exact Cognee 1.6.11 wheel and engine behavior still require source/artifact reconciliation and Debian acceptance.
 
+## 0. Verified upstream protocol baseline
+
+The locked Cognee wheel's PyPI publish attestation identifies the official source commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`; the release workflow checks out that source, fetches the bundled Ladybug JSON extension, runs `uv build`, and verifies the extension is present in the wheel. The wheel archive was not downloaded/unpacked in this environment, so this is verified source provenance and packaging configuration, not a byte-level archive comparison. Full details are in [the wheel provenance and worker protocol audit](cognee-1.6.11-wheel-provenance-and-worker-protocol.md).
+
+The upstream worker protocol at that commit is not suitable as Alice's semantic security boundary:
+
+- Ladybug's `OP_CONN_EXECUTE_FETCH_ALL` accepts raw query text and passes it to `conn.execute()`.
+- LanceDB's delete operation accepts a raw predicate string.
+- LanceDB query, vector-search and merge-insert accept arbitrary builder chains and dynamically invoke named methods through `getattr`.
+- The upstream dispatch also includes create/drop, optimize, compaction, version pruning and schema evolution.
+
+This confirms that Alice must maintain its own worker dispatch and typed operation layer. It must not treat the upstream worker allowlist as an Alice authorization policy.
+
 ## 1. Security objective
 
 A worker must not turn a valid native handle into unrestricted database authority. A handle proves which already-open local store/table is addressed; it does not prove that an arbitrary query, predicate, record batch, or builder chain is safe.
@@ -150,5 +163,5 @@ Errors must not be flattened into "empty result" or "collection missing" when do
 ## 10. Current blockers and non-claims
 
 - The installed Cognee PyPI wheel has not yet been inspected; source-tag equivalence is not proof of wheel contents.
-- The exact Ladybug operation templates and LanceDB schema fields must be derived from the locked wheel, existing Alice contract, and pinned engine behavior; they are not guessed in this design.
+- The exact Ladybug operation templates and LanceDB schema fields must be derived from the PyPI-attested Cognee source, existing Alice contract, and pinned engine behavior; they are not guessed in this design. The wheel archive and bundled extension hashes still need direct verification.
 - No typed protocol implementation, adapter registration, factory change, runtime enablement, server/database operation, or test execution is claimed.

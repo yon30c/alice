@@ -73,9 +73,15 @@ A collection is a physical table, not automatically the same thing as a user's l
 
 This distinction preserves Alice's autonomy to forget individual memories or remove a dataset without granting the memory layer authority to destroy or recreate the underlying storage infrastructure.
 
+## Artifact provenance follow-up
+
+See [Cognee 1.6.11 wheel provenance and worker protocol audit](cognee-1.6.11-wheel-provenance-and-worker-protocol.md). PyPI's publish attestation binds the locked wheel hash to the official v1.6.11 source commit, and the release workflow/package configuration confirms that `cognee_db_workers` is included in the build. The archive itself was not available for download in the audit environment, so byte-for-byte wheel extraction and bundled extension hashes remain outstanding.
+
+The attested upstream worker source confirms that its Ladybug execute operation accepts raw query text and its LanceDB worker accepts raw delete predicates plus dynamic builder chains. Alice must keep its own worker dispatch and must not expose those upstream generic surfaces.
+
 ## Adapter implementation requirements
 
-1. Inspect the actual Cognee 1.6.11 wheel contents and hashes, and compare the bundled `cognee_db_workers` files against the official tag and downstream patch-base snapshot. Record wheel, tag, and patch-base identities independently.
+1. On a controlled environment, download the exact locked wheel, verify its SHA-256, inspect the archive and bundled Ladybug extension hashes, and compare extracted `cognee_db_workers` files with the PyPI-attested official source commit. The attested source origin is now reconciled; byte-level archive inspection remains outstanding. Keep wheel, tag, and downstream patch-base identities independently recorded.
 2. Build an Alice-owned graph adapter against the exact abstract interface, preserving required data conversion and query semantics while making construction strictly read-only with respect to schema.
 3. Build an Alice-owned vector adapter against the exact protocol and Cognee call paths, preserving DataPoint serialization, Arrow schemas, embedding behavior, search/retrieve result types and typed missing-store/table errors.
 4. Implement only capabilities whose scope and semantics can be enforced by the worker. Publish explicit capability markers; do not advertise optional graph/vector features that are not implemented.
