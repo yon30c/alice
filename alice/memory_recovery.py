@@ -806,11 +806,19 @@ async def recover_dataset_memory(
 
         dataset_id = UUID(report["dataset_id"])
         from .memory_gateway import (
+            _assert_no_pending_cleanup_intents,
             _authorize_dataset,
             _authorize_owner,
         )
 
         _owner_authorized, user = await _authorize_owner()
+        await _assert_no_pending_cleanup_intents(
+            user.id,
+            _owner_authorized.context.tenant_id,
+            dataset_id,
+            allow_preserved_unreferenced_files=True,
+            data_root=_owner_authorized.storage.data_root_directory,
+        )
         dataset_authorized = await _authorize_dataset(dataset_id)
 
         try:

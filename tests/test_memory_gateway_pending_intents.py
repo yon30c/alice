@@ -102,13 +102,47 @@ class MemoryGatewayPendingIntentRaceTests(IsolatedAsyncioTestCase):
             "_replace_or_merge_items",
         ):
             with self.subTest(method=method_name):
+                nodes = list(ast.walk(methods[method_name]))
                 calls = [
-                    node for node in ast.walk(methods[method_name])
+                    node for node in nodes
                     if isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Name)
                     and node.func.id == "_assert_no_pending_cleanup_intents"
                 ]
+                guards = [
+                    node for node in nodes
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "_memory_operation_guard"
+                ]
                 self.assertEqual(len(calls), 1)
+                self.assertEqual(len(guards), 1)
+                self.assertGreater(calls[0].lineno, guards[0].lineno)
+
+    def test_rebuild_and_repair_recheck_journal_after_acquiring_operation_guard(self) -> None:
+        source_path = Path(__file__).resolve().parents[1] / "alice" / "memory_recovery.py"
+        module = ast.parse(source_path.read_text(encoding="utf-8"))
+        recovery = next(
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "recover_dataset_memory"
+        )
+        nodes = list(ast.walk(recovery))
+        calls = [
+            node for node in nodes
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_assert_no_pending_cleanup_intents"
+        ]
+        guards = [
+            node for node in nodes
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_memory_operation_guard"
+        ]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(guards), 1)
+        self.assertGreater(calls[0].lineno, guards[0].lineno)
 
 
 if __name__ == "__main__":
