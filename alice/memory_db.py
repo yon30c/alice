@@ -125,24 +125,157 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                       AND left(n.nspname, 8) <> 'pg_toast'
                       AND has_function_privilege(current_user, p.oid, 'EXECUTE')
                 ) AS can_execute_security_definer,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database() AND d.datdba = r.oid) AS owns_database,
-                pg_catalog.pg_has_role(current_user, 'pg_database_owner', 'MEMBER') AS is_implicit_database_owner,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE pg_catalog.left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND n.nspowner = r.oid) AS owns_schema,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE pg_catalog.left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND c.relowner = r.oid) AS owns_table,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE pg_catalog.left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND p.proowner = r.oid) AS owns_routine,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_extension e WHERE e.extowner = r.oid) AS owns_extension,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_language l WHERE l.lanowner = r.oid) AS owns_language,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE pg_catalog.left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND t.typowner = r.oid) AS owns_type,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_parameter_acl pa WHERE pg_catalog.has_parameter_privilege(current_user, pa.parname, 'ALTER SYSTEM')) AS can_alter_system_parameters,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_parameter_acl pa WHERE pg_catalog.has_parameter_privilege(current_user, pa.parname, 'SET')) AS can_set_parameter_privileges,
-                EXISTS (SELECT 1 FROM (VALUES ('session_preload_libraries'), ('shared_preload_libraries'), ('dynamic_library_path')) AS p(name) WHERE pg_catalog.has_parameter_privilege(current_user, p.name, 'SET')) AS can_set_sensitive_parameters,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper fdw WHERE pg_catalog.has_foreign_data_wrapper_privilege(current_user, fdw.oid, 'USAGE')) AS has_foreign_data_wrapper_usage,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_tablespace ts WHERE pg_catalog.has_tablespace_privilege(current_user, ts.oid, 'CREATE')) AS has_tablespace_create,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_server fs WHERE pg_catalog.has_server_privilege(current_user, fs.oid, 'USAGE')) AS has_foreign_server_usage,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_largeobject_metadata lom WHERE lom.lomowner = r.oid OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(lom.lomacl) acl WHERE acl.grantee IN (0::pg_catalog.oid, r.oid) AND acl.privilege_type IN ('SELECT', 'UPDATE'))) AS has_large_object_access,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace AND pg_catalog.left(p.proname, 3) = 'lo_' AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')) AS can_execute_large_object_functions,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE pg_catalog.left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')) AS can_execute_user_defined_routines,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace AND p.proname IN ('pg_read_file','pg_read_binary_file','pg_ls_dir','pg_stat_file','pg_logdir_ls','pg_ls_logdir','pg_ls_waldir','pg_ls_archive_statusdir','pg_ls_tmpdir','pg_ls_logicalmapdir','pg_ls_logicalsnapdir','pg_ls_replslotdir','pg_ls_summariesdir','pg_write_file','pg_file_write','pg_file_rename','pg_file_unlink','pg_rotate_logfile','pg_reload_conf','pg_promote','pg_wal_replay_pause','pg_wal_replay_resume','pg_terminate_backend','pg_cancel_backend','pg_log_backend_memory_contexts','pg_create_restore_point','pg_switch_wal','pg_backup_start','pg_backup_stop','pg_start_backup','pg_stop_backup','pg_create_physical_replication_slot','pg_drop_replication_slot','pg_replication_slot_advance','pg_sync_replication_slots','pg_log_standby_snapshot') AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')) AS can_execute_sensitive_system_functions
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_database d
+                    WHERE d.datname = pg_catalog.current_database()
+                      AND d.datdba = r.oid
+                ) AS owns_database,
+                pg_catalog.pg_has_role(
+                    current_user, 'pg_database_owner', 'MEMBER'
+                ) AS is_implicit_database_owner,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_namespace n
+                    WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                      AND n.nspname <> 'information_schema'
+                      AND n.nspowner = r.oid
+                ) AS owns_schema,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                      AND n.nspname <> 'information_schema'
+                      AND c.relowner = r.oid
+                ) AS owns_table,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_proc p
+                    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                    WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                      AND n.nspname <> 'information_schema'
+                      AND p.proowner = r.oid
+                ) AS owns_routine,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_extension e
+                    WHERE e.extowner = r.oid
+                ) AS owns_extension,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_language l
+                    WHERE l.lanowner = r.oid
+                ) AS owns_language,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_type t
+                    JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                    WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                      AND n.nspname <> 'information_schema'
+                      AND t.typowner = r.oid
+                ) AS owns_type,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_parameter_acl pa
+                    WHERE pg_catalog.has_parameter_privilege(
+                        current_user, pa.parname, 'ALTER SYSTEM'
+                    )
+                ) AS can_alter_system_parameters,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_parameter_acl pa
+                    WHERE pg_catalog.has_parameter_privilege(
+                        current_user, pa.parname, 'SET'
+                    )
+                ) AS can_set_parameter_privileges,
+                EXISTS (
+                    SELECT 1
+                    FROM (VALUES
+                        ('session_preload_libraries'),
+                        ('shared_preload_libraries'),
+                        ('dynamic_library_path')
+                    ) AS sensitive_parameter(name)
+                    WHERE pg_catalog.has_parameter_privilege(
+                        current_user, sensitive_parameter.name, 'SET'
+                    )
+                ) AS can_set_sensitive_parameters,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_foreign_data_wrapper fdw
+                    WHERE pg_catalog.has_foreign_data_wrapper_privilege(
+                        current_user, fdw.oid, 'USAGE'
+                    )
+                ) AS has_foreign_data_wrapper_usage,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_tablespace ts
+                    WHERE pg_catalog.has_tablespace_privilege(
+                        current_user, ts.oid, 'CREATE'
+                    )
+                ) AS has_tablespace_create,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_foreign_server fs
+                    WHERE pg_catalog.has_server_privilege(
+                        current_user, fs.oid, 'USAGE'
+                    )
+                ) AS has_foreign_server_usage,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_largeobject_metadata lom
+                    WHERE lom.lomowner = r.oid
+                       OR EXISTS (
+                           SELECT 1
+                           FROM pg_catalog.aclexplode(lom.lomacl) acl
+                           WHERE acl.grantee IN (0::pg_catalog.oid, r.oid)
+                             AND acl.privilege_type IN ('SELECT', 'UPDATE')
+                       )
+                ) AS has_large_object_access,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_proc p
+                    WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
+                      AND pg_catalog.left(p.proname, 3) = 'lo_'
+                      AND pg_catalog.has_function_privilege(
+                          current_user, p.oid, 'EXECUTE'
+                      )
+                ) AS can_execute_large_object_functions,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_proc p
+                    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                    WHERE pg_catalog.left(n.nspname, 3) <> 'pg_'
+                      AND n.nspname <> 'information_schema'
+                      AND pg_catalog.has_function_privilege(
+                          current_user, p.oid, 'EXECUTE'
+                      )
+                ) AS can_execute_user_defined_routines,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_proc p
+                    WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
+                      AND p.proname IN (
+                          'pg_read_file', 'pg_read_binary_file', 'pg_ls_dir',
+                          'pg_stat_file', 'pg_logdir_ls', 'pg_ls_logdir',
+                          'pg_ls_waldir', 'pg_ls_archive_statusdir', 'pg_ls_tmpdir',
+                          'pg_ls_logicalmapdir', 'pg_ls_logicalsnapdir',
+                          'pg_ls_replslotdir', 'pg_ls_summariesdir',
+                          'pg_write_file', 'pg_file_write', 'pg_file_rename',
+                          'pg_file_unlink', 'pg_rotate_logfile', 'pg_reload_conf',
+                          'pg_promote', 'pg_wal_replay_pause', 'pg_wal_replay_resume',
+                          'pg_terminate_backend', 'pg_cancel_backend',
+                          'pg_log_backend_memory_contexts', 'pg_create_restore_point',
+                          'pg_switch_wal', 'pg_backup_start', 'pg_backup_stop',
+                          'pg_start_backup', 'pg_stop_backup',
+                          'pg_create_physical_replication_slot',
+                          'pg_drop_replication_slot', 'pg_replication_slot_advance',
+                          'pg_sync_replication_slots', 'pg_log_standby_snapshot'
+                      )
+                      AND pg_catalog.has_function_privilege(
+                          current_user, p.oid, 'EXECUTE'
+                      )
+                ) AS can_execute_sensitive_system_functions
             FROM pg_catalog.pg_roles r
             WHERE r.rolname = session_user
             """
