@@ -56,7 +56,7 @@ def main() -> int:
         if smoke_root not in system_root.parents or smoke_root not in data_root.parents:
             raise RuntimeError("Cognee storage roots must be descendants of the smoke root.")
 
-        from alice.memory import MemoryStorageTarget
+        from alice.memory_storage import MemoryStorageTarget
         from alice.cognee_native import configure_native_cognee
 
         runtime = configure_native_cognee(
