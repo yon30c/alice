@@ -109,6 +109,7 @@ _RUNTIME_SCHEMA_LIFECYCLE_TABLES = (
     "provenance_edge_evidence",
     "queries",
     "results",
+    "alice_memory_cleanup_intents",
 )
 
 
@@ -198,6 +199,147 @@ async def _verify_runtime_schema_contract(connection: Any, schema: str) -> None:
     if data_dataset_fk.scalar_one() is True:
         raise CogneeDatabaseIdentityError(
             "Cognee data.dataset_id unexpectedly has a foreign key; lifecycle semantics changed."
+        )
+
+
+async def _verify_runtime_cleanup_journal_contract(
+    connection: Any,
+    schema: str,
+) -> None:
+    """Require the exact Alice-owned journal structure before runtime DML is enabled."""
+    from sqlalchemy import text
+
+    expected_types = {
+        "operation_id": "uuid",
+        "owner_id": "uuid",
+        "tenant_id": "uuid",
+        "dataset_id": "uuid",
+        "operation_kind": "text",
+        "phase": "text",
+        "status": "text",
+        "source_snapshot": "jsonb",
+        "storage_snapshot": "jsonb",
+        "revision": "bigint",
+        "created_at": "timestamp with time zone",
+        "updated_at": "timestamp with time zone",
+        "last_error": "text",
+    }
+    expected_not_null = set(expected_types) - {"last_error"}
+    columns_result = await connection.execute(
+        text(
+            """
+            SELECT a.attname,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+                   a.attnotnull AS is_not_null
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+            WHERE n.nspname = :schema
+              AND c.relname = 'alice_memory_cleanup_intents'
+              AND c.relkind = 'r'
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            """
+        ),
+        {"schema": schema},
+    )
+    column_rows = columns_result.mappings().all()
+    actual_types = {
+        str(row["attname"]): str(row["data_type"])
+        for row in column_rows
+    }
+    actual_not_null = {
+        str(row["attname"])
+        for row in column_rows
+        if row["is_not_null"] is True
+    }
+
+    relation_result = await connection.execute(
+        text(
+            """
+            SELECT c.relrowsecurity OR c.relforcerowsecurity AS rls_enabled,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_trigger trigger_row
+                       WHERE trigger_row.tgrelid = c.oid AND NOT trigger_row.tgisinternal
+                   ) AS has_user_triggers
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema
+              AND c.relname = 'alice_memory_cleanup_intents'
+              AND c.relkind = 'r'
+            """
+        ),
+        {"schema": schema},
+    )
+    relation = relation_result.mappings().one_or_none()
+
+    constraint_result = await connection.execute(
+        text(
+            """
+            SELECT con.conname, con.contype, con.convalidated
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema
+              AND c.relname = 'alice_memory_cleanup_intents'
+            """
+        ),
+        {"schema": schema},
+    )
+    constraint_rows = constraint_result.mappings().all()
+    expected_constraints = {
+        "alice_memory_cleanup_intents_pkey": "p",
+        "alice_memory_cleanup_intents_operation_kind_check": "c",
+        "alice_memory_cleanup_intents_phase_check": "c",
+        "alice_memory_cleanup_intents_status_check": "c",
+        "alice_memory_cleanup_intents_source_snapshot_check": "c",
+        "alice_memory_cleanup_intents_storage_snapshot_check": "c",
+        "alice_memory_cleanup_intents_revision_check": "c",
+        "alice_memory_cleanup_intents_completed_consistent": "c",
+    }
+    actual_constraints = {
+        str(row["conname"]): str(row["contype"])
+        for row in constraint_rows
+        if row["convalidated"] is True
+    }
+    constraints_valid = (
+        len(constraint_rows) == len(expected_constraints)
+        and actual_constraints == expected_constraints
+        and all(row["convalidated"] is True for row in constraint_rows)
+    )
+
+    index_result = await connection.execute(
+        text(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
+                WHERE n.nspname = :schema
+                  AND table_row.relname = 'alice_memory_cleanup_intents'
+                  AND i.indisunique AND i.indisvalid AND i.indisready
+                  AND pg_catalog.pg_get_expr(i.indpred, i.indrelid)
+                      = '(status = ''pending''::text)'
+                  AND pg_catalog.pg_get_indexdef(i.indexrelid)
+                      LIKE '%owner_id, tenant_id, dataset_id%'
+            )
+            """
+        ),
+        {"schema": schema},
+    )
+    index_valid = index_result.scalar_one()
+    if (
+        actual_types != expected_types
+        or actual_not_null != expected_not_null
+        or relation is None
+        or relation["rls_enabled"] is not False
+        or relation["has_user_triggers"] is not False
+        or not constraints_valid
+        or index_valid is not True
+    ):
+        raise CogneeDatabaseIdentityError(
+            "Alice's durable cleanup journal does not match the reviewed schema contract."
         )
 
 
@@ -973,6 +1115,10 @@ async def verify_cognee_runtime_configuration(
         async with engine.connect() as privilege_connection:
             await privilege_connection.execute(text("SET TRANSACTION READ ONLY"))
             await _verify_runtime_schema_contract(
+                privilege_connection,
+                authorized.database_identity.schema_name,
+            )
+            await _verify_runtime_cleanup_journal_contract(
                 privilege_connection,
                 authorized.database_identity.schema_name,
             )
