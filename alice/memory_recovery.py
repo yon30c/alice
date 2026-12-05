@@ -786,6 +786,36 @@ async def recover_dataset_memory(
                         ),
                     }
                 report = locked_report
+                try:
+                    dataset_authorized = await _authorize_dataset(dataset_id)
+                except Exception:
+                    return {
+                        "status": "blocked",
+                        **report,
+                        "recovery": "authorization_changed",
+                        "reason": (
+                            "La autorización del dataset ya no pudo verificarse "
+                            "inmediatamente antes de reemplazar sus almacenes derivados."
+                        ),
+                        "message": (
+                            "La reconstrucción no comenzó; los registros y archivos "
+                            "originales permanecen intactos."
+                        ),
+                    }
+                if (
+                    dataset_authorized.context.service_user_id != user.id
+                    or dataset_authorized.context.tenant_id != _owner_authorized.context.tenant_id
+                ):
+                    return {
+                        "status": "blocked",
+                        **report,
+                        "recovery": "authorization_changed",
+                        "reason": "La identidad o el tenant autorizado cambió antes de la reconstrucción.",
+                        "message": (
+                            "La reconstrucción no comenzó; los registros y archivos "
+                            "originales permanecen intactos."
+                        ),
+                    }
                 if _require_reconciliation:
                     from .memory_reconciliation import inspect_dataset_derived_consistency
 
