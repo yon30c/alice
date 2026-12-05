@@ -49,6 +49,11 @@ def _require_smoke_environment() -> Path:
     # Importing Cognee loads the explicitly selected file. Validate its effective
     # values before importing or invoking Alice's Gateway.
     import cognee  # noqa: F401
+    from cognee.shared.env_file import resolve_env_file
+
+    resolved_env_file = resolve_env_file()
+    if resolved_env_file is None or Path(resolved_env_file) != env_file:
+        raise RuntimeError("Cognee did not load the explicitly selected smoke environment file.")
 
     if os.environ.get("DB_PROVIDER", "").lower() != "postgres":
         raise RuntimeError("The disposable check requires PostgreSQL relational metadata.")
@@ -99,10 +104,12 @@ async def _run() -> None:
         if any(item.get("name") == dataset_name for item in existing):
             raise RuntimeError("The generated disposable dataset name already exists.")
 
+        # Mark it eligible for exact-name cleanup before the first write: Cognee
+        # may create the dataset even if a later step in remember() reports failure.
+        dataset_created = True
         stored = await gateway.remember(original_text, dataset_name)
         if stored.get("status") != "stored" or not stored.get("dataset_id"):
             raise RuntimeError("MemoryGateway did not confirm the initial memory write.")
-        dataset_created = True
         dataset_id = UUID(stored["dataset_id"])
         print("PASS: remember")
 
@@ -146,9 +153,9 @@ async def _run() -> None:
         deleted = await gateway.delete_dataset(dataset_id)
         if deleted.get("status") != "deleted":
             raise RuntimeError("Cognee did not confirm disposable dataset deletion.")
-        dataset_created = False
         if any(item.get("id") == str(dataset_id) for item in await gateway.list_datasets()):
             raise RuntimeError("The disposable dataset remains after deletion.")
+        dataset_created = False
         print("PASS: delete dataset and verify absence")
     finally:
         # If any assertion or Cognee call fails after dataset creation, remove
