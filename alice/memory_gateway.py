@@ -2341,16 +2341,15 @@ class MemoryGateway:
                     async with record_operation("forget", user=user) as operation:
                         operation.set_dataset(dataset_id)
                         await cognee_delete_dataset(dataset)
-                    cleanup_intent = await advance_cleanup_intent(
-                        cleanup_intent, phase="cognee_delete_reconciled"
-                    )
-
                     from cognee.modules.provenance.tombstones import tombstone_dataset
                     await tombstone_dataset(dataset_id, user=user)
 
                     from .memory_recovery import _remove_dropped_graph_files
                     _remove_dropped_graph_files(locked_authorized, dataset_id)
                     await _verify_dataset_relational_cleanup(dataset_id)
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="cognee_delete_reconciled"
+                    )
                     file_cleanup = await _verify_source_file_cleanup(source_file_snapshot, locked_authorized.storage.data_root_directory)
                     if file_cleanup["status"] == "verified":
                         cleanup_intent = await advance_cleanup_intent(
