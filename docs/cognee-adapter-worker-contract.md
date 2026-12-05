@@ -37,17 +37,8 @@ Pinned runtime versions are Cognee 1.6.11 and LanceDB 0.39.0. Alice's spawn-safe
 
 No runtime enablement is permitted until all stages are implemented and the user validates the full suite on Debian.
 
+## Typed semantic protocol design
 
-## Provenance and semantic worker capabilities (pending)
+See [Typed Cognee worker protocol design](cognee-typed-worker-protocol-design.md). This is a design baseline, not an implementation claim. The current generic Ladybug query and LanceDB predicate/query-builder APIs remain transitional and must not be exposed to MemoryGateway or model-facing tools. They must be replaced by typed operations with worker-bound owner/tenant/dataset context, fixed query templates, enforced scope predicates, bounded inputs/results, structured errors and resumable exact-dataset deletion.
 
-The current Ladybug worker's generic `execute(query, params)` operation is limited to a validated database connection handle but is not a semantic read-only or operation allowlist. The current LanceDB table `delete(predicate)` accepts a predicate string and does not independently inject or enforce a dataset ownership filter. These interfaces must not be treated as complete security boundaries.
-
-Before adapter registration, replace generic raw query/delete requests with typed operations or a reviewed policy enforcing:
-- exact dataset and source-ref ownership,
-- allowed graph/vector operations,
-- no implicit table/schema creation, migration, drop, compaction or global prune,
-- refcounted shared-artifact deletion,
-- pipeline-run-scoped rollback,
-- explicit reporting of deferred/best-effort cleanup.
-
-The physical graph and vector store deletion handlers run sequentially and are not transactionally atomic. A dataset deletion workflow therefore needs durable progress and exact-dataset recovery. No such workflow is implemented by this worker contract yet.
+The typed protocol is a prerequisite for adapter implementation/registration. Gateway runtime guards remain unchanged.
