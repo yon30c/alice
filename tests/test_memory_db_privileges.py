@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from alice.memory_db import MemoryDatabaseError, _validate_read_only_role
+from alice.memory_db import (
+    MemoryDatabaseError,
+    _MEMORY_SCOPE_COLUMNS,
+    _validate_read_only_role,
+)
 
 
 class _Result:
@@ -35,6 +39,9 @@ class _Connection:
             return _Result(scalar="pg_catalog,cognee,pg_temp")
         if "FROM pg_catalog.pg_roles r" in sql:
             return _Result(mapping=self._role)
+        if "WITH required(table_name, column_name) AS" in sql:
+            self.column_select_sql = sql
+            return _Result(scalar=getattr(self, "exact_column_select", True))
         return _Result(scalar=True)
 
 
@@ -77,8 +84,25 @@ def _safe_role():
 
 
 class ReadOnlyMemoryRolePrivilegeTests(unittest.TestCase):
-    def test_accepts_role_without_cross_schema_write_paths(self):
-        _validate_read_only_role(_Connection(_safe_role()), "cognee")
+    def test_accepts_exact_column_level_select_allowlist(self):
+        connection = _Connection(_safe_role())
+        _validate_read_only_role(connection, "cognee")
+        sql = connection.column_select_sql
+        self.assertIn("has_column_privilege", sql)
+        self.assertIn("has_table_privilege", sql)
+        self.assertIn("has_exact_column_select", sql)
+        self.assertIn("('dataset_database', 'vector_database_url')", sql)
+        self.assertNotIn("('data',", sql)
+        self.assertEqual(
+            sum(len(columns) for columns in _MEMORY_SCOPE_COLUMNS.values()),
+            41,
+        )
+
+    def test_rejects_table_wide_or_extra_column_select(self):
+        connection = _Connection(_safe_role())
+        connection.exact_column_select = False
+        with self.assertRaises(MemoryDatabaseError):
+            _validate_read_only_role(connection, "cognee")
 
     def test_rejects_cross_schema_privileges(self):
         forbidden = (

@@ -16,22 +16,33 @@ from sqlalchemy.engine import Connection, URL, make_url
 from sqlalchemy.pool import NullPool
 
 
-# Closed allowlist for scope authorization and owner-scoped memory diagnostics.
-# Add a table only when a reviewed read-only operation needs to query it.
-_MEMORY_SCOPE_TABLES = (
-    "users",
-    "principals",
-    "tenants",
-    "user_tenants",
-    "user_roles",
-    "roles",
-    "principal_capabilities",
-    "datasets",
-    "dataset_database",
-    "data",
-    "acls",
-    "permissions",
-)
+# Exact columns queried by validate_memory_owner_scope() and
+# validate_memory_scope(). Add a column only when a reviewed authorization
+# query actually needs it; table-wide SELECT is deliberately forbidden.
+_MEMORY_SCOPE_COLUMNS = {
+    "users": ("id", "tenant_id", "is_active", "is_superuser", "parent_user_id"),
+    "principals": ("id", "type"),
+    "tenants": ("id", "owner_id"),
+    "user_tenants": ("user_id", "tenant_id"),
+    "user_roles": ("user_id", "role_id"),
+    "roles": ("id", "tenant_id", "name"),
+    "principal_capabilities": ("principal_id", "tenant_id", "capability"),
+    "datasets": ("id", "owner_id", "tenant_id"),
+    "dataset_database": (
+        "dataset_id",
+        "owner_id",
+        "graph_database_provider",
+        "graph_database_name",
+        "graph_database_url",
+        "graph_dataset_database_handler",
+        "vector_database_provider",
+        "vector_database_name",
+        "vector_database_url",
+        "vector_dataset_database_handler",
+    ),
+    "acls": ("dataset_id", "principal_id", "permission_id"),
+    "permissions": ("id", "name"),
+}
 
 
 class MemoryDatabaseError(RuntimeError):
@@ -330,15 +341,21 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
             "The PostgreSQL role lacks required schema USAGE privileges."
         )
 
-    # Verify effective table-level SELECT on every relation queried by the
-    # authorization validator. Missing relations and non-table relations fail closed.
+    # Verify the exact column-level SELECT allowlist. Table-wide SELECT,
+    # SELECT on any unreviewed column, and SELECT outside this schema/table
+    # allowlist all fail closed. Missing relations/columns and views fail closed.
     required_values = ", ".join(
-        f"('{table_name}')" for table_name in _MEMORY_SCOPE_TABLES
+        f"('{table_name}', '{column_name}')"
+        for table_name, column_names in _MEMORY_SCOPE_COLUMNS.items()
+        for column_name in column_names
     )
-    required_select = connection.execute(
+    expected_columns = sum(
+        len(column_names) for column_names in _MEMORY_SCOPE_COLUMNS.values()
+    )
+    exact_column_select = connection.execute(
         text(
             f"""
-            WITH required(table_name) AS (
+            WITH required(table_name, column_name) AS (
                 VALUES {required_values}
             )
             SELECT
@@ -346,21 +363,67 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                 AND bool_and(
                     c.oid IS NOT NULL
                     AND c.relkind IN ('r', 'p')
-                    AND has_table_privilege(current_user, c.oid, 'SELECT')
-                ) AS has_required_select
-            FROM required AS required_table
-            LEFT JOIN pg_namespace AS n ON n.nspname = :schema
-            LEFT JOIN pg_class AS c
-                ON c.relnamespace = n.oid
-               AND c.relname = required_table.table_name
+                    AND a.attnum IS NOT NULL
+                    AND pg_catalog.has_column_privilege(
+                        current_user, c.oid, a.attnum, 'SELECT'
+                    )
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_class AS granted_class
+                    JOIN pg_catalog.pg_namespace AS granted_schema
+                      ON granted_schema.oid = granted_class.relnamespace
+                    WHERE pg_catalog.left(granted_schema.nspname, 3) <> 'pg_'
+                      AND granted_schema.nspname <> 'information_schema'
+                      AND granted_class.relkind IN ('r', 'p', 'v', 'm', 'f')
+                      AND pg_catalog.has_table_privilege(
+                          current_user, granted_class.oid, 'SELECT'
+                      )
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_class AS granted_class
+                    JOIN pg_catalog.pg_namespace AS granted_schema
+                      ON granted_schema.oid = granted_class.relnamespace
+                    JOIN pg_catalog.pg_attribute AS granted_attribute
+                      ON granted_attribute.attrelid = granted_class.oid
+                    WHERE pg_catalog.left(granted_schema.nspname, 3) <> 'pg_'
+                      AND granted_schema.nspname <> 'information_schema'
+                      AND granted_class.relkind IN ('r', 'p', 'v', 'm', 'f')
+                      AND granted_attribute.attnum > 0
+                      AND NOT granted_attribute.attisdropped
+                      AND pg_catalog.has_column_privilege(
+                          current_user,
+                          granted_class.oid,
+                          granted_attribute.attnum,
+                          'SELECT'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM required AS allowed
+                          WHERE granted_schema.nspname = :schema
+                            AND granted_class.relname = allowed.table_name
+                            AND granted_attribute.attname = allowed.column_name
+                      )
+                ) AS has_exact_column_select
+            FROM required AS required_column
+            LEFT JOIN pg_catalog.pg_namespace AS n ON n.nspname = :schema
+            LEFT JOIN pg_catalog.pg_class AS c
+              ON c.relnamespace = n.oid
+             AND c.relname = required_column.table_name
+            LEFT JOIN pg_catalog.pg_attribute AS a
+              ON a.attrelid = c.oid
+             AND a.attname = required_column.column_name
+             AND a.attnum > 0
+             AND NOT a.attisdropped
             """
         ),
-        {"schema": schema, "expected_count": len(_MEMORY_SCOPE_TABLES)},
+        {"schema": schema, "expected_count": expected_columns},
     ).scalar_one()
 
-    if required_select is not True:
+    if exact_column_select is not True:
         raise MemoryDatabaseError(
-            "The PostgreSQL role lacks required SELECT access to MemoryGateway tables."
+            "The PostgreSQL role does not have the exact MemoryGateway column SELECT allowlist."
         )
 
 
@@ -375,7 +438,7 @@ def read_only_memory_connection(
     The URL must come from trusted server-side configuration. A fresh connection
     is used for each context and is always rolled back, closed and disposed.
     The fixed schema identifier is validated before being placed in search_path.
-    The role must have schema USAGE and effective table-level SELECT on the
+    The role must have schema USAGE and effective column-level SELECT on the
     closed MemoryGateway table allowlist; missing relations fail closed.
     """
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
