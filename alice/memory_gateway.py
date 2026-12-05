@@ -53,7 +53,7 @@ async def _authorize_owner() -> tuple[AliceMemoryIdentity, Any]:
 
 
 async def _authorized_datasets(user: Any, permission: str) -> list[Any]:
-    if permission not in {"read", "write", "delete"}:
+    if permission not in {"read", "delete"}:
         raise MemoryGatewayError("Unsupported memory dataset operation.")
     try:
         from cognee.modules.data.methods import get_authorized_existing_datasets
