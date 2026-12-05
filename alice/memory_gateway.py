@@ -303,11 +303,11 @@ async def _snapshot_source_files(
             candidate = Path(os.path.normpath(unquote(parsed.path)))
             try:
                 validate_memory_path(
-                    candidate, root, expected_kind="file", must_exist=True
+                    candidate, root, expected_kind="file", must_exist=False
                 )
             except UnsafeMemoryPathError:
                 raise MemoryGatewayError(
-                    "A selected source file is missing, symlinked, or outside Alice's data root."
+                    "A selected source file is symlinked or outside Alice's data root."
                 ) from None
             if location not in locations:
                 locations.append(location)
