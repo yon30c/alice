@@ -1,16 +1,16 @@
 # Alice Memory Gateway: native Cognee call-site inventory
 
-**Status:** updated 2026-12-05 after the disposable Cognee 1.6.11 smoke tests and the first Gateway simplification pass.
+**Status:** updated 2026-12-05 after disposable Cognee 1.6.11 validation and the single-user Gateway refactor.
 
 ## 1. Active Alice memory tools
 
 | Alice tool | Gateway operation | Cognee path |
 |---|---|---|
-| List datasets | `list_datasets()` | Read-only relational listing, scoped to Alice's Cognee service identity |
+| List datasets | `list_datasets()` | Cognee native authorized-dataset helper, scoped to Alice's one user |
 | Remember | `remember(text, dataset_name)` | Public `cognee.remember()`; creates the named dataset on first use |
 | Recall | `recall(query, dataset_ref, top_k)` | Cognee recall API with explicit dataset scope and bounded results |
-| List items | `list_memory_items(dataset_ref, limit)` | Read-only listing of Cognee Data metadata |
-| Read item | `get_memory_item(dataset_ref, data_id)` | Read-only Data metadata lookup plus validated local managed-file read |
+| List items | `list_memory_items(dataset_ref, limit)` | Cognee-authorized dataset plus bounded Data metadata lookup |
+| Read item | `get_memory_item(dataset_ref, data_id)` | Cognee-authorized dataset plus validated local managed-file read |
 | Forget item | `forget_item(dataset_ref, data_id)` | Public `cognee.forget(data_id=..., dataset_id=..., user=...)` |
 | Delete dataset | `delete_dataset(dataset_ref)` | Public `cognee.forget(dataset_id=..., user=...)` |
 
@@ -44,7 +44,7 @@ Dataset listing and selection use Cognee's native authorized-dataset helper with
 
 Alice-specific safeguards remain limited to bounded arguments/results, fixed local storage roots and backends, exact dataset/item selectors, and safe reads of bounded local text files. The HTTP Bearer key remains an independent API authentication boundary.
 
-The former `memory_identity.py`, `memory_db.py`, and `memory_cognee.py` implementations remain temporarily as unused legacy modules because their old tests have not yet been retired. The next cleanup pass should remove these modules and obsolete privilege tests after a final import/reference inventory.
+Retired the former `memory_identity.py`, `memory_db.py`, and `memory_cognee.py` modules, the old SQL authorization model in `memory.py`, and their obsolete PostgreSQL privilege tests. `MemoryStorageTarget` now lives in `memory_storage.py`.
 
 ## 5. Removed from the active Gateway surface
 
