@@ -1488,6 +1488,19 @@ class MemoryGateway:
                     await _verify_dataset_auxiliary_attribution(
                         dataset_id, user, owner_authorized.context.tenant_id
                     )
+                    # Remove only the dataset-derived routing IDs first. Cognee's
+                    # delete_dataset() repeats this idempotent scoped removal before
+                    # dropping physical stores; doing it here ensures a routing-store
+                    # failure does not erase history/evidence while the dataset remains.
+                    from cognee.modules.search.dataset_routing import remove_dataset_routes
+
+                    route_data_ids = [
+                        UUID(item_id)
+                        for item_id in locked_report.get(
+                            "source_reconciliation", {}
+                        ).get("source_item_ids", [])
+                    ]
+                    await remove_dataset_routes(dataset_id, route_data_ids)
                     await delete_dataset_search_history(dataset_id)
                     await _delete_dataset_edge_evidence(
                         dataset_id, user, owner_authorized.context.tenant_id
