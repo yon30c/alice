@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Current memory direction:** Cognee 1.6.11 with its native LadybugDB graph backend (0.22.3) and LanceDB vector backend (0.39.0). PostgreSQL may remain Cognee’s relational metadata store; it is not the vector backend. Neo4j and PGVector are not selected memory backends. The repository still contains legacy custom workers, bootstrap/security machinery and historical documentation; see [the Cognee integration simplification audit](docs/cognee-integration-simplification-audit.md). Runtime compatibility and memory operations remain unvalidated.
+> **Current memory direction:** Cognee 1.6.11 with native LadybugDB (0.22.3) graph and LanceDB (0.39.0) vector adapters. PostgreSQL may provide Cognee's relational metadata; it is not the vector backend. Neo4j and PGVector are not selected. The user has validated native memory operations and the reduced single-user Gateway against disposable data. The Gateway runtime is not yet activated against production; see [the Cognee integration simplification audit](docs/cognee-integration-simplification-audit.md).
 
 ## v0.1 technology decisions
 
@@ -87,8 +87,6 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [PostgreSQL catalog inspection offline tests](tests/test_cognee_bootstrap_preflight_db_catalog.py)
 - [DatasetDatabase graph/vector metadata offline tests](tests/test_cognee_bootstrap_preflight_records.py)
 - [Bootstrap planner offline tests](tests/test_cognee_bootstrap_planner.py)
-- [Pinned Cognee factory patch and application procedure](docs/cognee-downstream-patch.md)
-- [Pinned Cognee factory patch offline tests](tests/test_cognee_factory_patch.py)
 - [Cognee embedded worker implementation gates](docs/cognee-adapter-worker-contract.md)
 - [Cognee adapter compatibility audit](docs/cognee-adapter-compatibility-audit.md)
 - [Cognee 1.6.11 Ladybug/LanceDB lifecycle inspection](docs/cognee-ladybug-lancedb-call-path-inspection.md)
@@ -98,7 +96,6 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Exact Cognee wheel download and integrity inspector](scripts/inspect_cognee_wheel.py)
 - [Cognee package installation and verification procedure](docs/cognee-installation-and-verification.md)
 - [Read-only installed Cognee package verifier](scripts/verify_cognee_installation.py)
-- [Alice Ladybug worker offline contract tests](tests/test_ladybug_worker.py)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)
 
@@ -120,15 +117,11 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 
 ## Current state
 
-- Repository initialized on `main`.
-- A0 architecture, decisions and security configuration documented.
-- Direct dependencies include `fastapi>=0.115,<1` and `uvicorn>=0.34,<1` for the initial API, `pydantic-ai-slim[openai]==2.77.0` and `cognee[postgres-binary]==1.6.11`; the preflight also declares `pydantic>=2.10,<3`, `psycopg[binary]>=3.2,<4` and `sqlalchemy>=2.0.36,<3`.
-- A1 manual scripts added for a real PydanticAI tool cycle and Cognee local memory round trip.
-- Local Ollama/Cognee settings documented in `.env.example`; no secrets are required for the local Ollama placeholder.
-- Cognee 1.6.11 authorization review completed against upstream tag; see [review](docs/cognee-authorization-review.md).
-- MemoryGateway least-privilege contract documented; legacy Cognee smoke script disabled because it used embedded stores and omitted explicit identity.
-- Cognee identity and bootstrap contract documented: explicit human/service separation, tenant membership invariants, read/write-only ACLs, fail-closed recovery and operator-controlled provisioning.
-- Read-only bootstrap preflight now has typed contracts, JSON Schemas, static checks, a read-only PostgreSQL connection, catalog/role inspection, scoped identity/dataset/ACL queries and an operator-only CLI. A pure planner and preflight adapter fail closed on stale or contradictory evidence. The previous graph-only revision passed the complete 60-test offline suite and its schemas/config/report validation on 2026-12-02. The current revision pins and inspects both graph and vector `DatasetDatabase` provider/handler pairs; this vector-metadata expansion has not yet been run by the user. The adapter and planner still have no apply capability. End-to-end runtime validation, graph persistence and memory ingestion/retrieval remain pending.
-- A source audit found that the custom Ladybug/LanceDB workers and proxies are not registered as Cognee adapters and are not used by the Gateway; the Gateway instead expects Cognee's native adapter classes. The downstream factory patch is unapplied and targets a different source commit from the official 1.6.11 tag. These components are frozen pending direct integration validation and are candidates for removal if Cognee's native adapters work. The large Gateway, authorization, bootstrap and recovery layers will be reduced after a disposable direct-Cognee round trip establishes the actual requirements. See [the simplification audit](docs/cognee-integration-simplification-audit.md). No tests or runtime validation were performed for this audit.
-- `uv.lock` must be generated on Debian and committed after dependency resolution.
-- A minimal FastAPI app now exposes `/health`, `/v1/models` and non-streaming `/v1/chat/completions` through the selected local Ollama model. This code has not yet been run on Debian; streaming, authentication, session persistence, Open WebUI network integration and Cognee memory remain pending. Regenerate `uv.lock` after the FastAPI/Uvicorn dependency addition. No container deployment or completed A1 validation is claimed.
+- Alice Core exposes the local OpenAI-compatible API through FastAPI and PydanticAI; production deployment and service activation remain separate steps.
+- Cognee 1.6.11 is the memory engine. LadybugDB 0.22.3 and LanceDB 0.39.0 are the selected graph/vector backends. The LanceDB and Pylance CPU-compatible builds passed user-run import and basic vector checks on the i7-3770.
+- The user completed disposable runtime checks for native Cognee `remember`, `recall`, dataset deletion, and the reduced MemoryGateway flow (remember, recall, item listing/reading, exact-item deletion and dataset deletion).
+- Native `cognee.update()` was validated through the Gateway for incremental update and full rebuild, preserving the original source-item ID. The user also ran two controlled failure/retry checks; these are documented evidence, not a requirement to exhaustively inject hypothetical Cognee failures.
+- The single-user Gateway binds one configured non-superuser Cognee identity, delegates dataset permissions to Cognee, and keeps bounded input/result handling and safe local source-file access in Alice.
+- Unused custom Ladybug/LanceDB workers, proxies, their dedicated tests, and the unapplied downstream factory patch/helper have been removed. Historical worker/protocol documents remain for provenance only.
+- The user ran the targeted 20-test Gateway unit suite successfully. Tests and runtime validation are performed by the user on Debian; the assistant did not run tests.
+- No production Cognee user, production memory, server configuration, or Gateway runtime has been changed or activated. Production identity/storage setup and activation require a separate explicit deployment decision.
