@@ -229,30 +229,123 @@ async def _verify_active_memory_store(
         ) from None
 
 
-async def _require_permission_catalog() -> None:
-    """Require fixed Cognee permission definitions to be pre-provisioned."""
+async def _create_or_verify_private_dataset_record(
+    user: Any,
+    tenant_id: UUID,
+    name: str,
+) -> UUID:
+    """Create Dataset plus its exact three ACL rows in one transaction.
+
+    Existing rows are accepted only when their ACL is already exact. A partial
+    or shared legacy dataset is not silently repaired or adopted.
+    """
     from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import joinedload
 
     from cognee.infrastructure.databases.relational import get_relational_engine
-    from cognee.modules.users.models import Permission
+    from cognee.modules.data.methods.get_unique_dataset_id import get_unique_dataset_id
+    from cognee.modules.data.models import Dataset
+    from cognee.modules.users.models import ACL, Permission
 
     db_engine = get_relational_engine()
-    async with db_engine.get_async_session() as session:
-        rows = (
-            await session.execute(
-                select(Permission.name).where(
-                    Permission.name.in_(_ALLOWED_DATASET_PERMISSIONS)
+
+    def require_exact_acl(acl_rows: list[Any]) -> None:
+        names: list[str] = []
+        for acl in acl_rows:
+            permission_name = getattr(acl.permission, "name", None)
+            if (
+                acl.principal_id != user.id
+                or permission_name not in _ALLOWED_DATASET_PERMISSIONS
+            ):
+                raise MemoryGatewayError(
+                    "The dataset has an unexpected or duplicate access-control entry."
                 )
+            names.append(permission_name)
+        if (
+            len(names) != len(_ALLOWED_DATASET_PERMISSIONS)
+            or len(set(names)) != len(_ALLOWED_DATASET_PERMISSIONS)
+            or set(names) != set(_ALLOWED_DATASET_PERMISSIONS)
+        ):
+            raise MemoryGatewayError(
+                "The dataset does not have the exact private read/write/delete ACL."
             )
-        ).scalars().all()
-    if (
-        len(rows) != len(_ALLOWED_DATASET_PERMISSIONS)
-        or set(rows) != set(_ALLOWED_DATASET_PERMISSIONS)
-    ):
-        raise MemoryGatewayError(
-            "Cognee's fixed read/write/delete permission catalog must be provisioned "
-            "before Alice can create datasets."
+
+    async def load_existing(session: Any) -> Any:
+        return await session.scalar(
+            select(Dataset).where(
+                Dataset.name == name,
+                Dataset.owner_id == user.id,
+                Dataset.tenant_id == tenant_id,
+            )
         )
+
+    async def verify_existing(session: Any, dataset: Any) -> UUID:
+        acl_rows = (
+            await session.execute(
+                select(ACL)
+                .options(joinedload(ACL.permission))
+                .where(ACL.dataset_id == dataset.id)
+            )
+        ).unique().scalars().all()
+        require_exact_acl(acl_rows)
+        return dataset.id
+
+    dataset_id = await get_unique_dataset_id(name, user)
+    try:
+        async with db_engine.get_async_session() as session:
+            existing = await load_existing(session)
+            if existing is not None:
+                return await verify_existing(session, existing)
+
+            permission_rows = (
+                await session.execute(
+                    select(Permission).where(
+                        Permission.name.in_(_ALLOWED_DATASET_PERMISSIONS)
+                    )
+                )
+            ).scalars().all()
+            permissions = {permission.name: permission for permission in permission_rows}
+            if (
+                len(permission_rows) != len(_ALLOWED_DATASET_PERMISSIONS)
+                or set(permissions) != set(_ALLOWED_DATASET_PERMISSIONS)
+            ):
+                raise MemoryGatewayError(
+                    "Cognee's fixed read/write/delete permission catalog must be "
+                    "provisioned before Alice can create datasets."
+                )
+
+            dataset = Dataset(
+                id=dataset_id,
+                name=name,
+                owner_id=user.id,
+                tenant_id=tenant_id,
+            )
+            session.add(dataset)
+            session.add_all(
+                [
+                    ACL(
+                        principal_id=user.id,
+                        dataset_id=dataset_id,
+                        permission_id=permissions[permission_name].id,
+                    )
+                    for permission_name in _ALLOWED_DATASET_PERMISSIONS
+                ]
+            )
+            await session.commit()
+            return dataset_id
+    except IntegrityError:
+        # Another process may have committed the deterministic dataset first.
+        # Adopt it only if the owner/tenant/name and complete ACL now verify.
+        async with db_engine.get_async_session() as session:
+            existing = await load_existing(session)
+            if existing is None:
+                raise MemoryGatewayError(
+                    "The private dataset could not be created atomically."
+                ) from None
+            return await verify_existing(session, existing)
+
+
 
 
 async def _resolve_owned_dataset(
@@ -300,83 +393,24 @@ async def _create_dataset_locked(
     user: Any,
     name: str,
 ) -> tuple[UUID, str]:
-    await _require_permission_catalog()
     from cognee.infrastructure.databases.utils.get_or_create_dataset_database import (
         get_or_create_dataset_database,
     )
-    from cognee.modules.data.methods.create_dataset import create_dataset as create_dataset_record
     from cognee.modules.operations import record_operation
 
     async with record_operation("create_dataset", user=user) as operation:
-        dataset = await create_dataset_record(name, user)
-        dataset_id = dataset.id
+        dataset_id = await _create_or_verify_private_dataset_record(
+            user, owner_authorized.context.tenant_id, name
+        )
         await _resolve_owned_dataset(user, owner_authorized.context.tenant_id, dataset_id)
         operation.set_dataset(dataset_id)
         _validate_new_dataset_paths(owner_authorized, dataset_id)
         await get_or_create_dataset_database(dataset_id, user)
-        await _grant_private_dataset_acl(user, dataset_id)
         await _authorize_dataset(dataset_id)
         await _verify_active_memory_store(
             dataset_id, user, require_provenance=False
         )
         return dataset_id, name
-
-
-async def _grant_private_dataset_acl(user: Any, dataset_id: UUID) -> None:
-    """Add only read/write/delete ACLs; never create permission types or share."""
-    from sqlalchemy import select
-    from sqlalchemy.orm import joinedload
-
-    from cognee.infrastructure.databases.relational import get_relational_engine
-    from cognee.modules.users.models import ACL, Permission
-
-    db_engine = get_relational_engine()
-    async with db_engine.get_async_session() as session:
-        permission_rows = (
-            await session.execute(
-                select(Permission).where(Permission.name.in_(_ALLOWED_DATASET_PERMISSIONS))
-            )
-        ).scalars().all()
-        permissions = {permission.name: permission for permission in permission_rows}
-        if (
-            len(permission_rows) != len(_ALLOWED_DATASET_PERMISSIONS)
-            or set(permissions) != set(_ALLOWED_DATASET_PERMISSIONS)
-        ):
-            raise MemoryGatewayError(
-                "Cognee's pre-provisioned read/write/delete permission records are incomplete."
-            )
-
-        acl_rows = (
-            await session.execute(
-                select(ACL)
-                .options(joinedload(ACL.permission))
-                .where(ACL.dataset_id == dataset_id)
-            )
-        ).unique().scalars().all()
-
-        existing: set[str] = set()
-        for acl in acl_rows:
-            permission_name = getattr(acl.permission, "name", None)
-            if (
-                acl.principal_id != user.id
-                or permission_name not in _ALLOWED_DATASET_PERMISSIONS
-                or permission_name in existing
-            ):
-                raise MemoryGatewayError(
-                    "The dataset has an unexpected or duplicate access-control entry."
-                )
-            existing.add(permission_name)
-
-        for permission_name in _ALLOWED_DATASET_PERMISSIONS:
-            if permission_name not in existing:
-                session.add(
-                    ACL(
-                        principal_id=user.id,
-                        dataset_id=dataset_id,
-                        permission=permissions[permission_name],
-                    )
-                )
-        await session.commit()
 
 
 class MemoryGateway:
@@ -739,6 +773,14 @@ class MemoryGateway:
                 from cognee.infrastructure.locks import dataset_lock
 
                 async with dataset_lock(dataset_id):
+                    dataset_authorized = await _authorize_dataset(dataset_id)
+                    if (
+                        dataset_authorized.context.service_user_id != user.id
+                        or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                    ):
+                        raise MemoryGatewayError(
+                            "The selected dataset authorization changed before deletion."
+                        )
                     await _verify_active_memory_store(dataset_id, user)
                     return await delete_selected_item()
             except Exception:
@@ -764,6 +806,27 @@ class MemoryGateway:
                     from cognee.infrastructure.locks import dataset_lock
 
                     async with dataset_lock(dataset_id):
+                        dataset_authorized = await _authorize_dataset(dataset_id)
+                        if (
+                            dataset_authorized.context.service_user_id != user.id
+                            or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                        ):
+                            raise MemoryGatewayError(
+                                "The selected dataset authorization changed before recovery."
+                            )
+                        locked_report = await asyncio.to_thread(
+                            _inspect_dataset_recovery_sync, dataset_id
+                        )
+                        locked_components = locked_report.get("components", {})
+                        if (
+                            locked_report.get("recovery") != "rebuild_available"
+                            or locked_components.get("access_control") != "valid"
+                            or locked_components.get("storage_metadata") != "valid"
+                            or locked_components.get("source_paths") != "safe"
+                        ):
+                            raise MemoryGatewayError(
+                                "The selected dataset no longer meets the recovery preflight."
+                            )
                         await _drop_dataset_derived_stores(
                             dataset_authorized, dataset_id
                         )
@@ -817,6 +880,14 @@ class MemoryGateway:
             async with dataset_lock(dataset_id):
                 for attempt in range(2):
                     try:
+                        dataset_authorized = await _authorize_dataset(dataset_id)
+                        if (
+                            dataset_authorized.context.service_user_id != user.id
+                            or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                        ):
+                            raise MemoryGatewayError(
+                                "The selected dataset authorization changed before clearing."
+                            )
                         await _verify_active_memory_store(dataset_id, user)
                         from cognee.api.v1.forget.forget import _forget_dataset_memory
                         from cognee.modules.operations import record_operation
@@ -834,6 +905,14 @@ class MemoryGateway:
                         # partially changed. Drop only this dataset's exact verified
                         # stores, then retry the scoped clear against fresh stores.
                         try:
+                            dataset_authorized = await _authorize_dataset(dataset_id)
+                            if (
+                                dataset_authorized.context.service_user_id != user.id
+                                or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                            ):
+                                raise MemoryGatewayError(
+                                    "The selected dataset authorization changed before reset."
+                                )
                             await _drop_dataset_derived_stores(
                                 dataset_authorized, dataset_id
                             )
@@ -923,6 +1002,43 @@ class MemoryGateway:
                 from cognee.modules.provenance.edge_evidence import delete_edge_evidence
 
                 async with dataset_lock(dataset_id):
+                    locked_authorized = await _authorize_dataset(dataset_id)
+                    if (
+                        locked_authorized.context.service_user_id != user.id
+                        or locked_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                    ):
+                        raise MemoryGatewayError(
+                            "The selected dataset authorization changed before deletion."
+                        )
+                    locked_report = await asyncio.to_thread(
+                        _inspect_dataset_recovery_sync, dataset_id
+                    )
+                    locked_components = locked_report.get("components", {})
+                    if (
+                        locked_components.get("storage_metadata") != "valid"
+                        or locked_components.get("access_control") != "valid"
+                        or locked_components.get("source_paths") != "safe"
+                        or locked_report.get("recovery") == "native_checkpoint_pending"
+                        or any(
+                            locked_components.get(field) not in ("present", "missing")
+                            for field in safe_path_fields
+                        )
+                    ):
+                        raise MemoryGatewayError(
+                            "The dataset's deletion preflight changed while waiting for its lock."
+                        )
+                    async with db_engine.get_async_session() as session:
+                        dataset = await session.scalar(
+                            select(Dataset).where(
+                                Dataset.id == dataset_id,
+                                Dataset.owner_id == user.id,
+                                Dataset.tenant_id == owner_authorized.context.tenant_id,
+                            )
+                        )
+                    if dataset is None:
+                        raise MemoryDatasetNotFoundError(
+                            "The requested Alice-owned dataset does not exist."
+                        )
                     await delete_dataset_search_history(dataset_id)
                     try:
                         await invalidate_sessions_for_dataset(dataset_id)
@@ -940,7 +1056,7 @@ class MemoryGateway:
                     await tombstone_dataset(dataset_id, user=user)
 
                     from .memory_recovery import _remove_dropped_graph_files
-                    _remove_dropped_graph_files(owner_authorized, dataset_id)
+                    _remove_dropped_graph_files(locked_authorized, dataset_id)
 
                 return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
             except MemoryGatewayError:
@@ -1007,6 +1123,14 @@ class MemoryGateway:
                 return set(rows)
 
             async with dataset_lock(dataset_id):
+                dataset_authorized = await _authorize_dataset(dataset_id)
+                if (
+                    dataset_authorized.context.service_user_id != user.id
+                    or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                ):
+                    raise MemoryGatewayError(
+                        "The selected dataset authorization changed before replacement."
+                    )
                 # Do not start a destructive replacement unless every current
                 # source file is recoverable and all storage/ACL boundaries pass.
                 from .memory_recovery import _inspect_dataset_recovery_sync
