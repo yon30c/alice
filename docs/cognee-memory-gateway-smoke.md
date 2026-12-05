@@ -60,3 +60,8 @@ If a step fails after the unique dataset name is selected, the runner attempts t
 ## Production remains separate
 
 A successful disposable check does not provision the production identity, migrate PostgreSQL, change host storage permissions, start Alice, or activate the Gateway. Those remain explicit operator actions after reviewing production paths, database state, service environment, and permissions.
+
+
+## Recorded execution
+
+The user successfully ran this final disposable runner after replacing the incompatible prebuilt LanceDB binary in the main virtual environment with the verified CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 wheels. The runner completed remember, source read, update with ID preservation, graph recall, exact-item deletion, dataset deletion and absence verification. This result applies only to the isolated smoke environment; it does not activate or validate production.
