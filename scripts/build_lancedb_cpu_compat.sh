@@ -13,7 +13,7 @@ readonly SOURCE_DIR="${ARTIFACT_ROOT}/source"
 readonly WHEEL_DIR="${ARTIFACT_ROOT}/wheels"
 
 fail() {
-    printf 'ERROR: %s\n' "$*" >&2
+    printf 'ERROR: %s\\n' "$*" >&2
     exit 1
 }
 
@@ -30,9 +30,10 @@ command -v pkg-config >/dev/null || fail "pkg-config is required."
 [[ "$(uname -s)" == "Linux" ]] || fail "This build script currently targets Linux only."
 [[ "$(uname -m)" == "x86_64" ]] || fail "This build script targets x86_64 only."
 
+# Linux exposes the SSE3 CPUID feature as "pni" in /proc/cpuinfo.
 # The x86-64-v2 baseline requires these features beyond the original x86-64 ABI.
 cpu_flags="$(awk -F: '/^flags[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo)"
-for flag in cx16 lahf_lm popcnt sse3 ssse3 sse4_1 sse4_2; do
+for flag in cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2; do
     [[ " ${cpu_flags} " == *" ${flag} "* ]] || fail "CPU lacks x86-64-v2 feature: ${flag}"
 done
 
@@ -78,9 +79,9 @@ actual_commit="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
 [[ -f "$SOURCE_DIR/.cargo/config.toml" ]] || fail "Pinned source checkout is missing .cargo/config.toml."
 [[ -f "$SOURCE_DIR/python/pyproject.toml" ]] || fail "Pinned source checkout is missing python/pyproject.toml."
 
-printf 'Building LanceDB %s from %s\n' "$SOURCE_TAG" "$SOURCE_COMMIT"
-printf 'CPU baseline: x86-64-v2 (pre-Haswell compatible)\n'
-printf 'Rust: %s | maturin: %s | protoc: %s\n' "$rust_version" "$maturin_version" "$(protoc --version)"
+printf 'Building LanceDB %s from %s\\n' "$SOURCE_TAG" "$SOURCE_COMMIT"
+printf 'CPU baseline: x86-64-v2 (pre-Haswell compatible)\\n'
+printf 'Rust: %s | maturin: %s | protoc: %s\\n' "$rust_version" "$maturin_version" "$(protoc --version)"
 
 # The v0.39.0 Cargo config selects Haswell for x86_64 Linux. RUSTFLAGS is
 # deliberately set for this invocation to replace that target-specific default.
@@ -93,6 +94,6 @@ shopt -s nullglob
 wheels=("$WHEEL_DIR"/lancedb-0.39.0-*.whl)
 [[ "${#wheels[@]}" -eq 1 ]] || fail "Expected exactly one lancedb 0.39.0 wheel; found ${#wheels[@]}."
 
-printf '\nBuild artifact:\n%s\n' "${wheels[0]}"
+printf '\\nBuild artifact:\\n%s\\n' "${wheels[0]}"
 sha256sum "${wheels[0]}"
-printf '\nThe wheel has NOT been installed. Validate it in a disposable environment before using Cognee.\n'
+printf '\\nThe wheel has NOT been installed. Validate it in a disposable environment before using Cognee.\\n'
