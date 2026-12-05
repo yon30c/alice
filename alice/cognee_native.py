@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-from .memory import MemoryStorageTarget
+from .memory_storage import MemoryStorageTarget
 from .memory_paths import validate_memory_root
 
 
