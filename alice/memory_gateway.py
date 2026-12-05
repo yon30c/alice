@@ -1575,7 +1575,12 @@ class MemoryGateway:
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             selected_dataset_id = None
-            if dataset_ref is not None:
+            if isinstance(dataset_ref, UUID):
+                # A journaled dataset may already have lost its Cognee Dataset row.
+                # The subsequent lookup is still constrained by the authenticated
+                # owner and tenant, so an arbitrary UUID cannot reveal another scope.
+                selected_dataset_id = dataset_ref
+            elif dataset_ref is not None:
                 selected_dataset_id, _ = await _resolve_owned_dataset(
                     user, owner_authorized.context.tenant_id, dataset_ref
                 )
