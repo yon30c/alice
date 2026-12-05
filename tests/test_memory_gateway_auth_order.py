@@ -1,85 +1,34 @@
-"""Guard the boundary between read-only authorization and Cognee runtime access."""
+"""Single-user memory identity must be resolved before Cognee is imported."""
 
 from __future__ import annotations
 
 import builtins
 import os
+import tempfile
 import unittest
-from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import patch
 
-from alice.memory_gateway import MemoryGatewayError, _memory_operation_guard
+from alice.memory_gateway import MemoryGatewayError, _authorize_owner
 
 
-class MemoryGatewayAuthorizationOrderTests(unittest.IsolatedAsyncioTestCase):
-    async def test_owner_authorization_fails_before_cognee_runtime_import(self):
+class MemoryGatewayIdentityOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_single_user_identity_fails_before_cognee_import(self):
         original_import = builtins.__import__
 
         def reject_cognee_import(name, *args, **kwargs):
             if name.startswith("cognee"):
                 raise AssertionError(
-                    "Cognee runtime must not be imported before owner authorization."
+                    "Cognee must not be imported when Alice's configured identity is absent."
                 )
             return original_import(name, *args, **kwargs)
 
         with (
-            patch(
-                "alice.memory_gateway.authorize_memory_scope",
-                side_effect=RuntimeError("authorization unavailable"),
-            ),
+            patch.dict(os.environ, {}, clear=True),
             patch("builtins.__import__", side_effect=reject_cognee_import),
         ):
             with self.assertRaises(MemoryGatewayError):
-                async with _memory_operation_guard():
-                    self.fail("The guarded operation must not be entered.")
-
-    async def test_runtime_role_must_differ_from_read_only_login_before_import(self):
-        original_import = builtins.__import__
-        authorized = SimpleNamespace(
-            database_identity=SimpleNamespace(
-                current_user="alice_memory_ro",
-                session_user="alice_memory_ro",
-            )
-        )
-
-        def reject_cognee_import(name, *args, **kwargs):
-            if name.startswith("cognee"):
-                raise AssertionError(
-                    "A reused read-only login must be rejected before Cognee import."
-                )
-            return original_import(name, *args, **kwargs)
-
-        with (
-            patch.dict(os.environ, {"ALICE_MEMORY_RUNTIME_DB_ROLE": "alice_memory_ro"}),
-            patch("alice.memory_gateway.authorize_memory_scope", return_value=authorized),
-            patch("builtins.__import__", side_effect=reject_cognee_import),
-        ):
-            with self.assertRaises(MemoryGatewayError):
-                async with _memory_operation_guard():
-                    self.fail("The guarded operation must not be entered.")
-
-    async def test_authorization_preflight_completes_before_gateway_entry(self):
-        events = []
-        authorized = SimpleNamespace(
-            database_identity=SimpleNamespace(
-                current_user="alice_memory_ro",
-                session_user="alice_memory_ro",
-            )
-        )
-
-        def authorize():
-            events.append("read_only_authorization")
-            return authorized
-
-        with (
-            patch.dict(os.environ, {"ALICE_MEMORY_RUNTIME_DB_ROLE": "alice_memory_runtime"}),
-            patch("alice.memory_gateway.authorize_memory_scope", side_effect=authorize),
-        ):
-            async with _memory_operation_guard():
-                events.append("gateway_entry")
-
-        self.assertEqual(events, ["read_only_authorization", "gateway_entry"])
-
+                await _authorize_owner()
 
 
 if __name__ == "__main__":
