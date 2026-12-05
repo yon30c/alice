@@ -768,6 +768,220 @@ async def _create_dataset_locked(
         return dataset_id, name
 
 
+async def _recover_replace_merge_cleanup_intent(
+    record: dict[str, Any],
+    user: Any,
+    tenant_id: UUID,
+    data_root: str | Path,
+) -> dict[str, Any]:
+    """Resume a recorded replace/merge source deletion and rebuild its exact dataset."""
+    from .memory_journal import CleanupIntent, advance_cleanup_intent
+    from .memory_recovery import (
+        _drop_dataset_derived_stores,
+        _inspect_dataset_recovery_sync,
+        rebuild_dataset_from_sources,
+    )
+    from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.infrastructure.locks import dataset_lock
+    from cognee.modules.data.models import Data
+    from sqlalchemy import select
+
+    dataset_id = record["dataset_id"]
+    if record["owner_id"] != user.id or record["tenant_id"] != tenant_id:
+        raise MemoryGatewayError("The pending replacement intent is outside the authorized scope.")
+    snapshot = record.get("source_snapshot")
+    items = snapshot.get("items") if isinstance(snapshot, dict) else None
+    if not isinstance(items, list) or not 1 <= len(items) <= 50:
+        raise MemoryGatewayError("The pending replacement snapshot is malformed.")
+    source_snapshot: dict[UUID, tuple[str, ...]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise MemoryGatewayError("The pending replacement item is malformed.")
+        data_id = UUID(str(item.get("data_id")))
+        locations = item.get("locations")
+        if (
+            data_id in source_snapshot
+            or not isinstance(locations, list)
+            or any(not isinstance(value, str) or not value for value in locations)
+            or len(set(locations)) != len(locations)
+        ):
+            raise MemoryGatewayError("The pending replacement source snapshot is ambiguous.")
+        source_snapshot[data_id] = tuple(locations)
+
+    authorized = await _authorize_dataset(dataset_id)
+    if authorized.context.service_user_id != user.id or authorized.context.tenant_id != tenant_id:
+        raise MemoryGatewayError("The pending replacement dataset authorization changed.")
+
+    intent = CleanupIntent(
+        operation_id=record["operation_id"],
+        owner_id=record["owner_id"],
+        tenant_id=record["tenant_id"],
+        dataset_id=record["dataset_id"],
+        operation_kind=record["operation_kind"],
+        phase=record["phase"],
+        status=record["status"],
+        revision=int(record["revision"]),
+    )
+    phases = (
+        "prepared",
+        "source_deletion_started",
+        "source_deleted",
+        "evidence_reconciled",
+        "files_verified",
+        "completed",
+    )
+    db_engine = get_relational_engine()
+
+    async with dataset_lock(dataset_id):
+        authorized = await _authorize_dataset(dataset_id)
+        if authorized.context.service_user_id != user.id or authorized.context.tenant_id != tenant_id:
+            raise MemoryGatewayError("The pending replacement authorization changed under lock.")
+        report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_id)
+        components = report.get("components", {})
+        if (
+            report.get("recovery") != "rebuild_available"
+            or components.get("source_scope_consistent") is not True
+            or components.get("source_inventory_consistent") is not True
+            or components.get("source_files") != "verified"
+            or components.get("source_paths") != "safe"
+            or components.get("access_control") != "valid"
+            or components.get("storage_metadata") != "valid"
+        ):
+            raise MemoryGatewayError("The pending replacement dataset failed recovery preflight.")
+
+        if phases.index(intent.phase) < phases.index("source_deletion_started"):
+            intent = await advance_cleanup_intent(
+                intent, phase="source_deletion_started"
+            )
+
+        for data_id, expected_locations in source_snapshot.items():
+            async with db_engine.get_async_session() as session:
+                row = await session.scalar(select(Data).where(Data.id == data_id))
+            if row is None:
+                continue
+            if (
+                row.dataset_id != dataset_id
+                or row.owner_id != user.id
+                or row.tenant_id != tenant_id
+            ):
+                raise MemoryGatewayError("A pending source ID resolves outside its recorded scope.")
+            if phases.index(intent.phase) >= phases.index("source_deleted"):
+                raise MemoryGatewayError("A source row reappeared after the journal recorded its deletion.")
+            current = await _snapshot_source_files(
+                dataset_id, user, tenant_id, data_root, {data_id}
+            )
+            if current.get(data_id) != expected_locations:
+                raise MemoryGatewayError("A pending source location differs from its durable snapshot.")
+            try:
+                await cognee_datasets.delete_data(
+                    dataset_id=dataset_id,
+                    data_id=data_id,
+                    user=user,
+                    delete_dataset_if_empty=False,
+                )
+            except Exception:
+                # Cognee can raise after committing its relational delete; the
+                # authoritative scoped Data row below decides whether retry is safe.
+                pass
+            async with db_engine.get_async_session() as session:
+                still_present = await session.scalar(
+                    select(Data.id).where(
+                        Data.id == data_id,
+                        Data.dataset_id == dataset_id,
+                        Data.owner_id == user.id,
+                        Data.tenant_id == tenant_id,
+                    )
+                )
+            if still_present is not None:
+                return {
+                    "operation_id": str(intent.operation_id),
+                    "status": "partial",
+                    "reason": "source_deletion_still_pending",
+                    "remaining_data_id": str(data_id),
+                }
+
+        async with db_engine.get_async_session() as session:
+            remaining = (
+                await session.execute(
+                    select(Data.id).where(
+                        Data.id.in_(set(source_snapshot)),
+                        Data.dataset_id == dataset_id,
+                        Data.owner_id == user.id,
+                        Data.tenant_id == tenant_id,
+                    )
+                )
+            ).scalars().all()
+        if remaining:
+            raise MemoryGatewayError("One or more selected source rows remain after recovery.")
+
+        if phases.index(intent.phase) < phases.index("source_deleted"):
+            intent = await advance_cleanup_intent(intent, phase="source_deleted")
+
+        for data_id in source_snapshot:
+            await _reconcile_deleted_item_evidence(
+                dataset_id, data_id, user, tenant_id
+            )
+        if phases.index(intent.phase) < phases.index("evidence_reconciled"):
+            intent = await advance_cleanup_intent(intent, phase="evidence_reconciled")
+
+        rebuild_report = await asyncio.to_thread(
+            _inspect_dataset_recovery_sync, dataset_id
+        )
+        rebuild_components = rebuild_report.get("components", {})
+        if (
+            rebuild_report.get("recovery") != "rebuild_available"
+            or rebuild_components.get("source_scope_consistent") is not True
+            or rebuild_components.get("source_inventory_consistent") is not True
+            or rebuild_components.get("source_files") != "verified"
+            or rebuild_components.get("source_paths") != "safe"
+            or rebuild_components.get("access_control") != "valid"
+            or rebuild_components.get("storage_metadata") != "valid"
+        ):
+            raise MemoryGatewayError("The remaining replacement sources are not safe to rebuild.")
+        expected_ids = set(
+            rebuild_report.get("source_reconciliation", {}).get("source_item_ids", [])
+        )
+        await _drop_dataset_derived_stores(authorized, dataset_id)
+        await _verify_active_memory_store(dataset_id, user)
+        await rebuild_dataset_from_sources(dataset_id, user)
+
+        completed_report = await asyncio.to_thread(
+            _inspect_dataset_recovery_sync, dataset_id
+        )
+        completed_components = completed_report.get("components", {})
+        completed_ids = set(
+            completed_report.get("source_reconciliation", {}).get("source_item_ids", [])
+        )
+        if (
+            completed_ids != expected_ids
+            or completed_components.get("source_scope_consistent") is not True
+            or completed_components.get("source_inventory_consistent") is not True
+            or completed_components.get("source_files") != "verified"
+            or completed_components.get("source_paths") != "safe"
+        ):
+            raise MemoryGatewayError("The replacement rebuild did not preserve the verified source inventory.")
+
+        file_cleanup = await _verify_source_file_cleanup(source_snapshot, data_root)
+        if file_cleanup["status"] == "pending":
+            return {
+                "operation_id": str(intent.operation_id),
+                "status": "partial",
+                "reason": "unreferenced_source_file_preserved",
+                "source_file_cleanup": file_cleanup,
+            }
+        if phases.index(intent.phase) < phases.index("files_verified"):
+            intent = await advance_cleanup_intent(intent, phase="files_verified")
+        await advance_cleanup_intent(intent, phase="completed", status="completed")
+        return {
+            "operation_id": str(intent.operation_id),
+            "status": "recovered",
+            "removed_data_ids": [str(value) for value in source_snapshot],
+            "source_file_cleanup": file_cleanup,
+            "recovered_rebuild": True,
+        }
+
+
 class MemoryGateway:
     """Manage only datasets owned by Alice's configured Cognee service identity."""
 
@@ -1373,6 +1587,21 @@ class MemoryGateway:
 
             for record in pending:
                 operation_id = record.get("operation_id")
+                if record.get("operation_kind") == "replace_merge":
+                    try:
+                        results.append(await _recover_replace_merge_cleanup_intent(
+                            record,
+                            user,
+                            owner_authorized.context.tenant_id,
+                            owner_authorized.storage.data_root_directory,
+                        ))
+                    except Exception:
+                        results.append({
+                            "operation_id": str(operation_id),
+                            "status": "partial",
+                            "reason": "replacement_recovery_failed_or_scope_unverified",
+                        })
+                    continue
                 if record.get("operation_kind") != "forget_item":
                     results.append({
                         "operation_id": str(operation_id),
