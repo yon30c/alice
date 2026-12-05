@@ -58,9 +58,17 @@ Retired the dual-principal implementation modules (`memory_identity.py`, `memory
 
 **Required deployment configuration change:** set `ALICE_MEMORY_USER_ID` to the UUID of the existing Cognee user Alice will own (the prior service identity), and ensure `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` point to the existing, separate local directories. Do not copy the disposable smoke-test user UUID into production. The old human/tenant/service selectors and read-only authorization database URL are no longer consumed by the active Gateway.
 
+### Native item replacement: validated
+
+- Cognee 1.6.11 exports public `cognee.update(data_id, data, dataset_id, user=...)`; it is the documented replacement API for an existing source item, and preserves the same `data_id`.
+- The user validated the API against the disposable PostgreSQL/LadybugDB/LanceDB environment: `remember` created one source item, `update` returned `status=incremental`, preserved the original ID, replaced the source text, and `recall` returned the new fact. The disposable dataset was then deleted and absence verified.
+- Cognee's incremental path requires both dataset write and delete permissions. It stages and validates new content, updates graph/vector chunks, and publishes source location, hashes, size, token count and processed stamp in one relational transaction. If interrupted before publication, the old source row remains; a later update detects chunks that no longer tile the stored source and falls back to full rebuild.
+- Cognee's full-rebuild fallback is not equivalent to the incremental path: it removes derived memory before re-adding and cognifying. A failed rebuild may leave the source item present but its derived memory incomplete. Preserve and report Cognee's `full_rebuild`/ `failed` status and fallback reason; never silently treat `failed` as success.
+- The thin Gateway now exposes `update_memory_item(dataset_ref, data_id, text)`, checks Alice's native write and delete authorization, verifies exact source-item ownership in the selected dataset, then delegates replacement to `cognee.update()`. The model-facing tool uses the same exact item ID; `remember` remains an add operation.
+
 ### Recovery and mutation semantics
 
-- The native happy path does not prove upsert, rollback, or automatic recovery after partial failure.
+- Native item replacement is now validated for the incremental happy path. It does not prove full-rebuild recovery after interruption or physical secure erasure.
 - Keep custom recovery/replacement/merge absent. On uncertain mutation outcomes, report the uncertainty and inspect native state before retrying; never replay mutations blindly.
 - Memory and dataset deletion remain autonomous Alice memory operations. Server, database, credential, permission, and infrastructure administration remain separately protected.
 
@@ -95,7 +103,7 @@ All operations below used the disposable Cognee environment, temporary PostgreSQ
 4. Native `cognee.forget(dataset=..., user=...)` deleted the exact test dataset. A subsequent read-only check confirmed that the dataset row was absent and the test user remained active.
 5. The local Ladybug JSON extension was found and loaded from the installed bundled extension path. No Alice monkey patch is required for this tested environment.
 
-These checks validate the native create/recall/dataset-forget path and the reduced Gateway end-to-end path. They do **not** validate native upsert/replacement semantics or automatic recovery after an interrupted/partially completed ingestion or deletion.
+These checks validate native create/recall/dataset-forget, reduced Gateway end-to-end operations, and native incremental item replacement. They do **not** validate interrupted full-rebuild recovery, rollback of every graph/vector failure mode, or physical secure erasure.
 
 6. The user validated Alice's configured Cognee identity through the Gateway loader: exact UUID, active, non-superuser, with separate dedicated temporary system/data roots.
 7. The user completed the reduced `MemoryGateway` end-to-end flow against the disposable environment: `remember`, graph `recall`, item listing, bounded source-text read, exact-item `forget`, dataset deletion, and post-deletion absence check. Cognee confirmed `data_remaining: false` for the item and `status: success` for dataset deletion.
@@ -108,6 +116,6 @@ The exact-item deletion log included two warnings worth retaining as observation
 - Continue reducing `MemoryGateway` around remember, recall, inspect/list existing memories, forget one item, and forget a dataset. Cognee remains responsible for graph/vector derivation and its native lifecycle.
 - The Gateway no longer uses the custom pending-cleanup journal, reconciliation/rebuild workflows, private adapter introspection, or direct graph/vector manipulation. The obsolete `memory_journal.py`, `memory_recovery.py`, `memory_reconciliation.py`, their journal migration, and their dedicated tests have been removed.
 - Alice has one personal user. Multiuser isolation workflows and cross-user recovery are not product requirements. Keep only the identity binding Cognee needs to associate Alice's memories with the correct user.
-- `remember()` is an ingestion/add operation, not a proven upsert. Do not claim that it automatically replaces an older memory. A correction is currently a new memory plus a separately scoped forget operation; it is not atomic.
+- `remember()` remains an ingestion/add operation. Corrections to an existing source item now use Cognee's native `update()` through the Gateway; new facts still use `remember()`.
 - Native happy-path tests do not prove rollback or automatic recovery after partial failures. On uncertain outcomes, report the error and inspect the actual native dataset state before retrying; do not replay mutations blindly.
 - The assistant did not execute tests. The runtime checks and 20 unit tests above were executed by the user in the disposable environment/local checkout. The reduced Gateway happy path is validated, but activation still depends on the remaining failure-mode review and the user's explicit deployment decision. No production server, database, or personal-memory state was changed.
