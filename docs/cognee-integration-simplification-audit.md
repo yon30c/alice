@@ -66,13 +66,13 @@
 
 ## 4. Direct integration acceptance sequence
 
-1. Verify the pinned Cognee configuration selects LadybugDB and LanceDB, with PostgreSQL only for relational metadata if needed.
-2. Resolve the LanceDB 0.39.0 CPU compatibility issue for the i7-3770, which lacks AVX2. Do not import or exercise the incompatible native extension until a compatible build is established.
-3. Use a disposable dataset to test native Cognee dataset creation, ingestion, persistence, recall, update/replace, exact-item deletion, derived-memory reset/rebuild and dataset deletion.
+1. Run the new configuration-only smoke gate in the disposable Python environment. It applies Cognee's public root/subprocess setters and verifies the effective LadybugDB/LanceDB configuration. It does not connect to PostgreSQL or create engines/datasets. The helper is additive and is not wired into the active MemoryGateway.
+2. Retain the LanceDB 0.39.0 CPU-compatible build for the i7-3770, which lacks AVX2. The user has already validated imports and basic LanceDB vector CRUD/search in the disposable venv.
+3. Prepare a dedicated disposable PostgreSQL database and test identity; then test native Cognee dataset creation, ingestion, persistence and recall without using the active database or personal dataset.
 4. Verify local Ollama is used for generation and embeddings and that no cloud provider is selected.
-5. Record actual behavior and failures. Add a targeted Alice safeguard only where a reproducible issue justifies it.
-6. Reduce the Gateway and remove custom workers/bootstrap machinery that the verified native path does not need.
-7. Enable the Gateway only after the user validates the local acceptance sequence.
+5. Test update/replace, exact-item deletion, derived-memory reset/rebuild and dataset deletion against disposable data.
+6. Record actual behavior and failures. Add a targeted Alice safeguard only where a reproducible issue justifies it; simplify/remove duplicate workers, proxies and lifecycle machinery where native Cognee covers the requirement.
+7. Enable the simplified Gateway only after the user validates the complete local acceptance sequence.
 
 ## 5. Validation boundary
 
