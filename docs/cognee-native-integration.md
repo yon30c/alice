@@ -24,9 +24,7 @@ The selected storage remains:
 
 Use the existing disposable Python environment containing the compatible local builds of Cognee, LanceDB and Pylance. Create a dedicated directory under the repository's `.artifacts` directory, with separate existing `system` and `data` subdirectories. Put a complete Cognee test environment file inside that disposable directory.
 
-The test environment file must contain the settings required by Cognee, including:
-
-- `DB_PROVIDER=postgres` and connection settings for a **dedicated disposable PostgreSQL database**, not Alice's normal database;
+The configuration-only gate does **not** require a running PostgreSQL server or a real database. Cognee's relational settings are read during configuration, but this script never creates a relational engine or opens a connection. Set `DB_PROVIDER=postgres` and use clearly fake, non-secret connection placeholders for this gate. A real, separately provisioned disposable PostgreSQL database is required only for the later functional `remember()/recall()` gate.
 - `GRAPH_DATABASE_PROVIDER=ladybug`;
 - `GRAPH_DATASET_DATABASE_HANDLER=ladybug`;
 - `VECTOR_DB_PROVIDER=lancedb`;
@@ -34,7 +32,7 @@ The test environment file must contain the settings required by Cognee, includin
 - `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` pointing to the two pre-created directories under the disposable root;
 - `ENABLE_BACKEND_ACCESS_CONTROL=true`.
 
-Do not copy production credentials or point this test at the active database. The configuration-only script does not connect to PostgreSQL, but the environment is prepared for the subsequent native operation gate.
+Do not copy production credentials or point this test at the active database. Keep the placeholder values until the functional gate is designed and a dedicated test database is explicitly provisioned.
 
 Set `COGNEE_ENV_FILE` before starting Python. Cognee uses that file instead of searching for the normal project/package `.env`; it does not merge the two files.
 
@@ -51,7 +49,7 @@ export DATA_ROOT_DIRECTORY="$ALICE_COGNEE_SMOKE_ROOT/data"
 "$VENV/bin/python" scripts/cognee_native_config_smoke.py
 ```
 
-Before running, create `cognee.env` at the shown path with the isolated settings above. Do not place production secrets in it.
+Before running, create `cognee.env` at the shown path with the isolated settings above. Include the two root-directory values in the file itself because Cognee loads this file with override enabled. Do not place production secrets in it.
 
 ## Gate boundary
 
