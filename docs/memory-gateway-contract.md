@@ -796,3 +796,6 @@ TO <alice_cognee_runtime_role>;
 ```
 
 Replace both placeholders with the deployment's reviewed schema and exact runtime role identifier. Do not grant ownership, DDL, TRUNCATE, REFERENCES, TRIGGER, sequence, or schema CREATE privileges. The runtime identity preflight compares effective privileges against this exact DML tuple and rejects extra access. The separate `ALICE_MEMORY_DATABASE_URL` authorization role remains read-only and is not granted journal writes.
+
+
+The migration intentionally contains no runtime grant. The operator grant is separate and exact; the preflight will reject an absent table or a runtime role whose effective privileges differ from the reviewed DML allowlist. The authorization connection configured by `ALICE_MEMORY_DATABASE_URL` remains a distinct read-only role.
