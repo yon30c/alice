@@ -2315,12 +2315,7 @@ class MemoryGateway:
                     # failure does not erase history/evidence while the dataset remains.
                     from cognee.modules.search.dataset_routing import remove_dataset_routes
 
-                    route_data_ids = [
-                        UUID(item_id)
-                        for item_id in locked_report.get(
-                            "source_reconciliation", {}
-                        ).get("source_item_ids", [])
-                    ]
+                    route_data_ids = list(source_file_snapshot)
                     await remove_dataset_routes(dataset_id, route_data_ids)
                     cleanup_intent = await advance_cleanup_intent(
                         cleanup_intent, phase="routing_removed"
