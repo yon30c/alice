@@ -77,8 +77,11 @@ def inspect(path: Path) -> int:
                 return 4
 
             extensions = sorted(
-                info for info in archive.infolist()
-                if info.filename.endswith(".lbug_extension")
+                (
+                    info for info in archive.infolist()
+                    if info.filename.endswith(".lbug_extension")
+                ),
+                key=lambda info: info.filename,
             )
             print(f"Wheel: {path}")
             print(f"Version: {VERSION}")
