@@ -95,7 +95,7 @@ class ReadOnlyMemoryRolePrivilegeTests(unittest.TestCase):
         self.assertNotIn("('data',", sql)
         self.assertEqual(
             sum(len(columns) for columns in _MEMORY_SCOPE_COLUMNS.values()),
-            41,
+            37,
         )
 
     def test_rejects_table_wide_or_extra_column_select(self):

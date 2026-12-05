@@ -439,7 +439,7 @@ def read_only_memory_connection(
     is used for each context and is always rolled back, closed and disposed.
     The fixed schema identifier is validated before being placed in search_path.
     The role must have schema USAGE and effective column-level SELECT on the
-    closed MemoryGateway table allowlist; missing relations fail closed.
+    exact MemoryGateway column allowlist; table-wide or additional SELECT fails closed.
     """
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
         raise MemoryDatabaseError("The PostgreSQL schema identifier is invalid.")

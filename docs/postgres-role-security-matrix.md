@@ -20,7 +20,7 @@ The audits use PostgreSQL 15+ because the parameter privilege catalog and `has_p
 
 ## Exact MemoryGateway authorization columns
 
-The `alice_memory_ro` role is limited to these 41 columns. The allowlist follows the actual SQL in `validate_memory_owner_scope()` and `validate_memory_scope()`; the `data` table is intentionally excluded because those validators do not query it.
+The `alice_memory_ro` role is limited to these 37 columns. The allowlist follows the actual SQL in `validate_memory_owner_scope()` and `validate_memory_scope()`; the `data` table is intentionally excluded because those validators do not query it.
 
 | Table | Permitted columns |
 |---|---|
