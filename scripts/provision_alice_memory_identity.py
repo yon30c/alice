@@ -54,6 +54,12 @@ def _load_and_validate_environment():
     if os.environ.get("ENABLE_AUTO_MIGRATIONS", "").lower() not in {"false", "0", "no"}:
         raise ProvisioningError("Set ENABLE_AUTO_MIGRATIONS=false; this command never runs migrations.")
 
+    if (
+        os.environ.get("LLM_PROVIDER", "").lower() != "ollama"
+        or os.environ.get("EMBEDDING_PROVIDER", "").lower() != "ollama"
+    ):
+        raise ProvisioningError("Alice's Cognee LLM and embedding providers must both be Ollama.")
+
     for setting in ("LLM_ENDPOINT", "EMBEDDING_ENDPOINT"):
         endpoint = urlsplit(_required(setting))
         if (
