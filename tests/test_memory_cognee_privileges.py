@@ -277,8 +277,13 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("ARRAY['dataset_id', 'user_id']::text[]", privilege_query)
         self.assertIn("pg_catalog.regnamespace", role_query)
         self.assertIn("'USAGE,SELECT,UPDATE'", role_query)
-        self.assertTrue(all("pg_catalog.left" in sql or "set_config" in sql or "WITH expected" in sql
-                            for sql in connection.statements))
+        self.assertTrue(all(
+            "server_version_num" in sql
+            or "set_config" in sql
+            or "pg_catalog.left" in sql
+            or "WITH expected" in sql
+            for sql in connection.statements
+        ))
 
     def test_history_tables_reject_broad_or_missing_column_select(self) -> None:
         import asyncio
