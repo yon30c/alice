@@ -28,8 +28,12 @@ class _Connection:
         self._calls = 0
 
     def execute(self, *_args, **_kwargs):
-        self._calls += 1
-        if self._calls == 1:
+        sql = str(_args[0])
+        if "server_version_num" in sql:
+            return _Result(scalar=getattr(self, "server_version", 150000))
+        if "pg_catalog.set_config" in sql:
+            return _Result(scalar="pg_catalog,cognee,pg_temp")
+        if "FROM pg_catalog.pg_roles r" in sql:
             return _Result(mapping=self._role)
         return _Result(scalar=True)
 
@@ -50,6 +54,24 @@ def _safe_role():
         "can_write_column_privileges_any_schema": False,
         "can_advance_sequences_any_schema": False,
         "can_execute_security_definer": False,
+        "owns_database": False,
+        "is_implicit_database_owner": False,
+        "owns_schema": False,
+        "owns_table": False,
+        "owns_routine": False,
+        "owns_extension": False,
+        "owns_language": False,
+        "owns_type": False,
+        "can_alter_system_parameters": False,
+        "can_set_parameter_privileges": False,
+        "can_set_sensitive_parameters": False,
+        "has_foreign_data_wrapper_usage": False,
+        "has_tablespace_create": False,
+        "has_foreign_server_usage": False,
+        "has_large_object_access": False,
+        "can_execute_large_object_functions": False,
+        "can_execute_user_defined_routines": False,
+        "can_execute_sensitive_system_functions": False,
     }
 
 
@@ -65,6 +87,24 @@ class ReadOnlyMemoryRolePrivilegeTests(unittest.TestCase):
             "can_write_column_privileges_any_schema",
             "can_advance_sequences_any_schema",
             "can_execute_security_definer",
+            "owns_database",
+            "is_implicit_database_owner",
+            "owns_schema",
+            "owns_table",
+            "owns_routine",
+            "owns_extension",
+            "owns_language",
+            "owns_type",
+            "can_alter_system_parameters",
+            "can_set_parameter_privileges",
+            "can_set_sensitive_parameters",
+            "has_foreign_data_wrapper_usage",
+            "has_tablespace_create",
+            "has_foreign_server_usage",
+            "has_large_object_access",
+            "can_execute_large_object_functions",
+            "can_execute_user_defined_routines",
+            "can_execute_sensitive_system_functions",
         )
         for privilege in forbidden:
             with self.subTest(privilege=privilege):
@@ -80,6 +120,12 @@ class ReadOnlyMemoryRolePrivilegeTests(unittest.TestCase):
                 role[privilege] = True
                 with self.assertRaises(MemoryDatabaseError):
                     _validate_read_only_role(_Connection(role), "cognee")
+
+    def test_rejects_pre_postgresql_15_server(self):
+        connection = _Connection(_safe_role())
+        connection.server_version = 140000
+        with self.assertRaises(MemoryDatabaseError):
+            _validate_read_only_role(connection, "cognee")
 
     def test_rejects_missing_schema_usage(self):
         role = _safe_role()
