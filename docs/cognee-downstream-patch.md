@@ -4,11 +4,12 @@
 
 ## Pin
 
-- Cognee version: `1.6.11`
-- Upstream source commit: `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`
+- Cognee declared package version in the patch-base source: `1.6.11`
+- Exact downstream patch-base commit required by the helper: `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`
+- Official upstream `v1.6.11` tag commit: `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b` (different commit; not the patch helper's accepted base)
 - Patch: `patches/cognee-1.6.11/0001-alice-adapter-factory-context.patch`
 
-The patch changes only the registry branches in the graph and vector engine factories. The official Cognee adapter registries remain the extension point; Alice will register its own factory callables under the existing `ladybug` and `lancedb` provider keys.
+The `f63e43e` commit is a later Cognee repository snapshot whose commit message concerns the MCP release workflow; it is used here only because the downstream patch and its checker were authored against that exact tree. It is not the official `v1.6.11` tag and must not be described as the worker/protocol pin. The patch changes only the registry branches in the graph and vector engine factories. The official Cognee adapter registries remain the extension point; Alice will register its own factory callables under the existing `ladybug` and `lancedb` provider keys.
 
 ## Context forwarded
 
@@ -20,7 +21,7 @@ The patch does not itself implement Alice adapters, workers, path authorization,
 
 ## Verify and apply against a source checkout
 
-Use a separate Cognee source checkout at the exact pinned commit. The helper validates both the Git HEAD and Cognee's declared package version, refuses partial patch states, and runs `git apply --check` before any write.
+Use a separate Cognee source checkout at the exact downstream patch-base commit (`f63e43e...`), not merely any checkout reporting version `1.6.11`. The helper validates both the Git HEAD and Cognee's declared package version, refuses partial patch states, and runs `git apply --check` before any write.
 
 From the Alice repository root:
 
@@ -36,7 +37,7 @@ python scripts/apply_cognee_factory_patch.py /path/to/cognee-source --apply
 
 Then build/install Cognee from that patched source as a downstream deployment artifact. Alice's current `pyproject.toml` still pins the upstream PyPI release; this helper does not alter the installed environment or make the patched wheel available automatically. Do not run Alice against an unpatched wheel while the future Alice factories depend on these extra arguments.
 
-If upstream source differs, the helper fails closed. Do not use `git apply --3way`, force the patch, or relax the revision check; review the new upstream call path and create a separately reviewed patch.
+If the source is the official `v1.6.11` tag (`c78a56f...`) rather than the patch base (`f63e43e...`), the helper is expected to reject it. Do not change the helper's revision check to accept both revisions: first review the factory source differences and create a separately verified patch for the intended base. If upstream source differs, the helper fails closed. Do not use `git apply --3way`, force the patch, or relax the revision check; review the new upstream call path and create a separately reviewed patch.
 
 ## Offline test coverage
 

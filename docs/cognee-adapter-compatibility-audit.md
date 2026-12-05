@@ -11,7 +11,7 @@
 - The graph interface reviewed is `cognee/infrastructure/databases/graph/graph_db_interface.py`; the vector contract is `cognee/infrastructure/databases/vector/vector_db_interface.py`.
 - The installed lock resolves Ladybug `0.22.3` and LanceDB `0.39.0`.
 
-The older worker-contract note refers to source commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. That SHA is not the `v1.6.11` Cognee tag commit above, and the current `uv.lock` does not encode a Cognee Git source. Before implementation is treated as source-pinned, identify which upstream component that SHA belongs to and align the documentation with the actual installed artifacts. Do not silently treat the two SHAs as interchangeable.
+The previously cited commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805` is a real Cognee repository commit, but its commit message is `chore: make mcp release workflow run on dev as well`; it is not the official `v1.6.11` tag and is not a database-worker release. It remains the exact base required by Alice's existing downstream factory-context patch/checker. The official tag is `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`. Alice's `uv.lock` resolves Cognee 1.6.11 from PyPI and does not identify either Git commit as the wheel's source. Keep three identities separate: (1) package version/wheel hash from `uv.lock`, (2) official upstream source tag, and (3) downstream patch-base commit. Do not claim the wheel is byte-for-byte built from either Git tree until its contents and provenance are checked.
 
 ## Ladybug graph adapter
 
@@ -75,7 +75,7 @@ This distinction preserves Alice's autonomy to forget individual memories or rem
 
 ## Adapter implementation requirements
 
-1. Reconcile the Cognee source SHA with the actual PyPI wheel and the separate worker/protocol source pin; record each dependency's identity independently.
+1. Inspect the actual Cognee 1.6.11 wheel contents and hashes, and compare the bundled `cognee_db_workers` files against the official tag and downstream patch-base snapshot. Record wheel, tag, and patch-base identities independently.
 2. Build an Alice-owned graph adapter against the exact abstract interface, preserving required data conversion and query semantics while making construction strictly read-only with respect to schema.
 3. Build an Alice-owned vector adapter against the exact protocol and Cognee call paths, preserving DataPoint serialization, Arrow schemas, embedding behavior, search/retrieve result types and typed missing-store/table errors.
 4. Implement only capabilities whose scope and semantics can be enforced by the worker. Publish explicit capability markers; do not advertise optional graph/vector features that are not implemented.

@@ -3,7 +3,7 @@
 > **Storage decision update:** the Neo4j/PGVector material below records an earlier candidate analysis and is retained as historical source research only. The selected Alice profile is PostgreSQL for relational metadata, embedded Ladybug for graph storage, and embedded LanceDB for vectors. Neo4j is not an approved or fallback backend; do not use the earlier Neo4j deployment targets or credential requirements as current configuration guidance.
 
 **Status:** source inspection completed; no runtime validation or database writes performed.  
-**Upstream version:** Cognee 1.6.11, verified from `pyproject.toml` at upstream commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`.
+**Package version:** Cognee 1.6.11, as declared by the inspected source snapshot. **Source identity:** the call-path inventory below was originally inspected at commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`; this is not the official `v1.6.11` tag commit. The official tag resolves to `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`. The `f63e43e` commit message is a change to the MCP release workflow, not a database-worker or adapter release. Treat the call-path findings as evidence from that source snapshot until each relevant path is reconciled against the official tag and the actual installed PyPI wheel.
 
 ## Findings
 
@@ -72,7 +72,7 @@ The selected graph handler `neo4j_community` provisions one Docker container and
 
 ## Upstream source paths
 
-All paths below were read at commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, whose `pyproject.toml` declares version `1.6.11`.
+All paths below were read at source snapshot `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, whose `pyproject.toml` declares version `1.6.11`. This snapshot is the downstream patch base, not the official release tag. The source-level adapter interface audit separately inspected the official `v1.6.11` tag at `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`.
 
 - `cognee/api/v1/remember/remember.py`
 - `cognee/api/v1/add/add.py`
@@ -93,7 +93,7 @@ Source inspection does not prove the installed host's runtime configuration, act
 
 ## Follow-up: effective database and external-side-effect inventory
 
-This section extends the source review at the same pinned upstream commit. It remains source inspection only.
+This section extends the source review at the same downstream patch-base snapshot. It remains source inspection only; differences against the official release tag and the installed wheel remain to be reconciled.
 
 ### Graph-only recall is not read-only in PostgreSQL
 

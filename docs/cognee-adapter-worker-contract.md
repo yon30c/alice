@@ -11,13 +11,15 @@
 
 These are engine-facing proxy surfaces only. They are not yet drop-in Cognee adapters: adapter lifecycle, constructor compatibility, owner-root propagation, shared-lock mode, Cognee's data conversion helpers and missing-collection error mapping still require dedicated adapter work. Do not register these proxies or relax runtime guards yet.
 
-## Session lifecycle
+## Session lifecycle and source provenance
 
-AliceWorkerSession uses the pinned Cognee harness for request IDs, response correlation, readiness, bounded RPC waits and process reaping, but sets no respawn factory and zero retries. This avoids retrying a write whose completion is uncertain. The session requires a top-level importable target, uses multiprocessing spawn, and applies positive finite startup/call/shutdown timeouts.
+AliceWorkerSession uses the `cognee_db_workers.harness` request/response contract (request IDs, response correlation, readiness, bounded RPC waits and process reaping), but sets no respawn factory and zero retries. This avoids retrying a write whose completion is uncertain. The session requires a top-level importable target, uses multiprocessing spawn, and applies positive finite startup/call/shutdown timeouts.
+
+The `cognee_db_workers/` directory is present in the Cognee upstream source tree at tag `v1.6.11` (`c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`); it is not a separately declared dependency in Alice's `uv.lock`. The official tag and the downstream factory-patch base (`f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`) are different source identities. Do not call the harness independently pinned to the installed PyPI wheel until wheel contents and hashes are inspected. The source-level compatibility work currently relies on the upstream tag's harness/protocol definitions; the downstream patch helper still requires its separate exact base commit.
 
 ## Ladybug worker boundary
 
-Alice has a spawn-safe worker entrypoint at alice.cognee_workers.ladybug. It uses compatible Cognee 1.6.11 Kuzu protocol operation numbers but does not call the upstream worker_main. It requires an existing direct-child dataset store, validates catalog.kz and Ladybug 0.22.3 storage version code 49, performs read-only schema probes, and avoids database initialization, migrations, WAL repair, remote extension installation and implicit directory creation. Only JSON extension loading is exposed.
+Alice has a spawn-safe worker entrypoint at alice.cognee_workers.ladybug. Its operation numbers and request shapes are aligned to the Cognee `v1.6.11` source-tree Kuzu protocol, but it does not call the upstream `worker_main`. It requires an existing direct-child dataset store, validates catalog.kz and Ladybug 0.22.3 storage version code 49, performs read-only schema probes, and avoids database initialization, migrations, WAL repair, remote extension installation and implicit directory creation. Only JSON extension loading is exposed.
 
 ## LanceDB worker boundary
 
