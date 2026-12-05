@@ -1,6 +1,6 @@
 # Alice v0.1 identity and authentication design
 
-**Status:** selected design; initial server-side resolver implemented in `alice/memory_identity.py`. It has not yet been wired to a MemoryGateway operation or runtime-validated. No users, tenants, datasets, ACLs, sessions, credentials or infrastructure were created or changed.
+**Status:** selected single-owner design; the server-side identity resolver and owner-scoped MemoryGateway integration are implemented in source. Each memory operation resolves and validates the configured owner scope before loading Alice's dedicated Cognee service principal or accessing a dataset. Host configuration, database grants, stored paths and runtime behavior remain unvalidated. No users, tenants, datasets, ACLs, sessions, credentials or infrastructure were created or changed.
 
 ## Decision
 
@@ -23,7 +23,7 @@ There are four stable Cognee UUIDs, configured by the operator after the bootstr
 
 These UUIDs are stable identity configuration, not secrets. They must nevertheless be protected against unauthorized modification because changing them changes the memory scope. The API key is a secret and must never be stored in this identity document or in the Cognee selector JSON.
 
-The human and service user are distinct principals. The human owns the tenant. The service user is a member, not owner. Initial dataset ACLs are exactly service-user `read` and `write`; no `delete` or `share`.
+The human and service user are distinct principals. The human owns the tenant. The service user is a member, not owner. The approved ACL on each Alice-owned dataset is exactly service-user `read`, `write` and `delete`; `share` and all other permissions are forbidden. This grants Alice autonomy over her own memory lifecycle, not authority over server administration.
 
 ## Request authentication and identity binding
 
@@ -57,16 +57,19 @@ Already present:
 
 Implemented in source (runtime validation pending):
 - `alice.memory_identity.resolve_memory_identity()` reads the four required UUID selectors and `ALICE_MEMORY_DATABASE_URL` from protected process environment only.
-- The resolver pins the reviewed storage target (`neo4j` / `neo4j_community`, `pgvector` / `pgvector_shared`), creates a fresh immutable `MemoryIdentityContext` with a new request UUID, and fails closed on missing or malformed configuration.
+- The resolver pins the reviewed embedded storage target (`ladybug` / `ladybug`, `lancedb` / `lancedb`), reads separate canonical `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` values, creates a fresh immutable `MemoryIdentityContext` with a new request UUID, and fails closed on missing or malformed configuration.
 - `resolve_memory_identity()` performs no database connection, Cognee call, provisioning or mutation. `alice.main.require_memory_authorization()` validates the Bearer credential first, then invokes `authorize_memory_scope()`, which resolves the identity once, opens a fresh read-only transaction and runs `validate_memory_scope()`. After the transaction succeeds, it returns an immutable `AuthorizedMemoryContext` containing that exact identity context, the pinned storage target and a matching authorization proof. The bundle excludes the database URL and connection, and verifies that the proof's UUIDs and request ID match the context. This dependency is reserved for future memory endpoints and is not attached to chat.
 - `AuthorizedMemoryContext` also carries a non-secret PostgreSQL identity fingerprint (database name, TCP server address and port) captured inside Alice's read-only authorization transaction. Before loading a Cognee principal, `alice.memory_cognee.verify_cognee_runtime_configuration()` requires `ENABLE_AUTO_MIGRATIONS=false` and Cognee per-dataset backend access control, verifies the effective graph/vector provider-handler tuple, and compares the database fingerprint with the Cognee async engine using a separate transaction explicitly set to read-only. Mismatches, enabled migrations, disabled dataset isolation, non-PostgreSQL configuration and unverifiable TCP identity fail closed. These runtime checks are implemented but have not yet been executed on the host.
 - `alice.memory_cognee.load_cognee_service_user()` is a separate, lazy Cognee adapter. When explicitly called with the authorized bundle, it first verifies the database fingerprint, then uses Cognee's UUID-based `get_user()` lookup and checks the loaded service principal's identity, type, active/non-superuser state, null parent, selected tenant, loaded tenant membership and absence of an `admin` role. It is not called during import, authentication or chat, and it performs no memory read/write or provisioning.
 
-Still not implemented:
-- Wiring the authenticated authorization dependency into an actual MemoryGateway operation.
-- Cognee remember/recall calls with explicit service-user context and concurrency-safe tenant handling.
+Current integration boundary:
+- The owner-scoped `MemoryGateway` calls `authorize_memory_scope()` before operations, then loads the dedicated Cognee service principal through the lazy adapter. Dataset-specific operations repeat authorization for the exact dataset; authorization is not inferred from model arguments or a client-supplied identity.
+- The agent exposes typed memory tools for dataset listing/creation, literal-text storage, recall, item inspection, replacement/merge, forgetting, clearing, dataset deletion and guarded recovery. These tools call the gateway; they do not grant shell, Docker, PostgreSQL-administration or host-management capabilities.
+- Cognee `remember()` and `recall()` are called with the resolved service-user object and explicit dataset IDs. Alice serializes memory lifecycle operations with a process lock and a PostgreSQL transaction-scoped advisory lock; the deployed pool/connection budget still requires validation.
+- `require_memory_authorization()` remains available as an authenticated dependency for a future dedicated HTTP memory endpoint. It is not attached as a generic identity context to the chat route; each MemoryGateway tool performs its own authorization.
+- Durable cleanup intents cover item forgetting, replacement/merge and dataset deletion. Recovery is attempted before new mutations and is also exposed as a typed agent tool. There is no background startup recovery scheduler yet.
 
-Until those items are implemented and verified, do not connect memory to the chat route. The existing global API key must not be described as multi-user authentication, and the current chat route must not claim to have a human identity context.
+The source-level integration is implemented but has not been runtime-validated. Do not describe the global API key as multi-user authentication or claim that host configuration, PostgreSQL grants, storage state or deployment behavior have been verified.
 
 ## Deployment security requirements
 
@@ -94,6 +97,4 @@ The lazy Cognee runtime adapter now also requires TELEMETRY_DISABLED to be expli
 The runtime verification also requires the base/stage LLM and embedding providers to use Ollama, explicitly configured model endpoints to be loopback-only, and alternate LLM fallback configuration to be absent. This enforces the local model boundary in source; it has not been runtime-validated against the host.
 The runtime gate additionally requires ENABLE_LAST_ACCESSED=false, because Cognee otherwise updates Data.last_accessed after a successful retrieval.
 The runtime adapter also requires CACHING=false and AUTO_FEEDBACK=false. Cognee otherwise resolves session_id=None to a default session and may read session history or run automatic feedback analysis during recall.
-The runtime gate also rejects a missing or default `NEO4J_ENCRYPTION_KEY` before importing Cognee. The pinned Community handler otherwise falls back to the literal `test_key`, which is not acceptable for Alice.
-The Cognee runtime adapter rejects the current neo4j_community graph handler. Community Edition does not provide the database-enforced least-privilege role boundary Alice requires; a no-DDL adapter alone cannot compensate for a graph principal with full access.
-Fail-closed scope: the current runtime gate rejects the Neo4j provider entirely, not just the neo4j_community handler. Changing the handler name alone is not proof of Enterprise edition or no-DDL initialization.
+The selected runtime no longer uses Neo4j or PGVector. The approved local backend is embedded Ladybug plus embedded LanceDB, with PostgreSQL retained for relational metadata and lifecycle journal state. Before any memory operation, Alice verifies the exact provider/handler tuple and canonical per-dataset paths. The Ladybug JSON extension loader is guarded against remote installation: it may load only a compatible locally available extension and otherwise fails closed. The selected backend and offline extension guard are implemented in source; the installed wheel, extension binary and filesystem state have not been verified on the host.
