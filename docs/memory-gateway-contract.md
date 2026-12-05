@@ -1,9 +1,11 @@
 # MemoryGateway contract
 
-**Status:** design contract; no Cognee records are provisioned by this document.  
-**Target integration:** Cognee 1.6.11, PostgreSQL relational metadata, embedded Ladybug graph and embedded LanceDB vectors (preferred source-level direction; not deployed).
+**Status:** historical design record; superseded on 2026-12-05 by the single-Cognee-user and personal-memory-autonomy decisions.  
+**Current target:** Cognee 1.6.11, PostgreSQL relational metadata, embedded LadybugDB graph and LanceDB vectors.
 
-**Document status:** This is a chronological design record. Earlier Neo4j/PGVector and confirmation-gated forgetting sections are historical and superseded by the later embedded-backend and personal-memory-autonomy decisions. The Python resolver/validator now pins Ladybug/LanceDB, requires the exact service `read`/`write`/`delete` ACL, and checks canonical system/data roots plus dataset storage metadata. This remains source-level work only; runtime configuration, stored paths, and host state have not been validated.
+> Current contract summary: Alice is the sole Cognee user for its personal memory. Alice's HTTP Bearer authentication remains independent. Every Cognee memory call must receive Alice's explicitly loaded Cognee User object; never pass `None` or rely on Cognee's implicit default-user fallback. Cognee's native dataset authorization and public memory APIs own dataset permissions and lifecycle. Alice retains only the thin integration safeguards it actually needs: bounded tool inputs/results, fixed local LadybugDB/LanceDB configuration and storage roots, safe reads of local source files, and server-side binding to Alice's one Cognee identity. Memory and dataset changes are autonomous; host, service, credential, permission, and infrastructure administration remain separately protected.
+
+> The sections below preserve the earlier dual-principal, tenant-isolation, read-only SQL authorization, and operator-bootstrap design for provenance only. They are not active implementation requirements and must not override the current target above.
 
 ## Purpose and trust boundary
 
