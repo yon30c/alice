@@ -916,12 +916,20 @@ class MemoryGateway:
                 await _verify_dataset_auxiliary_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id
                 )
-                receipt = await cognee_datasets.delete_data(
-                    dataset_id=dataset_id,
-                    data_id=data_id,
-                    user=user,
-                    delete_dataset_if_empty=False,
-                )
+                try:
+                    receipt = await cognee_datasets.delete_data(
+                        dataset_id=dataset_id,
+                        data_id=data_id,
+                        user=user,
+                        delete_dataset_if_empty=False,
+                    )
+                except Exception:
+                    # Cognee commits the Data row before best-effort evidence cleanup.
+                    # Reconcile only this exact item if that first commit succeeded.
+                    await _reconcile_deleted_item_evidence(
+                        dataset_id, data_id, user, owner_authorized.context.tenant_id
+                    )
+                    raise
                 await _reconcile_deleted_item_evidence(
                     dataset_id, data_id, user, owner_authorized.context.tenant_id
                 )
@@ -1563,6 +1571,12 @@ class MemoryGateway:
                             # actual surviving source rows rather than trusting
                             # this exception boundary.
                             break
+
+                    remaining_ids = await existing_source_ids()
+                    for removed_id in set(target_ids) - remaining_ids:
+                        await _reconcile_deleted_item_evidence(
+                            dataset_id, removed_id, user, owner_authorized.context.tenant_id
+                        )
 
                     final_report = await asyncio.to_thread(
                         _inspect_dataset_recovery_sync, dataset_id
