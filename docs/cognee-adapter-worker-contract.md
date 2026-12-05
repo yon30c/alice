@@ -1,6 +1,8 @@
 # Cognee 1.6.11 embedded worker implementation gates
 
-**Status:** Alice-owned Ladybug and LanceDB workers, a shared fail-closed parent session, and restricted parent-side proxy interfaces are implemented in source. The locked Cognee package is already declared in `pyproject.toml` and `uv.lock` as `cognee[postgres-binary]==1.6.11`; no second dependency declaration is needed. Cognee adapters/factories and runtime enablement remain disabled. No tests were run, no installed Cognee package was patched, and no host/database/runtime state was changed.
+**Status:** superseded historical design. The custom worker/proxy source was removed on 2026-12-05 after native Cognee adapters passed disposable integration checks. No Alice worker or proxy implementation remains.
+
+> Historical proposal only. The active design uses Cognee's native LadybugDB and LanceDB adapters directly. Do not implement these worker gates unless a new, demonstrated issue requires revisiting the decision.
 
 ## Parent-side proxies
 
