@@ -98,6 +98,12 @@ class ReadOnlyMemoryRolePrivilegeTests(unittest.TestCase):
             37,
         )
 
+    def test_rejects_set_role_identity(self):
+        role = _safe_role()
+        role["is_original_login_role"] = False
+        with self.assertRaises(MemoryDatabaseError):
+            _validate_read_only_role(_Connection(role), "cognee")
+
     def test_rejects_table_wide_or_extra_column_select(self):
         connection = _Connection(_safe_role())
         connection.exact_column_select = False
