@@ -29,6 +29,7 @@ class MemoryGatewayToolWiringTests(unittest.TestCase):
         expected_calls = {
             "list_memory_datasets": "memory_gateway.list_datasets",
             "remember_memory": "memory_gateway.remember",
+            "update_memory_item": "memory_gateway.update_memory_item",
             "recall_memory": "memory_gateway.recall",
             "list_memory_items": "memory_gateway.list_memory_items",
             "get_memory_item": "memory_gateway.get_memory_item",
@@ -44,6 +45,7 @@ class MemoryGatewayToolWiringTests(unittest.TestCase):
         tool_names = {
             "list_memory_datasets",
             "remember_memory",
+            "update_memory_item",
             "recall_memory",
             "list_memory_items",
             "get_memory_item",
