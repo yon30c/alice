@@ -91,12 +91,19 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
             "Alice's configured Cognee user could not be loaded."
         ) from None
 
+    roles = getattr(user, "roles", ()) or ()
+    has_admin_role = any(
+        str(getattr(role, "name", "")).lower() == "admin"
+        for role in roles
+    )
     if (
         getattr(user, "id", None) != identity.user_id
         or getattr(user, "is_active", None) is not True
         or getattr(user, "is_superuser", None) is not False
+        or getattr(user, "parent_user_id", None) is not None
+        or has_admin_role
     ):
         raise AliceMemoryIdentityError(
-            "Alice's Cognee user is inactive, privileged, or does not match configuration."
+            "Alice's Cognee user is inactive, privileged, parented, or does not match configuration."
         )
     return user
