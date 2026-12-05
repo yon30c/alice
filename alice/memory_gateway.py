@@ -14,6 +14,7 @@ from uuid import UUID
 
 from .memory_cognee import load_cognee_service_user
 from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
+from .memory_paths import UnsafeMemoryPathError, validate_memory_path
 
 
 class MemoryGatewayError(RuntimeError):
@@ -83,26 +84,21 @@ def _validate_new_dataset_paths(
     authorized: AuthorizedMemoryContext,
     dataset_id: UUID,
 ) -> None:
-    """Prove future embedded-store paths stay inside Alice's canonical roots."""
-    system_root = Path(authorized.storage.system_root_directory).resolve()
-    data_root = Path(authorized.storage.data_root_directory).resolve()
-    owner_root = (
-        system_root / "databases" / str(authorized.context.service_user_id)
-    ).resolve()
-    data_owner_root = (data_root / str(authorized.context.tenant_id)).resolve()
-    graph_path = (owner_root / f"{dataset_id}.lbug").resolve()
-    vector_path = (owner_root / f"{dataset_id}.lance.db").resolve()
+    """Prove future embedded-store paths stay inside Alice's canonical system root."""
+    system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
+    owner_root = system_root / "databases" / str(authorized.context.service_user_id)
+    graph_path = owner_root / f"{dataset_id}.lbug"
+    vector_path = owner_root / f"{dataset_id}.lance.db"
 
-    for candidate, root in (
-        (owner_root, system_root),
-        (data_owner_root, data_root),
-        (graph_path, system_root),
-        (vector_path, system_root),
-    ):
-        if candidate == root or root not in candidate.parents:
-            raise MemoryGatewayError(
-                "The new dataset's storage path is outside Alice's dedicated memory roots."
-            )
+    try:
+        validate_memory_path(owner_root, system_root, expected_kind="directory")
+        validate_memory_path(graph_path, system_root, expected_kind="file")
+        validate_memory_path(vector_path, system_root, expected_kind="directory")
+    except UnsafeMemoryPathError:
+        raise MemoryGatewayError(
+            "The new dataset's storage path is a symlink, has an unexpected type, "
+            "or escapes Alice's dedicated system root."
+        ) from None
 
 
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
@@ -710,16 +706,16 @@ class MemoryGateway:
                     "The selected memory does not use Alice's local managed text storage."
                 )
             root = Path(owner_authorized.storage.data_root_directory).resolve(strict=True)
-            candidate = Path(unquote(parsed.path)).resolve(strict=True)
-            if (
-                candidate == root
-                or root not in candidate.parents
-                or not candidate.is_file()
-                or os.path.commonpath((str(root), str(candidate))) != str(root)
-            ):
-                raise MemoryGatewayError(
-                    "The selected memory file is outside Alice's dedicated data root."
+            candidate = Path(os.path.normpath(unquote(parsed.path)))
+            try:
+                validate_memory_path(
+                    candidate, root, expected_kind="file", must_exist=True
                 )
+            except UnsafeMemoryPathError:
+                raise MemoryGatewayError(
+                    "The selected memory file is missing, symlinked, or outside "
+                    "Alice's dedicated data root."
+                ) from None
 
             storage = get_file_storage(str(root))
             try:

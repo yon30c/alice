@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
+from .memory_paths import UnsafeMemoryPathError, validate_memory_path
 
 
 class MemoryAuthorizationError(RuntimeError):
@@ -226,29 +227,25 @@ def validate_memory_scope(
         ):
             raise MemoryAuthorizationError("Memory data and system roots must be separate.")
 
-        owner_directory = (system_root / "databases" / str(identity.service_user_id)).resolve()
-        data_owner_directory = (data_root / str(identity.tenant_id)).resolve()
-        for candidate, root in (
-            (owner_directory, system_root),
-            (data_owner_directory, data_root),
-        ):
-            if candidate == root or root not in candidate.parents:
-                raise MemoryAuthorizationError(
-                    "Memory owner directory escapes its configured root."
-                )
-
+        owner_directory = system_root / "databases" / str(identity.service_user_id)
         expected_graph_name = f"{identity.dataset_id}.lbug"
         expected_vector_name = f"{identity.dataset_id}.lance.db"
-        expected_graph_path = (owner_directory / expected_graph_name).resolve()
-        expected_vector_path = (owner_directory / expected_vector_name).resolve()
-        for candidate, root in (
-            (expected_graph_path, system_root),
-            (expected_vector_path, system_root),
-        ):
-            if root not in candidate.parents:
-                raise MemoryAuthorizationError(
-                    "Memory dataset path escapes its configured root."
-                )
+        expected_graph_path = owner_directory / expected_graph_name
+        expected_vector_path = owner_directory / expected_vector_name
+        validate_memory_path(
+            owner_directory, system_root, expected_kind="directory"
+        )
+        validate_memory_path(
+            expected_graph_path, system_root, expected_kind="file"
+        )
+        validate_memory_path(
+            expected_vector_path, system_root, expected_kind="directory"
+        )
+        # Cognee 1.6.11 stores content-addressed raw files directly below the
+        # shared DATA_ROOT_DIRECTORY; it does not create a tenant/<uuid> tree.
+        # Ownership is enforced by Data rows and global reference-counted cleanup.
+        if not data_root.is_dir():
+            raise MemoryAuthorizationError("The configured memory data root is unavailable.")
     except (OSError, RuntimeError, ValueError):
         raise MemoryAuthorizationError(
             "Memory storage paths could not be canonicalized safely."
@@ -314,10 +311,16 @@ def validate_memory_scope(
         )
 
     try:
-        actual_vector_path = str(Path(database_metadata["vector_database_url"]).resolve())
-    except (OSError, RuntimeError, ValueError):
+        actual_vector_path = str(
+            validate_memory_path(
+                database_metadata["vector_database_url"],
+                system_root,
+                expected_kind="directory",
+            )
+        )
+    except UnsafeMemoryPathError:
         raise MemoryAuthorizationError(
-            "Dataset vector storage path could not be canonicalized safely."
+            "Dataset vector storage path is symlinked or cannot be proven safe."
         ) from None
     if actual_vector_path != str(expected_vector_path):
         raise MemoryAuthorizationError(

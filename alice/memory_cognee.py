@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .memory_identity import AuthorizedMemoryContext
+from .memory_paths import UnsafeMemoryPathError, validate_memory_path
 
 
 class CogneeServiceIdentityError(RuntimeError):
@@ -663,13 +664,20 @@ async def verify_cognee_runtime_configuration(
             ).resolve()
             expected_routing_path = (
                 canonical_system_root / "databases" / "cognee.lancedb"
-            ).resolve()
-            if canonical_system_root not in expected_routing_path.parents:
-                raise CogneeStorageConfigurationError(
-                    "Cognee shared routing store escapes Alice's dedicated system root."
-                )
+            )
+            validate_memory_path(
+                expected_routing_path,
+                canonical_system_root,
+                expected_kind="directory",
+            )
+            actual_routing_store = Path(vector_config.vector_db_url)
+            validate_memory_path(
+                actual_routing_store,
+                canonical_system_root,
+                expected_kind="directory",
+            )
             expected_routing_store = str(expected_routing_path)
-            actual_routing_store = str(Path(vector_config.vector_db_url).resolve())
+            actual_routing_store = str(actual_routing_store)
         except (OSError, RuntimeError, ValueError):
             raise CogneeStorageConfigurationError(
                 "Cognee shared routing store path could not be canonicalized safely."
