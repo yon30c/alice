@@ -18,6 +18,7 @@ The selected storage remains:
 - `alice.cognee_native.configure_native_cognee()` applies Cognee's public configuration setters for the system/data roots and disables graph/vector subprocess mode.
 - It checks the effective roots, selected LadybugDB/LanceDB providers and handlers, absence of a remote Ladybug URL, and disabled subprocess/shared-lock settings.
 - `scripts/cognee_native_config_smoke.py` exercises that configuration in a disposable environment.
+- The configuration helper now fails closed unless PostgreSQL relational metadata is selected, backend access control is explicitly enabled, and Cognee automatic migrations are explicitly disabled.
 - The helper is called by `load_alice_cognee_user()` before the exact configured Cognee user is loaded. The Gateway then delegates dataset authorization and memory operations to Cognee's native APIs.
 
 ## Run the configuration-only gate
@@ -30,7 +31,9 @@ The configuration-only gate does **not** require a running PostgreSQL server or 
 - `VECTOR_DB_PROVIDER=lancedb`;
 - `VECTOR_DATASET_DATABASE_HANDLER=lancedb`;
 - `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` pointing to the two pre-created directories under the disposable root;
+- `DB_PROVIDER=postgres`.
 - `ENABLE_BACKEND_ACCESS_CONTROL=true`.
+- `ENABLE_AUTO_MIGRATIONS=false`; schema upgrades remain an explicit operator action.
 
 Do not copy production credentials or point this test at the active database. Keep the placeholder values until the functional gate is designed and a dedicated test database is explicitly provisioned.
 
