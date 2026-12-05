@@ -39,7 +39,7 @@ class MemoryDatabaseError(RuntimeError):
 
 
 def _validate_read_only_role(connection: Connection, schema: str) -> None:
-    """Reject privileged roles and any effective write access to the target schema."""
+    """Reject privileged roles and cross-schema write paths, matching bootstrap preflight."""
     role = connection.execute(
         text(
             """
@@ -58,57 +58,65 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                 has_database_privilege(
                     current_user, current_database(), 'CREATE'
                 ) AS can_create_schema,
+                has_database_privilege(
+                    current_user, current_database(), 'TEMP'
+                ) AS can_create_temp_objects,
                 has_schema_privilege(current_user, :schema, 'USAGE')
                     AS can_use_schema,
-                has_schema_privilege(current_user, :schema, 'CREATE')
-                    AS can_create_objects,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_namespace n
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND left(n.nspname, 8) <> 'pg_toast'
+                      AND has_schema_privilege(current_user, n.oid, 'CREATE')
+                ) AS can_create_objects_any_schema,
                 EXISTS (
                     SELECT 1
                     FROM pg_class c
                     JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname = :schema
-                      AND c.relkind IN ('r', 'p')
-                      AND (
-                          has_table_privilege(current_user, c.oid, 'INSERT')
-                          OR has_table_privilege(current_user, c.oid, 'UPDATE')
-                          OR has_table_privilege(current_user, c.oid, 'DELETE')
-                          OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
-                          OR has_table_privilege(current_user, c.oid, 'REFERENCES')
-                          OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND left(n.nspname, 8) <> 'pg_toast'
+                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                      AND has_table_privilege(
+                          current_user, c.oid,
+                          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
                       )
-                ) AS can_write_existing_objects,
+                ) AS can_write_existing_objects_any_schema,
                 EXISTS (
                     SELECT 1
                     FROM pg_class c
                     JOIN pg_namespace n ON n.oid = c.relnamespace
                     JOIN pg_attribute a ON a.attrelid = c.oid
-                    WHERE n.nspname = :schema
-                      AND c.relkind IN ('r', 'p')
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND left(n.nspname, 8) <> 'pg_toast'
+                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                       AND a.attnum > 0
                       AND NOT a.attisdropped
-                      AND (
-                          has_column_privilege(
-                              current_user, c.oid, a.attnum, 'INSERT'
-                          )
-                          OR has_column_privilege(
-                              current_user, c.oid, a.attnum, 'UPDATE'
-                          )
-                          OR has_column_privilege(
-                              current_user, c.oid, a.attnum, 'REFERENCES'
-                          )
+                      AND has_column_privilege(
+                          current_user, c.oid, a.attnum, 'INSERT,UPDATE,REFERENCES'
                       )
-                ) AS can_write_column_privileges,
+                ) AS can_write_column_privileges_any_schema,
                 EXISTS (
                     SELECT 1
                     FROM pg_class s
                     JOIN pg_namespace n ON n.oid = s.relnamespace
-                    WHERE n.nspname = :schema
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND left(n.nspname, 8) <> 'pg_toast'
                       AND s.relkind = 'S'
-                      AND (
-                          has_sequence_privilege(current_user, s.oid, 'USAGE')
-                          OR has_sequence_privilege(current_user, s.oid, 'UPDATE')
+                      AND has_sequence_privilege(
+                          current_user, s.oid, 'USAGE,UPDATE'
                       )
-                ) AS can_advance_sequences
+                ) AS can_advance_sequences_any_schema,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_proc p
+                    JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE p.prosecdef
+                      AND p.prokind IN ('f', 'p')
+                      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND left(n.nspname, 8) <> 'pg_toast'
+                      AND has_function_privilege(current_user, p.oid, 'EXECUTE')
+                ) AS can_execute_security_definer
             FROM pg_roles r
             WHERE r.rolname = current_user
             """
@@ -127,10 +135,12 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
         "rolbypassrls",
         "has_role_memberships",
         "can_create_schema",
-        "can_create_objects",
-        "can_write_existing_objects",
-        "can_write_column_privileges",
-        "can_advance_sequences",
+        "can_create_temp_objects",
+        "can_create_objects_any_schema",
+        "can_write_existing_objects_any_schema",
+        "can_write_column_privileges_any_schema",
+        "can_advance_sequences_any_schema",
+        "can_execute_security_definer",
     )
     if any(bool(role[name]) for name in privileged_flags):
         raise MemoryDatabaseError(
