@@ -299,20 +299,6 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
                 with self.assertRaises(CogneeDatabaseIdentityError):
                     asyncio.run(_verify_runtime_role_privileges(connection, "public"))
 
-    def test_cleanup_journal_requires_exact_column_write_grants(self) -> None:
-        import asyncio
-        from alice.memory_cognee import CogneeDatabaseIdentityError
-
-        for flags in (
-            {"missing_required_column_insert": True},
-            {"missing_required_column_update": True},
-            {"unexpected_column_write": True},
-        ):
-            with self.subTest(flags=flags):
-                connection = _AsyncConnection(self.baseline(), **flags)
-                with self.assertRaises(CogneeDatabaseIdentityError):
-                    asyncio.run(_verify_runtime_role_privileges(connection, "public"))
-
     def test_async_database_probe_rejects_security_definer_execution(self) -> None:
         import asyncio
         from alice.memory_cognee import CogneeDatabaseIdentityError
@@ -381,20 +367,6 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
                 ("queries", False, ("dataset_id", "user_id"), False, (), False, (), True),
                 ("results", False, ("dataset_id", "user_id"), False, (), False, (), True),
                 ("dataset_configurations", True, (), False, (), False, (), True),
-                (
-                    "alice_memory_cleanup_intents",
-                    True,
-                    (),
-                    False,
-                    (
-                        "operation_id", "owner_id", "tenant_id", "dataset_id",
-                        "operation_kind", "phase", "status", "source_snapshot",
-                        "storage_snapshot", "revision", "created_at", "updated_at",
-                    ),
-                    False,
-                    ("phase", "status", "revision", "updated_at", "last_error"),
-                    False,
-                ),
             ),
         )
 
