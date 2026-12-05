@@ -38,7 +38,7 @@ The model-facing memory surface is intentionally small. Alice has one personal s
 
 The active Gateway now resolves one trusted Cognee user from `ALICE_MEMORY_USER_ID`. It configures the local LadybugDB/LanceDB adapters and loads that exact user. Missing, inactive, mismatched, and superuser identities fail closed; Cognee's implicit default-user fallback is never used.
 
-Dataset listing and selection use Cognee's native authorized-dataset helper with the operation's permission (`read` or `delete`). Alice no longer maintains a separate human principal, service principal, tenant selector, read-only SQL authorization connection, or parallel dataset ACL validator in the active Gateway.
+Dataset listing and selection use Cognee's native authorized-dataset helper with the operation's permission (`read`, `write`, or `delete`). Alice no longer maintains a separate human principal, service principal, tenant selector, read-only SQL authorization connection, or parallel dataset ACL validator in the active Gateway.
 
 Alice-specific safeguards remain limited to bounded arguments/results, fixed local storage roots and backends, exact dataset/item selectors, and safe reads of bounded local text files. The HTTP Bearer key remains an independent API authentication boundary.
 
@@ -83,7 +83,6 @@ Observed non-fatal Cognee/Ladybug warnings during exact-item deletion: the adapt
 Still not validated:
 
 - interrupted full-rebuild recovery and all graph/vector partial-failure modes;
-- interruption and partial-failure behavior, including uncertain mutation outcomes;
 - physical secure erasure of deleted vector/graph storage fragments.
 
 No tests were run by the assistant. The user runs tests locally.
