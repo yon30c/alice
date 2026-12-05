@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from .memory import MemoryStorageTarget
+from .memory_storage import MemoryStorageTarget
 from .memory_paths import UnsafeMemoryPathError, validate_memory_root
 
 
