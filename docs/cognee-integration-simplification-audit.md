@@ -36,11 +36,10 @@
 
 ### Custom workers, proxies and factory patch
 
-- `alice/cognee_workers/ladybug.py`, `lancedb.py`, `session.py` and their proxy modules implement a separate spawn/RPC layer.
-- These workers are not registered as Cognee adapters and are not used by the current Gateway path.
-- The Ladybug worker still exposes a generic query-text execution operation. The LanceDB proxy/worker exposes generic query-builder steps and predicate strings. Those surfaces are not the desired simple direct-Cognee integration.
-- `patches/cognee-1.6.11/0001-alice-adapter-factory-context.patch` is not applied. Its checker targets source commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, which is different from the official Cognee `v1.6.11` tag commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`.
-- **Disposition:** stop expanding these components. Keep them frozen until native Cognee integration has been tested; then remove the workers, proxies, custom protocol tests, factory patch and helper if no concrete requirement remains.
+- The custom `alice/cognee_workers/` spawn/RPC layer was not registered as Cognee adapters and was not used by the active Gateway.
+- The factory patch targeted a source commit different from the official Cognee `v1.6.11` tag and was never applied.
+- Native Cognee integration has now been exercised with the selected LadybugDB/LanceDB backends. The unused workers, proxies, their dedicated tests, the unapplied patch, its helper script and its patch-only test have therefore been removed.
+- Historical worker/protocol design documents remain as provenance only; they are not implementation requirements.
 
 ### Single-user identity and thin Gateway: implementation pass 1
 
@@ -88,9 +87,9 @@ Retired the dual-principal implementation modules (`memory_identity.py`, `memory
 | PostgreSQL relational metadata | Keep if Cognee requires it | Not a graph/vector replacement |
 | Thin Alice Gateway | Keep, simplify | Alice integration point |
 | Neo4j direct dependency and Docker artifact | Remove | Conflicts with the selected architecture |
-| Custom Ladybug/LanceDB workers and proxies | Freeze, then likely remove | Not wired into Cognee; duplicate native infrastructure |
-| Downstream factory patch | Freeze, then likely remove | Unapplied and tied to a different source commit |
-| Typed worker protocol and broad operation matrix | Freeze, then likely remove | Unneeded if native adapters work |
+| Custom Ladybug/LanceDB workers and proxies | Removed | Native Cognee adapters are used directly |
+| Downstream factory patch and helper | Removed | Unapplied and tied to a different source commit |
+| Typed worker protocol and broad operation matrix | Historical documentation only | No active worker transport remains |
 | Large ACL/bootstrap/preflight framework | Simplify after direct test | More machinery than the current integration requires |
 | Targeted safeguards | Add only when demonstrated | Proportional to actual failure modes |
 
@@ -117,11 +116,13 @@ These checks validate native create/recall/dataset-forget, reduced Gateway end-t
 
 The exact-item deletion log included two warnings worth retaining as observations, not as failures: the Ladybug adapter lacks native `find_edge_texts_in_use`, so Cognee reads the whole graph when deleting edges (O(graph) memory); and Cognee logged that the source file was already gone during cleanup. The operation returned success and the subsequent dataset deletion and absence check passed. Monitor these behaviors under larger datasets; do not add a custom layer without a demonstrated need.
 
-## 5. Remaining simplification and validation boundary
+## 5. Current scope and next boundary
 
-- Continue reducing `MemoryGateway` around remember, recall, inspect/list existing memories, forget one item, and forget a dataset. Cognee remains responsible for graph/vector derivation and its native lifecycle.
-- The Gateway no longer uses the custom pending-cleanup journal, reconciliation/rebuild workflows, private adapter introspection, or direct graph/vector manipulation. The obsolete `memory_journal.py`, `memory_recovery.py`, `memory_reconciliation.py`, their journal migration, and their dedicated tests have been removed.
-- Alice has one personal user. Multiuser isolation workflows and cross-user recovery are not product requirements. Keep only the identity binding Cognee needs to associate Alice's memories with the correct user.
-- `remember()` remains an ingestion/add operation. Corrections to an existing source item now use Cognee's native `update()` through the Gateway; new facts still use `remember()`.
-- The controlled interruption test proves one concrete recovery path, not universal rollback or automatic recovery after every partial failure. On uncertain outcomes, report the error and inspect the actual native dataset state before retrying; do not replay mutations blindly.
-- The assistant did not execute tests. The runtime checks and 20 unit tests above were executed by the user in the disposable environment/local checkout. The reduced Gateway happy path and one controlled full-rebuild interruption/retry path are validated, but activation still depends on the remaining failure-mode review and the user's explicit deployment decision. No production server, database, or personal-memory state was changed.
+- The Cognee integration is considered functionally validated for its initial scope: remember, recall, list/read source items, update an existing item, forget an item, and forget a dataset through the thin Gateway.
+- Alice delegates graph/vector derivation and memory lifecycle to Cognee. The remaining Gateway code is limited to identity binding, native authorization, bounded arguments/results, and safe local source-file access.
+- The obsolete recovery journal, reconciliation/rebuild workflows, private adapter introspection, direct graph/vector manipulation, worker/proxy transport, and unapplied factory patch have been removed.
+- Alice has one personal Cognee user. Multiuser isolation workflows and cross-user recovery are not product requirements.
+- `remember()` remains the add operation. Corrections to an existing source item use Cognee's native `update()`; deletion uses native `forget()`.
+- The user has chosen not to pursue further artificial failure injection. The two controlled failure/retry checks remain documented as historical evidence, not as a requirement to exhaustively test Cognee's internal failure modes. Add a new safeguard or test only when an actual issue is observed or a concrete contract requires it.
+- On a real uncertain mutation outcome, Alice must report the error and inspect native state before retrying; it must not replay a mutation blindly.
+- No production server, database, or personal-memory state has been changed. The Gateway runtime remains inactive; production identity/storage configuration and activation require a separate explicit deployment decision.
