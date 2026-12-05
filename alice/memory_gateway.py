@@ -85,44 +85,6 @@ async def _memory_operation_guard():
                     yield
         except MemoryGatewayError:
             raise
-_OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED = False
-
-
-def _install_offline_ladybug_extension_guard() -> None:
-    """Disable Cognee's remote JSON-extension install fallback."""
-    global _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED
-    if _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED:
-        return
-
-    from cognee_db_workers import _kuzu_helpers
-
-    def no_remote_warmup(*, buffer_pool_size: int, max_db_size: int | None = None) -> None:
-        # The real connection loads only a statically linked or matching bundled
-        # extension. Never create a temporary database to run INSTALL JSON.
-        return None
-
-    def load_json_extension_offline(execute) -> None:
-        try:
-            execute("LOAD EXTENSION JSON;")
-            return
-        except Exception as error:
-            if "not been installed" not in str(error).lower():
-                raise
-
-        bundled = _kuzu_helpers.bundled_json_extension_path(execute)
-        if bundled is None:
-            raise RuntimeError(
-                "No compatible bundled Ladybug JSON extension is available; "
-                "remote extension installation is disabled."
-            ) from None
-        escaped = bundled.replace("\\", "/").replace("'", "''")
-        execute(f"LOAD EXTENSION '{escaped}';")
-
-    _kuzu_helpers.install_json_extension_local = no_remote_warmup
-    _kuzu_helpers.load_json_extension = load_json_extension_offline
-    _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED = True
-
-
 def _validate_dataset_name(value: str) -> str:
     if not isinstance(value, str):
         raise MemoryGatewayError("Dataset name must be text.")
@@ -604,7 +566,6 @@ async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
         user = await load_cognee_service_user(authorized)
-        _install_offline_ladybug_extension_guard()
         return authorized, user
     except Exception:
         raise MemoryGatewayError(
@@ -629,7 +590,6 @@ async def _verify_active_memory_store(
 ) -> None:
     """Verify embedded adapters and, for writes/deletes, the persisted provenance marker."""
     try:
-        _install_offline_ladybug_extension_guard()
         from cognee.context_global_variables import set_database_global_context_variables
         from cognee.infrastructure.databases.cache.config import get_cache_config
         from cognee.infrastructure.databases.provenance.markers import (
