@@ -1879,15 +1879,15 @@ class MemoryGateway:
                 selected_dataset_id = dataset_ref
             elif isinstance(dataset_ref, str):
                 try:
-                    # A deleted dataset can be selected by its durable UUID even
-                    # after its Cognee Dataset row no longer exists.
-                    selected_dataset_id = UUID(dataset_ref)
-                except ValueError:
+                    selected_dataset_id, _ = await _resolve_owned_dataset(
+                        user, owner_authorized.context.tenant_id, dataset_ref
+                    )
+                except MemoryDatasetNotFoundError:
                     try:
-                        selected_dataset_id, _ = await _resolve_owned_dataset(
-                            user, owner_authorized.context.tenant_id, dataset_ref
-                        )
-                    except MemoryDatasetNotFoundError:
+                        # A deleted dataset can be selected by its durable UUID
+                        # after its Cognee Dataset row no longer exists.
+                        selected_dataset_id = UUID(dataset_ref)
+                    except ValueError:
                         selected_dataset_name = dataset_ref
             pending = await list_pending_cleanup_intents(
                 owner_id=user.id,
