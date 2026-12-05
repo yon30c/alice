@@ -45,7 +45,7 @@ Upstream Lance now documents a supported pre-Haswell source-build baseline. Ivy 
 7. Install only in a disposable project environment on Debian, then verify import, SIMD selection and a minimal local table create/write/read/delete round trip. The user performs and reports these runtime checks.
 8. Only after those checks, test Cognee's native LanceDB adapter against a disposable Cognee dataset.
 
-The source build needs Rust 1.91.0 or newer, maturin, Protocol Buffers compiler (`protoc`) and the native build toolchain (C/C++ compiler, linker and required system development libraries); it may take time and is not guaranteed until built and tested on the target.
+The source build needs Rust 1.91.0 or newer, maturin 1.10+, Protocol Buffers compiler (`protoc`) and the native build toolchain (C/C++ compiler, linker and required system development libraries); it may take time and is not guaranteed until built and tested on the target. Alice provides `scripts/build_lancedb_cpu_compat.sh` to check prerequisites, fetch the exact upstream commit, set the CPU baseline and build the wheel into `.artifacts/`. It does not install the wheel or modify the active environment.
 
 ## PGVector comparison and fallback
 
