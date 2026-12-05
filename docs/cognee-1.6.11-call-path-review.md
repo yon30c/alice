@@ -498,7 +498,7 @@ The pinned `remember()` signature accepts Cognee's `DataItem`. Its `literal_text
 
 Therefore MemoryGateway must wrap every model/user-authored memory string as `DataItem(data=bounded_text, literal_text=True)` before calling `remember()`. Do not pass raw text strings directly. This prevents content that happens to resemble a URL or existing filename from triggering network fetches or local file reads. The initial call remains pinned to the trusted dataset UUID and service User, with `session_id=None`, `run_in_background=False`, and `self_improvement=False`; do not pass caller-controlled `RememberKwargs`, custom loaders, content types or pipeline options.
 
-The content-file copy is stored below Cognee's separate `DATA_ROOT_DIRECTORY`, with a per-owner/tenant directory selected by the database context. This root must also be explicitly configured as a dedicated Alice-owned directory, checked for canonical containment, and included in backup, quota and deletion planning. `SYSTEM_ROOT_DIRECTORY` alone is not the complete local memory footprint.
+The content-file copy is stored below Cognee's separate `DATA_ROOT_DIRECTORY`, but the pinned 1.6.11 storage adapter does not append an owner or tenant directory. Literal text uses a deterministic `text_<md5>.txt` key directly below that root; non-text payloads use a content-hash subdirectory. This is a deployment-wide shared file namespace, so Alice must validate each Data row's locations and use Cognee's global reference-count/claim cleanup rather than assume per-tenant physical partitioning. The root must be explicitly configured as a dedicated Alice-owned directory and included in backup, quota and deletion planning.
 
 
 
@@ -543,7 +543,7 @@ No runtime, host filesystem, provider, database privilege, or service configurat
 
 A focused re-read of the pinned ORM models and deletion implementation confirms the dataset-level teardown details:
 
-- Item forget resolves the exact `Data.id + dataset_id` pair, reads both `raw_data_location` and `original_data_location`, deletes that `Data` row, removes its edge-evidence rows, then reference-counts both file locations across all remaining `Data` rows before deleting a Cognee-managed file. The raw-file unlink is a filesystem operation under `DATA_ROOT_DIRECTORY`, not a PostgreSQL DML grant.
+- Item forget resolves the exact owner/tenant/dataset-scoped `Data.id`, snapshots both `raw_data_location` and `original_data_location` before deletion, and validates each path without following symlinks. Cognee commits the Data row before best-effort edge-evidence and reference-counted file cleanup. Alice verifies evidence removal for the exact item and rechecks file references across all Data rows; a zero-reference file that remains is preserved and reported as cleanup-pending rather than unlinked again. The raw-file unlink is a filesystem operation under `DATA_ROOT_DIRECTORY`, not a PostgreSQL DML grant.
 - Dataset forget first removes routing/history state and the graph/vector memory. Dataset teardown then reads the dataset's `DatasetDatabase` row and its Data IDs, removes the local graph and vector stores through the selected handlers, and deletes each Data entity through the same reference-counted cleanup path.
 - The `Dataset` ORM model declares `acls` and `DatasetConfiguration` relationships with `cascade="all, delete-orphan"`. Deleting the Dataset ORM object therefore deletes its ACL and configuration children through SQLAlchemy's ORM cascade.
 - `DatasetDatabase.dataset_id` is a foreign key to `datasets.id` with `ondelete="CASCADE"`; deleting the Dataset row removes the corresponding storage-metadata row through the database foreign-key cascade. It is not separately deleted in the handler call.
@@ -562,7 +562,7 @@ The pinned Cognee source and retrieval-internals documentation show a second Lan
 
 - Per-dataset graph/vector engines are opened from each dataset's DatasetDatabase metadata under SYSTEM_ROOT_DIRECTORY/databases/<owner UUID>/.
 - Dataset routing is deliberately different: cognee.modules.search.dataset_routing.store constructs an engine from the deployment-global vector configuration, outside the per-dataset ContextVar. With the pinned LanceDB defaults, the global URL resolves to SYSTEM_ROOT_DIRECTORY/databases/cognee.lancedb, containing the DatasetRoute_text collection.
-- The route collection mirrors dataset global-context summaries. An unscoped search across multiple readable datasets may score this collection to select datasets. An explicitly scoped search (the required Alice call with dataset_ids=[trusted_dataset_uuid]) bypasses dataset routing entirely; auto_route=False separately disables query-type routing.
+- The route collection mirrors dataset global-context summaries. Cognee consults it only for an unscoped search with dataset_ids=None, multiple read-authorized datasets, and backend access control enabled. Alice's required explicit dataset_ids=[trusted_dataset_uuid] recall bypasses this routing lookup entirely; auto_route=False separately disables query-type routing. Alice still uses the global collection for routing writes and scoped deletion.
 - Dataset/item deletion still calls remove_dataset_routes() under backend access control. That helper opens the global default store and deletes deterministic route IDs. With LanceDB, ensure_default_store() does not provision a remote database; the configured local default store is opened/created by its vector engine as needed. Thus even a single-dataset Alice deployment may touch this shared local store during forget.
 - This route store is not the per-dataset <dataset UUID>.lance.db and must not be mistaken for it. It is a separate, expected path under the same system root. Alice must pin the global VECTOR_DB_URL to the exact canonical <SYSTEM_ROOT_DIRECTORY>/databases/cognee.lancedb path, validate it before every open/delete, and include its collection in backup, quota and recovery planning. Do not allow the model to select or change the global URL.
 - Alice must continue passing an explicit dataset UUID to recall so retrieval never depends on global routing or reads route rows for other datasets. If the global route store cannot be validated, forget must fail closed before any destructive operation; do not silently skip routing cleanup and claim the dataset was completely forgotten.
@@ -581,7 +581,7 @@ The following is the minimum operation-level matrix for the deliberately narrow 
 | users, principals, tenants, user_tenants, user_roles, roles, principal_capabilities | SELECT | Resolve owner/service/tenant/membership and deny administrative capabilities |
 | pipeline_runs | SELECT, INSERT, UPDATE | Operation recorder and pipeline start/terminal rows INSERT; progress updates the active STARTED row |
 | provenance_edge_evidence | SELECT, INSERT, UPDATE, DELETE | Edge evidence write/merge, failed-run rollback detachment, and scoped data cleanup |
-| queries, results | DELETE plus SELECT on dataset_id column only | Dataset-history cleanup filters on dataset_id; question/answer content remains unreadable |
+| queries, results | DELETE plus SELECT on dataset_id and user_id columns only | Alice verifies history-row ownership before dataset cleanup; question/answer content remains unreadable |
 | dataset_configurations | SELECT, DELETE | Read immutable configuration if required; dataset deletion uses ORM delete-orphan |
 | pipeline_run_sessions | None for intended path | Calls use no session IDs; both CACHING=false and USAGE_LOGGING=false remain mandatory |
 | pipeline_run_shards, pipeline_run_shard_items | None | Distributed execution is excluded |
@@ -589,7 +589,7 @@ The following is the minimum operation-level matrix for the deliberately narrow 
 
 Dataset creation must not call Cognee's public create_authorized_dataset(): its pinned helper grants read, write, delete **and share**, and its permission helper can attempt to insert missing permission catalogue rows. Alice must use a dedicated atomic adapter that creates the dataset and only the pre-existing read/write/delete ACL rows. The runtime role must not receive INSERT on permissions. Dataset rename and per-dataset configuration editing are not part of the initial operation surface.
 
-PostgreSQL requires SELECT on columns whose existing values are referenced by UPDATE or DELETE. The pinned history cleanup filters queries and results by dataset_id, so the runtime role receives only column-level SELECT on that column, not table-wide SELECT or access to question/answer columns. The verifier checks the required column grant and rejects every other column-level SELECT grant on those two tables.
+PostgreSQL requires SELECT on columns whose existing values are referenced by UPDATE or DELETE. Cognee's history cleanup filters by dataset_id, and Alice additionally checks user_id attribution before allowing its broad dataset-scoped DELETE. The runtime role therefore receives only column-level SELECT on dataset_id and user_id, not table-wide SELECT or access to question/answer columns. The verifier checks those required grants and rejects every other column-level SELECT grant on the two tables.
 
 Additional DML observations:
 
@@ -615,7 +615,7 @@ This matches the pinned VectorConfig default for LanceDB and keeps the route col
 The verifier change is source-only and has not been runtime-tested. The global route collection's actual existence, ownership, permissions and content have not been inspected on the host.
 
 
-The exact history purge implementation was also checked: dataset forget issues DELETE statements against Query.dataset_id and Result.dataset_id and commits them; it does not SELECT history rows. Therefore the narrow runtime matrix needs DELETE, not SELECT, on queries/results. This assumes the gateway never enables Cognee search-history logging or history-read endpoints.
+The exact Cognee history purge issues DELETE statements against Query.dataset_id and Result.dataset_id and commits them; it does not itself read history rows. Alice's gateway performs a separate owner-attribution check using only dataset_id and user_id before allowing that DELETE. The narrow runtime matrix therefore grants DELETE plus those two column-level SELECT privileges, never table-wide SELECT or question/answer access. Search-history logging remains disabled.
 
 ### Provenance-to-vector reconciliation source trace
 
