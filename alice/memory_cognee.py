@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .memory_identity import AuthorizedMemoryContext
-from .memory_paths import UnsafeMemoryPathError, validate_memory_path
+from .memory_paths import validate_memory_path
 
 
 class CogneeServiceIdentityError(RuntimeError):
