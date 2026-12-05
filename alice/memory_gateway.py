@@ -1000,6 +1000,11 @@ class MemoryGateway:
         """Read one bounded literal-text memory item from an Alice-owned dataset."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError(
+                "A previous cleanup intent remains pending; Alice could not safely start another deletion."
+            )
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
@@ -1434,6 +1439,7 @@ class MemoryGateway:
                         components = report.get("components", {})
                         if (
                             components.get("source_scope_consistent") is not True
+                            or components.get("source_inventory_consistent") is not True
                             or components.get("access_control") != "valid"
                             or components.get("storage_metadata") != "valid"
                             or components.get("source_paths") != "safe"
@@ -2063,6 +2069,26 @@ class MemoryGateway:
                         "retained_existing_item_ids": retained_ids,
                     }
 
+                from .memory_journal import create_cleanup_intent, advance_cleanup_intent
+                cleanup_intent = await create_cleanup_intent(
+                    owner_id=user.id,
+                    tenant_id=owner_authorized.context.tenant_id,
+                    dataset_id=dataset_id,
+                    operation_kind="replace_merge",
+                    source_snapshot={
+                        "items": [
+                            {
+                                "data_id": str(item_id),
+                                "locations": list(source_file_snapshot[item_id]),
+                            }
+                            for item_id in target_ids
+                        ]
+                    },
+                )
+                cleanup_intent = await advance_cleanup_intent(
+                    cleanup_intent, phase="source_deletion_started"
+                )
+
                 from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
 
                 deletion_problem = False
@@ -2095,11 +2121,24 @@ class MemoryGateway:
                         dataset_id, removed_id, user, owner_authorized.context.tenant_id
                     )
                 if not deletion_problem and not (remaining_ids & set(target_ids)):
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="source_deleted"
+                    )
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="evidence_reconciled"
+                    )
                     removed_snapshot = {
                         item_id: source_file_snapshot[item_id]
                         for item_id in set(target_ids)
                     }
                     file_cleanup = await _verify_source_file_cleanup(removed_snapshot, owner_authorized.storage.data_root_directory)
+                    if file_cleanup["status"] == "verified":
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="files_verified"
+                        )
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="completed", status="completed"
+                        )
                     if file_cleanup["status"] == "pending":
                         return {
                             "status": "partial",
@@ -2235,6 +2274,19 @@ class MemoryGateway:
                         for item_id in set(target_ids) - remaining_ids
                     }
                     file_cleanup = await _verify_source_file_cleanup(removed_snapshot, owner_authorized.storage.data_root_directory)
+                    if not (remaining_ids & set(target_ids)) and file_cleanup["status"] == "verified":
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="source_deleted"
+                        )
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="evidence_reconciled"
+                        )
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="files_verified"
+                        )
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="completed", status="completed"
+                        )
                     if remaining_ids & set(target_ids):
                         return partial_result(
                             remaining_ids,
