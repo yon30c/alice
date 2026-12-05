@@ -389,6 +389,39 @@ async def _verify_source_file_cleanup(
     }
 
 
+async def _verify_dataset_relational_cleanup(dataset_id: UUID) -> None:
+    """Require every dataset-owned relational child to be gone after Cognee deletion."""
+    from sqlalchemy import select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.data.models import Data, Dataset, DatasetConfiguration
+    from cognee.modules.provenance.edge_evidence.models import ProvenanceEdgeEvidence
+    from cognee.modules.search.models.Query import Query
+    from cognee.modules.search.models.Result import Result
+    from cognee.modules.users.models import ACL, DatasetDatabase
+
+    checks = (
+        (Dataset, Dataset.id, "dataset"),
+        (Data, Data.dataset_id, "source records"),
+        (DatasetDatabase, DatasetDatabase.dataset_id, "storage metadata"),
+        (ACL, ACL.dataset_id, "ACL records"),
+        (DatasetConfiguration, DatasetConfiguration.dataset_id, "dataset configuration"),
+        (Query, Query.dataset_id, "query history"),
+        (Result, Result.dataset_id, "result history"),
+        (ProvenanceEdgeEvidence, ProvenanceEdgeEvidence.dataset_id, "edge evidence"),
+    )
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        for model, column, label in checks:
+            remaining = await session.scalar(
+                select(column).where(column == dataset_id).limit(1)
+            )
+            if remaining is not None:
+                raise MemoryGatewayError(
+                    f"Dataset deletion left relational {label} behind."
+                )
+
+
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -1422,6 +1455,12 @@ class MemoryGateway:
                         raise MemoryDatasetNotFoundError(
                             "The requested Alice-owned dataset does not exist."
                         )
+                    source_file_snapshot = await _snapshot_source_files(
+                        dataset_id,
+                        user,
+                        owner_authorized.context.tenant_id,
+                        locked_authorized.storage.data_root_directory,
+                    )
                     await _verify_dataset_auxiliary_attribution(
                         dataset_id, user, owner_authorized.context.tenant_id
                     )
@@ -1444,7 +1483,16 @@ class MemoryGateway:
 
                     from .memory_recovery import _remove_dropped_graph_files
                     _remove_dropped_graph_files(locked_authorized, dataset_id)
+                    await _verify_dataset_relational_cleanup(dataset_id)
+                    file_cleanup = await _verify_source_file_cleanup(source_file_snapshot)
 
+                if file_cleanup["status"] == "pending":
+                    return {
+                        "id": str(dataset_id),
+                        "name": dataset_name,
+                        "status": "partial",
+                        "source_file_cleanup": "pending",
+                    }
                 return {"id": str(dataset_id), "name": dataset_name, "status": "deleted"}
             except MemoryGatewayError:
                 raise
