@@ -436,19 +436,17 @@ class MemoryGateway:
                         .order_by(Dataset.name, Dataset.id)
                     )
                 ).scalars().all()
-                result = []
-                for dataset in datasets:
-                    authorized_dataset = await _authorize_dataset(dataset.id)
-                    if (
-                        authorized_dataset.context.service_user_id != user.id
-                        or authorized_dataset.context.tenant_id != owner_authorized.context.tenant_id
-                    ):
-                        raise MemoryGatewayError(
-                            "A listed dataset no longer matches Alice's authorized owner scope."
-                        )
-                    result.append(
-                        {"id": str(dataset.id), "name": dataset.name}
+            result = []
+            for dataset in datasets:
+                authorized_dataset = await _authorize_dataset(dataset.id)
+                if (
+                    authorized_dataset.context.service_user_id != user.id
+                    or authorized_dataset.context.tenant_id != owner_authorized.context.tenant_id
+                ):
+                    raise MemoryGatewayError(
+                        "A listed dataset no longer matches Alice's authorized owner scope."
                     )
+                result.append({"id": str(dataset.id), "name": dataset.name})
             return result
 
     async def create_dataset(self, dataset_name: str) -> dict[str, str]:
