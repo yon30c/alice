@@ -308,8 +308,14 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
     vector_path_valid = False
     if metadata and isinstance(metadata["vector_database_url"], str):
         try:
+            from .memory_paths import validate_memory_path
+
             vector_path_valid = (
-                Path(metadata["vector_database_url"]).resolve(strict=False)
+                validate_memory_path(
+                    metadata["vector_database_url"],
+                    system_root,
+                    expected_kind="directory",
+                )
                 == expected_vector
             )
         except (OSError, RuntimeError, ValueError):
@@ -714,10 +720,16 @@ async def _drop_dataset_derived_stores(
         )
 
     try:
-        actual_vector_path = Path(metadata.vector_database_url).resolve(strict=False)
+        from .memory_paths import validate_memory_path
+
+        actual_vector_path = validate_memory_path(
+            metadata.vector_database_url,
+            authorized.storage.system_root_directory,
+            expected_kind="directory",
+        )
     except (OSError, RuntimeError, ValueError):
         raise MemoryGatewayError(
-            "The dataset vector-store path could not be verified."
+            "The dataset vector-store path is symlinked or could not be verified."
         ) from None
     if actual_vector_path != expected_vector_path:
         raise MemoryGatewayError(
