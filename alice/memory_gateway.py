@@ -1175,6 +1175,27 @@ async def _recover_deleted_dataset_cleanup_intent(
 
 
 
+def _replacement_id_from_cleanup_intent(
+    record: dict[str, Any],
+    source_snapshot: dict[UUID, tuple[str, ...]],
+) -> UUID:
+    """Require a distinct, durable replacement ID before resuming source deletion."""
+    snapshot = record.get("source_snapshot")
+    if not isinstance(snapshot, dict):
+        raise MemoryGatewayError("The pending replacement snapshot is malformed.")
+    try:
+        replacement_id = UUID(str(snapshot.get("replacement_data_id")))
+    except (TypeError, ValueError):
+        raise MemoryGatewayError(
+            "The pending replacement intent does not identify a verifiable replacement item."
+        ) from None
+    if replacement_id in source_snapshot:
+        raise MemoryGatewayError(
+            "The recorded replacement item overlaps the source items scheduled for deletion."
+        )
+    return replacement_id
+
+
 async def _recover_replace_merge_cleanup_intent(
     record: dict[str, Any],
     user: Any,
@@ -1215,6 +1236,7 @@ async def _recover_replace_merge_cleanup_intent(
         ):
             raise MemoryGatewayError("The pending replacement source snapshot is ambiguous.")
         source_snapshot[data_id] = tuple(locations)
+    replacement_id = _replacement_id_from_cleanup_intent(record, source_snapshot)
 
     authorized = await _authorize_dataset(dataset_id)
     if authorized.context.service_user_id != user.id or authorized.context.tenant_id != tenant_id:
@@ -1244,6 +1266,21 @@ async def _recover_replace_merge_cleanup_intent(
         authorized = await _authorize_dataset(dataset_id)
         if authorized.context.service_user_id != user.id or authorized.context.tenant_id != tenant_id:
             raise MemoryGatewayError("The pending replacement authorization changed under lock.")
+        async with db_engine.get_async_session() as session:
+            replacement_row = await session.scalar(
+                select(Data.id).where(
+                    Data.id == replacement_id,
+                    Data.dataset_id == dataset_id,
+                    Data.owner_id == user.id,
+                    Data.tenant_id == tenant_id,
+                )
+            )
+        if replacement_row is None:
+            raise MemoryGatewayError(
+                "The recorded replacement item is no longer present in its authorized dataset; "
+                "the original source items were preserved."
+            )
+
         report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_id)
         components = report.get("components", {})
         if (
@@ -2854,6 +2891,7 @@ class MemoryGateway:
                     operation_kind="replace_merge",
                     source_snapshot={
                         "dataset_name": dataset_name,
+                        "replacement_data_id": str(replacement_id),
                         "items": [
                             {
                                 "data_id": str(item_id),
