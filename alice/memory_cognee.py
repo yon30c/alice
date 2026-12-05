@@ -71,6 +71,7 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
     denied_flags = (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
         "rolbypassrls", "has_role_memberships", "has_predefined_role_memberships",
+        "is_original_login_role",
         "is_implicit_database_owner", "can_create_schema",
         "can_create_temp_objects", "can_create_objects",
         "can_create_other_schema_objects", "owns_database", "owns_schema",
@@ -385,7 +386,8 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     role_result = await connection.execute(
         text(
             """
-            SELECT r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+            SELECT r.rolcanlogin, (current_user = session_user) AS is_original_login_role,
+                   r.rolsuper, r.rolcreatedb, r.rolcreaterole,
                    r.rolreplication, r.rolbypassrls,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_roles granted
@@ -585,7 +587,7 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                          )
                    ) AS can_execute_sensitive_system_functions
             FROM pg_catalog.pg_roles r
-            WHERE r.rolname = current_user
+            WHERE r.rolname = session_user
             """
         ),
         {"schema": schema},

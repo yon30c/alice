@@ -12,7 +12,7 @@ This document separates three PostgreSQL identities. They are not interchangeabl
 
 ## Shared deny policy
 
-All three roles must be dedicated login identities, with no direct or transitive role memberships (including predefined `pg_*` roles), no superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS, no implicit `pg_database_owner` membership, and no database ownership.
+All three roles must be dedicated login identities. The audit requires `current_user = session_user` and classifies the original login role (`session_user`), so a privileged login cannot mask itself by entering a less-privileged `SET ROLE` context. They must have no direct or transitive role memberships (including predefined `pg_*` roles), no superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS, no implicit `pg_database_owner` membership, and no database ownership.
 
 They must not own user schemas, relations, routines, extensions, languages or user-defined types. They must not have database `CREATE` or `TEMP`, schema `CREATE`, sequence access, large-object access, foreign-server or foreign-data-wrapper `USAGE`, tablespace `CREATE`, explicit parameter `SET`/ `ALTER SYSTEM` grants, or executable user-defined routines. Sensitive PostgreSQL file, configuration, backend-control and replication functions are denied. Read-only identities additionally have no effective table/column write privileges. The Cognee runtime identity is the sole exception to ordinary DML, and only the exact reviewed table/column tuples are permitted.
 

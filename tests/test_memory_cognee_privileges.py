@@ -157,6 +157,7 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
             "rolbypassrls": False,
             "has_role_memberships": False,
             "has_predefined_role_memberships": False,
+            "is_original_login_role": True,
             "is_implicit_database_owner": False,
             "can_create_schema": False,
             "can_create_temp_objects": False,

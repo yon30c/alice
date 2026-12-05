@@ -51,6 +51,7 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
         text(
             """
             SELECT
+                (current_user = session_user) AS is_original_login_role,
                 r.rolsuper,
                 r.rolcreatedb,
                 r.rolcreaterole,
@@ -143,7 +144,7 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
                 EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE pg_catalog.left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')) AS can_execute_user_defined_routines,
                 EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace AND p.proname IN ('pg_read_file','pg_read_binary_file','pg_ls_dir','pg_stat_file','pg_logdir_ls','pg_ls_logdir','pg_ls_waldir','pg_ls_archive_statusdir','pg_ls_tmpdir','pg_ls_logicalmapdir','pg_ls_logicalsnapdir','pg_ls_replslotdir','pg_ls_summariesdir','pg_write_file','pg_file_write','pg_file_rename','pg_file_unlink','pg_rotate_logfile','pg_reload_conf','pg_promote','pg_wal_replay_pause','pg_wal_replay_resume','pg_terminate_backend','pg_cancel_backend','pg_log_backend_memory_contexts','pg_create_restore_point','pg_switch_wal','pg_backup_start','pg_backup_stop','pg_start_backup','pg_stop_backup','pg_create_physical_replication_slot','pg_drop_replication_slot','pg_replication_slot_advance','pg_sync_replication_slots','pg_log_standby_snapshot') AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')) AS can_execute_sensitive_system_functions
             FROM pg_catalog.pg_roles r
-            WHERE r.rolname = current_user
+            WHERE r.rolname = session_user
             """
         ),
         {"schema": schema},
@@ -159,6 +160,7 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
         "rolreplication",
         "rolbypassrls",
         "has_role_memberships",
+        "is_original_login_role",
         "can_create_schema",
         "can_create_temp_objects",
         "can_create_objects_any_schema",

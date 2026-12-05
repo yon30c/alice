@@ -46,6 +46,7 @@ def _safe_role():
         "rolreplication": False,
         "rolbypassrls": False,
         "has_role_memberships": False,
+        "is_original_login_role": True,
         "can_create_schema": False,
         "can_create_temp_objects": False,
         "can_use_schema": True,

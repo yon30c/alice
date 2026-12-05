@@ -128,7 +128,8 @@ class EffectivePostgresRolePrivilegeTests(unittest.TestCase):
         return {
             "rolsuper": False, "rolcreatedb": False, "rolcreaterole": False,
             "rolreplication": False, "rolbypassrls": False,
-            "has_role_memberships": False, "can_create_schema": False,
+            "has_role_memberships": False, "is_original_login_role": True,
+            "can_create_schema": False,
             "can_create_temp_objects": False, "can_create_objects_any_schema": False,
             "can_write_existing_objects_any_schema": False,
             "can_write_column_privileges_any_schema": False,
