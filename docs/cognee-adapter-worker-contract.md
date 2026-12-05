@@ -43,3 +43,8 @@ No runtime enablement is permitted until all stages are implemented and the user
 See [Typed Cognee worker protocol design](cognee-typed-worker-protocol-design.md), [Cognee typed adapter operation matrix](cognee-typed-adapter-operation-matrix.md), and [Cognee 1.6.11 wheel provenance and worker protocol audit](cognee-1.6.11-wheel-provenance-and-worker-protocol.md). The current generic Ladybug query and LanceDB predicate/query-builder APIs remain transitional and must not be exposed to MemoryGateway or model-facing tools. They must be replaced by typed operations with worker-bound owner/tenant/dataset context, fixed query templates, enforced scope predicates, bounded inputs/results, structured errors and resumable exact-dataset deletion.
 
 The typed protocol is a prerequisite to adapter implementation/registration. Gateway runtime guards remain unchanged.
+
+
+## Minimal Gateway scope
+
+The current Gateway call paths and the smallest justified adapter surface are inventoried in [Cognee Gateway call-site inventory](cognee-gateway-callsite-inventory.md). Implement only methods traced from those pinned Cognee 1.6.11 entrypoints; the broader operation matrix is a source-derived candidate map, not a requirement to implement every optional interface method. Alice's own dataset provisioning, reorganization, repair, and deletion remain autonomous memory lifecycle operations and do not require human approval.
