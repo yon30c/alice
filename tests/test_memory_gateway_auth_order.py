@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import builtins
 import os
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -90,3 +92,26 @@ class MemoryGatewayAuthorizationOrderTests(unittest.IsolatedAsyncioTestCase):
             events,
             ["read_only_authorization", "cognee_runtime_import"],
         )
+
+
+class MemoryReconciliationImportOrderTests(unittest.TestCase):
+    def test_cognee_imports_are_not_executed_at_module_import_time(self):
+        source_path = (
+            Path(__file__).resolve().parents[1]
+            / "alice"
+            / "memory_reconciliation.py"
+        )
+        module = ast.parse(source_path.read_text(encoding="utf-8"))
+        top_level_cognee_imports = [
+            node
+            for node in module.body
+            if (
+                isinstance(node, ast.Import)
+                and any(alias.name.startswith("cognee") for alias in node.names)
+            )
+            or (
+                isinstance(node, ast.ImportFrom)
+                and (node.module or "").startswith("cognee")
+            )
+        ]
+        self.assertEqual(top_level_cognee_imports, [])

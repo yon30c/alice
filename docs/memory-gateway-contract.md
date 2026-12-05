@@ -817,3 +817,14 @@ The migration intentionally contains no runtime grant. The operator grant is sep
 ### Pending-intent behavior and retention
 
 The partial unique index allows at most one pending destructive lifecycle intent per owner/tenant/dataset. New destructive operations on that dataset first try to recover the existing intent; they stop if its state is ambiguous. If the only remaining condition is an exact zero-reference source file that Cognee may still claim, Alice preserves that file and reports partial. Non-destructive memory operations may continue in that narrow case; further destructive operations remain blocked until recovery can verify the file absent or shared. The runtime role cannot delete journal history. Any retention/archival policy for completed intents is an operator-controlled administrative task and must preserve auditability.
+
+
+### Recovery and reconciliation authorization-order audit
+
+The recovery entry points enter the gateway operation guard before reading the owner-scoped recovery inventory. Dataset rebuild and repair then resolve the Cognee service user and exact dataset scope, acquire Cognee's per-dataset lock, re-inspect the authoritative source inventory, and refresh dataset authorization before replacing derived stores. The recovery inspection itself uses only the dedicated read-only authorization connection; Cognee ORM and pipeline work uses the separate runtime engine.
+
+The derived-store reconciliation module now defers its Cognee source-reference import until after the operation guard, owner authorization, and exact dataset authorization have succeeded. While holding the per-dataset lock it revalidates both the service-user/tenant identity and exact dataset authorization before opening the graph/vector adapters. A changed identity or scope returns a blocked result without inspecting the stores.
+
+The public recovery wrapper imports the reconciliation module only after entering the guarded reconciliation function; importing the module itself no longer imports Cognee. The reconciliation audit remains read-only: unknown collections are classified as unverified and are never pruned or modified.
+
+This is a source-level call-path audit. No tests were run, and no deployed Cognee engine, PostgreSQL connection, or filesystem state was inspected.

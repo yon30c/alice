@@ -14,7 +14,6 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
-from cognee.infrastructure.databases.provenance.source_refs import parse_source_ref_key
 
 
 _COLLECTION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}\Z")
@@ -99,6 +98,10 @@ async def inspect_dataset_derived_consistency(
             raise MemoryGatewayError("The dataset authorization scope changed.")
 
         try:
+            # Cognee imports are deferred until the guard and exact scopes pass.
+            from cognee.infrastructure.databases.provenance.source_refs import (
+                parse_source_ref_key,
+            )
             from cognee.context_global_variables import set_database_global_context_variables
             from cognee.infrastructure.databases.cache.config import get_cache_config
             from cognee.infrastructure.databases.provenance.markers import (
@@ -120,6 +123,28 @@ async def inspect_dataset_derived_consistency(
                         "message": (
                             "La auditoría no comenzó porque la verificación del "
                             "dataset cambió antes de adquirir su bloqueo."
+                        ),
+                    }
+
+                locked_owner_authorized, locked_user = await _authorize_owner()
+                locked_dataset_authorized = await _authorize_dataset(dataset_id)
+                if (
+                    locked_user.id != user.id
+                    or locked_owner_authorized.context.tenant_id
+                    != _owner_authorized.context.tenant_id
+                    or locked_dataset_authorized.context.dataset_id != dataset_id
+                    or locked_dataset_authorized.authorization.dataset_id != dataset_id
+                    or locked_dataset_authorized.context.service_user_id != user.id
+                    or locked_dataset_authorized.context.tenant_id
+                    != _owner_authorized.context.tenant_id
+                ):
+                    return {
+                        "status": "blocked",
+                        **locked,
+                        "reconciliation": "authorization_changed_under_dataset_lock",
+                        "message": (
+                            "La auditoría se detuvo porque la identidad o el alcance "
+                            "del dataset cambió mientras esperaba su bloqueo."
                         ),
                     }
 
