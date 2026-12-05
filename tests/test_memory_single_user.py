@@ -28,6 +28,7 @@ class SingleUserIdentityResolutionTests(unittest.TestCase):
                 os.environ,
                 {
                     "ALICE_MEMORY_USER_ID": str(user_id),
+                    "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                     "SYSTEM_ROOT_DIRECTORY": str(system),
                     "DATA_ROOT_DIRECTORY": str(data),
                 },
@@ -73,6 +74,7 @@ class SingleUserIdentityResolutionTests(unittest.TestCase):
                 os.environ,
                 {
                     "ALICE_MEMORY_USER_ID": str(uuid4()),
+                    "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                     "SYSTEM_ROOT_DIRECTORY": str(linked),
                     "DATA_ROOT_DIRECTORY": str(data),
                 },
@@ -91,6 +93,7 @@ class SingleUserIdentityResolutionTests(unittest.TestCase):
                 os.environ,
                 {
                     "ALICE_MEMORY_USER_ID": str(uuid4()),
+                    "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                     "SYSTEM_ROOT_DIRECTORY": str(system),
                     "DATA_ROOT_DIRECTORY": str(data),
                 },
@@ -112,6 +115,7 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
                 os.environ,
                 {
                     "ALICE_MEMORY_USER_ID": str(user_id),
+                    "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                     "SYSTEM_ROOT_DIRECTORY": str(system),
                     "DATA_ROOT_DIRECTORY": str(data),
                 },
@@ -119,7 +123,7 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
             ):
                 identity = resolve_alice_memory_identity()
 
-        user = SimpleNamespace(id=user_id, is_active=True, is_superuser=False)
+        user = SimpleNamespace(id=user_id, email="alice-memory@example.invalid", is_active=True, is_superuser=False)
         get_user = AsyncMock(return_value=user)
         module_names = (
             "cognee",
@@ -154,6 +158,7 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
                 os.environ,
                 {
                     "ALICE_MEMORY_USER_ID": str(user_id),
+                    "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                     "SYSTEM_ROOT_DIRECTORY": str(system),
                     "DATA_ROOT_DIRECTORY": str(data),
                 },
@@ -163,12 +168,17 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
 
         for user in (
             SimpleNamespace(
-                id=user_id, is_active=True, is_superuser=False,
-                parent_user_id=uuid4(), roles=[],
+                id=user_id, email="alice-memory@example.invalid",
+                is_active=True, is_superuser=False, parent_user_id=uuid4(), roles=[],
             ),
             SimpleNamespace(
-                id=user_id, is_active=True, is_superuser=False,
-                parent_user_id=None, roles=[SimpleNamespace(name="admin")],
+                id=user_id, email="alice-memory@example.invalid",
+                is_active=True, is_superuser=False, parent_user_id=None,
+                roles=[SimpleNamespace(name="admin")],
+            ),
+            SimpleNamespace(
+                id=user_id, email="someone-else@example.invalid",
+                is_active=True, is_superuser=False, parent_user_id=None, roles=[],
             ),
         ):
             module_names = (
@@ -202,6 +212,7 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
                 os.environ,
                 {
                     "ALICE_MEMORY_USER_ID": str(user_id),
+                    "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                     "SYSTEM_ROOT_DIRECTORY": str(system),
                     "DATA_ROOT_DIRECTORY": str(data),
                 },
@@ -209,7 +220,10 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
             ):
                 identity = resolve_alice_memory_identity()
 
-        user = SimpleNamespace(id=user_id, is_active=True, is_superuser=True)
+        user = SimpleNamespace(
+            id=user_id, email="alice-memory@example.invalid",
+            is_active=True, is_superuser=True,
+        )
         module_names = (
             "cognee",
             "cognee.modules",
