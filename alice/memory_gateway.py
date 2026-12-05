@@ -34,7 +34,20 @@ _ALLOWED_DATASET_PERMISSIONS = ("read", "write", "delete")
 
 @asynccontextmanager
 async def _memory_operation_guard():
-    """Serialize all Alice memory lifecycle work across processes."""
+    """Authorize the owner before opening Cognee's runtime database connection.
+
+    The initial owner check uses only ALICE_MEMORY_DATABASE_URL and its
+    dedicated read-only role. The Cognee runtime engine is not imported or
+    touched unless that authorization succeeds. Callers revalidate the owner
+    and, where applicable, the exact dataset after acquiring this lock.
+    """
+    try:
+        await asyncio.to_thread(authorize_memory_scope)
+    except Exception:
+        raise MemoryGatewayError(
+            "Alice's private memory owner scope is not configured or authorized."
+        ) from None
+
     async with _MEMORY_OPERATION_LOCK:
         from sqlalchemy import text
         from cognee.infrastructure.databases.relational import get_relational_engine
