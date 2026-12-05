@@ -121,6 +121,7 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
         or not isinstance(actual_email, str)
         or actual_email.lower() != expected_email
         or getattr(user, "is_active", None) is not True
+        or getattr(user, "is_verified", None) is not True
         or getattr(user, "is_superuser", None) is not False
         or getattr(user, "parent_user_id", None) is not None
         or has_admin_role
