@@ -56,6 +56,20 @@ def _load_and_validate_environment():
             "Set ENABLE_AUTO_MIGRATIONS=false; this command never runs migrations."
         )
 
+    # Pin provisioning to the approved production PostgreSQL target. This allowlist
+    # prevents accidental creation in the disposable :55432 smoke database.
+    production_db = {
+        "DB_HOST": {"127.0.0.1", "localhost"},
+        "DB_PORT": {"5432"},
+        "DB_NAME": {"alice"},
+        "DB_USERNAME": {"alice_app"},
+    }
+    for setting, allowed in production_db.items():
+        if os.environ.get(setting, "") not in allowed:
+            raise ProvisioningError(
+                f"{setting} does not identify the approved production database."
+            )
+
     if (
         os.environ.get("LLM_PROVIDER", "").lower() != "ollama"
         or os.environ.get("EMBEDDING_PROVIDER", "").lower() != "ollama"
@@ -76,6 +90,17 @@ def _load_and_validate_environment():
 
     system_root = _required("SYSTEM_ROOT_DIRECTORY")
     data_root = _required("DATA_ROOT_DIRECTORY")
+    production_root = Path("/srv/alice/cognee").resolve()
+    for setting, value in (
+        ("SYSTEM_ROOT_DIRECTORY", system_root),
+        ("DATA_ROOT_DIRECTORY", data_root),
+    ):
+        try:
+            Path(value).resolve(strict=True).relative_to(production_root)
+        except (OSError, ValueError):
+            raise ProvisioningError(
+                f"{setting} must be an existing directory inside /srv/alice/cognee."
+            ) from None
     storage = MemoryStorageTarget(
         graph_provider="ladybug",
         graph_handler="ladybug",
@@ -104,6 +129,7 @@ def _validate_user(user, email: str) -> UUID:
     if (
         getattr(user, "email", None) != email
         or getattr(user, "is_active", None) is not True
+        or getattr(user, "is_verified", None) is not True
         or getattr(user, "is_superuser", None) is not False
         or getattr(user, "parent_user_id", None) is not None
     ):
