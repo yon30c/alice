@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from .memory_storage import MemoryStorageTarget
-from .memory_paths import UnsafeMemoryPathError, validate_memory_root
+from .memory_paths import validate_memory_root
 
 
 class AliceMemoryIdentityError(RuntimeError):
@@ -45,7 +45,7 @@ def _read_root(name: str) -> str:
         raise AliceMemoryIdentityError(f"Required setting {name} must be absolute.")
     try:
         return str(validate_memory_root(path))
-    except (OSError, RuntimeError, ValueError, UnsafeMemoryPathError):
+    except (OSError, RuntimeError, ValueError):
         raise AliceMemoryIdentityError(f"Required setting {name} is not a safe directory.") from None
 
 
