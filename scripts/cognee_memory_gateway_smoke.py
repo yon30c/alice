@@ -53,11 +53,15 @@ def _require_smoke_environment() -> Path:
 
     resolved_env_file = resolve_env_file()
     if resolved_env_file is None or Path(resolved_env_file) != env_file:
-        raise RuntimeError("Cognee did not load the explicitly selected smoke environment file.")
+        raise RuntimeError(
+            "Cognee did not load the explicitly selected smoke environment file."
+        )
 
     if os.environ.get("DB_PROVIDER", "").lower() != "postgres":
         raise RuntimeError("The disposable check requires PostgreSQL relational metadata.")
-    if os.environ.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() not in {"true", "1", "yes"}:
+    if os.environ.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() not in {
+        "true", "1", "yes"
+    }:
         raise RuntimeError("Cognee backend access control must be enabled.")
     if os.environ.get("ENABLE_AUTO_MIGRATIONS", "").lower() not in {"false", "0", "no"}:
         raise RuntimeError("Cognee automatic migrations must be disabled.")
@@ -115,16 +119,22 @@ async def _run() -> None:
 
         items = await gateway.list_memory_items(dataset_id)
         if len(items) != 1:
-            raise RuntimeError("The new disposable dataset does not contain exactly one item.")
+            raise RuntimeError(
+                "The new disposable dataset does not contain exactly one item."
+            )
         data_id = UUID(items[0]["id"])
         source = await gateway.get_memory_item(dataset_id, data_id)
         if source.get("content") != original_text:
             raise RuntimeError("The stored source text did not match the original input.")
         print("PASS: list and read")
 
-        updated = await gateway.update_memory_item(dataset_id, data_id, replacement_text)
+        updated = await gateway.update_memory_item(
+            dataset_id, data_id, replacement_text
+        )
         if updated.get("status") not in {"incremental", "unchanged", "full_rebuild"}:
-            raise RuntimeError("Cognee did not confirm a successful source-item update.")
+            raise RuntimeError(
+                "Cognee did not confirm a successful source-item update."
+            )
         if updated.get("data_id") != str(data_id):
             raise RuntimeError("The update did not preserve the original source-item ID.")
 
@@ -176,7 +186,10 @@ def main() -> int:
     try:
         asyncio.run(_run())
     except Exception as error:
-        print(f"FAIL: disposable MemoryGateway check ({type(error).__name__}).", file=sys.stderr)
+        print(
+            f"FAIL: disposable MemoryGateway check ({type(error).__name__}).",
+            file=sys.stderr,
+        )
         print("No production identity or dataset is eligible for this script.", file=sys.stderr)
         return 1
 
