@@ -790,12 +790,19 @@ The gateway now records item-forget intent before Cognee deletion and records so
 After applying the migration with the intended schema on `search_path`, an administrator must grant the Cognee runtime login exactly:
 
 ```sql
-GRANT SELECT, INSERT, UPDATE, DELETE
+GRANT SELECT ON TABLE <configured_schema>.alice_memory_cleanup_intents
+TO <alice_cognee_runtime_role>;
+GRANT INSERT (
+    operation_id, owner_id, tenant_id, dataset_id, operation_kind, phase,
+    status, source_snapshot, storage_snapshot, revision, created_at, updated_at
+) ON TABLE <configured_schema>.alice_memory_cleanup_intents
+TO <alice_cognee_runtime_role>;
+GRANT UPDATE (phase, status, revision, updated_at, last_error)
 ON TABLE <configured_schema>.alice_memory_cleanup_intents
 TO <alice_cognee_runtime_role>;
 ```
 
-Replace both placeholders with the deployment's reviewed schema and exact runtime role identifier. Do not grant ownership, DDL, TRUNCATE, REFERENCES, TRIGGER, sequence, or schema CREATE privileges. The runtime identity preflight compares effective privileges against this exact DML tuple and rejects extra access. The separate `ALICE_MEMORY_DATABASE_URL` authorization role remains read-only and is not granted journal writes.
+Replace both placeholders with the deployment's reviewed schema and exact runtime role identifier. Do not grant DELETE, table-wide INSERT/UPDATE, ownership, DDL, TRUNCATE, REFERENCES, TRIGGER, sequence, or schema CREATE privileges. The runtime identity preflight compares effective privileges against this exact DML tuple and rejects extra access. The separate `ALICE_MEMORY_DATABASE_URL` authorization role remains read-only and is not granted journal writes.
 
 
 The migration intentionally contains no runtime grant. The operator grant is separate and exact; the preflight will reject an absent table or a runtime role whose effective privileges differ from the reviewed DML allowlist. The authorization connection configured by `ALICE_MEMORY_DATABASE_URL` remains a distinct read-only role.

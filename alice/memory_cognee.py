@@ -27,28 +27,42 @@ class CogneeStorageConfigurationError(RuntimeError):
 
 
 # Minimum effective PostgreSQL DML required by the reviewed Alice memory
-# lifecycle, including autonomous creation and deletion of Alice-owned datasets.
-# Table-wide and column-level reads are explicit; writes use the closed matrix.
+# lifecycle. Column-level write grants are used for the Alice journal so its
+# owner/tenant/dataset identity and source snapshots cannot be rewritten.
+# (table, table_select, select_columns, table_insert, insert_columns,
+#  table_update, update_columns, table_delete)
 _RUNTIME_TABLE_PRIVILEGES = (
-    # (table, table_select, column_select, insert, update, delete)
-    ("users", True, (), False, False, False),
-    ("principals", True, (), False, False, False),
-    ("tenants", True, (), False, False, False),
-    ("user_tenants", True, (), False, False, False),
-    ("user_roles", True, (), False, False, False),
-    ("roles", True, (), False, False, False),
-    ("principal_capabilities", True, (), False, False, False),
-    ("datasets", True, (), True, False, True),
-    ("dataset_database", True, (), True, False, False),
-    ("acls", True, (), True, False, True),
-    ("permissions", True, (), False, False, False),
-    ("data", True, (), True, True, True),
-    ("pipeline_runs", True, (), True, True, False),
-    ("provenance_edge_evidence", True, (), True, True, True),
-    ("queries", False, ("dataset_id", "user_id"), False, False, True),
-    ("results", False, ("dataset_id", "user_id"), False, False, True),
-    ("dataset_configurations", True, (), False, False, True),
-    ("alice_memory_cleanup_intents", True, (), True, True, True),
+    ("users", True, (), False, (), False, (), False),
+    ("principals", True, (), False, (), False, (), False),
+    ("tenants", True, (), False, (), False, (), False),
+    ("user_tenants", True, (), False, (), False, (), False),
+    ("user_roles", True, (), False, (), False, (), False),
+    ("roles", True, (), False, (), False, (), False),
+    ("principal_capabilities", True, (), False, (), False, (), False),
+    ("datasets", True, (), True, (), False, (), True),
+    ("dataset_database", True, (), True, (), False, (), False),
+    ("acls", True, (), True, (), False, (), True),
+    ("permissions", True, (), False, (), False, (), False),
+    ("data", True, (), True, (), True, (), True),
+    ("pipeline_runs", True, (), True, (), True, (), False),
+    ("provenance_edge_evidence", True, (), True, (), True, (), True),
+    ("queries", False, ("dataset_id", "user_id"), False, (), False, (), True),
+    ("results", False, ("dataset_id", "user_id"), False, (), False, (), True),
+    ("dataset_configurations", True, (), False, (), False, (), True),
+    (
+        "alice_memory_cleanup_intents",
+        True,
+        (),
+        False,
+        (
+            "operation_id", "owner_id", "tenant_id", "dataset_id",
+            "operation_kind", "phase", "status", "source_snapshot",
+            "storage_snapshot", "revision", "created_at", "updated_at",
+        ),
+        False,
+        ("phase", "status", "revision", "updated_at", "last_error"),
+        False,
+    ),
 )
 
 
@@ -430,17 +444,23 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
     values = ", ".join(
         f"('{name}', {'TRUE' if table_select else 'FALSE'}, "
         f"ARRAY[{', '.join(repr(column) for column in select_columns)}]::text[], "
-        f"{'TRUE' if insert else 'FALSE'}, {'TRUE' if update else 'FALSE'}, "
+        f"{'TRUE' if insert else 'FALSE'}, "
+        f"ARRAY[{', '.join(repr(column) for column in insert_columns)}]::text[], "
+        f"{'TRUE' if update else 'FALSE'}, "
+        f"ARRAY[{', '.join(repr(column) for column in update_columns)}]::text[], "
         f"{'TRUE' if delete else 'FALSE'})"
-        for name, table_select, select_columns, insert, update, delete
-        in _RUNTIME_TABLE_PRIVILEGES
+        for (
+            name, table_select, select_columns, insert, insert_columns,
+            update, update_columns, delete
+        ) in _RUNTIME_TABLE_PRIVILEGES
     )
     privilege_result = await connection.execute(
         text(
             f"""
             WITH expected(
                 table_name, want_table_select, want_select_columns,
-                want_insert, want_update, want_delete
+                want_insert, want_insert_columns, want_update,
+                want_update_columns, want_delete
             ) AS (
                 VALUES {values}
             )
@@ -470,6 +490,20 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                        AS can_update,
                    COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'DELETE'), FALSE)
                        AS can_delete,
+                   NOT EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.unnest(e.want_insert_columns) AS required(column_name)
+                       WHERE NOT pg_catalog.has_column_privilege(
+                           current_user, c.oid, required.column_name, 'INSERT'
+                       )
+                   ) AS has_required_column_insert,
+                   NOT EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.unnest(e.want_update_columns) AS required(column_name)
+                       WHERE NOT pg_catalog.has_column_privilege(
+                           current_user, c.oid, required.column_name, 'UPDATE'
+                       )
+                   ) AS has_required_column_update,
                    COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE'), FALSE)
                        AS can_truncate,
                    COALESCE(pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES'), FALSE)
@@ -480,14 +514,22 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
                        SELECT 1 FROM pg_catalog.pg_attribute a
                        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
                          AND (
-                           (pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
-                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT'))
+                           (
+                             pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'INSERT')
+                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT')
+                             AND NOT (a.attname = ANY(e.want_insert_columns))
+                           )
                            OR
-                           (pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
-                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE'))
+                           (
+                             pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'UPDATE')
+                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE')
+                             AND NOT (a.attname = ANY(e.want_update_columns))
+                           )
                            OR
-                           (pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
-                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES'))
+                           (
+                             pg_catalog.has_column_privilege(current_user, c.oid, a.attnum, 'REFERENCES')
+                             AND NOT pg_catalog.has_table_privilege(current_user, c.oid, 'REFERENCES')
+                           )
                          )
                    ) AS has_column_write
             FROM expected e
@@ -502,9 +544,10 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
 
     if len(privilege_rows) != len(_RUNTIME_TABLE_PRIVILEGES):
         raise CogneeDatabaseIdentityError("Cognee runtime table privilege inventory is incomplete.")
-    for row, (_, want_table_select, _, want_insert, want_update, want_delete) in zip(
-        privilege_rows, _RUNTIME_TABLE_PRIVILEGES, strict=True
-    ):
+    for row, (
+        _, want_table_select, _, want_insert, insert_columns,
+        want_update, update_columns, want_delete
+    ) in zip(privilege_rows, _RUNTIME_TABLE_PRIVILEGES, strict=True):
         actual = (
             bool(row["can_select"]),
             bool(row["can_insert"]),
@@ -522,6 +565,8 @@ async def _verify_runtime_role_privileges(connection: Any, schema: str) -> None:
             or bool(row["has_column_write"])
             or row["has_required_column_select"] is not True
             or bool(row["has_unexpected_column_select"])
+            or row["has_required_column_insert"] is not True
+            or row["has_required_column_update"] is not True
         ):
             raise CogneeDatabaseIdentityError(
                 "Cognee runtime role does not match the reviewed table DML allowlist."
