@@ -713,3 +713,24 @@ Do not patch upstream behavior by setting more environment variables: the review
 A custom graph adapter may reuse reviewed upstream query and mutation methods, but it must override initialization and error recovery rather than call upstream `_initialize_connection()` or `_ensure_schema()`. A custom vector adapter must override the missing-collection write path and validate the existing database path before connecting. Exact integration points and registry lifecycle must be verified before code is written.
 
 No host command, Cognee operation, network request from Alice, schema change, extension installation, migration or test execution was performed by this source review. The adapter design remains unimplemented and the MemoryGateway remains blocked from activation.
+
+
+## Adapter registry and injection-point trace
+
+The pinned source provides first-class registries that are checked before the built-in provider branches:
+
+| Layer | Registry / registration function | Runtime effect |
+|---|---|---|
+| Graph adapter | `graph.supported_databases.supported_databases` / `use_graph_adapter(name, adapter)` | `_create_graph_engine()` selects a registered adapter before the built-in Ladybug branch |
+| Vector adapter | `vector.supported_databases.supported_databases` / `use_vector_adapter(name, adapter)` | `_create_vector_engine()` selects a registered adapter before the built-in LanceDB branch |
+| Dataset handler | `supported_dataset_database_handlers` / `use_dataset_database_handler(name, handler, provider)` | Dataset metadata routes graph and vector through independently registered handler keys |
+
+Registering Alice adapters under the existing `ladybug` and `lancedb` keys should preserve persisted provider and handler names. This avoids changing the database configuration contract and avoids a fork of Cognee's engine factories. The dataset handler registry is separate from the engine registries; all three registrations must be installed before the first dataset handler lookup or graph/vector engine resolution.
+
+The registries are mutable process-global dictionaries. The installer therefore needs strict idempotence and conflict detection: accept only the expected Alice adapter or the exact stock adapter being replaced, reject an unknown pre-existing override, and never silently overwrite another extension. The installer must run after Cognee's registry modules are loaded but before any engine/handler cache can resolve an instance. Tests must prove both startup order and that all relevant factory routes select the Alice adapters.
+
+The current Alice gateway's `_verify_active_memory_store()` requires exact upstream type names and modules for `LadybugAdapter` and `LanceDBAdapter`. That guard must evolve with the adapter implementation: require inheritance from the exact pinned upstream base class, a versioned Alice runtime marker, and the existing explicit provenance/deletion capability set. Class-name checks alone or arbitrary duck typing are insufficient.
+
+A registry-based subclass is the preferred integration route, but it is only an injection mechanism. It does not itself neutralize upstream side effects. The graph subclass must avoid the upstream initialization, schema creation, WAL deletion, migration and directory-creation paths; the vector subclass must reject missing collections and prove that opening a pre-existing local store cannot create a new one. Alice dataset handlers must preserve per-dataset metadata and naming while enforcing canonical paths and preventing ordinary access from creating owner directories.
+
+No code, registry, Cognee installation, database, or runtime state was changed during this audit. No tests were executed.

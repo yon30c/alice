@@ -890,3 +890,24 @@ This adapter boundary must preserve the existing MemoryGateway owner/tenant/data
 The exact Ladybug catalog queries and bundled-extension resolution must be tested against the installed pinned Ladybug build before implementation is accepted. LanceDB's local open semantics and the exact collection inventory must likewise be verified against the pinned LanceDB version. Do not infer either from a different Cognee release or its current default branch.
 
 **Status:** source-level blockers confirmed; no adapter patch, provider change, host configuration, database change or runtime operation was performed. This is a design gate, not a claim that the embedded backend is ready.
+
+
+
+## Cognee adapter-registry integration audit — pinned 1.6.11
+
+The pinned Cognee source exposes supported extension registries for both embedded engines:
+
+- `cognee.infrastructure.databases.graph.supported_databases.supported_databases`, populated through `use_graph_adapter(name, adapter)`.
+- `cognee.infrastructure.databases.vector.supported_databases.supported_databases`, populated through `use_vector_adapter(name, adapter)`.
+
+Both engine factories check these registries **before** their built-in provider branches. A runtime registration under the existing provider keys `ladybug` and `lancedb` can therefore intercept the normal factories without changing persisted provider names, environment configuration, or Cognee source. The factories pass the ordinary connection arguments to the registered adapter classes.
+
+Dataset routing is a separate registry: `supported_dataset_database_handlers`, populated through `use_dataset_database_handler(name, handler, provider)`. Its keys are persisted in each `DatasetDatabase` row and resolved independently for graph and vector. The stock `ladybug` and `lancedb` handlers are registered there. An Alice handler can replace those entries before dataset creation or engine resolution, preserving the existing persisted handler names while enforcing Alice's path and directory policy.
+
+This is a viable upstream extension point, not yet a safe runtime implementation. Registration is process-global and mutable. Alice must install it exactly once, before the first dataset handler or graph/vector engine is resolved; verify that any pre-existing registry entry is either the expected Alice class or the known upstream class; reject unexpected third-party overrides; and ensure no alternate engine path bypasses the registry. Installation must be idempotent and covered by startup-order tests.
+
+The current `_verify_active_memory_store()` deliberately checks the exact upstream adapter type and module. Alice-owned subclasses will not pass that check unchanged. The verifier must be revised to require the expected upstream base class plus an explicit, versioned Alice runtime-adapter marker and the existing method/capability contract. It must not accept an arbitrary duck-typed object or rely on class names alone.
+
+The dataset handler registry also imports its stock handler mapping as a module-level dictionary. Alice registration must occur after that mapping is loaded and before any handler lookup; it must not modify Cognee's installed package files. The custom handlers must preserve the current per-dataset database naming and metadata contract while avoiding implicit owner-directory creation during ordinary access.
+
+**Decision:** prefer Alice-owned subclasses registered through Cognee's official registries over a Cognee fork or monkey-patching engine factory functions. This is the narrowest integration route found in the pinned source. It does not waive the remaining work: graph initialization, extension loading, LanceDB connection semantics, missing-collection behavior, dataset lifecycle, and exact path verification still require implementation and version-pinned tests. No registry was modified and no runtime adapter was installed during this audit.
