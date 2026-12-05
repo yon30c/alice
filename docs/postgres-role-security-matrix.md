@@ -12,9 +12,11 @@ This document separates three PostgreSQL identities. They are not interchangeabl
 
 ## Shared deny policy
 
-All three roles must be dedicated login identities. The audit requires `current_user = session_user` and classifies the original login role (`session_user`), so a privileged login cannot mask itself by entering a less-privileged `SET ROLE` context. They must have no direct or transitive role memberships (including predefined `pg_*` roles), no superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS, no implicit `pg_database_owner` membership, and no database ownership.
+All three roles must be dedicated login identities. The audit requires `current_user = session_user` and classifies the original login role (`session_user`), so a privileged login cannot mask itself by entering a less-privileged `SET ROLE` context. The original-login identity check is a required identity invariant, not a forbidden privilege: `current_user = session_user` must evaluate to true, and a connection operating after `SET ROLE` is rejected. The audit classifies the original login role (`session_user`) so a privileged login cannot mask itself by entering a less-privileged role context. They must have no direct or transitive role memberships (including predefined `pg_*` roles), no superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS, no implicit `pg_database_owner` membership, and no database ownership.
 
 They must not own user schemas, relations, routines, extensions, languages or user-defined types. They must not have database `CREATE` or `TEMP`, schema `CREATE`, sequence access, large-object access, foreign-server or foreign-data-wrapper `USAGE`, tablespace `CREATE`, explicit parameter `SET`/ `ALTER SYSTEM` grants, or executable user-defined routines. Sensitive PostgreSQL file, configuration, backend-control and replication functions are denied. Read-only identities additionally have no effective table/column write privileges. The Cognee runtime identity is the sole exception to ordinary DML, and only the exact reviewed table/column tuples are permitted.
+
+The `is_original_login_role` observation must be true for all three identities; it is not itself an elevation flag. Treating a true value as forbidden would reject every correctly authenticated direct-login session and contradict the identity invariant above.
 
 The audits use PostgreSQL 15+ because the parameter privilege catalog and `has_parameter_privilege()` are required. Older servers fail closed; do not weaken the checks to preserve compatibility.
 

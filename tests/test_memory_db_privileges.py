@@ -112,7 +112,6 @@ class ReadOnlyMemoryRolePrivilegeTests(unittest.TestCase):
             "can_write_column_privileges_any_schema",
             "can_advance_sequences_any_schema",
             "can_execute_security_definer",
-            "is_original_login_role",
             "owns_database",
             "is_implicit_database_owner",
             "owns_schema",

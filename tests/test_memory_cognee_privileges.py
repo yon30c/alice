@@ -189,9 +189,14 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
     def test_minimum_runtime_role_is_accepted(self) -> None:
         self.assertFalse(_runtime_role_has_forbidden_privileges(self.baseline()))
 
+    def test_original_login_identity_is_required(self) -> None:
+        observed = self.baseline()
+        observed["is_original_login_role"] = False
+        self.assertTrue(_runtime_role_has_forbidden_privileges(observed))
+
     def test_every_elevated_or_out_of_scope_flag_is_rejected(self) -> None:
         for key in self.baseline():
-            if key in {"rolcanlogin", "can_use_schema"}:
+            if key in {"rolcanlogin", "can_use_schema", "is_original_login_role"}:
                 continue
             with self.subTest(privilege=key):
                 observed = self.baseline()

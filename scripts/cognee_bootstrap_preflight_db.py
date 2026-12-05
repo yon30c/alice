@@ -181,32 +181,24 @@ def read_only_postgres_connection(database_url: str) -> Iterator[Connection]:
 
 def _role_has_privileges(role: dict[str, object]) -> bool:
     """Return true when the preflight login has any reviewed elevation or write path."""
-    return any(bool(role.get(key)) for key in (
+    denied_flags = (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
-        "rolbypassrls", "has_role_memberships", "is_original_login_role", "can_create_schema",
+        "rolbypassrls", "has_role_memberships", "can_create_schema",
         "can_create_temp_objects", "can_create_objects_any_schema",
         "can_write_existing_objects_any_schema", "can_write_column_privileges_any_schema",
         "can_advance_sequences_any_schema", "can_execute_security_definer",
-        "owns_database",
-        "is_implicit_database_owner",
-        "owns_schema",
-        "owns_table",
-        "owns_routine",
-        "owns_extension",
-        "owns_language",
-        "owns_type",
-        "can_alter_system_parameters",
-        "can_set_parameter_privileges",
-        "can_set_sensitive_parameters",
-        "has_foreign_data_wrapper_usage",
-        "has_tablespace_create",
-        "has_foreign_server_usage",
-        "has_large_object_access",
-        "can_execute_large_object_functions",
-        "can_execute_user_defined_routines",
+        "owns_database", "is_implicit_database_owner", "owns_schema",
+        "owns_table", "owns_routine", "owns_extension", "owns_language",
+        "owns_type", "can_alter_system_parameters", "can_set_parameter_privileges",
+        "can_set_sensitive_parameters", "has_foreign_data_wrapper_usage",
+        "has_tablespace_create", "has_foreign_server_usage", "has_large_object_access",
+        "can_execute_large_object_functions", "can_execute_user_defined_routines",
         "can_execute_sensitive_system_functions",
-    ))
-
+    )
+    return (
+        role.get("is_original_login_role") is not True
+        or any(bool(role.get(key)) for key in denied_flags)
+    )
 
 def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckResult, ...]:
     """Verify effective PostgreSQL privileges, ownership, parameter and code-loading boundaries."""

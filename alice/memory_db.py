@@ -304,7 +304,6 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
         "rolreplication",
         "rolbypassrls",
         "has_role_memberships",
-        "is_original_login_role",
         "can_create_schema",
         "can_create_temp_objects",
         "can_create_objects_any_schema",
@@ -334,6 +333,11 @@ def _validate_read_only_role(connection: Connection, schema: str) -> None:
     if any(bool(role[name]) for name in privileged_flags):
         raise MemoryDatabaseError(
             "The PostgreSQL role has elevated or effective write privileges."
+        )
+
+    if role.get("is_original_login_role") is not True:
+        raise MemoryDatabaseError(
+            "The PostgreSQL connection is not operating as its original login role."
         )
 
     if not bool(role["can_use_schema"]):

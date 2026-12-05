@@ -158,8 +158,15 @@ class EffectivePostgresRolePrivilegeTests(unittest.TestCase):
     def test_select_only_role_passes(self) -> None:
         self.assertFalse(_role_has_privileges(self.baseline()))
 
+    def test_original_login_identity_is_required(self) -> None:
+        observed = self.baseline()
+        observed["is_original_login_role"] = False
+        self.assertTrue(_role_has_privileges(observed))
+
     def test_every_effective_privilege_category_fails_closed(self) -> None:
         for key in self.baseline():
+            if key == "is_original_login_role":
+                continue
             with self.subTest(privilege=key):
                 observed = self.baseline()
                 observed[key] = True

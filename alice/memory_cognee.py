@@ -71,7 +71,6 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
     denied_flags = (
         "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
         "rolbypassrls", "has_role_memberships", "has_predefined_role_memberships",
-        "is_original_login_role",
         "is_implicit_database_owner", "can_create_schema",
         "can_create_temp_objects", "can_create_objects",
         "can_create_other_schema_objects", "owns_database", "owns_schema",
@@ -87,6 +86,7 @@ def _runtime_role_has_forbidden_privileges(role: dict[str, object]) -> bool:
     return (
         role.get("rolcanlogin") is not True
         or role.get("can_use_schema") is not True
+        or role.get("is_original_login_role") is not True
         or any(bool(role.get(name)) for name in denied_flags)
     )
 
