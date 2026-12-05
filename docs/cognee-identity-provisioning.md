@@ -37,7 +37,7 @@ The private file selected by COGNEE_ENV_FILE must contain the production Cognee 
 - ALICE_COGNEE_USER_EMAIL=alice-memory@example.invalid;
 - ALICE_MEMORY_USER_ID after the first successful creation.
 
-The script checks the selected environment file, PostgreSQL provider, backend access control, disabled automatic migrations, local Ollama endpoints and native local storage configuration. It does not create directories, run migrations, create datasets, alter ACLs, or modify server services. The PostgreSQL schema must already be migrated to the pinned Cognee version by a separately approved administrative action.
+The script and runtime helper require COGNEE_ENV_FILE to point to the exact absolute private environment file; they do not rely on Cognee's working-directory search. They check the PostgreSQL provider, backend access control, disabled automatic migrations, local Ollama endpoints and native local storage configuration. It does not create directories, run migrations, create datasets, alter ACLs, or modify server services. The PostgreSQL schema must already be migrated to the pinned Cognee version by a separately approved administrative action.
 
 ## Operator procedure
 
