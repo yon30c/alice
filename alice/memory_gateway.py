@@ -101,7 +101,7 @@ class MemoryGateway:
     """Expose bounded personal-memory operations for Alice's one Cognee user."""
 
     async def list_datasets(self) -> list[dict[str, str]]:
-        _identity, user = await _authorize_owner()
+        _, user = await _authorize_owner()
         datasets = await _authorized_datasets(user, "read")
         return [
             {"id": str(dataset.id), "name": dataset.name}
@@ -114,7 +114,7 @@ class MemoryGateway:
             raise MemoryGatewayError("Memory text must contain 1–8000 characters.")
         name = _validate_dataset_name(dataset_name)
 
-        _identity, user = await _authorize_owner()
+        _, user = await _authorize_owner()
         try:
             import cognee
 
@@ -159,7 +159,7 @@ class MemoryGateway:
         if type(top_k) is not int or not 1 <= top_k <= 10:
             raise MemoryGatewayError("Memory result limit must be between 1 and 10.")
 
-        _identity, user = await _authorize_owner()
+        _, user = await _authorize_owner()
         try:
             if dataset_ref is None:
                 datasets = await _authorized_datasets(user, "read")
@@ -209,7 +209,7 @@ class MemoryGateway:
         """List source-item metadata within a Cognee-authorized dataset."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise MemoryGatewayError("Memory item limit must be between 1 and 100.")
-        _identity, user = await _authorize_owner()
+        _, user = await _authorize_owner()
         dataset_id, _ = await _resolve_authorized_dataset(user, dataset_ref, "read")
         try:
             from sqlalchemy import select
@@ -352,7 +352,7 @@ class MemoryGateway:
         """Forget one exact source item through Cognee's native API."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
-        _identity, user = await _authorize_owner()
+        _, user = await _authorize_owner()
         dataset_id, dataset_name = await _resolve_authorized_dataset(
             user, dataset_ref, "delete"
         )
@@ -378,7 +378,7 @@ class MemoryGateway:
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Delete one dataset Alice is authorized to delete through Cognee."""
-        _identity, user = await _authorize_owner()
+        _, user = await _authorize_owner()
         dataset_id, dataset_name = await _resolve_authorized_dataset(
             user, dataset_ref, "delete"
         )
