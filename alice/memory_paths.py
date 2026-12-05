@@ -11,6 +11,33 @@ class UnsafeMemoryPathError(ValueError):
     """A memory path cannot be proven to stay inside its configured root."""
 
 
+def validate_memory_root(root: str | Path) -> Path:
+    """Return an absolute normalized directory path after rejecting symlinks in every component."""
+    try:
+        candidate = Path(os.path.normpath(os.fspath(root)))
+        if not candidate.is_absolute() or len(candidate.parts) < 2:
+            raise UnsafeMemoryPathError("The configured memory root must be a dedicated absolute directory.")
+
+        current = Path(candidate.anchor)
+        for index, part in enumerate(candidate.parts[1:]):
+            current = current / part
+            try:
+                mode = current.lstat().st_mode
+            except (OSError, RuntimeError):
+                raise UnsafeMemoryPathError("The configured memory root is inaccessible or incomplete.") from None
+            if stat.S_ISLNK(mode):
+                raise UnsafeMemoryPathError("Symbolic links are not allowed in memory roots.")
+            if index < len(candidate.parts[1:]) - 1 and not stat.S_ISDIR(mode):
+                raise UnsafeMemoryPathError("A memory-root component is not a directory.")
+            if index == len(candidate.parts[1:]) - 1 and not stat.S_ISDIR(mode):
+                raise UnsafeMemoryPathError("The configured memory root is not a directory.")
+        return candidate
+    except UnsafeMemoryPathError:
+        raise
+    except (OSError, RuntimeError, ValueError):
+        raise UnsafeMemoryPathError("The configured memory root could not be validated safely.") from None
+
+
 def validate_memory_path(
     path: str | Path,
     root: str | Path,
@@ -23,11 +50,7 @@ def validate_memory_path(
         raise ValueError("expected_kind must be 'file' or 'directory'")
 
     try:
-        canonical_root = Path(root).resolve(strict=True)
-        root_mode = canonical_root.lstat().st_mode
-        if not stat.S_ISDIR(root_mode):
-            raise UnsafeMemoryPathError("The configured memory root is not a directory.")
-
+        canonical_root = validate_memory_root(root)
         candidate = Path(os.path.normpath(os.fspath(path)))
         if not candidate.is_absolute():
             raise UnsafeMemoryPathError("Memory paths must be absolute.")

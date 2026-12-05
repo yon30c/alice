@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .memory_identity import AuthorizedMemoryContext
-from .memory_paths import validate_memory_path
+from .memory_paths import validate_memory_path, validate_memory_root
 
 
 class CogneeServiceIdentityError(RuntimeError):
@@ -757,11 +757,20 @@ async def verify_cognee_runtime_configuration(
             )
 
         base_config = get_base_config()
+        try:
+            configured_system_root = validate_memory_root(
+                base_config.system_root_directory
+            )
+            configured_data_root = validate_memory_root(
+                base_config.data_root_directory
+            )
+        except (OSError, RuntimeError, ValueError):
+            raise CogneeStorageConfigurationError(
+                "Cognee data/system roots contain a symlink or cannot be verified safely."
+            ) from None
         if (
-            str(Path(base_config.system_root_directory).resolve())
-            != authorized.storage.system_root_directory
-            or str(Path(base_config.data_root_directory).resolve())
-            != authorized.storage.data_root_directory
+            str(configured_system_root) != authorized.storage.system_root_directory
+            or str(configured_data_root) != authorized.storage.data_root_directory
         ):
             raise CogneeStorageConfigurationError(
                 "Cognee data/system roots do not match Alice's authorized memory roots."
@@ -770,9 +779,9 @@ async def verify_cognee_runtime_configuration(
         graph_config = get_graph_config()
         vector_config = get_vectordb_config()
         try:
-            canonical_system_root = Path(
+            canonical_system_root = validate_memory_root(
                 authorized.storage.system_root_directory
-            ).resolve()
+            )
             expected_routing_path = (
                 canonical_system_root / "databases" / "cognee.lancedb"
             )

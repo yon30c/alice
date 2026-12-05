@@ -22,6 +22,38 @@ class ValidateMemoryPathTests(unittest.TestCase):
                 candidate,
             )
 
+    def test_rejects_root_that_is_a_symlink_even_when_target_is_inside_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            real_root = parent / "real-root"
+            real_root.mkdir()
+            linked_root = parent / "linked-root"
+            linked_root.symlink_to(real_root, target_is_directory=True)
+
+            with self.assertRaises(UnsafeMemoryPathError):
+                validate_memory_path(
+                    real_root / "memory.txt",
+                    linked_root,
+                    expected_kind="file",
+                )
+
+    def test_rejects_symlinked_parent_component_of_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            real_parent = parent / "real-parent"
+            real_parent.mkdir()
+            root = real_parent / "memory-root"
+            root.mkdir()
+            linked_parent = parent / "linked-parent"
+            linked_parent.symlink_to(real_parent, target_is_directory=True)
+
+            with self.assertRaises(UnsafeMemoryPathError):
+                validate_memory_path(
+                    linked_parent / "memory-root" / "memory.txt",
+                    linked_parent / "memory-root",
+                    expected_kind="file",
+                )
+
     def test_rejects_path_traversal_outside_root(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "root"
