@@ -26,10 +26,8 @@ class MemoryDatasetNotFoundError(MemoryGatewayError):
     """Raised when a dataset name or UUID is not owned by Alice."""
 
 
-# One process-local serialization boundary until Cognee's complete concurrency
-# behavior has been validated for Alice's embedded stores.
-# This lock serializes callers in one process. The PostgreSQL advisory lock below
-# extends the same boundary across Alice workers sharing the same Cognee database.
+# The process-local lock prevents task overlap; the PostgreSQL advisory lock below
+# extends the serialization boundary across Alice workers sharing one Cognee database.
 _MEMORY_OPERATION_LOCK = asyncio.Lock()
 _ALLOWED_DATASET_PERMISSIONS = ("read", "write", "delete")
 
