@@ -318,9 +318,6 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
-            await _verify_dataset_source_attribution(
-                dataset_id, user, owner_authorized.context.tenant_id
-            )
 
             from sqlalchemy import select
             from cognee.infrastructure.databases.relational import get_relational_engine
