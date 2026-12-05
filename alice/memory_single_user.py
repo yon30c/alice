@@ -96,6 +96,8 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
     if not isinstance(identity, AliceMemoryIdentity):
         raise TypeError("A resolved Alice memory identity is required.")
 
+    expected_email = _read_reserved_email()
+
     try:
         from .cognee_native import configure_native_cognee
 
@@ -108,7 +110,6 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
             "Alice's configured Cognee user could not be loaded."
         ) from None
 
-    expected_email = _read_reserved_email()
     actual_email = getattr(user, "email", None)
     roles = getattr(user, "roles", ()) or ()
     has_admin_role = any(
