@@ -117,8 +117,15 @@ The preflight checks that the role:
 - cannot create objects in any non-system schema and cannot create temporary objects in the database;
 - has no effective table-level or column-level write privileges on tables, partitions, views, materialized views or foreign tables in any non-system schema, including privileges inherited from PUBLIC;
 - has no sequence USAGE/UPDATE privileges in any non-system schema;
-- cannot execute user-defined SECURITY DEFINER functions or procedures in non-system schemas;
+- cannot execute user-defined functions or procedures in non-system schemas, whether or not they are SECURITY DEFINER;
+- does not own the database, a schema, relation, routine, extension, language or user-defined type, and has no implicit `pg_database_owner` membership;
+- has no large-object ownership/access, large-object helper execution, foreign-server/FDW usage or tablespace CREATE;
+- has no explicit PostgreSQL parameter `SET` or `ALTER SYSTEM` grants and cannot set `session_preload_libraries`, `shared_preload_libraries` or `dynamic_library_path`;
+- cannot execute the reviewed sensitive server-file, configuration-reload, backend-control or replication functions;
+- is audited only on PostgreSQL 15 or newer, where the parameter ACL catalog and privilege function are available; older versions fail closed.
 - uses a transaction-local search_path with pg_catalog first, the explicitly configured Cognee schema second, and pg_temp last, preventing temporary objects from shadowing inspected relations.
+
+The ordinary-user `SET` capability for `local_preload_libraries` is not rejected when it is only the PostgreSQL default. PostgreSQL restricts this parameter to its installation plugins directory, so the database administrator must ensure that directory contains only trusted, administrator-managed libraries and is not writable by Alice. Any explicit parameter ACL grant is rejected. The non-superuser `LOAD` command is likewise constrained by PostgreSQL to its permitted library directory; that directory remains part of the trusted host boundary.
 
 It then independently sets and verifies a PostgreSQL READ ONLY transaction. A role that fails these checks is rejected; do not weaken the checks to accommodate the application role.
 
