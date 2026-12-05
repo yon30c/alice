@@ -8,6 +8,7 @@ Cognee users, tenant IDs, ACLs, or database configuration.
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,22 @@ async def _memory_operation_guard():
     and, where applicable, the exact dataset after acquiring this lock.
     """
     try:
-        await asyncio.to_thread(authorize_memory_scope)
+        authorized = await asyncio.to_thread(authorize_memory_scope)
+        runtime_role = os.getenv("ALICE_MEMORY_RUNTIME_DB_ROLE", "")
+        if (
+            not runtime_role
+            or runtime_role != runtime_role.strip()
+            or len(runtime_role.encode("utf-8")) > 63
+            or runtime_role in {
+                authorized.database_identity.current_user,
+                authorized.database_identity.session_user,
+            }
+        ):
+            raise MemoryGatewayError(
+                "Alice's Cognee runtime login is missing or not distinct from the read-only authorization login."
+            )
+    except MemoryGatewayError:
+        raise
     except Exception:
         raise MemoryGatewayError(
             "Alice's private memory owner scope is not configured or authorized."

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import builtins
+import os
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -43,9 +45,15 @@ class MemoryGatewayAuthorizationOrderTests(unittest.IsolatedAsyncioTestCase):
 
         def authorize():
             events.append("read_only_authorization")
-            return object()
+            return SimpleNamespace(
+                database_identity=SimpleNamespace(
+                    current_user="alice_memory_ro",
+                    session_user="alice_memory_ro",
+                )
+            )
 
         with (
+            patch.dict(os.environ, {"ALICE_MEMORY_RUNTIME_DB_ROLE": "alice_memory_runtime"}),
             patch("alice.memory_gateway.authorize_memory_scope", side_effect=authorize),
             patch("builtins.__import__", side_effect=record_import),
         ):
