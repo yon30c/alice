@@ -52,7 +52,9 @@ def _load_and_validate_environment():
     if os.environ.get("ENABLE_BACKEND_ACCESS_CONTROL", "").lower() not in {"true", "1", "yes"}:
         raise ProvisioningError("ENABLE_BACKEND_ACCESS_CONTROL must be explicitly enabled.")
     if os.environ.get("ENABLE_AUTO_MIGRATIONS", "").lower() not in {"false", "0", "no"}:
-        raise ProvisioningError("Set ENABLE_AUTO_MIGRATIONS=false; this command never runs migrations.")
+        raise ProvisioningError(
+            "Set ENABLE_AUTO_MIGRATIONS=false; this command never runs migrations."
+        )
 
     if (
         os.environ.get("LLM_PROVIDER", "").lower() != "ollama"
@@ -134,7 +136,8 @@ async def provision_or_check(*, create: bool) -> UUID:
     if user is None:
         if not create:
             raise ProvisioningError(
-                "Alice's Cognee identity does not exist. Review the environment, then rerun with --create."
+                "Alice's Cognee identity does not exist. Review the environment, "
+                "then rerun with --create."
             )
         if configured_uuid is not None:
             raise ProvisioningError(
@@ -161,7 +164,8 @@ async def provision_or_check(*, create: bool) -> UUID:
         )
     if not create and configured_uuid is None:
         raise ProvisioningError(
-            "ALICE_MEMORY_USER_ID is not configured; use --create first, then set the returned UUID."
+            "ALICE_MEMORY_USER_ID is not configured; use --create first, "
+            "then set the returned UUID."
         )
 
     # Re-read by UUID so the output is based on Cognee's canonical identity lookup.
@@ -174,8 +178,12 @@ async def provision_or_check(*, create: bool) -> UUID:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", action="store_true", help="verify the configured identity; no writes")
-    mode.add_argument("--create", action="store_true", help="create the missing identity if necessary")
+    mode.add_argument(
+        "--check", action="store_true", help="verify the configured identity; no writes"
+    )
+    mode.add_argument(
+        "--create", action="store_true", help="create the missing identity if necessary"
+    )
     args = parser.parse_args()
 
     try:
@@ -186,13 +194,19 @@ def main() -> int:
     except Exception as error:
         # Do not print exception text: database errors can contain connection details.
         print(f"FAIL: Cognee identity operation raised {type(error).__name__}.", file=sys.stderr)
-        print("Check the database/schema and Cognee logs locally; no migration was attempted.", file=sys.stderr)
+        print(
+            "Check the database/schema and Cognee logs locally; no migration was attempted.",
+            file=sys.stderr,
+        )
         return 1
 
     print("PASS: Alice's non-superuser Cognee identity is valid.")
     print(f"Cognee user UUID: {user_id}")
     if args.create and not os.environ.get("ALICE_MEMORY_USER_ID", "").strip():
-        print(f"Add this line to the private Cognee environment file: ALICE_MEMORY_USER_ID={user_id}")
+        print(
+            "Add this line to the private Cognee environment file: "
+            f"ALICE_MEMORY_USER_ID={user_id}"
+        )
     print("No dataset, ACL, migration, server, or host-storage operation was performed.")
     return 0
 
