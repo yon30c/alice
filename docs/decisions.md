@@ -124,3 +124,18 @@ See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for s
 - Do not enable the Gateway runtime or claim compatibility until the user has run the local acceptance checks.
 
 **Reason:** Alice should reuse mature external tools and remain simple. The initial goal is to establish what Cognee already does correctly, then address demonstrated gaps rather than preemptively implementing a parallel memory platform.
+
+
+## ADR-013 — Preserve LanceDB while testing the upstream legacy-CPU build path
+
+**Status:** active; supersedes only the vector-backend fallback wording in ADR-004/009/012. LadybugDB remains the graph backend.
+
+**Decision:** keep Cognee 1.6.11 and LanceDB 0.39.0 as the initial vector stack. First build the exact pinned LanceDB source with the upstream-documented `x86-64-v2` CPU baseline for the i7-3770, then validate it on the target host. Do not change the lockfile or substitute a different LanceDB version to bypass the constraint.
+
+**PGVector fallback:** Cognee 1.6.11 includes a native PGVector adapter and handlers, and Alice already has the Python dependencies through `cognee[postgres-binary]`. However, the default handler needs a PostgreSQL server with per-dataset database-creation and extension-install privileges. The shared handler requires PostgreSQL as Cognee's relational database plus backend access control; Alice's documented relational store is SQLite. Therefore PGVector would add or require PostgreSQL infrastructure and is not currently simpler than one compatible LanceDB build.
+
+**Switch condition:** if the exact 0.39.0 source build fails or cannot be validated, inspect actual PostgreSQL availability, version, extension and privileges on Debian, then decide whether to switch. Do not install/start PostgreSQL, alter relational storage, change the lockfile or modify server configuration without explicit approval.
+
+**Reason:** upstream Lance documents a supported pre-Haswell source-build target. This keeps the selected Cognee dependency contract and avoids introducing a second database service before there is evidence it is needed.
+
+**Validation boundary:** no source build, package import, tests, database operations or server changes are authorized or claimed by this ADR. The user runs target-host validation.
