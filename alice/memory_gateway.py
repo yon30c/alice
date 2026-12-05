@@ -1473,6 +1473,7 @@ class MemoryGateway:
                         owner_authorized.storage.data_root_directory,
                         {data_id},
                     )
+                if cleanup_intent is None:
                     from .memory_journal import create_cleanup_intent
                     cleanup_intent = await create_cleanup_intent(
                         owner_id=user.id,
