@@ -178,7 +178,7 @@ class MemoryGateway:
             async with db_engine.get_async_session() as session:
                 row = (
                     await session.execute(
-                        select(Data.id).where(
+                        select(Data.id, Data.extension, Data.mime_type).where(
                             Data.id == data_id,
                             Data.dataset_id == dataset_id,
                             Data.owner_id == user.id,
@@ -188,6 +188,13 @@ class MemoryGateway:
             if row is None:
                 raise MemoryGatewayError(
                     "The selected memory item does not exist in that dataset."
+                )
+            if (
+                (row.mime_type or "").lower() != "text/plain"
+                or (row.extension or "").lower().lstrip(".") != "txt"
+            ):
+                raise MemoryGatewayError(
+                    "Only existing plain-text memory items can be updated by this operation."
                 )
 
             import cognee
