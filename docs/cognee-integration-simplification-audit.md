@@ -23,11 +23,14 @@
 
 ### Cognee Gateway
 
-- `alice/memory_gateway.py` was approximately 150 KB / 3,171 lines at the start of this review. It calls Cognee's high-level `remember()` and `recall()` APIs but also implements extensive custom authorization, SQL catalog checks, provenance deletion, lifecycle journaling, file snapshots, cleanup, routing, search-history handling, store inspection, rebuild and repair workflows.
+- `alice/memory_gateway.py` began at 3,171 lines. The first simplification pass reduced it to 569 lines. The remaining Gateway exposes dataset listing, remember, recall, item listing/reading, exact-item forget, and dataset forget. It no longer contains custom recovery, replacement/merge, rebuild/repair, derived-store clearing, source-file cleanup journals, or graph provenance deletion.
 - The Gateway's runtime check insists on Cognee's native `LadybugAdapter` and `LanceDBAdapter` classes and rejects shared-Ladybug-lock/subprocess mode.
 - The Gateway currently implements much more policy and lifecycle machinery than is justified by the validated native path. The desired end state is a thin Gateway that invokes Cognee and adds only the minimum Alice-specific identity/context handling and result adaptation that a concrete requirement proves necessary.
-- The first simplification commit removed Alice's monkey patch of the private `cognee_db_workers._kuzu_helpers` functions. The bundled Ladybug JSON extension was independently loaded from the installed package, and native `LadybugAdapter` creation succeeded; Cognee's native loader should be used instead of mutating private helpers.
-- Keep the explicit owner identity and canonical storage boundary under review, but remove duplicate store/provenance/recovery logic where native Cognee operations cover the lifecycle.
+- The first simplification commits removed Alice's monkey patch of the private `cognee_db_workers._kuzu_helpers` functions. The bundled Ladybug JSON extension was independently loaded from the installed package, and native `LadybugAdapter` creation succeeded.
+- Item and dataset deletion now delegate to public `cognee.forget()` with explicit item/dataset IDs and user identity.
+- Permanent memory ingestion now calls public `cognee.remember()` and relies on its native first-use dataset creation instead of manually creating Cognee Dataset/ACL rows.
+- The model-facing memory tools were reduced to seven essential operations. Custom recovery, replacement/merge, clear, rebuild, and repair tools were removed.
+- The explicit owner identity and canonical storage boundary remain under review. The remaining authorization/configuration layer is not yet considered minimal.
 
 ### Custom workers, proxies and factory patch
 
@@ -79,9 +82,9 @@ These checks validate the basic native create/recall/dataset-forget path. They d
 
 ## 5. Remaining simplification and validation boundary
 
-- Simplify `MemoryGateway` around the operations Alice actually needs: remember, recall, inspect/list existing memories where useful, forget one item, and forget the personal dataset. Cognee remains responsible for graph/vector derivation and its own native lifecycle.
-- Remove custom pending-cleanup journals, mandatory reconciliation/rebuild workflows, private adapter introspection, and direct graph/vector manipulation unless a concrete, reproducible failure demonstrates a missing Cognee capability.
+- Continue reducing `MemoryGateway` around remember, recall, inspect/list existing memories, forget one item, and forget a dataset. Cognee remains responsible for graph/vector derivation and its native lifecycle.
+- The Gateway no longer uses the custom pending-cleanup journal, reconciliation/rebuild workflows, private adapter introspection, or direct graph/vector manipulation. Review and remove the now-unreferenced legacy source modules, tests, migrations, and stale documentation.
 - Alice has one personal user. Multiuser isolation workflows and cross-user recovery are not product requirements. Keep only the identity binding Cognee needs to associate Alice's memories with the correct user.
-- `remember()` is an ingestion/add operation, not a proven upsert. Do not claim that it automatically replaces an older memory. Until native replacement behavior is established from Cognee's API, a correction can be expressed as a new memory plus a separately scoped forget operation; do not make this a custom transactional subsystem.
+- `remember()` is an ingestion/add operation, not a proven upsert. Do not claim that it automatically replaces an older memory. A correction is currently a new memory plus a separately scoped forget operation; it is not atomic.
 - Native happy-path tests do not prove rollback or automatic recovery after partial failures. On uncertain outcomes, report the error and inspect the actual native dataset state before retrying; do not replay mutations blindly.
 - The assistant did not execute tests. The runtime checks above were executed by the user in the disposable environment. No production server, database, or personal-memory state was changed.
