@@ -939,10 +939,6 @@ async def _recover_deleted_dataset_cleanup_intent(
             async with record_operation("forget", user=user) as operation:
                 operation.set_dataset(dataset_id)
                 await cognee_delete_dataset(dataset)
-            if phases.index(intent.phase) < phases.index("cognee_delete_reconciled"):
-                intent = await advance_cleanup_intent(
-                    intent, phase="cognee_delete_reconciled"
-                )
     else:
         # A missing Dataset row is not enough on its own. Prove that every
         # relational child is gone before treating the low-level deletion as
@@ -956,14 +952,16 @@ async def _recover_deleted_dataset_cleanup_intent(
             intent = await advance_cleanup_intent(intent, phase="routing_removed")
         if phases.index(intent.phase) < phases.index("auxiliary_removed"):
             intent = await advance_cleanup_intent(intent, phase="auxiliary_removed")
-        if phases.index(intent.phase) < phases.index("cognee_delete_reconciled"):
-            intent = await advance_cleanup_intent(
-                intent, phase="cognee_delete_reconciled"
-            )
-
+    # Recheck relational absence before recording the low-level deletion as
+    # reconciled. If Cognee returned without removing all rows, leave the
+    # previous phase pending so a later worker can retry safely.
     # Recheck relational absence and resume the append-only tombstone regardless
     # of whether the original worker or this recovery worker removed the row.
     await _verify_dataset_relational_cleanup(dataset_id)
+    if phases.index(intent.phase) < phases.index("cognee_delete_reconciled"):
+        intent = await advance_cleanup_intent(
+            intent, phase="cognee_delete_reconciled"
+        )
     from cognee.modules.provenance.tombstones import tombstone_dataset
     await tombstone_dataset(dataset_id, user=user)
     _remove_dropped_graph_files_for_scope(
