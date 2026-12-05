@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from .memory_storage import MemoryStorageTarget
 from .memory_paths import validate_memory_root
+from .memory_storage import MemoryStorageTarget
 
 
 class AliceMemoryIdentityError(RuntimeError):
