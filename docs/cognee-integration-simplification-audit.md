@@ -23,7 +23,7 @@
 
 ### Cognee Gateway
 
-- `alice/memory_gateway.py` began at 3,171 lines. The first simplification pass reduced it to 490 lines. The remaining Gateway exposes dataset listing, remember, recall, item listing/reading, exact-item forget, and dataset forget. It no longer contains custom recovery, replacement/merge, rebuild/repair, derived-store clearing, source-file cleanup journals, or graph provenance deletion.
+- `alice/memory_gateway.py` began at 3,171 lines. The first simplification pass reduced it to 490 lines. The remaining Gateway exposes dataset listing, remember, native item update, recall, item listing/reading, exact-item forget, and dataset forget. It no longer contains custom recovery, replacement/merge, rebuild/repair, derived-store clearing, source-file cleanup journals, or graph provenance deletion.
 - `alice/cognee_native.py` verifies the effective LadybugDB/LanceDB provider and dataset handlers, local roots, embedded graph URL, and disabled subprocess/shared-lock settings through Cognee's public configuration API.
 - The active Gateway now loads one configured Cognee user and delegates dataset permissions to Cognee's native authorized-dataset helper. Its remaining custom work is bounded input/result handling and safe local source-file access.
 - The first simplification commits removed Alice's monkey patch of the private `cognee_db_workers._kuzu_helpers` functions. The bundled Ladybug JSON extension was independently loaded from the installed package, and native `LadybugAdapter` creation succeeded.
@@ -31,7 +31,7 @@
 - Remember and recall now use Cognee's public top-level APIs. Dataset listing uses Cognee's native authorized-dataset helper.
 - The Gateway no longer holds a global PostgreSQL advisory lock; Cognee owns its operation lifecycle.
 - Permanent memory ingestion now calls public `cognee.remember()` and relies on its native first-use dataset creation instead of manually creating Cognee Dataset/ACL rows.
-- The model-facing memory tools were reduced to seven essential operations. Custom recovery, replacement/merge, clear, rebuild, and repair tools were removed.
+- The model-facing memory tools now expose eight essential operations. Custom recovery, replacement/merge, clear, rebuild, and repair tools were removed.
 - The single-user identity and local storage boundary are implemented in `memory_single_user.py`, `memory_storage.py`, and `cognee_native.py`; the user validated the configured non-superuser identity and completed the reduced Gateway's disposable end-to-end flow.
 
 ### Custom workers, proxies and factory patch
@@ -64,7 +64,8 @@ Retired the dual-principal implementation modules (`memory_identity.py`, `memory
 - The user validated the API against the disposable PostgreSQL/LadybugDB/LanceDB environment: `remember` created one source item, `update` returned `status=incremental`, preserved the original ID, replaced the source text, and `recall` returned the new fact. The disposable dataset was then deleted and absence verified.
 - Cognee's incremental path requires both dataset write and delete permissions. It stages and validates new content, updates graph/vector chunks, and publishes source location, hashes, size, token count and processed stamp in one relational transaction. If interrupted before publication, the old source row remains; a later update detects chunks that no longer tile the stored source and falls back to full rebuild.
 - Cognee's full-rebuild fallback is not equivalent to the incremental path: it removes derived memory before re-adding and cognifying. A failed rebuild may leave the source item present but its derived memory incomplete. Preserve and report Cognee's `full_rebuild`/ `failed` status and fallback reason; never silently treat `failed` as success.
-- The thin Gateway now exposes `update_memory_item(dataset_ref, data_id, text)`, checks Alice's native write and delete authorization, verifies exact source-item ownership in the selected dataset, then delegates replacement to `cognee.update()`. The model-facing tool uses the same exact item ID; `remember` remains an add operation.
+- The thin Gateway exposes `update_memory_item(dataset_ref, data_id, text)`, checks Alice's native write and delete authorization, verifies exact source-item ownership and plain-text type in the selected dataset, then delegates replacement to `cognee.update()`. The model-facing tool uses the same exact item ID; `remember` remains an add operation.
+- The user then validated the update through `MemoryGateway` itself: native `incremental` status, stable `data_id`, source replacement, graph recall of the new fact, and disposable dataset cleanup all passed. The targeted 20-test unit suite also passed after the tool was wired into `main.py`.
 
 ### Recovery and mutation semantics
 
@@ -103,11 +104,12 @@ All operations below used the disposable Cognee environment, temporary PostgreSQ
 4. Native `cognee.forget(dataset=..., user=...)` deleted the exact test dataset. A subsequent read-only check confirmed that the dataset row was absent and the test user remained active.
 5. The local Ladybug JSON extension was found and loaded from the installed bundled extension path. No Alice monkey patch is required for this tested environment.
 
-These checks validate native create/recall/dataset-forget, reduced Gateway end-to-end operations, and native incremental item replacement. They do **not** validate interrupted full-rebuild recovery, rollback of every graph/vector failure mode, or physical secure erasure.
+These checks validate native create/recall/dataset-forget, reduced Gateway end-to-end operations, native incremental item replacement, and the model-facing Gateway update path. They do **not** validate interrupted full-rebuild recovery, rollback of every graph/vector failure mode, or physical secure erasure.
 
 6. The user validated Alice's configured Cognee identity through the Gateway loader: exact UUID, active, non-superuser, with separate dedicated temporary system/data roots.
 7. The user completed the reduced `MemoryGateway` end-to-end flow against the disposable environment: `remember`, graph `recall`, item listing, bounded source-text read, exact-item `forget`, dataset deletion, and post-deletion absence check. Cognee confirmed `data_remaining: false` for the item and `status: success` for dataset deletion.
-8. The user ran the targeted unit suite: 20 tests, all passing (`Ran 20 tests ... OK`).
+8. The user ran the targeted unit suite after adding the update tool: 20 tests, all passing (`Ran 20 tests ... OK`).
+9. The user completed a separate disposable Gateway update smoke: `remember`, `update_memory_item` (`incremental`), stable source ID, exact source replacement, graph recall of the new value, and dataset cleanup all passed.
 
 The exact-item deletion log included two warnings worth retaining as observations, not as failures: the Ladybug adapter lacks native `find_edge_texts_in_use`, so Cognee reads the whole graph when deleting edges (O(graph) memory); and Cognee logged that the source file was already gone during cleanup. The operation returned success and the subsequent dataset deletion and absence check passed. Monitor these behaviors under larger datasets; do not add a custom layer without a demonstrated need.
 
