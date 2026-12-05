@@ -5,9 +5,11 @@ from __future__ import annotations
 import unittest
 
 from alice.memory_cognee import (
+    _RUNTIME_SCHEMA_FOREIGN_KEYS,
     _RUNTIME_TABLE_PRIVILEGES,
     _runtime_role_has_forbidden_privileges,
     _verify_runtime_role_privileges,
+    _verify_runtime_schema_contract,
 )
 
 
@@ -80,6 +82,57 @@ class _AsyncConnection:
             ]
             return _Result(many=rows)
         return _Result(scalar=False)
+
+
+class _SchemaConnection:
+    def __init__(self, omit=None, unexpected_data_fk=False):
+        self.omit = omit
+        self.unexpected_data_fk = unexpected_data_fk
+        self.statements = []
+
+    async def execute(self, statement, parameters=None):
+        sql = str(statement)
+        self.statements.append(sql)
+        if "SELECT child.relname AS child_table" in sql:
+            rows = [
+                {
+                    "child_table": child,
+                    "child_columns": list(child_columns),
+                    "parent_table": parent,
+                    "parent_columns": list(parent_columns),
+                    "delete_action": action,
+                    "validated": True,
+                }
+                for child, child_columns, parent, parent_columns, action
+                in _RUNTIME_SCHEMA_FOREIGN_KEYS
+                if (child, child_columns, parent, parent_columns, action) != self.omit
+            ]
+            return _Result(many=rows)
+        return _Result(scalar=self.unexpected_data_fk)
+
+
+class RuntimeSchemaContractTests(unittest.TestCase):
+    def test_exact_lifecycle_foreign_keys_are_accepted(self) -> None:
+        import asyncio
+
+        connection = _SchemaConnection()
+        asyncio.run(_verify_runtime_schema_contract(connection, "alice"))
+        self.assertEqual(len(connection.statements), 2)
+        self.assertIn("confdeltype", connection.statements[0])
+        self.assertIn("data_dataset_id", connection.statements[1])
+
+    def test_missing_or_unexpected_lifecycle_foreign_keys_are_rejected(self) -> None:
+        import asyncio
+        from alice.memory_cognee import CogneeDatabaseIdentityError
+
+        expected = next(iter(_RUNTIME_SCHEMA_FOREIGN_KEYS))
+        for connection in (
+            _SchemaConnection(omit=expected),
+            _SchemaConnection(unexpected_data_fk=True),
+        ):
+            with self.subTest(connection=connection):
+                with self.assertRaises(CogneeDatabaseIdentityError):
+                    asyncio.run(_verify_runtime_schema_contract(connection, "alice"))
 
 
 class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
