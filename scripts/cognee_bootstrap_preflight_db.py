@@ -297,13 +297,26 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
 
 def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckResult:
     """Require the separately migrated Alice journal before bootstrap can be approved."""
-    expected_columns = {
-        "operation_id", "owner_id", "tenant_id", "dataset_id", "operation_kind",
-        "phase", "status", "source_snapshot", "storage_snapshot", "revision",
-        "created_at", "updated_at", "last_error",
+    expected_column_types = {
+        "operation_id": "uuid",
+        "owner_id": "uuid",
+        "tenant_id": "uuid",
+        "dataset_id": "uuid",
+        "operation_kind": "text",
+        "phase": "text",
+        "status": "text",
+        "source_snapshot": "jsonb",
+        "storage_snapshot": "jsonb",
+        "revision": "bigint",
+        "created_at": "timestamp with time zone",
+        "updated_at": "timestamp with time zone",
+        "last_error": "text",
     }
+    expected_not_null = set(expected_column_types) - {"last_error"}
     rows = connection.execute(text("""
-        SELECT a.attname
+        SELECT a.attname,
+               pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+               a.attnotnull AS is_not_null
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
@@ -312,8 +325,16 @@ def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckR
           AND c.relkind = 'r'
           AND a.attnum > 0
           AND NOT a.attisdropped
-    """), {"schema": schema}).scalars().all()
-    observed_columns = {str(value) for value in rows}
+    """), {"schema": schema}).mappings().all()
+    observed_column_types = {
+        str(row["attname"]): str(row["data_type"])
+        for row in rows
+    }
+    observed_not_null = {
+        str(row["attname"])
+        for row in rows
+        if row["is_not_null"] is True
+    }
     relation = connection.execute(text("""
         SELECT c.relrowsecurity OR c.relforcerowsecurity AS rls_enabled,
                EXISTS (
@@ -372,7 +393,8 @@ def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckR
         )
     """), {"schema": schema}).scalar_one()
     valid = (
-        observed_columns == expected_columns
+        observed_column_types == expected_column_types
+        and observed_not_null == expected_not_null
         and relation is not None
         and relation["rls_enabled"] is False
         and relation["has_foreign_keys"] is False
@@ -384,7 +406,7 @@ def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckR
         id="db.schema.alice_cleanup_journal",
         status="PASS" if valid else "FAIL",
         evidence=(
-            "The Alice cleanup journal has the reviewed columns and validated constraints, no foreign keys/triggers/RLS, and its pending-scope unique index."
+            "The Alice cleanup journal has the reviewed column types/nullability and validated constraints, no foreign keys/triggers/RLS, and its pending-scope unique index."
             if valid else
             "The Alice cleanup journal is missing or differs from the reviewed columns, constraints, indexes or isolation contract."
         ),
