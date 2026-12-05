@@ -87,3 +87,16 @@ This distinction preserves Alice's autonomy to forget individual memories or rem
 ## Conclusion
 
 The current proxies are useful transport primitives, not Cognee-compatible adapters. Registering them now would be incomplete; subclassing the upstream adapters would reintroduce schema creation, implicit provisioning, destructive deletion or lifecycle assumptions that Alice intentionally rejects. The next coding increment must be a deliberate Alice-owned adapter implementation, not a factory switch.
+
+
+## Follow-up: exact release-source comparison and deletion call paths
+
+A direct source-content comparison was performed between the official `v1.6.11` tag (`c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`) and Alice's downstream factory-patch base (`f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`). The Ladybug/LanceDB adapters and dataset handlers, graph/vector interfaces, `get_or_create_dataset_database.py`, and graph/vector factory modules are byte-identical at those two revisions. The patch-base SHA is therefore distinct metadata, but it does not represent a different implementation in these inspected paths. The locked PyPI wheel SHA-256 is recorded in [the lifecycle inspection](cognee-ladybug-lancedb-call-path-inspection.md); its contents have not yet been compared to either source tree.
+
+The source inspection also distinguishes three different lifecycles:
+
+- Cognee's `get_or_create_dataset_database()` automatically invokes graph and vector `create_dataset()` handlers when the metadata row is missing. Ordinary Alice reads/writes must not rely on this implicit first-use provisioning.
+- Authorized record deletion and explicit deletion of an empty dataset are valid personal-memory operations. They must stay scoped to the resolved dataset/data IDs and use the dataset handlers only for that exact dataset's physical stores.
+- `prune_system()` is explicitly documented upstream as unsuitable for API exposure because it has no permission checks and can delete every dataset's graph/vector stores and optional metadata/cache. `prune_data()` removes the configured data root. Neither is an acceptable Gateway operation.
+
+The full source-level path inventory, including the explicit provisioning requirement for new Ladybug schema and LanceDB collections, is in [the lifecycle inspection](cognee-ladybug-lancedb-call-path-inspection.md).

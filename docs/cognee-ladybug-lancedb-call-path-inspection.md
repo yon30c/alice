@@ -1,0 +1,100 @@
+# Cognee 1.6.11 Ladybug/LanceDB lifecycle inspection
+
+**Status:** source-level inspection only. No Alice adapter/factory code was changed or registered; no tests, runtime checks, Cognee calls, or host/database operations were performed.
+
+## Artifact and source identity
+
+The Alice `uv.lock` resolves Cognee `1.6.11` from PyPI. The locked wheel is:
+
+- `cognee-1.6.11-py3-none-any.whl`
+- SHA-256: `d182df702670caec98f4ca3e53e78741df8ff6aa3a286f067c9f51295f0b2931`
+- Size: 25,173,607 bytes
+
+The locked sdist is SHA-256 `21057ab36646579e4c8a7fcfba7972410403c3331ec14869cd0acc26268f71f8`.
+
+The official upstream tag `v1.6.11` resolves to `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`. Alice's downstream factory patch is deliberately based on `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`. A direct source-content comparison found the following relevant database files identical at those two revisions:
+
+- Ladybug adapter and Ladybug dataset handler
+- LanceDB adapter and LanceDB dataset handler
+- GraphDBInterface and VectorDBInterface
+- `get_or_create_dataset_database.py`
+- graph and vector engine factory modules
+
+This reconciles the earlier SHA concern for these paths: the patch base is not the official tag, but the inspected graph/vector implementation files match byte-for-byte. It does **not** prove that the installed PyPI wheel contains those same bytes. Wheel contents and bundled `cognee_db_workers` still need artifact-level inspection.
+
+## Dataset database lifecycle and implicit provisioning
+
+The official source's `get_or_create_dataset_database(dataset_id, owner)` returns the existing `DatasetDatabase` row when present. If it is missing, it calls both the graph and vector handlers' `create_dataset()`, then inserts the metadata row. The lookup is keyed by dataset UUID; it is not itself an owner/tenant authorization check.
+
+For the selected embedded handlers:
+
+- Ladybug's `create_dataset()` derives a `<dataset UUID>.lbug` path and returns connection metadata. The adapter's ordinary initialization creates parent directories, opens the database, and creates its schema.
+- LanceDB's `create_dataset()` ensures the owner-specific databases directory exists and returns a `<dataset UUID>.lance.db` path. It does not create the vector tables itself.
+- Both handlers' `delete_dataset()` implementations evict cached engines for that store before removing the exact on-disk dataset store.
+
+Consequences for Alice:
+
+1. A missing `DatasetDatabase` row must not be treated as harmless during ordinary recall or writes. The default Cognee helper can provision stores on first context entry.
+2. Alice must verify owner, tenant, dataset UUID and the expected graph/vector provider-handler pair before entering Cognee's dataset context.
+3. Ordinary requests should require an already-provisioned `DatasetDatabase` row. New memory-dataset creation must use a separate explicit provisioning flow.
+4. That explicit memory-provisioning flow is an Alice memory operation, not server administration, and need not require human approval. It must create only the exact owner/dataset stores and required schema under a validated root.
+5. Dataset removal is likewise a memory operation when authorized for that exact dataset. The custom handlers must evict and close only that dataset's engines before removing its exact UUID-named stores.
+
+## Ladybug graph path
+
+The upstream `LadybugAdapter` constructor calls `_ensure_schema()`, including in subprocess mode. It issues `CREATE NODE TABLE IF NOT EXISTS` for `Node`, `EDGE`, and `GraphMetadata`. Its ordinary initialization also creates parent directories, opens the database and installs the JSON extension. Its subprocess factory creates the parent directory before opening the database.
+
+The Alice worker intentionally differs: it accepts an existing, validated store, performs read-only catalog/schema checks, rejects symlinks and path escapes, and loads only the locally available JSON extension. It does not initialize a database or create graph tables.
+
+The graph interface requires `delete_graph()`, but the normal authorized single-memory deletion path uses source-reference/node/edge deletion. The dataset deletion handler removes the physical store after engine eviction; it does not need the adapter's broad `delete_graph()`. Therefore:
+
+- Existing stores with missing or incompatible schema must fail as an integrity error.
+- New stores need schema creation through the explicit memory-provisioning flow, not adapter construction.
+- Record deletion must preserve provenance and shared-node ownership.
+- `delete_graph()` must not be reachable from ordinary chat tools or be used as a substitute for deleting selected memories.
+
+## LanceDB vector path
+
+The upstream adapter has several independent schema and destructive paths:
+
+- `create_data_points()` creates a missing collection before upserting.
+- `upsert_raw_vectors()` directly creates a missing table.
+- `create_collection()` creates a table from the embedding width and payload schema.
+- `run_migrations()` can evolve stored payload schemas in place; Cognee's migration startup path can invoke adapter storage migrations.
+- `delete_collection()` drops one table and is used by migration/re-embedding paths.
+- `compact()` and version pruning rewrite/clean physical fragments.
+- `prune()` deletes rows from every table, drops every table, and removes the local LanceDB store directory.
+
+The current Alice LanceDB worker does not expose table creation, table drop, compaction, schema migration or store deletion. That is intentional, but it means a complete adapter cannot simply forward every Cognee method.
+
+Required design:
+
+1. The normal adapter must check that the expected collection exists before writing. Missing collection is a typed not-provisioned/integrity error; neither `create_data_points()` nor `upsert_raw_vectors()` may create it implicitly.
+2. The explicit memory-provisioning flow may create the exact collection for a known DataPoint type/field, with a validated owner/dataset path and schema. This requires a narrowly scoped worker provisioning operation; the current worker does not yet provide one.
+3. The adapter must not invoke `run_migrations()`, schema evolution, compaction or version pruning as part of normal startup or requests. Schema mismatch must be reported for controlled recovery.
+4. `delete_data_points()` and `remove_belongs_to_set_tags()` must preserve exact dataset membership and shared-row semantics.
+5. `delete_collection()` is not an ordinary memory-delete primitive. It may remain unsupported in the runtime adapter; re-embedding/schema-maintenance workflows are outside the initial gateway contract.
+6. The VectorDBInterface declares `create_collection()` and `prune()` as required methods. An Alice adapter must implement these interface slots explicitly, but must not inherit the upstream side effects. `create_collection()` should be restricted to the explicit provisioning capability; `prune()` should fail closed in the normal runtime.
+
+## Memory deletion versus global system pruning
+
+Cognee's supported per-record deletion path is `datasets.delete_data(dataset_id, data_id, user)`. It resolves an authorized dataset, serializes work with the dataset lock, removes the data item's graph/provenance and vector artifacts, removes relational records and returns a deletion receipt. Alice can expose this as an autonomous memory operation after resolving the data ID inside the trusted owner/dataset scope.
+
+When the caller explicitly requests deletion of an empty dataset, the dataset API calls the dataset deletion path. That path removes dataset routing rows, invokes the exact graph/vector dataset handlers, removes dataset metadata and records a tombstone. This is also a legitimate memory-management operation when the owner/dataset authorization checks pass. The handlers must not turn it into deletion of a parent owner root or a sibling dataset.
+
+This is categorically different from:
+
+- `prune_system()`: its source documentation says it is not to be exposed through the API and has no permission checks. With backend access control enabled it enumerates every `DatasetDatabase` row and deletes every graph/vector store, and may also remove routing data, relational metadata and cache. Without backend access control it calls broad adapter prune/delete methods.
+- `prune_data()`: removes all content from Cognee's configured data-root directory and closes the cache engine.
+
+Neither global operation may be registered as an Alice tool, called by the Gateway, or made available to model-selected arguments. Alice's autonomous memory deletion is implemented through exact record and dataset scopes, not global system teardown.
+
+## Implementation gates
+
+- Keep backend access control enabled and require explicit owner, tenant and dataset context before any Cognee dataset context is entered.
+- Do not allow ordinary first-use context entry to create a missing `DatasetDatabase` row or physical store.
+- Add explicit, owner/dataset-scoped provisioning for new Ladybug schema and LanceDB collections. This is a memory lifecycle operation and remains separate from server administration.
+- Keep global `prune_system` and `prune_data` unreachable from Alice.
+- Implement the required graph/vector interface methods with Alice-owned semantics; do not subclass upstream adapters if inherited initialization or lifecycle methods reintroduce unsafe behavior.
+- Preserve dataset handler cache eviction and exact-path deletion for authorized dataset removal.
+- Inspect the actual locked wheel and run later disposable-store integration acceptance before runtime registration. No runtime guard is relaxed by this inspection.
