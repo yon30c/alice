@@ -1473,6 +1473,13 @@ class MemoryGateway:
                     dataset_id, resolved_name = await _create_dataset_locked(
                         owner_authorized, user, name
                     )
+                await _assert_no_pending_cleanup_intents(
+                    user.id,
+                    owner_authorized.context.tenant_id,
+                    dataset_id,
+                    allow_preserved_unreferenced_files=True,
+                    data_root=owner_authorized.storage.data_root_directory,
+                )
                 await _authorize_dataset(dataset_id)
                 await _verify_dataset_source_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id

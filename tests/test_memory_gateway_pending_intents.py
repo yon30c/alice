@@ -100,6 +100,7 @@ class MemoryGatewayPendingIntentRaceTests(IsolatedAsyncioTestCase):
             "clear_dataset_memory",
             "delete_dataset",
             "_replace_or_merge_items",
+            "remember",
         ):
             with self.subTest(method=method_name):
                 nodes = list(ast.walk(methods[method_name]))
