@@ -272,13 +272,20 @@ async def _create_or_verify_private_dataset_record(
             )
 
     async def load_existing(session: Any) -> Any:
-        return await session.scalar(
-            select(Dataset).where(
-                Dataset.name == name,
-                Dataset.owner_id == user.id,
-                Dataset.tenant_id == tenant_id,
+        matches = (
+            await session.execute(
+                select(Dataset).where(
+                    Dataset.name == name,
+                    Dataset.owner_id == user.id,
+                    Dataset.tenant_id == tenant_id,
+                )
             )
-        )
+        ).scalars().all()
+        if len(matches) > 1:
+            raise MemoryGatewayError(
+                "The requested private dataset name is ambiguous."
+            )
+        return matches[0] if matches else None
 
     async def verify_existing(session: Any, dataset: Any) -> UUID:
         acl_rows = (
