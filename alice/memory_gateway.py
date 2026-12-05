@@ -840,6 +840,9 @@ async def _create_dataset_locked(
         _validate_new_dataset_paths(owner_authorized, dataset_id)
         await get_or_create_dataset_database(dataset_id, user)
         await _authorize_dataset(dataset_id)
+        await _verify_dataset_source_attribution(
+            dataset_id, user, owner_authorized.context.tenant_id
+        )
         await _verify_active_memory_store(
             dataset_id, user, require_provenance=False
         )
