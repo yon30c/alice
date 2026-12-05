@@ -45,11 +45,17 @@ class _AsyncConnection:
         server_version_num=170000,
         unexpected_column_select=False,
         missing_required_column_select=False,
+        missing_required_column_insert=False,
+        missing_required_column_update=False,
+        unexpected_column_write=False,
     ):
         self.role = role
         self.server_version_num = server_version_num
         self.unexpected_column_select = unexpected_column_select
         self.missing_required_column_select = missing_required_column_select
+        self.missing_required_column_insert = missing_required_column_insert
+        self.missing_required_column_update = missing_required_column_update
+        self.unexpected_column_write = unexpected_column_write
         self.statements = []
 
     async def execute(self, statement, parameters=None):
@@ -69,15 +75,15 @@ class _AsyncConnection:
                     "can_select": table_select,
                     "has_required_column_select": not self.missing_required_column_select,
                     "has_unexpected_column_select": self.unexpected_column_select,
-                    "has_required_column_insert": True,
-                    "has_required_column_update": True,
+                    "has_required_column_insert": not self.missing_required_column_insert,
+                    "has_required_column_update": not self.missing_required_column_update,
                     "can_insert": insert,
                     "can_update": update,
                     "can_delete": delete,
                     "can_truncate": False,
                     "can_reference": False,
                     "can_trigger": False,
-                    "has_column_write": False,
+                    "has_column_write": self.unexpected_column_write,
                 }
                 for (
                     _, table_select, select_columns, insert, insert_columns,
@@ -255,6 +261,11 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
         self.assertIn("want_select_columns", privilege_query)
         self.assertIn("has_required_column_select", privilege_query)
         self.assertIn("has_unexpected_column_select", privilege_query)
+        self.assertIn("want_insert_columns", privilege_query)
+        self.assertIn("want_update_columns", privilege_query)
+        self.assertIn("has_required_column_insert", privilege_query)
+        self.assertIn("has_required_column_update", privilege_query)
+        self.assertIn("has_column_write", privilege_query)
         self.assertIn("required.column_name, 'SELECT'", privilege_query)
         self.assertIn("ARRAY['dataset_id', 'user_id']::text[]", privilege_query)
         self.assertIn("pg_catalog.regnamespace", role_query)
@@ -273,6 +284,20 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
                     unexpected_column_select=unexpected,
                     missing_required_column_select=missing,
                 )
+                with self.assertRaises(CogneeDatabaseIdentityError):
+                    asyncio.run(_verify_runtime_role_privileges(connection, "public"))
+
+    def test_cleanup_journal_requires_exact_column_write_grants(self) -> None:
+        import asyncio
+        from alice.memory_cognee import CogneeDatabaseIdentityError
+
+        for flags in (
+            {"missing_required_column_insert": True},
+            {"missing_required_column_update": True},
+            {"unexpected_column_write": True},
+        ):
+            with self.subTest(flags=flags):
+                connection = _AsyncConnection(self.baseline(), **flags)
                 with self.assertRaises(CogneeDatabaseIdentityError):
                     asyncio.run(_verify_runtime_role_privileges(connection, "public"))
 
