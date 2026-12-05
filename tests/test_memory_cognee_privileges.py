@@ -79,8 +79,10 @@ class _AsyncConnection:
                     "can_trigger": False,
                     "has_column_write": False,
                 }
-                for _, table_select, select_columns, insert, update, delete
-                in _RUNTIME_TABLE_PRIVILEGES
+                for (
+                    _, table_select, select_columns, insert, insert_columns,
+                    update, update_columns, delete
+                ) in _RUNTIME_TABLE_PRIVILEGES
             ]
             return _Result(many=rows)
         return _Result(scalar=False)
