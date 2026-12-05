@@ -60,6 +60,27 @@ class SingleUserIdentityResolutionTests(unittest.TestCase):
                     with self.assertRaises(AliceMemoryIdentityError):
                         resolve_alice_memory_identity()
 
+    def test_rejects_symlinked_storage_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            real = root / "real"
+            real.mkdir()
+            linked = root / "linked"
+            linked.symlink_to(real, target_is_directory=True)
+            data = root / "data"
+            data.mkdir()
+            with patch.dict(
+                os.environ,
+                {
+                    "ALICE_MEMORY_USER_ID": str(uuid4()),
+                    "SYSTEM_ROOT_DIRECTORY": str(linked),
+                    "DATA_ROOT_DIRECTORY": str(data),
+                },
+                clear=True,
+            ):
+                with self.assertRaises(AliceMemoryIdentityError):
+                    resolve_alice_memory_identity()
+
     def test_rejects_nested_storage_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
