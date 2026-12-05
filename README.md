@@ -70,23 +70,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Native Cognee integration and configuration smoke gate](docs/cognee-native-integration.md)
 - [Native Cognee configuration helper](alice/cognee_native.py)
 - [Native Cognee configuration smoke script](scripts/cognee_native_config_smoke.py)
-- [Cognee identity and bootstrap contract](docs/cognee-bootstrap-contract.md)
-- [Cognee read-only bootstrap preflight specification](docs/cognee-bootstrap-preflight.md)
-- [Preflight configuration and report contract](docs/cognee-bootstrap-preflight-config.md)
-- [Preflight configuration JSON Schema](docs/schemas/cognee-bootstrap-preflight-config.schema.json)
-- [Preflight report JSON Schema](docs/schemas/cognee-bootstrap-preflight-report.schema.json)
-- [Preflight example configuration](config/cognee-bootstrap-preflight.example.json)
-- [Dedicated PostgreSQL read-only role procedure](docs/cognee-bootstrap-preflight-readonly-role.md)
-- [Pure typed preflight contracts](scripts/cognee_bootstrap_preflight_contracts.py)
-- [Read-only PostgreSQL schema inspection](scripts/cognee_bootstrap_preflight_db.py)
-- [Scoped identity, dataset and ACL inspection](scripts/cognee_bootstrap_preflight_records.py)
-- [Operator-only preflight CLI](scripts/cognee_bootstrap_preflight.py)
-- [Pure non-executing bootstrap planner](scripts/cognee_bootstrap_planner.py)
-- [Pure preflight-to-planner adapter](scripts/cognee_bootstrap_plan_adapter.py)
-- [Preflight adapter offline tests](tests/test_cognee_bootstrap_preflight_planner_adapter.py)
-- [PostgreSQL catalog inspection offline tests](tests/test_cognee_bootstrap_preflight_db_catalog.py)
-- [DatasetDatabase graph/vector metadata offline tests](tests/test_cognee_bootstrap_preflight_records.py)
-- [Bootstrap planner offline tests](tests/test_cognee_bootstrap_planner.py)
+- [Single-user Cognee identity provisioning](docs/cognee-identity-provisioning.md)
+- [Identity provisioning command](scripts/provision_alice_memory_identity.py)
 - [Cognee embedded worker implementation gates](docs/cognee-adapter-worker-contract.md)
 - [Cognee adapter compatibility audit](docs/cognee-adapter-compatibility-audit.md)
 - [Cognee 1.6.11 Ladybug/LanceDB lifecycle inspection](docs/cognee-ladybug-lancedb-call-path-inspection.md)
@@ -124,4 +109,5 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - The single-user Gateway binds one configured non-superuser Cognee identity, delegates dataset permissions to Cognee, and keeps bounded input/result handling and safe local source-file access in Alice.
 - Unused custom Ladybug/LanceDB workers, proxies, their dedicated tests, and the unapplied downstream factory patch/helper have been removed. Historical worker/protocol documents remain for provenance only.
 - The user ran the targeted 20-test Gateway unit suite successfully. Tests and runtime validation are performed by the user on Debian; the assistant did not run tests.
-- No production Cognee user, production memory, server configuration, or Gateway runtime has been changed or activated. Production identity/storage setup and activation require a separate explicit deployment decision.
+- The minimal, operator-only identity provisioning command is prepared. It creates or verifies one passwordless non-superuser Cognee user through Cognee's public API; it does not run migrations, create datasets, or alter host storage.
+- No production Cognee user, production memory, server configuration, or Gateway runtime has been changed or activated. The user must review and explicitly run identity provisioning, then separately approve production memory validation and Gateway activation.
