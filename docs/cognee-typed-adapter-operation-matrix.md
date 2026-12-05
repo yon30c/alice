@@ -1,6 +1,8 @@
 # Cognee 1.6.11 typed adapter operation matrix
 
-**Status:** source-derived contract matrix; not an implementation or runtime-acceptance claim.
+**Status:** historical source-derived matrix, superseded by the direct native Cognee adapter decision.
+
+> No Alice-owned adapter implementation or worker protocol is active. This document is retained only as design provenance.
 
 **Source baseline:** official Cognee v1.6.11 commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`, especially `GraphDBInterface`, `VectorDBInterface`, `LadybugAdapter`, and `LanceDBAdapter`. This matrix records the public interface obligations and the safe Alice mapping. Exact wheel archive verification remains a separate gate.
 
