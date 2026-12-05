@@ -26,6 +26,7 @@ from .memory import (
     validate_memory_scope,
 )
 from .memory_db import read_only_memory_connection
+from .memory_paths import UnsafeMemoryPathError, validate_memory_root
 
 
 class MemoryIdentityConfigurationError(RuntimeError):
@@ -139,10 +140,13 @@ def _read_storage_root(name: str) -> str:
             f"Required memory storage setting {name} must be absolute."
         )
     try:
-        return str(path.resolve())
-    except (OSError, RuntimeError, ValueError):
+        # Validate the original configured path before canonicalization. Calling
+        # Path.resolve() first would erase evidence that one of its components
+        # was a symlink, defeating validate_memory_root()'s lstat-based policy.
+        return str(validate_memory_root(path))
+    except UnsafeMemoryPathError:
         raise MemoryIdentityConfigurationError(
-            f"Required memory storage setting {name} could not be canonicalized."
+            f"Required memory storage setting {name} is missing, inaccessible, or symlinked."
         ) from None
 
 

@@ -716,3 +716,59 @@ Cognee's edge-evidence cleanup helper catches database exceptions and returns ze
 - Cleanup snapshots currently live only for the duration of the gateway operation. If the process stops after Cognee commits a Data deletion but before post-delete file verification, Alice must preserve any uncertain file and must not scan the data root. Session 3 must review whether to add a durable, owner/dataset-scoped cleanup-intent journal so pending zero-reference files can be reconciled autonomously after restart.
 - A path check followed by a later filesystem open is not an OS-level file-descriptor capability boundary. The deployment must prevent untrusted local processes from replacing storage directories between validation and use; the Alice service account/root ownership model is part of that protection.
 
+
+
+## Session 3 — Part 2: recovery, retries and durable cleanup intent
+
+### Root-path preflight correction
+
+The identity resolver now validates the original `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` values with the shared `lstat()`-based root validator **before** any canonicalization. Resolving a path first would hide symlinks in the configured root or its ancestors. Missing, inaccessible, non-directory or symlinked components fail closed. The two roots must still be distinct and non-nested. This is an Alice-side source correction; no host paths were inspected or changed.
+
+### Recovery and rebuild idempotency
+
+The guarded rebuild path has a restartable source-of-truth boundary:
+
+- PostgreSQL `data` rows and their verified managed source files remain authoritative. Rebuild discards only the selected dataset's exact Ladybug and LanceDB stores, then runs foreground, non-incremental `cognify` against that same dataset UUID with caching disabled.
+- Recovery re-runs owner/tenant/ACL/storage/source checks after acquiring the dataset lock and compares the post-rebuild source-ID inventory with the pre-rebuild inventory.
+- If the process stops after the derived stores are dropped or while `cognify` is rebuilding them, a later recovery can re-inspect the same source inventory, drop only those exact derived stores again, and rebuild from the unchanged source rows. This does not require re-inserting source records and does not use global routing `prune()`.
+- A completed `cognify` call is not sufficient for success: the post-rebuild source inventory, source files, ACL and storage metadata must still match. When the stricter repair path is selected, the graph/vector reconciliation must also pass.
+- This restartability applies to derived-store reconstruction. It does **not** make source deletion, edge-evidence cleanup or file cleanup durable across process interruption.
+
+### Durable deletion-intent decision
+
+No existing Cognee relation is semantically safe for Alice's cleanup journal:
+
+- `pipeline_runs` records Cognee pipeline executions and is written/updated by Cognee. Reusing it for a multi-phase Alice deletion would mix unrelated lifecycle semantics and could make Cognee's own run-state updates ambiguous.
+- `queries`, `results`, `provenance_edge_evidence` and `dataset_configurations` have independent domain meanings and are not journal storage.
+- The current runtime DML allowlist contains no Alice-owned journal relation. No migration framework or Alice-owned lifecycle table is present in this repository baseline.
+- A JSON file under the Cognee system root would need its own pre-provisioned ownership/mode contract, descriptor-relative no-follow I/O, atomic replacement, directory/file `fsync`, crash-safe enumeration and retention policy. The current path validator performs safe path inspection but is not itself a file-descriptor capability; silently treating a normal path check followed by file writes as a durable journal would introduce a time-of-check/time-of-use gap.
+
+**Decision:** Part 2 does not repurpose Cognee tables or introduce an unreviewed filesystem journal. A durable journal must be an Alice-owned PostgreSQL relation created by a separate operator-controlled migration, with runtime DML granted only on that exact relation. The migration must not add a cascading FK to `datasets` or `data`, because an intent must survive the deletion it records.
+
+The required journal contract is:
+
+| Field | Purpose |
+|---|---|
+| `operation_id` UUID primary key | Stable identity for one lifecycle attempt |
+| `owner_id`, `tenant_id`, `dataset_id` UUID | Immutable authorization scope; never inferred from journal payload |
+| `operation_kind` | Closed enum: item forget, replacement/merge, or dataset deletion |
+| `phase`, `status` | Monotonic lifecycle state and pending/completed/blocked outcome |
+| `source_snapshot` JSONB | Exact Data UUIDs and both raw/original file URIs captured before deletion |
+| `storage_snapshot` JSONB | Exact approved provider/handler tuple and canonical per-dataset store metadata needed to reconcile a partial delete |
+| `revision` BIGINT | Compare-and-swap version for monotonic state transitions |
+| `created_at`, `updated_at`, `last_error` | Durable recovery diagnostics without storing credentials or source content |
+
+The migration and preflight must enforce: non-null owner/tenant/dataset scope; closed operation/phase/status constraints; JSON object shape; non-negative revision; one active intent per owner/tenant/dataset; no FK that cascades with Cognee dataset deletion; and indexes for exact pending-intent lookup. The runtime role must receive only SELECT/INSERT/UPDATE/DELETE on this Alice-owned relation, with no DDL, ownership, TRUNCATE, REFERENCES or trigger privileges. The bootstrap preflight and `verify_cognee_runtime_configuration()` must both verify the exact table shape and DML matrix before destructive gateway operations are enabled. The deployment migration and grants remain a separate administrative action and were not applied here.
+
+Until that contract exists, the gateway's existing conservative behavior remains mandatory: preserve a zero-reference file if its exact cleanup state cannot be re-established, report partial rather than success, and never scan the data root for orphan-looking files. A crash may leave an uncertain file or partial dataset deletion; it must not cause Alice to guess a path or widen cleanup scope.
+
+### Concurrency and pool boundary
+
+The deployment-wide advisory lock is transaction-scoped and currently holds one connection from Cognee's async relational engine while the protected operation runs. Cognee may need another connection from that same pool during the operation. This source change does not establish the deployed pool size or PostgreSQL connection budget. Before enabling concurrent workers, preflight must prove that the runtime pool can supply the lock connection plus the operation's own relational connection (and that database connection limits leave headroom), or the lock must be moved to a separately managed connection pool. A one-connection pool can deadlock while the lock holder waits for a second Cognee connection. No pool configuration or server state was changed in this review.
+
+### Verification boundary
+
+- No tests were run.
+- No migration, grant, database schema, host filesystem or service configuration was changed.
+- The durable journal is a documented prerequisite, not an implemented feature in this commit.
+- The installed PostgreSQL schema, advisory-lock pool behavior, filesystem ownership/modes and Cognee runtime remain unverified.
