@@ -42,6 +42,6 @@ CREATE UNIQUE INDEX alice_memory_cleanup_intents_one_pending_per_dataset
     WHERE status = 'pending';
 
 CREATE INDEX alice_memory_cleanup_intents_pending_lookup
-    ON public.alice_memory_cleanup_intents (owner_id, tenant_id, status, created_at);
+    ON alice_memory_cleanup_intents (owner_id, tenant_id, status, created_at);
 
 REVOKE ALL ON TABLE alice_memory_cleanup_intents FROM PUBLIC;

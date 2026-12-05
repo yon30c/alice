@@ -1122,6 +1122,11 @@ class MemoryGateway:
         """Forget one source item; rebuild the remaining dataset if an index is damaged."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError(
+                "A previous cleanup intent remains pending; Alice could not safely start another deletion."
+            )
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, _ = await _resolve_owned_dataset(
@@ -1800,6 +1805,9 @@ class MemoryGateway:
                         owner_authorized.context.tenant_id,
                         locked_authorized.storage.data_root_directory,
                     )
+                    await _verify_dataset_auxiliary_attribution(
+                        dataset_id, user, owner_authorized.context.tenant_id
+                    )
                     from .memory_journal import create_cleanup_intent, advance_cleanup_intent
                     cleanup_intent = await create_cleanup_intent(
                         owner_id=user.id,
@@ -1827,9 +1835,6 @@ class MemoryGateway:
                                 for field in safe_path_fields
                             },
                         },
-                    )
-                    await _verify_dataset_auxiliary_attribution(
-                        dataset_id, user, owner_authorized.context.tenant_id
                     )
                     # Remove only the dataset-derived routing IDs first. Cognee's
                     # delete_dataset() repeats this idempotent scoped removal before

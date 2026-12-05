@@ -783,3 +783,16 @@ The Alice-owned relation is defined in `migrations/001_alice_memory_cleanup_inte
 The runtime Cognee identity check now includes this table in its exact DML allowlist. The read-only bootstrap preflight separately verifies its required columns, absence of foreign keys/triggers/RLS, and the pending-scope unique index; it never applies the migration. The bootstrap preflight role still needs SELECT-only access.
 
 The gateway now records item-forget intent before Cognee deletion and records source deletion, evidence reconciliation and file verification. Dataset deletion records routing removal, auxiliary cleanup, Cognee deletion return and file verification, including the verified storage-root/provider snapshot. An intent is completed only after all applicable postconditions pass; uncertain files remain preserved and the intent stays pending. Replacement/merge and the restart recovery executor are not yet integrated, so crash-resumable completion is not yet available for those paths or for pending intents generally.
+
+
+### Operator grant (separate from the migration)
+
+After applying the migration with the intended schema on `search_path`, an administrator must grant the Cognee runtime login exactly:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON TABLE <configured_schema>.alice_memory_cleanup_intents
+TO <alice_cognee_runtime_role>;
+```
+
+Replace both placeholders with the deployment's reviewed schema and exact runtime role identifier. Do not grant ownership, DDL, TRUNCATE, REFERENCES, TRIGGER, sequence, or schema CREATE privileges. The runtime identity preflight compares effective privileges against this exact DML tuple and rejects extra access. The separate `ALICE_MEMORY_DATABASE_URL` authorization role remains read-only and is not granted journal writes.
