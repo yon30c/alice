@@ -1332,6 +1332,251 @@ class MemoryGateway:
                         "already been deleted; derived memory may require another rebuild."
                     ) from None
 
+    async def recover_pending_cleanup_intents(
+        self, dataset_ref: str | UUID | None = None
+    ) -> dict[str, Any]:
+        """Resume exact pending item-forget intents after an interrupted worker.
+
+        Unsupported operation kinds remain pending and are reported without
+        attempting a broader cleanup. Dataset deletion and replacement/merge
+        require their own recovery handlers before they can be resumed here.
+        """
+        from .memory_journal import (
+            CleanupIntent,
+            advance_cleanup_intent,
+            list_pending_cleanup_intents,
+        )
+
+        async with _memory_operation_guard():
+            owner_authorized, user = await _authorize_owner()
+            selected_dataset_id = None
+            if dataset_ref is not None:
+                selected_dataset_id, _ = await _resolve_owned_dataset(
+                    user, owner_authorized.context.tenant_id, dataset_ref
+                )
+            pending = await list_pending_cleanup_intents(
+                owner_id=user.id,
+                tenant_id=owner_authorized.context.tenant_id,
+                dataset_id=selected_dataset_id,
+            )
+            results: list[dict[str, Any]] = []
+
+            for record in pending:
+                operation_id = record.get("operation_id")
+                if record.get("operation_kind") != "forget_item":
+                    results.append({
+                        "operation_id": str(operation_id),
+                        "status": "pending",
+                        "operation_kind": record.get("operation_kind"),
+                        "reason": "recovery_handler_not_available",
+                    })
+                    continue
+
+                try:
+                    dataset_id = record["dataset_id"]
+                    if (
+                        record["owner_id"] != user.id
+                        or record["tenant_id"] != owner_authorized.context.tenant_id
+                        or (selected_dataset_id is not None and dataset_id != selected_dataset_id)
+                    ):
+                        raise MemoryGatewayError(
+                            "The pending cleanup intent is outside the authorized scope."
+                        )
+
+                    snapshot = record.get("source_snapshot")
+                    items = snapshot.get("items") if isinstance(snapshot, dict) else None
+                    if not isinstance(items, list) or len(items) != 1:
+                        raise MemoryGatewayError(
+                            "The pending item-forget snapshot is malformed or ambiguous."
+                        )
+                    item = items[0]
+                    if not isinstance(item, dict):
+                        raise MemoryGatewayError("The pending source snapshot is invalid.")
+                    data_id = UUID(str(item.get("data_id")))
+                    locations = item.get("locations")
+                    if (
+                        not isinstance(locations, list)
+                        or any(not isinstance(location, str) or not location for location in locations)
+                        or len(set(locations)) != len(locations)
+                    ):
+                        raise MemoryGatewayError("The pending source locations are invalid.")
+                    source_snapshot = {data_id: tuple(locations)}
+
+                    dataset_authorized = await _authorize_dataset(dataset_id)
+                    if (
+                        dataset_authorized.context.service_user_id != user.id
+                        or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                    ):
+                        raise MemoryGatewayError(
+                            "The pending cleanup dataset authorization changed."
+                        )
+
+                    from cognee.infrastructure.locks import dataset_lock
+                    from sqlalchemy import select
+                    from cognee.infrastructure.databases.relational import get_relational_engine
+                    from cognee.modules.data.models import Data
+                    from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
+
+                    db_engine = get_relational_engine()
+                    async with dataset_lock(dataset_id):
+                        dataset_authorized = await _authorize_dataset(dataset_id)
+                        if (
+                            dataset_authorized.context.service_user_id != user.id
+                            or dataset_authorized.context.tenant_id != owner_authorized.context.tenant_id
+                        ):
+                            raise MemoryGatewayError(
+                                "The pending cleanup authorization changed while waiting for its lock."
+                            )
+                        from .memory_recovery import _inspect_dataset_recovery_sync
+                        report = await asyncio.to_thread(
+                            _inspect_dataset_recovery_sync, dataset_id
+                        )
+                        components = report.get("components", {})
+                        if (
+                            components.get("source_scope_consistent") is not True
+                            or components.get("access_control") != "valid"
+                            or components.get("storage_metadata") != "valid"
+                            or components.get("source_paths") != "safe"
+                        ):
+                            raise MemoryGatewayError(
+                                "The pending dataset no longer passes its ownership and path checks."
+                            )
+
+                        async with db_engine.get_async_session() as session:
+                            data_row = await session.scalar(
+                                select(Data).where(Data.id == data_id)
+                            )
+                        if data_row is not None:
+                            if (
+                                data_row.dataset_id != dataset_id
+                                or data_row.owner_id != user.id
+                                or data_row.tenant_id != owner_authorized.context.tenant_id
+                            ):
+                                raise MemoryGatewayError(
+                                    "The pending source ID now resolves outside its recorded owner scope."
+                                )
+                            current_snapshot = await _snapshot_source_files(
+                                dataset_id,
+                                user,
+                                owner_authorized.context.tenant_id,
+                                owner_authorized.storage.data_root_directory,
+                                {data_id},
+                            )
+                            if current_snapshot.get(data_id) != source_snapshot[data_id]:
+                                raise MemoryGatewayError(
+                                    "The pending source locations changed after the cleanup intent was recorded."
+                                )
+                            receipt = await cognee_datasets.delete_data(
+                                dataset_id=dataset_id,
+                                data_id=data_id,
+                                user=user,
+                                delete_dataset_if_empty=False,
+                            )
+                            if (
+                                not isinstance(receipt, dict)
+                                or receipt.get("status") != "success"
+                                or receipt.get("data_record_found") is not True
+                                or receipt.get("data_remaining") is not False
+                            ):
+                                async with db_engine.get_async_session() as session:
+                                    still_present = await session.scalar(
+                                        select(Data.id).where(
+                                            Data.id == data_id,
+                                            Data.dataset_id == dataset_id,
+                                            Data.owner_id == user.id,
+                                            Data.tenant_id == owner_authorized.context.tenant_id,
+                                        )
+                                    )
+                                if still_present is not None:
+                                    results.append({
+                                        "operation_id": str(operation_id),
+                                        "status": "partial",
+                                        "reason": "source_deletion_not_confirmed",
+                                    })
+                                    continue
+
+                        async with db_engine.get_async_session() as session:
+                            still_present = await session.scalar(
+                                select(Data.id).where(
+                                    Data.id == data_id,
+                                    Data.dataset_id == dataset_id,
+                                    Data.owner_id == user.id,
+                                    Data.tenant_id == owner_authorized.context.tenant_id,
+                                )
+                            )
+                        if still_present is not None:
+                            raise MemoryGatewayError(
+                                "The exact source record remains after recovery deletion."
+                            )
+
+                        intent = CleanupIntent(
+                            operation_id=record["operation_id"],
+                            owner_id=record["owner_id"],
+                            tenant_id=record["tenant_id"],
+                            dataset_id=record["dataset_id"],
+                            operation_kind=record["operation_kind"],
+                            phase=record["phase"],
+                            status=record["status"],
+                            revision=int(record["revision"]),
+                        )
+                        phases = (
+                            "prepared",
+                            "source_deleted",
+                            "evidence_reconciled",
+                            "files_verified",
+                            "completed",
+                        )
+                        if phases.index(intent.phase) < phases.index("source_deleted"):
+                            intent = await advance_cleanup_intent(
+                                intent, phase="source_deleted"
+                            )
+                        await _reconcile_deleted_item_evidence(
+                            dataset_id, data_id, user, owner_authorized.context.tenant_id
+                        )
+                        if phases.index(intent.phase) < phases.index("evidence_reconciled"):
+                            intent = await advance_cleanup_intent(
+                                intent, phase="evidence_reconciled"
+                            )
+                        file_cleanup = await _verify_source_file_cleanup(
+                            source_snapshot, owner_authorized.storage.data_root_directory
+                        )
+                        if file_cleanup["status"] == "pending":
+                            results.append({
+                                "operation_id": str(operation_id),
+                                "status": "partial",
+                                "reason": "unreferenced_source_file_preserved",
+                                "source_file_cleanup": file_cleanup,
+                            })
+                            continue
+                        if phases.index(intent.phase) < phases.index("files_verified"):
+                            intent = await advance_cleanup_intent(
+                                intent, phase="files_verified"
+                            )
+                        await advance_cleanup_intent(
+                            intent, phase="completed", status="completed"
+                        )
+                        results.append({
+                            "operation_id": str(operation_id),
+                            "status": "recovered",
+                            "data_id": str(data_id),
+                            "source_file_cleanup": file_cleanup,
+                        })
+                except Exception:
+                    results.append({
+                        "operation_id": str(operation_id),
+                        "status": "partial",
+                        "reason": "recovery_failed_or_scope_unverified",
+                    })
+
+            return {
+                "status": (
+                    "recovered" if results and all(item["status"] == "recovered" for item in results)
+                    else "partial" if results else "clean"
+                ),
+                "pending_intents_inspected": len(pending),
+                "results": results,
+            }
+
     async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Clear derived memory while preserving every original data record and file."""
         async with _memory_operation_guard():
