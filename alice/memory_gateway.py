@@ -1830,11 +1830,10 @@ class MemoryGateway:
     async def recover_pending_cleanup_intents(
         self, dataset_ref: str | UUID | None = None
     ) -> dict[str, Any]:
-        """Resume exact pending item-forget intents after an interrupted worker.
+        """Resume exact pending item, replacement/merge and dataset deletion intents.
 
-        Unsupported operation kinds remain pending and are reported without
-        attempting a broader cleanup. Dataset deletion and replacement/merge
-        require their own recovery handlers before they can be resumed here.
+        Every handler revalidates owner, tenant, dataset, source snapshots and
+        storage scope. Ambiguous or unsupported work remains pending.
         """
         from .memory_journal import (
             CleanupIntent,
