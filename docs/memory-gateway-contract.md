@@ -76,7 +76,7 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 ## Validation status
 
-The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 23-test Gateway/configuration suite passed before the reserved-email identity binding was added. The identity loader now also requires is_verified=True; the updated suite and final disposable Gateway runner must be run by the user before production activation. Tests remain user-run on Debian.
+The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 23-test Gateway/configuration suite passed before the reserved-email and verified-user checks were finalized; the updated unit suite still needs to be run by the user. The final disposable Gateway runner has since passed on the user's Debian host after the CPU-compatible LanceDB/Pylance wheels were installed in the main virtual environment. Tests remain user-run on Debian.
 
 These checks validate the native API integration and Gateway behavior against disposable data. They do not prove production credentials, schema state, filesystem ownership or persistence across a production process restart.
 
