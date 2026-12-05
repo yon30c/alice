@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import builtins
 import os
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from alice.memory_gateway import MemoryGatewayError, _authorize_owner
