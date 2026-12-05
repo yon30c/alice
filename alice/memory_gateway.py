@@ -8,6 +8,7 @@ Cognee users, tenant IDs, ACLs, or database configuration.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -27,8 +28,35 @@ class MemoryDatasetNotFoundError(MemoryGatewayError):
 
 # One process-local serialization boundary until Cognee's complete concurrency
 # behavior has been validated for Alice's embedded stores.
+# This lock serializes callers in one process. The PostgreSQL advisory lock below
+# extends the same boundary across Alice workers sharing the same Cognee database.
 _MEMORY_OPERATION_LOCK = asyncio.Lock()
 _ALLOWED_DATASET_PERMISSIONS = ("read", "write", "delete")
+
+
+@asynccontextmanager
+async def _memory_operation_guard():
+    """Serialize all Alice memory lifecycle work across processes."""
+    async with _MEMORY_OPERATION_LOCK:
+        from sqlalchemy import text
+        from cognee.infrastructure.databases.relational import get_relational_engine
+
+        db_engine = get_relational_engine()
+        try:
+            async with db_engine.get_async_session() as lock_session:
+                async with lock_session.begin():
+                    try:
+                        await lock_session.execute(
+                            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                            {"lock_key": 0x414C4943454D454D},
+                        )
+                    except Exception:
+                        raise MemoryGatewayError(
+                            "Alice could not acquire the cross-process memory operation lock."
+                        ) from None
+                    yield
+        except MemoryGatewayError:
+            raise
 _OFFLINE_LADYBUG_EXTENSION_GUARD_INSTALLED = False
 
 
@@ -746,7 +774,7 @@ class MemoryGateway:
     """Manage only datasets owned by Alice's configured Cognee service identity."""
 
     async def list_datasets(self) -> list[dict[str, str]]:
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             from sqlalchemy import select
 
@@ -781,7 +809,7 @@ class MemoryGateway:
     async def create_dataset(self, dataset_name: str) -> dict[str, str]:
         """Create or resume provisioning of one private dataset, without share ACLs."""
         name = _validate_dataset_name(dataset_name)
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             try:
                 dataset_id, resolved_name = await _create_dataset_locked(
@@ -800,7 +828,7 @@ class MemoryGateway:
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise MemoryGatewayError("Memory text must contain 1–8000 characters.")
         name = _validate_dataset_name(dataset_name)
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             try:
                 try:
@@ -865,7 +893,7 @@ class MemoryGateway:
             raise MemoryGatewayError("Memory query must contain 1–2000 characters.")
         if type(top_k) is not int or not 1 <= top_k <= 10:
             raise MemoryGatewayError("Memory result limit must be between 1 and 10.")
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             try:
                 if dataset_ref is None:
@@ -930,7 +958,7 @@ class MemoryGateway:
         """List safe metadata and stable IDs for items in one owned dataset."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise MemoryGatewayError("Memory item limit must be between 1 and 100.")
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
@@ -974,7 +1002,7 @@ class MemoryGateway:
         """Read one bounded literal-text memory item from an Alice-owned dataset."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
@@ -1091,7 +1119,7 @@ class MemoryGateway:
         """Forget one source item; rebuild the remaining dataset if an index is damaged."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
@@ -1279,7 +1307,7 @@ class MemoryGateway:
 
     async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Clear derived memory while preserving every original data record and file."""
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, _ = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
@@ -1368,7 +1396,7 @@ class MemoryGateway:
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
         """Delete one owned dataset without opening its potentially damaged stores."""
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
@@ -1573,7 +1601,7 @@ class MemoryGateway:
                 "Source memory item IDs must be 1–50 unique UUIDs."
             )
 
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref

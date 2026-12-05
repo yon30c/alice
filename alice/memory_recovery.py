@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from .memory import validate_memory_scope
-from .memory_gateway import MemoryGatewayError, _MEMORY_OPERATION_LOCK
+from .memory_gateway import MemoryGatewayError, _memory_operation_guard
 from .memory_identity import (
     AuthorizedMemoryContext,
     authorized_owner_connection,
@@ -523,7 +523,7 @@ def _inspect_dataset_recovery_sync(dataset_ref: str | UUID) -> dict[str, Any]:
 
 async def inspect_dataset_recovery(dataset_ref: str | UUID) -> dict[str, Any]:
     """Inspect one owner-scoped dataset using the restricted authorization role."""
-    async with _MEMORY_OPERATION_LOCK:
+    async with _memory_operation_guard():
         return await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
 
 
@@ -772,7 +772,7 @@ async def recover_dataset_memory(
     _require_reconciliation: bool = False,
 ) -> dict[str, Any]:
     """Rebuild one owned dataset, optionally requiring a clean audit gate.""
-    async with _MEMORY_OPERATION_LOCK:
+    async with _memory_operation_guard():
         report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
         if report.get("recovery") != "rebuild_available":
             return {

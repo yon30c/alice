@@ -27,9 +27,9 @@ async def _operation_guard(already_held: bool):
     if already_held:
         yield
     else:
-        from .memory_gateway import _MEMORY_OPERATION_LOCK
+        from .memory_gateway import _memory_operation_guard
 
-        async with _MEMORY_OPERATION_LOCK:
+        async with _memory_operation_guard():
             yield
 
 
