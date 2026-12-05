@@ -639,7 +639,7 @@ If a process interruption loses the pre-delete file-location snapshot, Alice mus
 
 - Dataset-name and UUID resolution is constrained by both `Dataset.owner_id == service_user_id` and `Dataset.tenant_id == expected_tenant_id`; a model-supplied UUID is only a selector, never authorization.
 - Alice's read-only authorization path verifies the authenticated human, service principal, tenant ownership and membership, active tenant, administrative-role/capability exclusions, dataset owner/tenant, storage metadata and the exact service-only `read`/`write`/`delete` ACL.
-- Source-item reads and replacement/merge source inventories are constrained by the exact dataset, service owner and tenant. Cognee then independently enforces the corresponding dataset ACL on its public read/write/delete operations.
+- Source-item reads and replacement/merge source inventories are constrained by the exact dataset, service owner and tenant. Cognee then independently enforces the corresponding dataset ACL on its public read/write and per-item delete operations. Dataset-level deletion uses Alice's refreshed exact scope plus an owner/tenant row recheck before invoking the pinned low-level lifecycle helper.
 - Dataset listing now validates each returned dataset against the same exact Alice authorization scope before exposing its ID/name.
 - Destructive forget, clear, delete, replacement and recovery paths repeat dataset authorization after acquiring the Cognee dataset lock before proceeding with their scoped operation or derived-store replacement.
 - Merge inputs are bounded to 50 unique source UUIDs; every selected ID must exist in the same authorized owner/tenant/dataset.
