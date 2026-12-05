@@ -1127,9 +1127,10 @@ class MemoryGateway:
             from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
 
             source_file_snapshot: dict[UUID, tuple[str, ...]] | None = None
+            cleanup_intent = None
 
             async def delete_selected_item() -> dict[str, Any]:
-                nonlocal source_file_snapshot
+                nonlocal source_file_snapshot, cleanup_intent
                 await _verify_dataset_auxiliary_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id
                 )
@@ -1140,6 +1141,22 @@ class MemoryGateway:
                         owner_authorized.context.tenant_id,
                         owner_authorized.storage.data_root_directory,
                         {data_id},
+                    )
+                    from .memory_journal import create_cleanup_intent
+                    cleanup_intent = await create_cleanup_intent(
+                        owner_id=user.id,
+                        tenant_id=owner_authorized.context.tenant_id,
+                        dataset_id=dataset_id,
+                        operation_kind="forget_item",
+                        source_snapshot={
+                            "items": [
+                                {
+                                    "data_id": str(item_id),
+                                    "locations": list(locations),
+                                }
+                                for item_id, locations in source_file_snapshot.items()
+                            ]
+                        },
                     )
                 try:
                     receipt = await cognee_datasets.delete_data(
@@ -1155,8 +1172,15 @@ class MemoryGateway:
                         dataset_id, data_id, user, owner_authorized.context.tenant_id
                     )
                     raise
+                from .memory_journal import advance_cleanup_intent
+                cleanup_intent = await advance_cleanup_intent(
+                    cleanup_intent, phase="source_deleted"
+                )
                 await _reconcile_deleted_item_evidence(
                     dataset_id, data_id, user, owner_authorized.context.tenant_id
+                )
+                cleanup_intent = await advance_cleanup_intent(
+                    cleanup_intent, phase="evidence_reconciled"
                 )
                 if not isinstance(receipt, dict):
                     raise MemoryGatewayError(
@@ -1167,6 +1191,14 @@ class MemoryGateway:
                 )
                 receipt["source_file_cleanup"] = file_cleanup["status"]
                 receipt["source_file_cleanup_details"] = file_cleanup
+                cleanup_intent = await advance_cleanup_intent(
+                    cleanup_intent,
+                    phase="files_verified" if file_cleanup["status"] == "verified" else "evidence_reconciled",
+                )
+                if file_cleanup["status"] == "verified":
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="completed", status="completed"
+                    )
                 if (
                     receipt.get("status") != "success"
                     or receipt.get("data_record_found") is not True

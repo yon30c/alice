@@ -340,6 +340,7 @@ class RuntimeRolePrivilegePolicyTests(unittest.TestCase):
                 ("queries", False, ("dataset_id", "user_id"), False, False, True),
                 ("results", False, ("dataset_id", "user_id"), False, False, True),
                 ("dataset_configurations", True, (), False, False, True),
+                ("alice_memory_cleanup_intents", True, (), True, True, True),
             ),
         )
 

@@ -293,6 +293,79 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
     ),)
 
 
+
+
+def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckResult:
+    """Require the separately migrated Alice journal before bootstrap can be approved."""
+    expected_columns = {
+        "operation_id", "owner_id", "tenant_id", "dataset_id", "operation_kind",
+        "phase", "status", "source_snapshot", "storage_snapshot", "revision",
+        "created_at", "updated_at", "last_error",
+    }
+    rows = connection.execute(text("""
+        SELECT a.attname
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+        WHERE n.nspname = :schema
+          AND c.relname = 'alice_memory_cleanup_intents'
+          AND c.relkind = 'r'
+          AND a.attnum > 0
+          AND NOT a.attisdropped
+    """), {"schema": schema}).scalars().all()
+    observed_columns = {str(value) for value in rows}
+    relation = connection.execute(text("""
+        SELECT c.relrowsecurity OR c.relforcerowsecurity AS rls_enabled,
+               EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_constraint con
+                   WHERE con.conrelid = c.oid AND con.contype = 'f'
+               ) AS has_foreign_keys,
+               EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_trigger trigger_row
+                   WHERE trigger_row.tgrelid = c.oid AND NOT trigger_row.tgisinternal
+               ) AS has_user_triggers
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema AND c.relname = 'alice_memory_cleanup_intents'
+          AND c.relkind = 'r'
+    """), {"schema": schema}).mappings().one_or_none()
+    index_ok = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
+            JOIN pg_catalog.pg_class index_row ON index_row.oid = i.indexrelid
+            WHERE n.nspname = :schema
+              AND table_row.relname = 'alice_memory_cleanup_intents'
+              AND i.indisunique AND i.indisvalid AND i.indisready
+              AND pg_catalog.pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'
+              AND pg_catalog.pg_get_indexdef(i.indexrelid) LIKE '%owner_id, tenant_id, dataset_id%'
+        )
+    """), {"schema": schema}).scalar_one()
+    valid = (
+        observed_columns == expected_columns
+        and relation is not None
+        and relation["rls_enabled"] is False
+        and relation["has_foreign_keys"] is False
+        and relation["has_user_triggers"] is False
+        and index_ok is True
+    )
+    return CheckResult(
+        id="db.schema.alice_cleanup_journal",
+        status="PASS" if valid else "FAIL",
+        evidence=(
+            "The Alice cleanup journal has the reviewed columns, no foreign keys/triggers/RLS, and its pending-scope unique index."
+            if valid else
+            "The Alice cleanup journal is missing or differs from the reviewed durable-intent contract."
+        ),
+        remediation=(
+            None if valid else
+            "Apply the reviewed Alice-owned cleanup-journal migration as an administrative action, then verify its exact constraints and indexes. Do not auto-migrate."
+        ),
+    )
+
+
 def inspect_cognee_schema(connection: Connection, schema: str = "public") -> DatabaseInspection:
     """Inspect required Cognee tables, columns, constraints and triggers via SELECT."""
     columns = connection.execute(text("""

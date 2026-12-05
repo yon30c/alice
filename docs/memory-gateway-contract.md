@@ -772,3 +772,14 @@ The deployment-wide advisory lock is transaction-scoped and currently holds one 
 - No migration, grant, database schema, host filesystem or service configuration was changed.
 - The durable journal is a documented prerequisite, not an implemented feature in this commit.
 - The installed PostgreSQL schema, advisory-lock pool behavior, filesystem ownership/modes and Cognee runtime remain unverified.
+
+
+## Durable cleanup journal — initial implementation
+
+The Alice-owned relation is defined in `migrations/001_alice_memory_cleanup_intents.sql`. It has no foreign keys by design, so the operation record survives Cognee dataset/data deletion. The runtime role receives SELECT/INSERT/UPDATE/DELETE on this one relation only; its exact role name must be supplied to the operator's GRANT step. The migration is never executed by Alice.
+
+`alice/memory_journal.py` persists an immutable owner/tenant/dataset scope and exact source-location snapshot before a destructive step, then advances phase/status with a revision compare-and-swap. A partial unique index allows only one pending destructive intent per owner/tenant/dataset. A journal insert failure prevents the source deletion from starting.
+
+The runtime Cognee identity check now includes this table in its exact DML allowlist. The read-only bootstrap preflight separately verifies its required columns, absence of foreign keys/triggers/RLS, and the pending-scope unique index; it never applies the migration. The bootstrap preflight role still needs SELECT-only access.
+
+The first gateway integration records item-forget intent before Cognee deletion, then records source deletion, evidence reconciliation and file verification. An item intent is completed only after file verification reports no pending cleanup. If a source file remains safely preserved as pending, the intent remains pending for a later recovery worker. This commit does not yet implement that recovery worker, nor does it yet connect dataset deletion and replacement/merge to the journal; those operations must not be described as crash-resumable until their own phase integration and restart handler are complete.

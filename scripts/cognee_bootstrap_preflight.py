@@ -39,6 +39,7 @@ from scripts.cognee_bootstrap_preflight_contracts import (
 )
 from scripts.cognee_bootstrap_preflight_db import (
     PreflightDatabaseError,
+    inspect_alice_cleanup_journal,
     inspect_cognee_schema,
     inspect_read_only_role,
     read_only_postgres_connection,
@@ -178,7 +179,12 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
         checks.extend(role_checks)
         role_is_read_only = all(item.status == "PASS" for item in role_checks)
 
+        journal_check = None
         if role_is_read_only and database_matches and endpoint_check.status != "FAIL":
+            journal_check = inspect_alice_cleanup_journal(
+                connection, config.postgres.schema_name
+            )
+            checks.append(journal_check)
             schema_inspection = inspect_cognee_schema(connection, config.postgres.schema_name)
             checks.extend(schema_inspection.checks)
             schema_blocked = any(item.status == "FAIL" for item in schema_inspection.checks)
@@ -186,7 +192,7 @@ def run_preflight(config_path: Path) -> tuple[PreflightReport, int]:
                 item.status == "WARN"
                 for item in schema_inspection.checks
             )
-            if not schema_blocked:
+            if not schema_blocked and journal_check is not None and journal_check.status == "PASS":
                 record_inspection = inspect_bootstrap_records(
                     connection,
                     config.selectors,
