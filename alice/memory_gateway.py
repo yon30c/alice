@@ -53,8 +53,7 @@ async def _memory_operation_guard():
             "Alice's private memory owner scope is not configured or authorized."
         ) from None
 
-    # Cognee's native dataset_lock serializes dataset pipeline and forget work.
-    # No second process-wide or PostgreSQL advisory lock is needed here.
+    # Let Cognee own its operation lifecycle; Alice adds no global database lock.
     yield
 
 
