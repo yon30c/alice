@@ -845,3 +845,8 @@ These are source-level changes with offline unit coverage for the attribution gu
 ## Recovery tool routing audit
 
 The model-facing recover-memory tool must enter through MemoryGateway.rebuild_dataset_memory, not call the lower-level recovery module directly. The gateway first resumes pending durable cleanup intents and blocks an ambiguous destructive operation before delegating to the guarded rebuild path. Read-only inspection may continue to call the recovery inspection module directly because that entry point independently acquires the operation guard and uses the read-only authorization connection.
+
+
+### Blocked cleanup intents remain visible
+
+A journal intent with status blocked is unresolved state, not an absent intent. Pending-intent inspection includes both pending and blocked records; recovery reports blocked records as partial without attempting to mutate them. This keeps subsequent destructive operations fail-closed instead of silently proceeding because a blocked journal row was filtered out.

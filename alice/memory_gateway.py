@@ -1984,6 +1984,13 @@ class MemoryGateway:
 
             for record in pending:
                 operation_id = record.get("operation_id")
+                if record.get("status") == "blocked":
+                    results.append({
+                        "operation_id": str(operation_id),
+                        "status": "partial",
+                        "reason": "cleanup_intent_blocked",
+                    })
+                    continue
                 if record.get("operation_kind") == "delete_dataset":
                     try:
                         results.append(await _recover_deleted_dataset_cleanup_intent(

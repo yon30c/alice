@@ -228,7 +228,7 @@ async def list_pending_cleanup_intents(
                     FROM alice_memory_cleanup_intents
                     WHERE owner_id = :owner_id
                       AND tenant_id = :tenant_id
-                      AND status = 'pending'
+                      AND status IN ('pending', 'blocked')
                       AND (:dataset_id IS NULL OR dataset_id = :dataset_id)
                     ORDER BY created_at, operation_id
                     """
