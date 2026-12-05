@@ -37,7 +37,7 @@ The configuration-only gate does **not** require a running PostgreSQL server or 
 
 Do not copy production credentials or point this test at the active database. Keep the placeholder values until the functional gate is designed and a dedicated test database is explicitly provisioned.
 
-Set `COGNEE_ENV_FILE` before starting Python. Cognee uses that file instead of searching for the normal project/package `.env`; it does not merge the two files.
+Set `COGNEE_ENV_FILE` to the exact absolute private environment file before starting Python (including in the Alice service environment). Cognee uses that file instead of searching for a project/package `.env`; it does not merge the two files.
 
 Example (adapt only the disposable path):
 
