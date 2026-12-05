@@ -595,14 +595,22 @@ def _validate_derived_store_paths(
     return graph_path, vector_path
 
 
-def _remove_dropped_graph_files(
-    authorized: AuthorizedMemoryContext,
+def _remove_dropped_graph_files_for_scope(
+    system_root_directory: str | Path,
+    service_user_id: UUID,
     dataset_id: UUID,
 ) -> None:
-    """Remove only known regular-file companions left after Cognee evicts a store."""
-    system_root = Path(authorized.storage.system_root_directory).resolve(strict=True)
+    """Remove only known regular-file graph companions for one deleted dataset."""
+    from .memory_paths import validate_memory_root
+
+    try:
+        system_root = validate_memory_root(Path(system_root_directory))
+    except (OSError, RuntimeError, ValueError):
+        raise MemoryGatewayError(
+            "The authorized system root could not be verified for deleted-store cleanup."
+        ) from None
     databases_root = system_root / "databases"
-    owner_root = databases_root / str(authorized.context.service_user_id)
+    owner_root = databases_root / str(service_user_id)
     graph_path = owner_root / f"{dataset_id}.lbug"
     vector_path = owner_root / f"{dataset_id}.lance.db"
 
@@ -661,6 +669,18 @@ def _remove_dropped_graph_files(
         raise MemoryGatewayError(
             "The dataset vector store remains after Cognee's scoped removal."
         )
+
+
+def _remove_dropped_graph_files(
+    authorized: AuthorizedMemoryContext,
+    dataset_id: UUID,
+) -> None:
+    """Remove only known regular-file companions after an authorized store drop."""
+    _remove_dropped_graph_files_for_scope(
+        authorized.storage.system_root_directory,
+        authorized.context.service_user_id,
+        dataset_id,
+    )
 
 
 async def _drop_dataset_derived_stores(
