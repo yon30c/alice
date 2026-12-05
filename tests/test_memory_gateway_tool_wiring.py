@@ -52,12 +52,14 @@ class MemoryGatewayToolWiringTests(unittest.TestCase):
         self.assertFalse(any(call.startswith("memory_gateway.") for call in calls))
         function = self.functions["inspect_memory_dataset_recovery"]
         imports = [
-            node.module or ""
+            node
             for node in ast.walk(function)
             if isinstance(node, ast.ImportFrom)
         ]
-        self.assertIn(".memory_recovery", imports)
-        self.assertFalse(any(module.startswith("cognee") for module in imports))
+        self.assertTrue(any(node.level == 1 and node.module == "memory_recovery" for node in imports))
+        self.assertFalse(any(
+            (node.module or "").startswith("cognee") for node in imports
+        ))
 
     def test_model_memory_tools_do_not_import_cognee_directly(self) -> None:
         tool_names = {
