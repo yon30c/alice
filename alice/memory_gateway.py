@@ -1062,10 +1062,21 @@ class MemoryGateway:
 
             from cognee.api.v1.datasets.datasets import datasets as cognee_datasets
 
+            source_file_snapshot: dict[UUID, tuple[str, ...]] | None = None
+
             async def delete_selected_item() -> dict[str, Any]:
+                nonlocal source_file_snapshot
                 await _verify_dataset_auxiliary_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id
                 )
+                if source_file_snapshot is None:
+                    source_file_snapshot = await _snapshot_source_files(
+                        dataset_id,
+                        user,
+                        owner_authorized.context.tenant_id,
+                        owner_authorized.storage.data_root_directory,
+                        {data_id},
+                    )
                 try:
                     receipt = await cognee_datasets.delete_data(
                         dataset_id=dataset_id,
@@ -1083,6 +1094,9 @@ class MemoryGateway:
                 await _reconcile_deleted_item_evidence(
                     dataset_id, data_id, user, owner_authorized.context.tenant_id
                 )
+                file_cleanup = await _verify_source_file_cleanup(source_file_snapshot or {})
+                receipt["source_file_cleanup"] = file_cleanup["status"]
+                receipt["source_file_cleanup_details"] = file_cleanup
                 if (
                     not isinstance(receipt, dict)
                     or receipt.get("status") != "success"
@@ -1092,6 +1106,12 @@ class MemoryGateway:
                     raise MemoryGatewayError(
                         "Cognee did not confirm deletion of the selected source record."
                     )
+                if file_cleanup["status"] == "pending":
+                    return {
+                        **receipt,
+                        "status": "partial",
+                        "item_deletion_status": receipt.get("status"),
+                    }
                 return receipt
 
             try:
