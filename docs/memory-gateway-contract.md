@@ -831,3 +831,12 @@ This is a source-level call-path audit. No tests were run, and no deployed Cogne
 
 
 The source-reference parser is passed explicitly into the pure inventory helper. This keeps the Cognee import lazy while avoiding accidental dependence on a function-local import being visible as a module global.
+
+
+## Gateway read-path audit — source attribution
+
+The public remember, recall, list_memory_items and get_memory_item paths now verify that every Cognee Data row in the selected dataset belongs to the configured Alice service user and tenant before reading or adding memory. This is separate from dataset ownership and ACL validation: Cognee's Data.dataset_id does not have a database-enforced owner/tenant composite constraint, so a dataset-level read could otherwise include a misattributed source row. A mismatch blocks the operation rather than silently returning only the rows that happen to match Alice.
+
+The item-detail response also resolves and returns the selected dataset's actual name; it must not rely on an unbound local variable.
+
+These are source-level changes with offline unit coverage for the attribution guard. They do not inspect or modify the deployed database, run Cognee, or change PostgreSQL privileges. The operator runs the test suite locally.

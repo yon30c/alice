@@ -216,6 +216,36 @@ async def _verify_dataset_auxiliary_attribution(
             )
 
 
+async def _verify_dataset_source_attribution(
+    dataset_id: UUID,
+    user: Any,
+    tenant_id: UUID,
+) -> None:
+    """Fail closed if any source row in the dataset belongs to another scope."""
+    from sqlalchemy import func, or_, select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.data.models import Data
+
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        foreign_count = await session.scalar(
+            select(func.count())
+            .select_from(Data)
+            .where(
+                Data.dataset_id == dataset_id,
+                or_(
+                    Data.owner_id.is_distinct_from(user.id),
+                    Data.tenant_id.is_distinct_from(tenant_id),
+                ),
+            )
+        )
+    if int(foreign_count or 0) != 0:
+        raise MemoryGatewayError(
+            "The dataset contains source records outside Alice's private owner/tenant scope."
+        )
+
+
 async def _reconcile_deleted_item_evidence(
     dataset_id: UUID,
     data_id: UUID,
@@ -1372,6 +1402,9 @@ class MemoryGateway:
                         owner_authorized, user, name
                     )
                 await _authorize_dataset(dataset_id)
+                await _verify_dataset_source_attribution(
+                    dataset_id, user, owner_authorized.context.tenant_id
+                )
                 await _verify_dataset_auxiliary_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id
                 )
@@ -1451,6 +1484,9 @@ class MemoryGateway:
                     return []
                 for dataset_id in dataset_ids:
                     await _authorize_dataset(dataset_id)
+                    await _verify_dataset_source_attribution(
+                        dataset_id, user, owner_authorized.context.tenant_id
+                    )
                     await _verify_active_memory_store(
                         dataset_id, user, require_provenance=False
                     )
@@ -1496,6 +1532,9 @@ class MemoryGateway:
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
+            await _verify_dataset_source_attribution(
+                dataset_id, user, owner_authorized.context.tenant_id
+            )
             from sqlalchemy import select
             from cognee.infrastructure.databases.relational import get_relational_engine
             from cognee.modules.data.models import Data
@@ -1536,10 +1575,13 @@ class MemoryGateway:
             raise MemoryGatewayError("Memory item selector must be a UUID.")
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
-            dataset_id, _ = await _resolve_owned_dataset(
+            dataset_id, dataset_name = await _resolve_owned_dataset(
                 user, owner_authorized.context.tenant_id, dataset_ref
             )
             await _authorize_dataset(dataset_id)
+            await _verify_dataset_source_attribution(
+                dataset_id, user, owner_authorized.context.tenant_id
+            )
 
             from sqlalchemy import select
             from cognee.infrastructure.databases.relational import get_relational_engine
