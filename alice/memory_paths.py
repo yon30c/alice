@@ -12,11 +12,13 @@ class UnsafeMemoryPathError(ValueError):
 
 
 def validate_memory_root(root: str | Path) -> Path:
-    """Return an absolute normalized directory path after rejecting symlinks in every component."""
+    """Return an absolute normalized directory after rejecting symlinks in every component."""
     try:
         candidate = Path(os.path.normpath(os.fspath(root)))
         if not candidate.is_absolute() or len(candidate.parts) < 2:
-            raise UnsafeMemoryPathError("The configured memory root must be a dedicated absolute directory.")
+            raise UnsafeMemoryPathError(
+                "The configured memory root must be a dedicated absolute directory."
+            )
 
         current = Path(candidate.anchor)
         for index, part in enumerate(candidate.parts[1:]):
@@ -24,7 +26,9 @@ def validate_memory_root(root: str | Path) -> Path:
             try:
                 mode = current.lstat().st_mode
             except (OSError, RuntimeError):
-                raise UnsafeMemoryPathError("The configured memory root is inaccessible or incomplete.") from None
+                raise UnsafeMemoryPathError(
+                    "The configured memory root is inaccessible or incomplete."
+                ) from None
             if stat.S_ISLNK(mode):
                 raise UnsafeMemoryPathError("Symbolic links are not allowed in memory roots.")
             if index < len(candidate.parts[1:]) - 1 and not stat.S_ISDIR(mode):
