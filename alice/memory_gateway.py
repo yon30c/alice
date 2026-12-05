@@ -239,6 +239,159 @@ async def _delete_dataset_edge_evidence(
             )
 
 
+async def _snapshot_source_files(
+    dataset_id: UUID,
+    user: Any,
+    tenant_id: UUID,
+    data_ids: set[UUID] | None = None,
+) -> dict[UUID, tuple[str, ...]]:
+    """Capture exact local source locations before Cognee commits source deletion."""
+    import os
+    from urllib.parse import unquote, urlsplit
+
+    from sqlalchemy import select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.data.models import Data
+
+    db_engine = get_relational_engine()
+    statement = select(
+        Data.id, Data.raw_data_location, Data.original_data_location
+    ).where(
+        Data.dataset_id == dataset_id,
+        Data.owner_id == user.id,
+        Data.tenant_id == tenant_id,
+    )
+    if data_ids is not None:
+        if not data_ids:
+            return {}
+        statement = statement.where(Data.id.in_(data_ids))
+
+    async with db_engine.get_async_session() as session:
+        rows = (await session.execute(statement)).all()
+
+    if data_ids is not None and {row.id for row in rows} != data_ids:
+        raise MemoryGatewayError(
+            "The source-file snapshot could not prove every selected item belongs to Alice."
+        )
+
+    root = Path(user._alice_memory_data_root) if hasattr(user, "_alice_memory_data_root") else None
+    if root is None:
+        # The storage root is passed through the authorized context by the caller.
+        raise MemoryGatewayError("The canonical memory data root was not supplied.")
+
+    root = root.resolve(strict=True)
+    snapshot: dict[UUID, tuple[str, ...]] = {}
+    for row in rows:
+        locations: list[str] = []
+        for field, location in (
+            ("raw_data_location", row.raw_data_location),
+            ("original_data_location", row.original_data_location),
+        ):
+            if location is None and field == "original_data_location":
+                continue
+            if not isinstance(location, str) or not location:
+                raise MemoryGatewayError("A selected source record has no valid managed file location.")
+            parsed = urlsplit(location)
+            if (
+                parsed.scheme != "file"
+                or parsed.netloc
+                or parsed.query
+                or parsed.fragment
+                or not parsed.path.startswith("/")
+            ):
+                raise MemoryGatewayError("A selected source record uses an unsupported file location.")
+            candidate = Path(os.path.normpath(unquote(parsed.path)))
+            try:
+                validate_memory_path(
+                    candidate, root, expected_kind="file", must_exist=True
+                )
+            except UnsafeMemoryPathError:
+                raise MemoryGatewayError(
+                    "A selected source file is missing, symlinked, or outside Alice's data root."
+                ) from None
+            if location not in locations:
+                locations.append(location)
+        snapshot[row.id] = tuple(locations)
+    return snapshot
+
+
+async def _verify_source_file_cleanup(
+    snapshot: dict[UUID, tuple[str, ...]],
+) -> dict[str, Any]:
+    """Verify shared references and file presence without unlinking any file."""
+    import stat
+    from urllib.parse import unquote, urlsplit
+
+    from sqlalchemy import func, or_, select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.data.models import Data
+
+    locations = {
+        location
+        for item_locations in snapshot.values()
+        for location in item_locations
+    }
+    if not locations:
+        return {
+            "status": "verified",
+            "files_removed": 0,
+            "files_still_shared": 0,
+            "files_cleanup_pending": 0,
+        }
+
+    db_engine = get_relational_engine()
+    removed = 0
+    shared = 0
+    pending = 0
+    async with db_engine.get_async_session() as session:
+        for location in locations:
+            references = await session.scalar(
+                select(func.count()).select_from(Data).where(
+                    or_(
+                        Data.raw_data_location == location,
+                        Data.original_data_location == location,
+                    )
+                )
+            )
+            parsed = urlsplit(location)
+            candidate = Path(os.path.normpath(unquote(parsed.path)))
+            try:
+                mode = candidate.lstat().st_mode
+            except FileNotFoundError:
+                mode = None
+            except OSError:
+                raise MemoryGatewayError(
+                    "A source file could not be inspected after deletion."
+                ) from None
+
+            if mode is not None and not stat.S_ISREG(mode):
+                raise MemoryGatewayError(
+                    "A source-file path changed to a symlink or non-regular file."
+                )
+            reference_count = int(references or 0)
+            if reference_count and mode is None:
+                raise MemoryGatewayError(
+                    "A source file is missing while surviving Data rows still reference it."
+                )
+            if reference_count:
+                shared += 1
+            elif mode is None:
+                removed += 1
+            else:
+                # A zero-reference file may still be protected by Cognee's concurrent
+                # stored-file claim. Preserve it; a later exact reconciliation may retry.
+                pending += 1
+
+    return {
+        "status": "pending" if pending else "verified",
+        "files_removed": removed,
+        "files_still_shared": shared,
+        "files_cleanup_pending": pending,
+    }
+
+
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
