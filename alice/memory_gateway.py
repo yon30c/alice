@@ -1278,6 +1278,9 @@ class MemoryGateway:
     async def create_dataset(self, dataset_name: str) -> dict[str, str]:
         """Create or resume provisioning of one private dataset, without share ACLs."""
         name = _validate_dataset_name(dataset_name)
+        recovery = await self.recover_pending_cleanup_intents(name)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError("A previous cleanup intent remains pending; Alice cannot create a dataset yet.")
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             try:
@@ -1297,6 +1300,9 @@ class MemoryGateway:
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise MemoryGatewayError("Memory text must contain 1–8000 characters.")
         name = _validate_dataset_name(dataset_name)
+        recovery = await self.recover_pending_cleanup_intents(name)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError("A previous cleanup intent remains pending; Alice cannot add memory yet.")
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             try:
@@ -1579,12 +1585,18 @@ class MemoryGateway:
 
     async def rebuild_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Use the single guarded recovery path; never invoke cognify directly."""
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError("A previous cleanup intent remains pending; Alice cannot rebuild yet.")
         from .memory_recovery import recover_dataset_memory
 
         return await recover_dataset_memory(dataset_ref)
 
     async def repair_dataset_derived_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Autonomously repair proven derived-store drift, preserving unknown data."""
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError("A previous cleanup intent remains pending; Alice cannot repair yet.")
         from .memory_recovery import repair_dataset_derived_memory
 
         return await repair_dataset_derived_memory(dataset_ref)
@@ -1832,23 +1844,33 @@ class MemoryGateway:
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             selected_dataset_id = None
+            selected_dataset_name = None
             if isinstance(dataset_ref, UUID):
                 selected_dataset_id = dataset_ref
             elif isinstance(dataset_ref, str):
                 try:
                     # A deleted dataset can be selected by its durable UUID even
-                    # after its Cognee Dataset row no longer exists. The journal
-                    # query remains constrained by authenticated owner and tenant.
+                    # after its Cognee Dataset row no longer exists.
                     selected_dataset_id = UUID(dataset_ref)
                 except ValueError:
-                    selected_dataset_id, _ = await _resolve_owned_dataset(
-                        user, owner_authorized.context.tenant_id, dataset_ref
-                    )
+                    try:
+                        selected_dataset_id, _ = await _resolve_owned_dataset(
+                            user, owner_authorized.context.tenant_id, dataset_ref
+                        )
+                    except MemoryDatasetNotFoundError:
+                        selected_dataset_name = dataset_ref
             pending = await list_pending_cleanup_intents(
                 owner_id=user.id,
                 tenant_id=owner_authorized.context.tenant_id,
                 dataset_id=selected_dataset_id,
             )
+            if selected_dataset_name is not None:
+                pending = [
+                    record for record in pending
+                    if record.get("operation_kind") == "delete_dataset"
+                    and isinstance(record.get("storage_snapshot"), dict)
+                    and record["storage_snapshot"].get("dataset_name") == selected_dataset_name
+                ]
             results: list[dict[str, Any]] = []
 
             for record in pending:
@@ -2097,6 +2119,9 @@ class MemoryGateway:
 
     async def clear_dataset_memory(self, dataset_ref: str | UUID) -> dict[str, Any]:
         """Clear derived memory while preserving every original data record and file."""
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError("A previous cleanup intent remains pending; Alice cannot clear derived memory yet.")
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, _ = await _resolve_owned_dataset(
@@ -2335,6 +2360,7 @@ class MemoryGateway:
                             "graph_handler": locked_authorized.storage.graph_handler,
                             "vector_provider": locked_authorized.storage.vector_provider,
                             "vector_handler": locked_authorized.storage.vector_handler,
+                            "dataset_name": dataset_name,
                             "system_root_directory": locked_authorized.storage.system_root_directory,
                             "data_root_directory": locked_authorized.storage.data_root_directory,
                             "dataset_store_paths": {
