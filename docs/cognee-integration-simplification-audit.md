@@ -126,3 +126,14 @@ The exact-item deletion log included two warnings worth retaining as observation
 - The user has chosen not to pursue further artificial failure injection. The two controlled failure/retry checks remain documented as historical evidence, not as a requirement to exhaustively test Cognee's internal failure modes. Add a new safeguard or test only when an actual issue is observed or a concrete contract requires it.
 - On a real uncertain mutation outcome, Alice must report the error and inspect native state before retrying; it must not replay a mutation blindly.
 - No production server, database, or personal-memory state has been changed. The Gateway runtime remains inactive; production identity/storage configuration and activation require a separate explicit deployment decision.
+
+
+## 6. Final identity/bootstrap simplification pass
+
+- Removed the previous dual-principal bootstrap contract, tenant/membership state machine, read-only PostgreSQL preflight, typed planner, preflight schemas/configuration and their dedicated tests. They modeled a separate human Cognee principal and Alice service principal, which is no longer the selected architecture.
+- Added an operator-only identity command, `scripts/provision_alice_memory_identity.py`. It uses Cognee 1.6.11's public `create_user(password=None, is_superuser=False, is_active=True, is_verified=True, parent_user_id=None)` and native lookup APIs. `--check` is read-only; `--create` creates only the missing reserved Alice identity. It never invokes default-user creation, migrations, dataset creation, ACL changes or host operations.
+- The identity loader now rejects a Cognee user with a parent or an `admin` role, in addition to the existing active/non-superuser/exact-UUID checks.
+- `configure_native_cognee()` now fails closed unless the relational provider is PostgreSQL, backend access control is explicitly enabled, automatic migrations are explicitly disabled, and the native LadybugDB/LanceDB configuration and separate storage roots match.
+- The first dataset remains Cognee-native: the first `remember()` allows Cognee to create it. Cognee 1.6.11 grants read/write/delete/share to the creator by default; Alice exposes no sharing or ACL mutation tools. No custom ACL manager was added.
+- Production identity creation, schema migration, storage-directory creation, memory writes and Gateway activation have not been performed. The new procedure requires an explicit operator action and a separate activation decision.
+- The user must run the updated focused Gateway tests and the provisioning command's read-only check after reviewing the new environment requirements. The assistant did not run tests.
