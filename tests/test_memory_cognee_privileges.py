@@ -119,7 +119,8 @@ class RuntimeSchemaContractTests(unittest.TestCase):
         asyncio.run(_verify_runtime_schema_contract(connection, "alice"))
         self.assertEqual(len(connection.statements), 2)
         self.assertIn("confdeltype", connection.statements[0])
-        self.assertIn("data_dataset_id", connection.statements[1])
+        self.assertIn("child.relname = 'data'", connection.statements[1])
+        self.assertIn("attribute.attname = 'dataset_id'", connection.statements[1])
 
     def test_missing_or_unexpected_lifecycle_foreign_keys_are_rejected(self) -> None:
         import asyncio
