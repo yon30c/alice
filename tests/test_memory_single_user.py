@@ -143,6 +143,54 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
         configure.assert_called_once_with(identity.storage)
         get_user.assert_awaited_once_with(user_id)
 
+    async def test_rejects_parented_or_admin_role_cognee_user(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            system, data = root / "system", root / "data"
+            system.mkdir()
+            data.mkdir()
+            user_id = uuid4()
+            with patch.dict(
+                os.environ,
+                {
+                    "ALICE_MEMORY_USER_ID": str(user_id),
+                    "SYSTEM_ROOT_DIRECTORY": str(system),
+                    "DATA_ROOT_DIRECTORY": str(data),
+                },
+                clear=True,
+            ):
+                identity = resolve_alice_memory_identity()
+
+        for user in (
+            SimpleNamespace(
+                id=user_id, is_active=True, is_superuser=False,
+                parent_user_id=uuid4(), roles=[],
+            ),
+            SimpleNamespace(
+                id=user_id, is_active=True, is_superuser=False,
+                parent_user_id=None, roles=[SimpleNamespace(name="admin")],
+            ),
+        ):
+            module_names = (
+                "cognee",
+                "cognee.modules",
+                "cognee.modules.users",
+                "cognee.modules.users.methods",
+                "cognee.modules.users.methods.get_user",
+            )
+            modules = {name: ModuleType(name) for name in module_names}
+            for name in module_names[:-1]:
+                modules[name].__path__ = []
+            modules["cognee.modules.users.methods.get_user"].get_user = AsyncMock(
+                return_value=user
+            )
+            with (
+                patch("alice.cognee_native.configure_native_cognee"),
+                patch.dict("sys.modules", modules),
+            ):
+                with self.assertRaises(AliceMemoryIdentityError):
+                    await load_alice_cognee_user(identity)
+
     async def test_rejects_privileged_cognee_user(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
