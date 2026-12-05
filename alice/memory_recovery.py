@@ -791,7 +791,7 @@ async def recover_dataset_memory(
     *,
     _require_reconciliation: bool = False,
 ) -> dict[str, Any]:
-    """Rebuild one owned dataset, optionally requiring a clean audit gate.""
+    """Rebuild one owned dataset, optionally requiring a clean audit gate."""
     async with _memory_operation_guard():
         report = await asyncio.to_thread(_inspect_dataset_recovery_sync, dataset_ref)
         if report.get("recovery") != "rebuild_available":
