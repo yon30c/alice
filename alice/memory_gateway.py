@@ -27,20 +27,9 @@ class MemoryDatasetNotFoundError(MemoryGatewayError):
     """Raised when a dataset name or UUID is not owned by Alice."""
 
 
-# The process-local lock prevents task overlap; the PostgreSQL advisory lock below
-# extends the serialization boundary across Alice workers sharing one Cognee database.
-_MEMORY_OPERATION_LOCK = asyncio.Lock()
-
-
 @asynccontextmanager
 async def _memory_operation_guard():
-    """Authorize the owner before opening Cognee's runtime database connection.
-
-    The initial owner check uses only ALICE_MEMORY_DATABASE_URL and its
-    dedicated read-only role. The Cognee runtime engine is not imported or
-    touched unless that authorization succeeds. Callers revalidate the owner
-    and, where applicable, the exact dataset after acquiring this lock.
-    """
+    """Authorize Alice's owner scope before any Cognee runtime import."""
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
         runtime_role = os.getenv("ALICE_MEMORY_RUNTIME_DB_ROLE", "")
@@ -64,26 +53,9 @@ async def _memory_operation_guard():
             "Alice's private memory owner scope is not configured or authorized."
         ) from None
 
-    async with _MEMORY_OPERATION_LOCK:
-        from sqlalchemy import text
-        from cognee.infrastructure.databases.relational import get_relational_engine
-
-        db_engine = get_relational_engine()
-        try:
-            async with db_engine.get_async_session() as lock_session:
-                async with lock_session.begin():
-                    try:
-                        await lock_session.execute(
-                            text("SELECT pg_advisory_xact_lock(:lock_key)"),
-                            {"lock_key": 0x414C4943454D454D},
-                        )
-                    except Exception:
-                        raise MemoryGatewayError(
-                            "Alice could not acquire the cross-process memory operation lock."
-                        ) from None
-                    yield
-        except MemoryGatewayError:
-            raise
+    # Cognee's native dataset_lock serializes dataset pipeline and forget work.
+    # No second process-wide or PostgreSQL advisory lock is needed here.
+    yield
 
 
 def _validate_dataset_name(value: str) -> str:
