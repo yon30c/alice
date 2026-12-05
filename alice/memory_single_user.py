@@ -46,7 +46,9 @@ def _read_root(name: str) -> str:
     try:
         return str(validate_memory_root(path))
     except (OSError, RuntimeError, ValueError):
-        raise AliceMemoryIdentityError(f"Required setting {name} is not a safe directory.") from None
+        raise AliceMemoryIdentityError(
+            f"Required setting {name} is not a safe directory."
+        ) from None
 
 
 def resolve_alice_memory_identity() -> AliceMemoryIdentity:
@@ -104,6 +106,7 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
         or has_admin_role
     ):
         raise AliceMemoryIdentityError(
-            "Alice's Cognee user is inactive, privileged, parented, or does not match configuration."
+            "Alice's Cognee user is inactive, privileged, parented, "
+            "or does not match configuration."
         )
     return user
