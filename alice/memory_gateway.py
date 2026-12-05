@@ -305,9 +305,10 @@ class MemoryGateway:
                     await _verify_dataset_source_attribution(
                         dataset_id, user, owner_authorized.context.tenant_id
                     )
-                from cognee.api.v1.recall.recall import recall as cognee_recall
+                import cognee
                 from cognee.modules.search.types import SearchType
-                results = await cognee_recall(
+
+                results = await cognee.recall(
                     query.strip(),
                     query_type=SearchType.GRAPH_COMPLETION,
                     dataset_ids=list(dataset_ids),
