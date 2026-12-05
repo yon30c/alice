@@ -1,72 +1,79 @@
-# Cognee 1.6.11 Gateway call-site inventory
+# Alice Memory Gateway: native Cognee call-site inventory
 
-**Status:** source-derived inventory of Alice's current Gateway paths. This document narrows implementation scope; it does not claim that typed workers, adapters, or runtime integration are complete.
+**Status:** updated 2026-12-05 after the disposable Cognee 1.6.11 smoke tests and the first Gateway simplification pass.
 
-**Reviewed Alice sources:** `alice/memory_gateway.py`, `alice/memory_recovery.py`, and `alice/memory_cognee.py` on the current memory/Gateway branch.
+## 1. Active Alice memory tools
 
-## 1. The actual memory operations Alice exposes
-
-| Alice operation | Current Cognee entrypoint or path | Purpose |
+| Alice tool | Gateway operation | Cognee path |
 |---|---|---|
-| Create dataset | `get_or_create_dataset_database()` after Alice creates/verifies the private Dataset and ACL rows | Explicitly provision one owner-scoped dataset and its graph/vector stores |
-| Remember | `api.v1.remember.remember()` with a literal-text `DataItem` | Ingest one text item synchronously into the selected dataset |
-| Recall | `api.v1.recall.recall()` with `SearchType.GRAPH_COMPLETION`, `scope=["graph"]`, explicit dataset IDs and bounded top-k | Retrieve graph-backed memories; no automatic routing or tool connections |
-| Forget one item | `datasets.delete_data()` with exact dataset ID and data ID | Delete one source item and its Cognee-managed derived artifacts |
-| Clear derived memory | `_forget_dataset_memory()` for one verified dataset | Rebuild/clear derived graph and vector memory while preserving source records/files |
-| Delete dataset | `modules.data.methods.delete_dataset()` after Alice's exact-dataset cleanup journal and preflight | Delete one dataset and its exact graph/vector stores; this is a lifecycle operation, not an ordinary adapter call |
-| Rebuild/repair | `cognify()` through `rebuild_dataset_from_sources()` after scoped store recovery | Reconstruct derived memory from the dataset's surviving source records |
-| Replace/merge items | `remember()` followed by exact `datasets.delete_data()` calls | Add replacement content, verify its ownership, then remove only selected source items |
-| Recover interrupted work | Alice's cleanup-intent journal plus the corresponding exact-item or exact-dataset Cognee operation | Resume only the recorded owner/tenant/dataset operation |
+| List datasets | `list_datasets()` | Read-only relational listing, scoped to Alice's Cognee service identity |
+| Remember | `remember(text, dataset_name)` | Public `cognee.remember()`; creates the named dataset on first use |
+| Recall | `recall(query, dataset_ref, top_k)` | Cognee recall API with explicit dataset scope and bounded results |
+| List items | `list_memory_items(dataset_ref, limit)` | Read-only listing of Cognee Data metadata |
+| Read item | `get_memory_item(dataset_ref, data_id)` | Read-only Data metadata lookup plus validated local managed-file read |
+| Forget item | `forget_item(dataset_ref, data_id)` | Public `cognee.forget(data_id=..., dataset_id=..., user=...)` |
+| Delete dataset | `delete_dataset(dataset_ref)` | Public `cognee.forget(dataset_id=..., user=...)` |
 
-The Gateway also performs relational ownership/ACL checks, source-file snapshots, search-history/evidence cleanup, routing cleanup, and lifecycle journaling. Those are not graph/vector worker operations and should not be duplicated inside the embedded workers.
+The model-facing memory surface is intentionally small. Alice has one personal service identity; datasets remain available as organizational scopes within that identity.
 
-## 2. What this implies for the worker/adapters
+## 2. Delegation rules
 
-The current public Gateway surface does **not** justify implementing every optional method in Cognee's broad graph and vector interfaces.
+- Cognee owns ingestion, graph extraction, embeddings, retrieval, source deletion, and dataset deletion.
+- LadybugDB remains the graph backend; LanceDB remains the vector backend.
+- Alice does not implement a second graph/vector lifecycle.
+- Alice does not directly delete graph nodes, vector points, provenance evidence, search-history rows, or storage-engine files.
+- Alice does not rebuild or repair derived stores as part of ordinary memory operations.
+- Cognee errors are surfaced as sanitized Gateway errors. An uncertain mutation is not replayed automatically.
 
-The first adapter milestone needs only the Cognee methods exercised by the pinned entrypoints above, plus the narrow lifecycle hooks required for explicit dataset provisioning, derived-memory reset/rebuild, and exact deletion. The exact graph/vector method list must be confirmed by tracing the pinned Cognee 1.6.11 implementation behind these entrypoints and its adapter calls. The existing operation matrix is a candidate mapping, not a mandate to implement every row.
+## 3. Correction and update semantics
 
-In particular:
+The tested `remember()` path adds permanent memory. That test does not establish an upsert contract or automatic replacement of an older fact.
 
-- Remember and recall must work end-to-end through Alice's Ladybug and LanceDB adapters.
-- Forget-item and replace/merge must preserve Cognee's source-provenance and shared-artifact semantics.
-- Clear/rebuild and dataset deletion remain separate, exact-dataset lifecycle workflows.
-- Dataset provisioning is autonomous Alice memory management. It must not require human approval, but must not happen implicitly during an ordinary open, recall, or write.
-- Optional graph views, temporal search, feedback, metrics, and other interface features stay unsupported unless an actual Alice caller needs them.
+Until Cognee's native update semantics are independently established, Alice must treat a correction as two distinct operations:
 
-## 3. Minimal security boundary
+1. Store the corrected fact with `remember()`.
+2. Only after the first operation reports success, forget the obsolete source item by its exact ID.
 
-Use one trusted context per worker session: owner/service-user UUID, tenant UUID, dataset UUID, canonical owner root, exact store identity, protocol version, and session identity.
+This is not an atomic transaction. If either result is uncertain, Alice stops and reports the uncertainty rather than guessing or replaying a mutation.
 
-- The trusted parent resolves and authorizes the owner/dataset and supplies the context once.
-- The worker checks its bound context, native handle, and typed operation arguments.
-- An operation cannot override identity, storage paths, table names, or capabilities.
-- Ladybug receives named operations with fixed query templates; raw Cypher is not part of the adapter-facing API.
-- LanceDB receives named operations with internally constructed predicates; raw `where()` strings and generic builder chains are not part of the adapter-facing API.
-- Exact-item deletion and exact-dataset lifecycle operations remain available to Alice autonomously.
-- No worker exposes cross-dataset access, store-wide pruning, or automatic replay of writes with uncertain outcomes.
+## 4. Alice-specific boundary retained for now
 
-This is a boundary around model-controlled arguments and accidental scope mistakes, not a second authorization framework and not protection against a fully compromised Alice process or host.
+- Resolve the configured Alice service identity before loading Cognee's runtime user.
+- Bind each operation to an Alice-owned dataset.
+- Keep dataset selectors, user identity, tenant identity, and storage paths out of model-controlled arguments.
+- Validate local managed-file paths before reading an individual source item.
+- Keep the local-only model and storage configuration checks while the runtime configuration is being finalized.
 
-## 4. Explicit non-goals for the first adapter milestone
+The existing authorization/configuration modules are still under review. Their current size should not be interpreted as a permanent requirement.
 
-Do not implement speculatively:
+## 5. Removed from the active Gateway surface
 
-- every abstract or optional Cognee graph/vector method;
-- a generic operation-builder, policy language, plugin registry, or runtime schema engine;
-- model-selectable database/table names, query fragments, predicates, or paths;
-- generic graph deletion, whole-store pruning, compaction, or version cleanup;
-- server-administration permissions inside the memory protocol.
+The following custom workflows were removed from `MemoryGateway` and from the model-facing tools:
 
-Do not weaken the existing Gateway owner/tenant/ACL checks or enable runtime subprocess/shared-lock mode until the minimal adapters and their lifecycle paths are complete and accepted on Debian.
+- pending-cleanup journal and automatic replay;
+- custom dataset recovery/rebuild/repair;
+- derived-memory clearing and manual graph/vector resets;
+- replacement and merge transactions implemented as bespoke multi-step workflows;
+- direct graph provenance introspection and manual edge-evidence cleanup;
+- custom source-file snapshots and post-delete reconciliation;
+- private Ladybug helper monkey patching.
 
-## 5. Next implementation order
+Legacy source files and documentation references are being reviewed separately before deletion. They are not part of the reduced Gateway API.
 
-1. Trace the exact graph/vector calls made by the pinned Cognee 1.6.11 remember, recall, delete-data, forget-dataset, and cognify paths.
-2. Mark only those methods as required in the operation matrix; leave all unrelated methods explicitly unsupported.
-3. Implement the small versioned typed worker contract and bound session context.
-4. Replace the raw Ladybug query and LanceDB predicate/builder escape hatches with the required named operations.
-5. Implement adapters/factories and explicit memory lifecycle integration.
-6. Keep Gateway runtime guards unchanged until the user validates the complete suite and disposable-store acceptance on Debian.
+## 6. Validation status
 
-No tests were run and no runtime, package, server, or database state was changed for this inventory.
+User-run disposable checks completed:
+
+- native Cognee 1.6.11 import and native Ladybug/LanceDB adapter creation;
+- native `remember()` and `recall()` round trip;
+- native dataset `forget()`, followed by verification that the dataset row was gone and the test identity remained active;
+- local bundled Ladybug JSON extension loading.
+
+Not yet validated:
+
+- exact-item `forget(data_id=..., dataset_id=...)` through the reduced Gateway;
+- the new `remember()` automatic dataset-creation path under Alice's configured non-superuser service identity;
+- the reduced Gateway end-to-end against the disposable database;
+- partial-failure behavior. No automatic recovery is assumed.
+
+No tests were run by the assistant. The user runs tests locally.
