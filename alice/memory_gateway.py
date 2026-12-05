@@ -160,6 +160,85 @@ async def _verify_dataset_auxiliary_attribution(
             )
 
 
+async def _reconcile_deleted_item_evidence(
+    dataset_id: UUID,
+    data_id: UUID,
+    user: Any,
+    tenant_id: UUID,
+) -> None:
+    """Remove only residual evidence after its exact source Data row is gone."""
+    from sqlalchemy import delete, func, select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.data.models import Data
+    from cognee.modules.provenance.edge_evidence.models import ProvenanceEdgeEvidence
+
+    await _verify_dataset_auxiliary_attribution(dataset_id, user, tenant_id)
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        source_row = await session.scalar(
+            select(Data.id).where(
+                Data.id == data_id,
+                Data.dataset_id == dataset_id,
+            )
+        )
+        if source_row is not None:
+            return
+
+        await session.execute(
+            delete(ProvenanceEdgeEvidence).where(
+                ProvenanceEdgeEvidence.dataset_id == dataset_id,
+                ProvenanceEdgeEvidence.data_id == data_id,
+                ProvenanceEdgeEvidence.user_id == user.id,
+                ProvenanceEdgeEvidence.tenant_id == tenant_id,
+            )
+        )
+        await session.commit()
+        remaining = await session.scalar(
+            select(func.count()).select_from(ProvenanceEdgeEvidence).where(
+                ProvenanceEdgeEvidence.dataset_id == dataset_id,
+                ProvenanceEdgeEvidence.data_id == data_id,
+            )
+        )
+        if int(remaining or 0) != 0:
+            raise MemoryGatewayError(
+                "Residual edge evidence remains outside the confirmed item cleanup."
+            )
+
+
+async def _delete_dataset_edge_evidence(
+    dataset_id: UUID,
+    user: Any,
+    tenant_id: UUID,
+) -> None:
+    """Delete verified dataset-owned evidence and verify no rows remain."""
+    from sqlalchemy import delete, func, select
+
+    from cognee.infrastructure.databases.relational import get_relational_engine
+    from cognee.modules.provenance.edge_evidence.models import ProvenanceEdgeEvidence
+
+    await _verify_dataset_auxiliary_attribution(dataset_id, user, tenant_id)
+    db_engine = get_relational_engine()
+    async with db_engine.get_async_session() as session:
+        await session.execute(
+            delete(ProvenanceEdgeEvidence).where(
+                ProvenanceEdgeEvidence.dataset_id == dataset_id,
+                ProvenanceEdgeEvidence.user_id == user.id,
+                ProvenanceEdgeEvidence.tenant_id == tenant_id,
+            )
+        )
+        await session.commit()
+        remaining = await session.scalar(
+            select(func.count()).select_from(ProvenanceEdgeEvidence).where(
+                ProvenanceEdgeEvidence.dataset_id == dataset_id
+            )
+        )
+        if int(remaining or 0) != 0:
+            raise MemoryGatewayError(
+                "Dataset edge-evidence cleanup could not be verified."
+            )
+
+
 async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
     try:
         authorized = await asyncio.to_thread(authorize_memory_scope)
@@ -837,12 +916,25 @@ class MemoryGateway:
                 await _verify_dataset_auxiliary_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id
                 )
-                return await cognee_datasets.delete_data(
+                receipt = await cognee_datasets.delete_data(
                     dataset_id=dataset_id,
                     data_id=data_id,
                     user=user,
                     delete_dataset_if_empty=False,
                 )
+                await _reconcile_deleted_item_evidence(
+                    dataset_id, data_id, user, owner_authorized.context.tenant_id
+                )
+                if (
+                    not isinstance(receipt, dict)
+                    or receipt.get("status") != "success"
+                    or receipt.get("data_record_found") is not True
+                    or receipt.get("data_remaining") is not False
+                ):
+                    raise MemoryGatewayError(
+                        "Cognee did not confirm deletion of the selected source record."
+                    )
+                return receipt
 
             try:
                 from cognee.infrastructure.locks import dataset_lock
@@ -1108,7 +1200,6 @@ class MemoryGateway:
                 )
 
                 from cognee.infrastructure.locks import dataset_lock
-                from cognee.modules.provenance.edge_evidence import delete_edge_evidence
 
                 async with dataset_lock(dataset_id):
                     locked_authorized = await _authorize_dataset(dataset_id)
@@ -1153,14 +1244,15 @@ class MemoryGateway:
                         dataset_id, user, owner_authorized.context.tenant_id
                     )
                     await delete_dataset_search_history(dataset_id)
+                    await _delete_dataset_edge_evidence(
+                        dataset_id, user, owner_authorized.context.tenant_id
+                    )
                     try:
                         await invalidate_sessions_for_dataset(dataset_id)
                     except Exception:
                         # Session caching is disabled in Alice's reviewed runtime;
                         # this best-effort cleanup must not block memory deletion.
                         pass
-                    await delete_edge_evidence(dataset_id)
-
                     async with record_operation("forget", user=user) as operation:
                         operation.set_dataset(dataset_id)
                         await cognee_delete_dataset(dataset)
@@ -1360,6 +1452,9 @@ class MemoryGateway:
                             user=user,
                             delete_dataset_if_empty=False,
                         )
+                        await _reconcile_deleted_item_evidence(
+                            dataset_id, source_id, user, owner_authorized.context.tenant_id
+                        )
                     except Exception:
                         deletion_problem = True
                         break
@@ -1373,6 +1468,10 @@ class MemoryGateway:
                         break
 
                 remaining_ids = await existing_source_ids()
+                for removed_id in set(target_ids) - remaining_ids:
+                    await _reconcile_deleted_item_evidence(
+                        dataset_id, removed_id, user, owner_authorized.context.tenant_id
+                    )
                 if not deletion_problem and not (remaining_ids & set(target_ids)):
                     return {
                         "status": "replaced" if len(source_ids) == 1 else "merged",
@@ -1455,6 +1554,9 @@ class MemoryGateway:
                                 data_id=source_id,
                                 user=user,
                                 delete_dataset_if_empty=False,
+                            )
+                            await _reconcile_deleted_item_evidence(
+                                dataset_id, source_id, user, owner_authorized.context.tenant_id
                             )
                         except Exception:
                             # The final inspection/rebuild below reconciles the
