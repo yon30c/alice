@@ -32,7 +32,7 @@
 - The Gateway no longer holds a global PostgreSQL advisory lock; Cognee owns its operation lifecycle.
 - Permanent memory ingestion now calls public `cognee.remember()` and relies on its native first-use dataset creation instead of manually creating Cognee Dataset/ACL rows.
 - The model-facing memory tools were reduced to seven essential operations. Custom recovery, replacement/merge, clear, rebuild, and repair tools were removed.
-- The single-user identity and local storage boundary are implemented in `memory_single_user.py`, `memory_storage.py`, and `cognee_native.py`; runtime validation of the reduced Gateway remains pending user-run disposable tests.
+- The single-user identity and local storage boundary are implemented in `memory_single_user.py`, `memory_storage.py`, and `cognee_native.py`; the user validated the configured non-superuser identity and completed the reduced Gateway's disposable end-to-end flow.
 
 ### Custom workers, proxies and factory patch
 
@@ -95,7 +95,13 @@ All operations below used the disposable Cognee environment, temporary PostgreSQ
 4. Native `cognee.forget(dataset=..., user=...)` deleted the exact test dataset. A subsequent read-only check confirmed that the dataset row was absent and the test user remained active.
 5. The local Ladybug JSON extension was found and loaded from the installed bundled extension path. No Alice monkey patch is required for this tested environment.
 
-These checks validate the basic native create/recall/dataset-forget path. They do **not** validate native upsert/replacement semantics, exact-item deletion, or automatic recovery after an interrupted/partially completed ingestion or deletion.
+These checks validate the native create/recall/dataset-forget path and the reduced Gateway end-to-end path. They do **not** validate native upsert/replacement semantics or automatic recovery after an interrupted/partially completed ingestion or deletion.
+
+6. The user validated Alice's configured Cognee identity through the Gateway loader: exact UUID, active, non-superuser, with separate dedicated temporary system/data roots.
+7. The user completed the reduced `MemoryGateway` end-to-end flow against the disposable environment: `remember`, graph `recall`, item listing, bounded source-text read, exact-item `forget`, dataset deletion, and post-deletion absence check. Cognee confirmed `data_remaining: false` for the item and `status: success` for dataset deletion.
+8. The user ran the targeted unit suite: 20 tests, all passing (`Ran 20 tests ... OK`).
+
+The exact-item deletion log included two warnings worth retaining as observations, not as failures: the Ladybug adapter lacks native `find_edge_texts_in_use`, so Cognee reads the whole graph when deleting edges (O(graph) memory); and Cognee logged that the source file was already gone during cleanup. The operation returned success and the subsequent dataset deletion and absence check passed. Monitor these behaviors under larger datasets; do not add a custom layer without a demonstrated need.
 
 ## 5. Remaining simplification and validation boundary
 
@@ -104,4 +110,4 @@ These checks validate the basic native create/recall/dataset-forget path. They d
 - Alice has one personal user. Multiuser isolation workflows and cross-user recovery are not product requirements. Keep only the identity binding Cognee needs to associate Alice's memories with the correct user.
 - `remember()` is an ingestion/add operation, not a proven upsert. Do not claim that it automatically replaces an older memory. A correction is currently a new memory plus a separately scoped forget operation; it is not atomic.
 - Native happy-path tests do not prove rollback or automatic recovery after partial failures. On uncertain outcomes, report the error and inspect the actual native dataset state before retrying; do not replay mutations blindly.
-- The assistant did not execute tests. The runtime checks above were executed by the user in the disposable environment. The reduced Gateway still requires user-run validation before activation. No production server, database, or personal-memory state was changed.
+- The assistant did not execute tests. The runtime checks and 20 unit tests above were executed by the user in the disposable environment/local checkout. The reduced Gateway happy path is validated, but activation still depends on the remaining failure-mode review and the user's explicit deployment decision. No production server, database, or personal-memory state was changed.
