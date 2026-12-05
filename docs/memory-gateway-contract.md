@@ -911,3 +911,26 @@ The current `_verify_active_memory_store()` deliberately checks the exact upstre
 The dataset handler registry also imports its stock handler mapping as a module-level dictionary. Alice registration must occur after that mapping is loaded and before any handler lookup; it must not modify Cognee's installed package files. The custom handlers must preserve the current per-dataset database naming and metadata contract while avoiding implicit owner-directory creation during ordinary access.
 
 **Decision:** prefer Alice-owned subclasses registered through Cognee's official registries over a Cognee fork or monkey-patching engine factory functions. This is the narrowest integration route found in the pinned source. It does not waive the remaining work: graph initialization, extension loading, LanceDB connection semantics, missing-collection behavior, dataset lifecycle, and exact path verification still require implementation and version-pinned tests. No registry was modified and no runtime adapter was installed during this audit.
+
+
+## Adapter-registry integration caveat — subprocess and local-path contract
+
+The official Cognee registries are real extension points, but the previous section's preferred route is **not sufficient by itself** to preserve Alice's current local-engine contract.
+
+At pinned commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`, the graph factory's registered-adapter branch invokes the callable with `graph_database_url`, credentials, and `graph_database_name`. It does **not** pass `graph_file_path`, `graph_database_subprocess_enabled`, `kuzu_num_threads`, `kuzu_buffer_pool_size`, or `kuzu_max_db_size`. Those values are passed only by the built-in Ladybug branch. The vector registered-adapter branch similarly passes URL, key, embedding engine, database name and generic host/port credentials, but omits `vector_db_subprocess_enabled`; the built-in LanceDB branch is the one that calls `LanceDBAdapter.create_subprocess()` when configured.
+
+Consequences:
+
+- Registering an Alice subclass directly under `ladybug` or `lancedb` silently bypasses Cognee's normal subprocess factory path.
+- A graph registry adapter cannot obtain the resolved local `graph_file_path` or Ladybug tuning values through the registered-call signature. Reinterpreting `graph_database_url` as a local file path is possible only if Alice's dataset handler deliberately stores that exact canonical path there and validates the persisted metadata; this is not the current stock handler contract and must not be assumed.
+- A vector registry factory can receive the dataset's `vector_database_url`, but must explicitly preserve the subprocess setting and must validate the exact pre-existing local store before starting a worker. The generic registry branch itself does not do so.
+- Registry callables are factories, not necessarily classes; a factory may return an Alice subclass created through a controlled subprocess constructor. The active-store verifier must validate the returned concrete adapter and its versioned Alice marker.
+
+The dataset-handler registry is more promising for routing, but its lifecycle has separate hazards. `get_or_create_dataset_database()` calls both handlers' `create_dataset()` methods on first use. The stock LanceDB handler creates the owner directory as part of that call. Both stock handlers' `delete_dataset()` methods perform filesystem removal, including broad `remove_all()` fallbacks, and their default `resolve_dataset_connection_info()` simply returns the stored row. Alice handlers must therefore:
+1. refuse ordinary runtime provisioning when the pre-provisioned owner directory or store is absent;
+2. derive and validate the exact owner/dataset path from the authorized owner and dataset IDs;
+3. validate persisted connection metadata again at resolution time;
+4. implement deletion using the journaled exact paths and the gateway's canonical-path/symlink checks, never stock `remove_all()`;
+5. keep explicit operator bootstrap separate from model-facing dataset creation and recall/remember.
+
+**Updated decision:** keep the Cognee registries as candidate extension points, but do not register adapters yet. First define and prove an Alice factory contract that preserves subprocess isolation, exact path delivery, Ladybug resource limits, and version-pinned worker setup. If the registered factory signatures cannot provide these without repurposing untrusted connection fields or silently changing isolation, use a narrowly maintained, version-pinned integration patch at the engine-factory boundary rather than accepting the registry shortcut. No factory, handler, registry, or runtime state was changed in this audit.

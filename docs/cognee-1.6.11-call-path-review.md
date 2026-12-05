@@ -734,3 +734,26 @@ The current Alice gateway's `_verify_active_memory_store()` requires exact upstr
 A registry-based subclass is the preferred integration route, but it is only an injection mechanism. It does not itself neutralize upstream side effects. The graph subclass must avoid the upstream initialization, schema creation, WAL deletion, migration and directory-creation paths; the vector subclass must reject missing collections and prove that opening a pre-existing local store cannot create a new one. Alice dataset handlers must preserve per-dataset metadata and naming while enforcing canonical paths and preventing ordinary access from creating owner directories.
 
 No code, registry, Cognee installation, database, or runtime state was changed during this audit. No tests were executed.
+
+
+## Registered factory argument audit and dataset-handler lifecycle
+
+The adapter registries are not a drop-in interception point for the local embedded engines.
+
+In the pinned graph factory, the registry branch receives only `graph_database_url`, database credentials, port/key, and `graph_database_name`. It omits the local `graph_file_path`, subprocess-enabled flag, and Ladybug thread/buffer/database-size settings that the built-in Ladybug branch forwards. The vector registry branch receives `url`, `api_key`, `embedding_engine`, `database_name`, and generic host/port credentials, but omits `vector_db_subprocess_enabled`; only the built-in LanceDB branch selects `LanceDBAdapter.create_subprocess()`.
+
+Therefore a direct class registration would silently switch away from the configured subprocess mode. For graph it would also have no explicit local database path or resource limits. The handler could potentially place a canonical full path in `graph_database_url`, and a registered callable could return a subclass created by a controlled subprocess constructor, but this changes the stored connection-info contract and still needs strict path derivation, startup and worker tests. It must not be implemented by assuming the field already contains such a path.
+
+The dataset-handler registry has a distinct lifecycle. `get_or_create_dataset_database()` invokes graph and vector `create_dataset()` when no routing row exists. The stock LanceDB handler creates the owner directory there. Its graph/vector `delete_dataset()` handlers evict cached engines and remove physical files; both include broad `remove_all()` behavior for missing primary files. The default `resolve_dataset_connection_info()` does not validate the stored paths. These are unsuitable as Alice's runtime handlers without replacement.
+
+Alice-specific handlers must enforce all of the following:
+- no owner-root or store directory creation during normal memory operations;
+- exact owner/dataset path derivation and canonical containment validation on both creation metadata and every resolution;
+- no path selection from an untrusted persisted filename or URL;
+- deletion only through the gateway's already-authorized journaled paths, with no recursive/broad removal;
+- explicit bootstrap as a separate operator-only lifecycle, not an implicit side effect of first remember/create-dataset;
+- preservation of Cognee's engine cache eviction/close ordering without reusing its broad file-removal implementation.
+
+**Integration decision:** do not install the adapters through the registries yet. Implement and test a version-pinned Alice engine factory contract that preserves subprocess isolation and supplies exact local paths and Ladybug limits. If Cognee's registry signatures cannot support that contract without repurposing untrusted metadata or changing runtime isolation, use a narrowly scoped, version-pinned integration patch at the factory boundary. The registry remains useful for handler dispatch, but it is not independently sufficient for safe graph/vector adapter injection.
+
+No code, Cognee registry, dataset handler, database, or runtime state was changed. No tests were executed.
