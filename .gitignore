@@ -19,6 +19,9 @@ build/
 dist/
 *.egg-info/
 
+# Downloaded, verified upstream artifacts (never commit binaries)
+.artifacts/
+
 # Runtime state and local data
 .local/
 *.db

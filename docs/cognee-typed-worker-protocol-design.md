@@ -1,10 +1,10 @@
 # Typed Cognee worker protocol design
 
-**Status:** design baseline only. This document does not change worker dispatch, proxies, adapters, factories, Gateway guards, database schema, or runtime configuration. The operation inventory is a contract target; exact Cognee 1.6.11 wheel and engine behavior still require source/artifact reconciliation and Debian acceptance.
+**Status:** design baseline with a source-derived operation matrix and a local wheel-acquisition verifier. Neither change enables runtime integration. Exact wheel archive and Debian acceptance remain pending.
 
 ## 0. Verified upstream protocol baseline
 
-The locked Cognee wheel's PyPI publish attestation identifies the official source commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`; the release workflow checks out that source, fetches the bundled Ladybug JSON extension, runs `uv build`, and verifies the extension is present in the wheel. The wheel archive was not downloaded/unpacked in this environment, so this is verified source provenance and packaging configuration, not a byte-level archive comparison. Full details are in [the wheel provenance and worker protocol audit](cognee-1.6.11-wheel-provenance-and-worker-protocol.md).
+The locked Cognee wheel's PyPI publish attestation identifies the official source commit `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`; the release workflow checks out that source, fetches the bundled Ladybug JSON extension, runs `uv build`, and verifies the extension is present in the wheel. The wheel archive has not yet been downloaded/unpacked in this environment. The exact expected wheel URL, size and SHA-256 are encoded in [the wheel inspector](../scripts/inspect_cognee_wheel.py), which downloads to ignored `.artifacts/`, verifies the lock-pinned hash, checks ZIP integrity, confirms upstream worker entries and reports bundled extension hashes. It does not import, execute or install the wheel.
 
 The upstream worker protocol at that commit is not suitable as Alice's semantic security boundary:
 
@@ -72,16 +72,7 @@ No operation accepts:
 
 ## 4. Ladybug semantic operation families
 
-The final operation list must cover the actual Cognee graph interface and the provenance/deletion call paths without forwarding query text. Each operation maps to a fixed reviewed query template and validates every parameter.
-
-| Family | Required typed intents | Enforcement |
-|---|---|---|
-| Graph reads | node by stable ID; nodes by bounded ID set; edges by bounded endpoint/ID set; neighbors; bounded neighborhood/subgraph; graph metrics; existence checks | Bind dataset and owner scope in the fixed template; cap IDs, depth, rows and serialized bytes |
-| Graph writes | create/update node; create/update edge; delete exact node; delete exact edge | Validate labels, property names/types and stable IDs; reject schema/DDL operations; require exact dataset membership |
-| Provenance | list source refs for artifact; attach source ref; detach exact source ref; inspect source-run attachment | Exact dataset/document/run UUIDs; no caller-provided query; preserve other owners' refs |
-| Shared artifacts | check remaining source refs; check whether relationship text is still used; reconcile NodeSet membership/tags | Deletion only after ownership checks; shared artifacts survive while any valid owner remains |
-| Rollback | enumerate refs attached by one pipeline run; detach only those refs; identify completed data IDs | Exact pipeline-run UUID and dataset bound to worker; never broad dataset/run scans |
-| Schema | read-only schema/catalog verification | Fixed probes only; no create/alter/drop/migration through ordinary worker |
+The exact method-to-operation mapping, interface compatibility requirements, optional capability decisions, and unsupported destructive methods are specified in [the Cognee typed adapter operation matrix](cognee-typed-adapter-operation-matrix.md). Each worker operation maps to a fixed reviewed query template and validates every parameter.
 
 A typed graph operation is not automatically safe merely because its name is allowlisted. Each operation needs a reviewed argument schema, explicit query template, scope predicate, maximum result bound, mutation semantics, and idempotency classification.
 
@@ -89,19 +80,11 @@ Graph schema creation and any required Ladybug initialization belong to an expli
 
 ## 5. LanceDB semantic operation families
 
-The LanceDB worker will address only a collection/table provisioned for the bound dataset. Table names must come from a fixed schema manifest or an internal adapter mapping, not from model input.
+The LanceDB operation mapping is specified in the same [typed adapter operation matrix](cognee-typed-adapter-operation-matrix.md). Table names must come from a fixed schema manifest or an internal adapter mapping, not from model input.
 
-| Family | Required typed intents | Enforcement |
-|---|---|---|
-| Reads | schema; bounded count; bounded record fetch; vector search; filtered retrieval | Worker injects dataset/tenant/owner predicates; caller supplies only typed filter values on reviewed metadata fields |
-| Writes | insert/upsert a bounded batch; merge by the fixed primary key | Validate every record, vector dimension, field allowlist, stable ID and bound dataset identity; do not accept arbitrary merge keys |
-| Deletes | delete exact record IDs; delete exact document/chunk IDs within the bound dataset | No raw predicate; worker constructs the predicate from validated IDs and bound scope |
-| Provisioning | create the fixed collection set for one explicitly provisioned dataset | Separate capability and lifecycle; never reachable through normal recall/write |
-| Schema inspection | read-only schema and table catalog | Exact expected collection names and schema fingerprint |
+The current `where(predicate)` methods in ordinary and vector search builders must be removed from the adapter-facing API. Replace them with typed filters over an explicit field enum. The worker always combines these filters with its immutable dataset scope. No caller can express OR conditions that bypass the mandatory scope.
 
-The current `where(predicate)` methods in both ordinary and vector search builders must be removed from the adapter-facing API. Replace them with typed filters, for example equality/inclusion filters over an explicit field enum. The worker always combines these filters with its own immutable dataset scope. No caller can express OR conditions that bypass the mandatory scope.
-
-The current generic `delete(predicate)` must be removed. Delete-by-ID operations accept bounded UUID lists and construct the engine predicate internally. `add` and `merge_insert` must validate every row against the bound dataset and fixed primary key; a table handle alone is not sufficient.
+The current generic `delete(predicate)` must be removed. Delete-by-ID operations accept bounded IDs and construct the engine predicate internally. Writes validate every row against the bound dataset and fixed primary key.
 
 No ordinary operation exposes table creation/drop, schema evolution, migrations, compaction, optimize, version pruning, store deletion, or `prune()`.
 
@@ -125,13 +108,11 @@ Target state machine:
 
 1. `requested`: authorize exact owner/tenant/dataset and persist intent.
 2. `graph_pending`: evict only that dataset's graph engine and remove only its exact graph store and companions.
-3. `vector_pending`: evict only that dataset's vector engine and remove only its exact vector store.
-4. `relational_commit_pending`: commit routing/metadata removal and a tombstone only after the physical stages are reconciled.
+3. `vector_pending`: evict only that dataset's vector store.
+4. `relational_commit_pending`: commit routing/metadata removal and a tombstone only after physical stages are reconciled.
 5. `completed`: durable terminal receipt.
 
-Each stage must be idempotent and independently inspectable. If graph removal succeeds but vector removal fails, the intent remains durable and retry resumes at vector removal; it must not silently roll back relational state and pretend the graph store still exists. Missing stores are interpreted against the intent's recorded stage and expected identity, not as permission to delete a sibling or recreate a store.
-
-Recovery is exact-dataset only. No global enumeration/deletion, `prune_system()`, or `prune_data()` is exposed to Gateway or workers. The ledger schema and existing cleanup-intent implementation must be inspected before deciding whether a migration is needed; this design does not prescribe a new migration yet.
+Each stage must be idempotent and independently inspectable. Recovery is exact-dataset only. No global enumeration/deletion, `prune_system()`, or `prune_data()` is exposed to Gateway or workers.
 
 ## 8. Stable error taxonomy
 
@@ -147,21 +128,22 @@ At minimum, adapters and Gateway need to distinguish:
 - `PARTIAL_CLEANUP`: durable deletion intent remains resumable;
 - `ENGINE_FAILURE`: bounded, sanitized native engine failure.
 
-Errors must not be flattened into "empty result" or "collection missing" when doing so could cause implicit provisioning or unsafe fallback.
+Errors must not be flattened into empty results or collection-missing errors when doing so could cause implicit provisioning or unsafe fallback.
 
 ## 9. Implementation sequence and gates
 
-1. Inspect the exact locked Cognee wheel contents and hash, plus exact installed dependency artifacts relevant to worker protocol imports. Do not infer wheel contents from the Git tag or downstream patch base.
-2. Finish a method-to-operation matrix for every Cognee graph/vector interface method actually invoked by the pinned adapter, ingestion, recall, provenance deletion and rollback paths.
-3. Inspect the existing cleanup-intent SQL schema and Gateway state transitions; reconcile the physical deletion state machine without weakening the contract.
-4. Implement versioned typed request/response models and worker-side validators. Remove raw Ladybug query and LanceDB predicate/builder escape hatches.
-5. Implement parent proxies that expose only those typed operations.
-6. Add offline tests for argument rejection, scope injection, cross-dataset attempts, shared ownership, idempotency, partial deletion and timeout uncertainty. Tests are written only; user runs them on Debian.
-7. Implement adapters/factories and the trusted context bridge only after the typed protocol is complete.
-8. Keep Gateway runtime guards unchanged until full adapter acceptance and explicit user approval.
+1. Download the exact locked Cognee wheel with `python scripts/inspect_cognee_wheel.py`; verify its SHA-256 and inspect its archive/extension hashes without importing or executing it.
+2. Compare extracted worker files with the PyPI-attested official source commit and reconcile the exact engine artifacts.
+3. Complete the call-site inventory for Gateway remember/recall, provenance deletion, rollback, preference updates, graph views and temporal search.
+4. Inspect the existing cleanup-intent SQL schema and Gateway state transitions; reconcile the physical deletion state machine without weakening the contract.
+5. Implement versioned typed request/response models and worker-side validators. Remove raw Ladybug query and LanceDB predicate/builder escape hatches.
+6. Implement parent proxies that expose only those typed operations.
+7. Add offline tests for argument rejection, scope injection, cross-dataset attempts, shared ownership, idempotency, partial deletion and timeout uncertainty. Tests are written only; user runs them on Debian.
+8. Implement adapters/factories and the trusted context bridge only after the typed protocol is complete.
+9. Only after the user validates the complete suite and disposable-store acceptance may Gateway runtime guards be reconsidered.
 
 ## 10. Current blockers and non-claims
 
-- The installed Cognee PyPI wheel has not yet been inspected; source-tag equivalence is not proof of wheel contents.
-- The exact Ladybug operation templates and LanceDB schema fields must be derived from the PyPI-attested Cognee source, existing Alice contract, and pinned engine behavior; they are not guessed in this design. The wheel archive and bundled extension hashes still need direct verification.
-- No typed protocol implementation, adapter registration, factory change, runtime enablement, server/database operation, or test execution is claimed.
+- The exact wheel archive has not been downloaded or inspected; the new script is a reproducible acquisition/verification mechanism, not a claim that inspection has occurred.
+- Exact operation templates and LanceDB schema fields must be derived from the pinned wheel, existing Alice contract, and pinned engine behavior; they are not guessed in this design.
+- No typed protocol implementation, adapter registration, factory change, runtime enablement, server/database operation, package installation, or test execution is claimed.
