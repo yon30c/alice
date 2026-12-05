@@ -55,7 +55,8 @@ async def _memory_operation_guard():
             }
         ):
             raise MemoryGatewayError(
-                "Alice's Cognee runtime login is missing or not distinct from the read-only authorization login."
+                "Alice's Cognee runtime login is missing or not distinct "
+                "from the read-only authorization login."
             )
     except MemoryGatewayError:
         raise
