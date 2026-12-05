@@ -1,6 +1,6 @@
 # Native Cognee integration — first gate
 
-**Status:** additive configuration integration; not enabled by the active MemoryGateway.
+**Status:** native configuration is integrated into the single-user Gateway identity loader; disposable native memory and Gateway operations have been validated. Production runtime remains inactive.
 
 ## Purpose
 
@@ -18,7 +18,7 @@ The selected storage remains:
 - `alice.cognee_native.configure_native_cognee()` applies Cognee's public configuration setters for the system/data roots and disables graph/vector subprocess mode.
 - It checks the effective roots, selected LadybugDB/LanceDB providers and handlers, absence of a remote Ladybug URL, and disabled subprocess/shared-lock settings.
 - `scripts/cognee_native_config_smoke.py` exercises that configuration in a disposable environment.
-- The helper is additive and is not yet called by `MemoryGateway`. The active route and its current authorization flow are unchanged.
+- The helper is called by `load_alice_cognee_user()` before the exact configured Cognee user is loaded. The Gateway then delegates dataset authorization and memory operations to Cognee's native APIs.
 
 ## Run the configuration-only gate
 
@@ -55,6 +55,6 @@ Before running, create `cognee.env` at the shown path with the isolated settings
 
 This first gate only imports Cognee and verifies effective in-process configuration. It does not connect to PostgreSQL, initialize schemas, create users/datasets, create graph/vector engines, call Ollama, or read/write memory.
 
-A passing result proves configuration only. The next gate will use a separately provisioned disposable database and an explicitly scoped test identity/dataset to exercise Cognee's native `remember()` and `recall()` APIs. The production MemoryGateway remains disabled until that round trip and the subsequent deletion/update checks are validated by the user.
+This configuration-only check was an initial gate. The user subsequently completed the functional disposable-database checks for native `remember()`, `recall()`, `forget()`, Gateway item listing/reading/deletion, native `update()` (incremental and full rebuild), and Gateway update behavior. See the [simplification audit](cognee-integration-simplification-audit.md) for the exact scope and limitations. The production Gateway remains inactive pending a separate deployment decision.
 
 No tests were run while preparing this change.
