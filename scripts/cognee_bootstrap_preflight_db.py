@@ -378,20 +378,34 @@ def inspect_alice_cleanup_journal(connection: Connection, schema: str) -> CheckR
         and observed_constraints == expected_constraints
         and all(row["convalidated"] is True for row in constraint_rows)
     )
-    index_ok = connection.execute(text("""
-        SELECT EXISTS (
-            SELECT 1
-            FROM pg_catalog.pg_index i
-            JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
-            JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
-            JOIN pg_catalog.pg_class index_row ON index_row.oid = i.indexrelid
-            WHERE n.nspname = :schema
-              AND table_row.relname = 'alice_memory_cleanup_intents'
-              AND i.indisunique AND i.indisvalid AND i.indisready
-              AND pg_catalog.pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'
-              AND pg_catalog.pg_get_indexdef(i.indexrelid) LIKE '%owner_id, tenant_id, dataset_id%'
-        )
-    """), {"schema": schema}).scalar_one()
+    index_row = connection.execute(text("""
+        SELECT
+            EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
+                WHERE n.nspname = :schema
+                  AND table_row.relname = 'alice_memory_cleanup_intents'
+                  AND i.indisunique AND i.indisvalid AND i.indisready
+                  AND pg_catalog.pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'
+                  AND pg_catalog.pg_get_indexdef(i.indexrelid) LIKE '%owner_id, tenant_id, dataset_id%'
+            ) AS pending_scope_index,
+            EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
+                WHERE n.nspname = :schema
+                  AND table_row.relname = 'alice_memory_cleanup_intents'
+                  AND NOT i.indisunique AND i.indisvalid AND i.indisready
+                  AND pg_catalog.pg_get_indexdef(i.indexrelid) LIKE '%owner_id, tenant_id, status, created_at%'
+            ) AS pending_lookup_index
+    """), {"schema": schema}).mappings().one()
+    index_ok = (
+        index_row["pending_scope_index"] is True
+        and index_row["pending_lookup_index"] is True
+    )
     valid = (
         observed_column_types == expected_column_types
         and observed_not_null == expected_not_null

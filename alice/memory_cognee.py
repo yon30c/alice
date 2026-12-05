@@ -311,24 +311,40 @@ async def _verify_runtime_cleanup_journal_contract(
     index_result = await connection.execute(
         text(
             """
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_catalog.pg_index i
-                JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
-                JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
-                WHERE n.nspname = :schema
-                  AND table_row.relname = 'alice_memory_cleanup_intents'
-                  AND i.indisunique AND i.indisvalid AND i.indisready
-                  AND pg_catalog.pg_get_expr(i.indpred, i.indrelid)
-                      = '(status = ''pending''::text)'
-                  AND pg_catalog.pg_get_indexdef(i.indexrelid)
-                      LIKE '%owner_id, tenant_id, dataset_id%'
-            )
+            SELECT
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_index i
+                    JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
+                    JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
+                    WHERE n.nspname = :schema
+                      AND table_row.relname = 'alice_memory_cleanup_intents'
+                      AND i.indisunique AND i.indisvalid AND i.indisready
+                      AND pg_catalog.pg_get_expr(i.indpred, i.indrelid)
+                          = '(status = ''pending''::text)'
+                      AND pg_catalog.pg_get_indexdef(i.indexrelid)
+                          LIKE '%owner_id, tenant_id, dataset_id%'
+                ) AS pending_scope_index,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_index i
+                    JOIN pg_catalog.pg_class table_row ON table_row.oid = i.indrelid
+                    JOIN pg_catalog.pg_namespace n ON n.oid = table_row.relnamespace
+                    WHERE n.nspname = :schema
+                      AND table_row.relname = 'alice_memory_cleanup_intents'
+                      AND NOT i.indisunique AND i.indisvalid AND i.indisready
+                      AND pg_catalog.pg_get_indexdef(i.indexrelid)
+                          LIKE '%owner_id, tenant_id, status, created_at%'
+                ) AS pending_lookup_index
             """
         ),
         {"schema": schema},
     )
-    index_valid = index_result.scalar_one()
+    index_row = index_result.mappings().one()
+    index_valid = (
+        index_row["pending_scope_index"] is True
+        and index_row["pending_lookup_index"] is True
+    )
     if (
         actual_types != expected_types
         or actual_not_null != expected_not_null
