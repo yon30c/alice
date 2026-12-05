@@ -129,8 +129,8 @@ async def provision_or_check(*, create: bool) -> UUID:
         configured_uuid = None
 
     from cognee.modules.users.methods.create_user import create_user
-    from cognee.modules.users.methods.get_user_by_email import get_user_by_email
     from cognee.modules.users.methods.get_user import get_user
+    from cognee.modules.users.methods.get_user_by_email import get_user_by_email
 
     user = await get_user_by_email(email)
     if user is None:
