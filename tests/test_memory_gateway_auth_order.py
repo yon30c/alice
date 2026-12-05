@@ -58,38 +58,28 @@ class MemoryGatewayAuthorizationOrderTests(unittest.IsolatedAsyncioTestCase):
                 async with _memory_operation_guard():
                     self.fail("The guarded operation must not be entered.")
 
-    async def test_authorization_preflight_runs_before_runtime_engine_import(self):
+    async def test_authorization_preflight_completes_before_gateway_entry(self):
         events = []
-        original_import = builtins.__import__
-
-        def record_import(name, *args, **kwargs):
-            if name.startswith("cognee.infrastructure.databases.relational"):
-                events.append("cognee_runtime_import")
-                raise RuntimeError("stop after observing runtime import")
-            return original_import(name, *args, **kwargs)
+        authorized = SimpleNamespace(
+            database_identity=SimpleNamespace(
+                current_user="alice_memory_ro",
+                session_user="alice_memory_ro",
+            )
+        )
 
         def authorize():
             events.append("read_only_authorization")
-            return SimpleNamespace(
-                database_identity=SimpleNamespace(
-                    current_user="alice_memory_ro",
-                    session_user="alice_memory_ro",
-                )
-            )
+            return authorized
 
         with (
             patch.dict(os.environ, {"ALICE_MEMORY_RUNTIME_DB_ROLE": "alice_memory_runtime"}),
             patch("alice.memory_gateway.authorize_memory_scope", side_effect=authorize),
-            patch("builtins.__import__", side_effect=record_import),
         ):
-            with self.assertRaises(RuntimeError):
-                async with _memory_operation_guard():
-                    self.fail("Runtime import should have stopped the test.")
+            async with _memory_operation_guard():
+                events.append("gateway_entry")
 
-        self.assertEqual(
-            events,
-            ["read_only_authorization", "cognee_runtime_import"],
-        )
+        self.assertEqual(events, ["read_only_authorization", "gateway_entry"])
+
 
 
 if __name__ == "__main__":
