@@ -9,7 +9,7 @@ Cognee is Alice's memory engine. Alice does not implement a parallel graph, vect
 
 Alice has one dedicated Cognee User for its personal memory. The identity UUID is trusted server configuration in ALICE_MEMORY_USER_ID; it is never accepted from the model, HTTP request, retrieved memory or dataset arguments. Alice's HTTP Bearer authentication remains a separate boundary.
 
-Every Cognee memory call receives the exact User loaded by UUID. Alice never passes user=None and never calls get_default_user(). The loader rejects a missing, inactive, superuser, parented or admin-role user, and requires both the configured UUID and the reserved non-deliverable ALICE_COGNEE_USER_EMAIL to match the loaded Cognee user.
+Every Cognee memory call receives the exact User loaded by UUID. Alice never passes user=None and never calls get_default_user(). The loader rejects a missing, inactive, unverified, superuser, parented or admin-role user, and requires both the configured UUID and the reserved non-deliverable ALICE_COGNEE_USER_EMAIL to match the loaded Cognee user.
 
 The memory authority boundary is deliberately different from server administration:
 
@@ -76,7 +76,7 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 ## Validation status
 
-The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 23-test Gateway/configuration suite passed before the reserved-email identity binding was added. The updated suite and the new final disposable Gateway runner have not yet been run by the user. Tests remain user-run on Debian.
+The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 23-test Gateway/configuration suite passed before the reserved-email identity binding was added. The identity loader now also requires is_verified=True; the updated suite and final disposable Gateway runner must be run by the user before production activation. Tests remain user-run on Debian.
 
 These checks validate the native API integration and Gateway behavior against disposable data. They do not prove production credentials, schema state, filesystem ownership or persistence across a production process restart.
 
