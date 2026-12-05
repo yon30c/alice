@@ -85,6 +85,8 @@ async def _memory_operation_guard():
                     yield
         except MemoryGatewayError:
             raise
+
+
 def _validate_dataset_name(value: str) -> str:
     if not isinstance(value, str):
         raise MemoryGatewayError("Dataset name must be text.")
@@ -433,7 +435,7 @@ class MemoryGateway:
                 await _verify_dataset_source_attribution(
                     dataset_id, user, owner_authorized.context.tenant_id
                 )
-                        from cognee.api.v1.remember.remember import remember as cognee_remember
+                from cognee.api.v1.remember.remember import remember as cognee_remember
                 from cognee.tasks.ingestion.data_item import DataItem
 
                 result = await cognee_remember(
@@ -510,9 +512,6 @@ class MemoryGateway:
                     await _authorize_dataset(dataset_id)
                     await _verify_dataset_source_attribution(
                         dataset_id, user, owner_authorized.context.tenant_id
-                    )
-                    await _verify_active_memory_store(
-                        dataset_id, user, require_provenance=False
                     )
                 from cognee.api.v1.recall.recall import recall as cognee_recall
                 from cognee.modules.search.types import SearchType
