@@ -1,6 +1,6 @@
 # MemoryGateway contract
 
-**Status:** active implementation contract for the single-user Alice memory integration.  
+**Status:** active implementation contract; production Cognee identity is provisioned and verified; Gateway runtime remains inactive.
 **Pinned stack:** Cognee 1.6.11, PostgreSQL relational metadata, LadybugDB 0.22.3 graph, LanceDB 0.39.0 vectors.
 
 ## Ownership and trust boundary
@@ -10,6 +10,8 @@ Cognee is Alice's memory engine. Alice does not implement a parallel graph, vect
 Alice has one dedicated Cognee User for its personal memory. The identity UUID is trusted server configuration in ALICE_MEMORY_USER_ID; it is never accepted from the model, HTTP request, retrieved memory or dataset arguments. Alice's HTTP Bearer authentication remains a separate boundary.
 
 Every Cognee memory call receives the exact User loaded by UUID. Alice never passes user=None and never calls get_default_user(). The loader rejects a missing, inactive, unverified, superuser, parented or admin-role user, and requires both the configured UUID and the reserved non-deliverable ALICE_COGNEE_USER_EMAIL to match the loaded Cognee user.
+
+The production identity was created through Cognee's public user API and subsequently passed the read-only provisioning `--check`. Its UUID remains only in the private environment file, not in repository documentation. No production dataset has been created or exercised.
 
 The memory authority boundary is deliberately different from server administration:
 
@@ -35,7 +37,7 @@ The private Cognee environment must select PostgreSQL relational metadata, enabl
 |---|---|---|
 | list_datasets | Native authorized-dataset listing | Keep only datasets owned by Alice's exact Cognee user |
 | remember | Public cognee.remember() | Plain text, 1–8000 characters; foreground completion; self_improvement=False; explicit user |
-| recall | Public cognee.recall() | Graph completion only; explicit dataset IDs; no session/cache source; top_k 1–10 |
+| recall | Public cognee.recall() | Graph completion; graph scope; explicit authorized dataset IDs; no session/cache source; top_k 1–10 |
 | list_memory_items | Read source-item metadata through Cognee's relational engine | Exact authorized dataset and Alice owner ID; limit 1–100 |
 | get_memory_item | Read Cognee-managed local source file | Exact owner/dataset/item; plain text only; safe path under data root; maximum 64 KiB |
 | update_memory_item | Public cognee.update() | Existing owned text item only; exact data/dataset IDs; preserve Cognee status and errors |
@@ -50,7 +52,8 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 - remember() is used for adding new facts. It runs synchronously and disables Cognee's optional self-improvement stage.
 - update() is used to replace an existing source item. It preserves the data ID and may report incremental, unchanged, full_rebuild or failed. A failed result is never reported as success.
-- recall() is explicitly graph-scoped and does not use session memory.
+- recall() currently uses Cognee's GRAPH_COMPLETION search type with graph scope and no session memory. This intentionally prioritizes graph relationships and facts.
+- Cognee 1.6.11 also provides HYBRID_COMPLETION, which retrieves across chunk and entity/vector channels as well as graph context. It may be more suitable for broad questions over conversations and documents, but it has not been evaluated against Alice's representative memory queries. Keep GRAPH_COMPLETION unchanged until an explicitly approved evaluation demonstrates a benefit; do not switch based only on theoretical expectations.
 - forget() handles exact item deletion and dataset deletion. Alice does not manipulate graph or vector records directly.
 - The first remember() for a dataset name lets Cognee create the dataset through its native path. Cognee 1.6.11's default new-dataset helper grants read, write, delete and share to the creator. Alice exposes no sharing or ACL mutation tools; do not add custom ACL management unless a concrete requirement or observed issue justifies it.
 
@@ -76,8 +79,19 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 ## Validation status
 
-The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and two controlled failure/retry boundaries. The targeted 23-test Gateway/configuration suite passed before the reserved-email and verified-user checks were finalized; the updated unit suite still needs to be run by the user. The final disposable Gateway runner has since passed on the user's Debian host after the CPU-compatible LanceDB/Pylance wheels were installed in the main virtual environment. Tests remain user-run on Debian.
+The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and controlled failure/retry boundaries. The user also ran the updated targeted unit suite after identity hardening: 24 tests passed. The final disposable Gateway runner passed on the user's Debian host with the CPU-compatible LanceDB/Pylance wheels.
 
-These checks validate the native API integration and Gateway behavior against disposable data. They do not prove production credentials, schema state, filesystem ownership or persistence across a production process restart.
+These checks validate the native API integration and Gateway behavior against disposable data. The production Cognee identity has since been created and verified with the provisioning script's read-only `--check`. They do not prove production memory operations, actual service-process filesystem ownership or persistence across a production process restart.
 
-The final disposable Gateway procedure is documented in [the guarded MemoryGateway smoke check](cognee-memory-gateway-smoke.md). Production identity provisioning is documented in [Cognee identity provisioning](cognee-identity-provisioning.md). The identity creation command is operator-only. The Gateway runtime remains inactive until the user explicitly approves production validation and activation.
+The final disposable Gateway procedure is documented in [the guarded MemoryGateway smoke check](cognee-memory-gateway-smoke.md). Production identity provisioning is documented in [Cognee identity provisioning](cognee-identity-provisioning.md). The Gateway runtime remains inactive until the user explicitly approves production validation and activation.
+
+## Production validation gates
+
+Before production memory use, separately approve and perform:
+
+1. A read-only check of the actual process identity and effective access to the configured storage roots.
+2. A small, explicitly approved production-dataset write/read/update/delete check, using a dedicated disposable production dataset and removing it afterward.
+3. A controlled process restart and persistence check.
+4. A decision, based on representative approved queries, whether graph-only recall remains sufficient or hybrid retrieval should be adopted.
+
+No production memory operation or Gateway activation is authorized by the identity-provisioning approval alone.
