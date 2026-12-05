@@ -2,6 +2,8 @@
 
 **Status:** the graph-only preflight revision was validated by the user on 2026-12-02 (60 offline tests and both JSON Schemas, including the example config and saved report). A subsequent hardening adds explicit vector target validation and requires both graph and vector provider/handler metadata in `DatasetDatabase`. The updated config/report schema versions are 1.2/1.2. The storage profile is Ladybug/LanceDB and static checks require absolute, non-overlapping system/data roots. This revision is not yet user-validated. The database remains empty; no dataset, graph container, volume or other provisioning has been authorized or performed.
 **Target:** the pinned Cognee 1.6.11 deployment and its configured PostgreSQL + Ladybug/LanceDB storage.  
+**Related:** [PostgreSQL role security matrix](postgres-role-security-matrix.md) — shared deny policy and distinctions between preflight, authorization and Cognee runtime logins.
+
 **Related:** [Bootstrap contract](cognee-bootstrap-contract.md), [MemoryGateway contract](memory-gateway-contract.md), [Cognee call-path review](cognee-1.6.11-call-path-review.md), [typed configuration and report contract](cognee-bootstrap-preflight-config.md), [configuration schema](schemas/cognee-bootstrap-preflight-config.schema.json), [report schema](schemas/cognee-bootstrap-preflight-report.schema.json).
 
 ## 1. Purpose and guarantee

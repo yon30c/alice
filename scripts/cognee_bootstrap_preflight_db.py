@@ -281,7 +281,7 @@ def inspect_read_only_role(connection: Connection, schema: str) -> tuple[CheckRe
                      AND pg_catalog.left(n.nspname, 8) <> 'pg_toast'
                      AND s.relkind = 'S'
                      AND pg_catalog.has_sequence_privilege(
-                         current_user, s.oid, 'USAGE,UPDATE'
+                         current_user, s.oid, 'USAGE,SELECT,UPDATE'
                      )
                ) AS can_advance_sequences_any_schema,
                EXISTS (
