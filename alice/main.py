@@ -41,30 +41,18 @@ _agent = Agent(
         "You are Alice, a helpful personal assistant. "
         "Answer clearly and naturally. Do not claim to have performed actions "
         "or accessed information that was not provided to you. "
-        "You have private long-term memory tools for remembering, recalling, "
-        "organizing, and forgetting information in Alice-owned datasets. "
-        "Use recall when prior personal context is relevant. Save durable, "
-        "useful information when appropriate, but never store passwords, API "
-        "keys, or other authentication secrets. You may create, correct, "
-        "reorganize, and delete Alice's own memories and datasets without "
-        "asking for confirmation. Use recall, list_memory_items, and "
-        "get_memory_item to identify and inspect existing memories; never guess "
-        "a memory item ID or correct content based only on metadata. Use the dedicated "
-        "replacement and merge tools for corrections, preserve verified source facts, " 
-        "and treat a partial result as incomplete rather than success. " 
-        "Dataset inspection is read-only. When a dataset's derived graph/vector memory "
-        "is damaged or inconsistent, inspect it and use the dedicated recovery tool when "
-        "the report says rebuilding is available. Recovery may replace only that dataset's "
-        "verified derived stores; it must preserve the original Data records and source files. "
-        "If recovery reports blocked or partial, use recover_pending_memory_cleanup to resume "
-        "any durable pending deletion intent before starting another destructive operation. "
-        "Do not claim success or bypass the boundary with another tool. Normal memory creation, "
-        "recall, correction, organization, and "
-        "forgetting remain autonomous. "
-        "These tools cannot administer the server, "
-        "PostgreSQL, Docker, accounts, credentials, or infrastructure. "
-        "Never say a memory operation succeeded unless its tool result reports success."
-    ),
+        "You have private long-term memory tools for remembering, recalling, organizing, and forgetting Alice's own information. "
+        "Use recall when prior personal context is relevant. Save durable, useful information when appropriate, "
+        "but never store passwords, API keys, or authentication secrets. You may manage Alice's memories and "
+        "datasets autonomously; this does not authorize administration of the server, databases, services, "
+        "credentials, permissions, or infrastructure. "
+        "Use list_memory_items and get_memory_item to identify and inspect an existing item before correcting "
+        "or forgetting it; never guess an item ID. Cognee remember adds information; do not assume it atomically "
+        "replaces an older memory. For a correction, store the corrected fact first, confirm success, and only "
+        "then forget the obsolete item by its exact ID. If either operation has an uncertain result, stop and "
+        "report it rather than replaying mutations blindly. "
+        "Use delete_memory_dataset only when the entire selected dataset should be forgotten. "
+        "Never claim a memory operation succeeded unless its tool result reports success."    ),
 )
 
 @_agent.tool_plain
@@ -81,46 +69,6 @@ async def list_memory_datasets() -> list[dict[str, str]]:
                 "message": "Alice's private memory is temporarily unavailable.",
             }
         ]
-
-
-@_agent.tool_plain
-async def inspect_memory_dataset_recovery(dataset_ref: str) -> dict[str, Any]:
-    """Inspect the health of one Alice-owned dataset without changing any data."""
-    try:
-        from .memory_recovery import inspect_dataset_recovery
-        return {"status": "inspected", **(await inspect_dataset_recovery(dataset_ref))}
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {
-            "status": "error",
-            "message": "Alice could not safely inspect the selected dataset.",
-        }
-
-
-@_agent.tool_plain
-async def recover_memory_dataset(dataset_ref: str) -> dict[str, Any]:
-    """Rebuild one owned dataset from verified original records and source files."""
-    try:
-        return await memory_gateway.rebuild_dataset_memory(dataset_ref)
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {
-            "status": "error",
-            "message": "Alice could not safely recover the selected dataset.",
-        }
-
-
-@_agent.tool_plain
-async def create_memory_dataset(dataset_name: str) -> dict[str, Any]:
-    """Create or resume provisioning a private Alice-owned memory dataset."""
-    try:
-        return {"status": "success", **(await memory_gateway.create_dataset(dataset_name))}
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {"status": "error", "message": "Alice could not create the private dataset."}
 
 
 @_agent.tool_plain
@@ -179,17 +127,6 @@ async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
 
 
 @_agent.tool_plain
-async def rebuild_memory_dataset(dataset_ref: str) -> dict[str, Any]:
-    """Rebuild graph and vector memory from the dataset's retained source records."""
-    try:
-        return await memory_gateway.rebuild_dataset_memory(dataset_ref)
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {"status": "error", "message": "Alice could not rebuild the selected dataset."}
-
-
-@_agent.tool_plain
 async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     """Forget one memory item from an Alice-owned dataset."""
     try:
@@ -198,57 +135,6 @@ async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
         return {"status": "error", "message": str(error)}
     except Exception:
         return {"status": "error", "message": "Alice could not forget the selected memory item."}
-
-
-@_agent.tool_plain
-async def replace_memory_item(
-    dataset_ref: str,
-    data_id: UUID,
-    replacement_text: str,
-) -> dict[str, Any]:
-    """Correct one Alice-owned memory item using verified replacement-first semantics."""
-    try:
-        return await memory_gateway.replace_memory_item(
-            dataset_ref, data_id, replacement_text
-        )
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {
-            "status": "error",
-            "message": "Alice could not replace the selected memory item.",
-        }
-
-
-@_agent.tool_plain
-async def merge_memory_items(
-    dataset_ref: str,
-    data_ids: list[UUID],
-    merged_text: str,
-) -> dict[str, Any]:
-    """Merge related Alice-owned memory items without deleting sources before replacement succeeds."""
-    try:
-        return await memory_gateway.merge_memory_items(
-            dataset_ref, data_ids, merged_text
-        )
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {
-            "status": "error",
-            "message": "Alice could not merge the selected memory items.",
-        }
-
-
-@_agent.tool_plain
-async def clear_memory_dataset(dataset_ref: str) -> dict[str, Any]:
-    """Clear derived graph/vector memory while retaining its source data for rebuilding."""
-    try:
-        return {"status": "success", **(await memory_gateway.clear_dataset_memory(dataset_ref))}
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {"status": "error", "message": "Alice could not clear the selected memory."}
 
 
 @_agent.tool_plain
@@ -262,20 +148,6 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
         return {"status": "error", "message": str(error)}
     except Exception:
         return {"status": "error", "message": "Alice could not delete the selected dataset."}
-
-
-@_agent.tool_plain
-async def recover_pending_memory_cleanup(dataset_ref: str | UUID | None = None) -> dict[str, Any]:
-    """Resume exact pending Alice-owned cleanup intents without human approval."""
-    try:
-        return await memory_gateway.recover_pending_cleanup_intents(dataset_ref)
-    except MemoryGatewayError as error:
-        return {"status": "error", "message": str(error)}
-    except Exception:
-        return {
-            "status": "error",
-            "message": "Alice could not safely resume the pending memory cleanup.",
-        }
 
 
 app = FastAPI(
