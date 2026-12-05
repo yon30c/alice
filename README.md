@@ -92,6 +92,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Cognee typed adapter operation matrix](docs/cognee-typed-adapter-operation-matrix.md)
 - [Cognee 1.6.11 wheel provenance and worker protocol audit](docs/cognee-1.6.11-wheel-provenance-and-worker-protocol.md)
 - [Exact Cognee wheel download and integrity inspector](scripts/inspect_cognee_wheel.py)
+- [Cognee package installation and verification procedure](docs/cognee-installation-and-verification.md)
+- [Read-only installed Cognee package verifier](scripts/verify_cognee_installation.py)
 - [Alice Ladybug worker offline contract tests](tests/test_ladybug_worker.py)
 - [Security policy baseline](config/policies.yaml)
 - [Tool catalogue baseline](config/tools.yaml)

@@ -70,11 +70,31 @@ From the cloned Alice repository:
 ```bash
 cd /path/to/alice
 cp .env.example .env
-uv lock
+uv lock --check
 uv sync --locked
 ```
 
-The `.env` file is ignored by Git. Do not publish it. The lock operation creates `uv.lock` from the exact direct pins and the current Python/platform resolution. Commit that generated lockfile after reviewing it.
+The `.env` file is ignored by Git. Do not publish it. `uv lock --check` verifies that the committed lockfile matches `pyproject.toml` without rewriting it. If it fails, stop and review the dependency change; do not silently regenerate the lock on the server. Resolve and review lockfile changes separately, then commit them before using `uv sync --locked`.
+
+This installs the declared Cognee 1.6.11 dependency into Alice's project-local `.venv`; it does not install packages globally, use `sudo`, create a Cognee dataset, or connect to PostgreSQL/Neo4j.
+
+## Verify the installed Cognee package without opening a database
+
+After `uv sync --locked`, run:
+
+```bash
+uv run python scripts/verify_cognee_installation.py
+```
+
+This read-only package check verifies the installed Cognee/Ladybug/LanceDB distribution versions against the reviewed pins and confirms that the expected upstream worker files are present in the Cognee distribution. It reads Python package metadata and the wheel's installed file list; it does not import Cognee, start a worker, open a database, create a dataset, contact Ollama, or modify server services.
+
+A successful result confirms package installation only. It does not validate Neo4j/PGVector connectivity, Cognee adapter compatibility, worker execution, memory ingestion, or recall.
+
+### Backend-specific test boundary
+
+The current host's intended Cognee backend is Neo4j + PostgreSQL/PGVector. Keep the first Cognee integration checks on that configured backend and use an explicitly authorized disposable dataset through MemoryGateway. Do not run the retired embedded-store smoke check.
+
+The Alice-owned Ladybug/LanceDB workers are a separate embedded-backend experiment. The host's Intel i7-3770 lacks AVX2, and the standard LanceDB wheel is already known to fail on this CPU with an invalid-opcode crash. Installing the Python package does not make that runtime compatible. Do not import or execute LanceDB in a test process on this host until a compatible build/runtime has been separately established. The package metadata verifier deliberately avoids importing it.
 
 ## Confirm the embedding output dimension
 
