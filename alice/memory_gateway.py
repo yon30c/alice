@@ -1674,6 +1674,11 @@ class MemoryGateway:
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, str]:
         """Delete one owned dataset without opening its potentially damaged stores."""
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError(
+                "A previous cleanup intent remains pending; Alice could not safely start dataset deletion."
+            )
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
@@ -1923,6 +1928,11 @@ class MemoryGateway:
                 "Source memory item IDs must be 1–50 unique UUIDs."
             )
 
+        recovery = await self.recover_pending_cleanup_intents(dataset_ref)
+        if recovery.get("status") == "partial" and recovery.get("pending_intents_inspected", 0):
+            raise MemoryGatewayError(
+                "A previous cleanup intent remains pending; Alice could not safely start replacement or merge."
+            )
         async with _memory_operation_guard():
             owner_authorized, user = await _authorize_owner()
             dataset_id, dataset_name = await _resolve_owned_dataset(
