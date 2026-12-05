@@ -1,6 +1,8 @@
 # Typed Cognee worker protocol design
 
-**Status:** design baseline with a source-derived operation matrix and a local wheel-acquisition verifier. Neither change enables runtime integration. Exact wheel archive and Debian acceptance remain pending.
+**Status:** superseded historical design; no custom worker protocol is part of Alice's active architecture.
+
+> Historical proposal only. Native Cognee adapters are now used directly and the worker/proxy implementation was removed after successful disposable integration checks.
 
 ## 0. Verified upstream protocol baseline
 
