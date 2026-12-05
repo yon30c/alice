@@ -143,6 +143,10 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch("alice.cognee_native.configure_native_cognee") as configure,
             patch.dict("sys.modules", modules),
+            patch.dict(
+                os.environ,
+                {"ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid"},
+            ),
         ):
             loaded = await load_alice_cognee_user(identity)
 
@@ -200,6 +204,10 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
             with (
                 patch("alice.cognee_native.configure_native_cognee"),
                 patch.dict("sys.modules", modules),
+                patch.dict(
+                    os.environ,
+                    {"ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid"},
+                ),
             ):
                 with self.assertRaises(AliceMemoryIdentityError):
                     await load_alice_cognee_user(identity)
@@ -243,6 +251,10 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch("alice.cognee_native.configure_native_cognee"),
             patch.dict("sys.modules", modules),
+            patch.dict(
+                os.environ,
+                {"ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid"},
+            ),
         ):
             with self.assertRaises(AliceMemoryIdentityError):
                 await load_alice_cognee_user(identity)
