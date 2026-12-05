@@ -1,22 +1,21 @@
-"""Narrow, owner-scoped lifecycle operations for Alice's private Cognee memory.
-
-Cognee and database imports stay lazy. Dataset selectors are resolved only
-inside the authenticated owner scope; callers never supply storage paths,
-Cognee users, tenant IDs, ACLs, or database configuration.
-"""
+"""Thin single-user gateway over Cognee's native personal-memory APIs."""
 
 from __future__ import annotations
 
 import asyncio
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
-from .memory_cognee import load_cognee_service_user
-from .memory_identity import AuthorizedMemoryContext, authorize_memory_scope
 from .memory_paths import UnsafeMemoryPathError, validate_memory_path
+from .memory_single_user import (
+    AliceMemoryIdentity,
+    AliceMemoryIdentityError,
+    load_alice_cognee_user,
+    resolve_alice_memory_identity,
+)
 
 
 class MemoryGatewayError(RuntimeError):
@@ -24,36 +23,12 @@ class MemoryGatewayError(RuntimeError):
 
 
 class MemoryDatasetNotFoundError(MemoryGatewayError):
-    """Raised when a dataset name or UUID is not owned by Alice."""
+    """Raised when Cognee does not authorize the selected dataset."""
 
 
 @asynccontextmanager
 async def _memory_operation_guard():
-    """Authorize Alice's owner scope before any Cognee runtime import."""
-    try:
-        authorized = await asyncio.to_thread(authorize_memory_scope)
-        runtime_role = os.getenv("ALICE_MEMORY_RUNTIME_DB_ROLE", "")
-        if (
-            not runtime_role
-            or runtime_role != runtime_role.strip()
-            or len(runtime_role.encode("utf-8")) > 63
-            or runtime_role in {
-                authorized.database_identity.current_user,
-                authorized.database_identity.session_user,
-            }
-        ):
-            raise MemoryGatewayError(
-                "Alice's Cognee runtime login is missing or not distinct "
-                "from the read-only authorization login."
-            )
-    except MemoryGatewayError:
-        raise
-    except Exception:
-        raise MemoryGatewayError(
-            "Alice's private memory owner scope is not configured or authorized."
-        ) from None
-
-    # Let Cognee own its operation lifecycle; Alice adds no global database lock.
+    """Keep a common operation boundary without duplicating Cognee authorization."""
     yield
 
 
@@ -70,92 +45,77 @@ def _validate_dataset_name(value: str) -> str:
     return name
 
 
-async def _authorize_owner() -> tuple[AuthorizedMemoryContext, Any]:
+async def _authorize_owner() -> tuple[AliceMemoryIdentity, Any]:
     try:
-        authorized = await asyncio.to_thread(authorize_memory_scope)
-        user = await load_cognee_service_user(authorized)
-        return authorized, user
+        identity = resolve_alice_memory_identity()
+        user = await load_alice_cognee_user(identity)
+        return identity, user
+    except AliceMemoryIdentityError:
+        raise MemoryGatewayError(
+            "Alice's private memory identity or local storage configuration is unavailable."
+        ) from None
     except Exception:
         raise MemoryGatewayError(
-            "Alice's private memory owner scope is not configured or authorized."
+            "Alice's private memory identity could not be loaded."
         ) from None
 
 
-async def _authorize_dataset(dataset_id: UUID) -> AuthorizedMemoryContext:
+async def _authorized_datasets(user: Any, permission: str) -> list[Any]:
+    if permission not in {"read", "write", "delete"}:
+        raise MemoryGatewayError("Unsupported memory dataset operation.")
     try:
-        return await asyncio.to_thread(authorize_memory_scope, dataset_id)
+        from cognee.modules.data.methods import get_authorized_existing_datasets
+
+        datasets = await get_authorized_existing_datasets([], permission, user)
     except Exception:
         raise MemoryGatewayError(
-            "The dataset is not an authorized Alice-owned memory dataset."
+            "Cognee could not authorize Alice's requested memory datasets."
         ) from None
+    return [
+        dataset for dataset in datasets
+        if getattr(dataset, "owner_id", None) == user.id
+    ]
 
 
-async def _resolve_owned_dataset(
+async def _resolve_authorized_dataset(
     user: Any,
-    tenant_id: UUID,
     dataset_ref: str | UUID,
+    permission: str = "read",
 ) -> tuple[UUID, str]:
-    from sqlalchemy import select
-
-    from cognee.infrastructure.databases.relational import get_relational_engine
-    from cognee.modules.data.models import Dataset
-
-    db_engine = get_relational_engine()
-    async with db_engine.get_async_session() as session:
-        statement = select(Dataset).where(
-            Dataset.owner_id == user.id, Dataset.tenant_id == tenant_id
-        )
-        if isinstance(dataset_ref, UUID):
-            statement = statement.where(Dataset.id == dataset_ref)
-        elif isinstance(dataset_ref, str):
-            normalized_ref = _validate_dataset_name(dataset_ref)
-            try:
-                dataset_uuid = UUID(normalized_ref)
-            except ValueError:
-                statement = statement.where(Dataset.name == normalized_ref)
-            else:
-                statement = statement.where(Dataset.id == dataset_uuid)
+    datasets = await _authorized_datasets(user, permission)
+    if isinstance(dataset_ref, UUID):
+        matches = [dataset for dataset in datasets if dataset.id == dataset_ref]
+    elif isinstance(dataset_ref, str):
+        normalized_ref = _validate_dataset_name(dataset_ref)
+        try:
+            dataset_id = UUID(normalized_ref)
+        except ValueError:
+            matches = [dataset for dataset in datasets if dataset.name == normalized_ref]
         else:
-            raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
-        matches = (await session.execute(statement)).scalars().all()
-        resolved = [(dataset.id, dataset.name) for dataset in matches]
-    if not resolved:
+            matches = [dataset for dataset in datasets if dataset.id == dataset_id]
+    else:
+        raise MemoryGatewayError("Dataset selector must be an owned name or UUID.")
+
+    if not matches:
         raise MemoryDatasetNotFoundError(
-            "The requested Alice-owned dataset does not exist."
+            "Cognee did not find a dataset Alice is authorized to access."
         )
-    if len(resolved) != 1:
-        raise MemoryGatewayError(
-            "The requested Alice-owned dataset name is ambiguous."
-        )
-    return resolved[0]
+    if len(matches) != 1:
+        raise MemoryGatewayError("The selected memory dataset name is ambiguous.")
+    return matches[0].id, matches[0].name
 
 
 class MemoryGateway:
-    """Manage only datasets owned by Alice's configured Cognee service identity."""
+    """Expose bounded personal-memory operations for Alice's one Cognee user."""
 
     async def list_datasets(self) -> list[dict[str, str]]:
         async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            from cognee.modules.data.methods import get_authorized_existing_datasets
-
-            datasets = await get_authorized_existing_datasets([], "read", user)
-            datasets = [
-                dataset for dataset in datasets
-                if dataset.owner_id == user.id
-                and dataset.tenant_id == owner_authorized.context.tenant_id
+            _identity, user = await _authorize_owner()
+            datasets = await _authorized_datasets(user, "read")
+            return [
+                {"id": str(dataset.id), "name": dataset.name}
+                for dataset in datasets
             ]
-            result = []
-            for dataset in datasets:
-                authorized_dataset = await _authorize_dataset(dataset.id)
-                if (
-                    authorized_dataset.context.service_user_id != user.id
-                    or authorized_dataset.context.tenant_id != owner_authorized.context.tenant_id
-                ):
-                    raise MemoryGatewayError(
-                        "A listed dataset no longer matches Alice's authorized owner scope."
-                    )
-                result.append({"id": str(dataset.id), "name": dataset.name})
-            return result
 
     async def remember(self, text: str, dataset_name: str = "personal") -> dict[str, Any]:
         """Store text using Cognee's native permanent-memory API."""
@@ -164,7 +124,7 @@ class MemoryGateway:
         name = _validate_dataset_name(dataset_name)
 
         async with _memory_operation_guard():
-            _owner_authorized, user = await _authorize_owner()
+            _identity, user = await _authorize_owner()
             try:
                 import cognee
 
@@ -176,10 +136,9 @@ class MemoryGateway:
                     raise_on_error=True,
                     user=user,
                 )
-                dataset_id, resolved_name = await _resolve_owned_dataset(
-                    user, _owner_authorized.context.tenant_id, name
+                dataset_id, resolved_name = await _resolve_authorized_dataset(
+                    user, name, "read"
                 )
-                await _authorize_dataset(dataset_id)
                 result_items = getattr(result, "items", []) or []
                 item_ids = [
                     str(item["id"])
@@ -204,39 +163,33 @@ class MemoryGateway:
     async def recall(
         self, query: str, dataset_ref: str | UUID | None = None, top_k: int = 5
     ) -> list[dict[str, Any]]:
-        """Search only explicitly authorized Alice-owned datasets."""
+        """Search only datasets Cognee authorizes for Alice."""
         if not isinstance(query, str) or not query.strip() or len(query) > 2000:
             raise MemoryGatewayError("Memory query must contain 1–2000 characters.")
         if type(top_k) is not int or not 1 <= top_k <= 10:
             raise MemoryGatewayError("Memory result limit must be between 1 and 10.")
+
         async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
+            _identity, user = await _authorize_owner()
             try:
                 if dataset_ref is None:
-                    from cognee.modules.data.methods import get_authorized_existing_datasets
-
-                    datasets = await get_authorized_existing_datasets([], "read", user)
-                    dataset_ids = [
-                        dataset.id for dataset in datasets
-                        if dataset.owner_id == user.id
-                        and dataset.tenant_id == owner_authorized.context.tenant_id
-                    ]
+                    datasets = await _authorized_datasets(user, "read")
+                    dataset_ids = [dataset.id for dataset in datasets]
                 else:
-                    dataset_id, _ = await _resolve_owned_dataset(
-                        user, owner_authorized.context.tenant_id, dataset_ref
+                    dataset_id, _ = await _resolve_authorized_dataset(
+                        user, dataset_ref, "read"
                     )
                     dataset_ids = [dataset_id]
                 if not dataset_ids:
                     return []
-                for dataset_id in dataset_ids:
-                    await _authorize_dataset(dataset_id)
+
                 import cognee
                 from cognee.modules.search.types import SearchType
 
                 results = await cognee.recall(
                     query.strip(),
                     query_type=SearchType.GRAPH_COMPLETION,
-                    dataset_ids=list(dataset_ids),
+                    dataset_ids=dataset_ids,
                     top_k=top_k,
                     auto_route=False,
                     scope=["graph"],
@@ -264,35 +217,30 @@ class MemoryGateway:
     async def list_memory_items(
         self, dataset_ref: str | UUID, limit: int = 50
     ) -> list[dict[str, Any]]:
-        """List safe metadata and stable IDs for items in one owned dataset."""
+        """List source-item metadata within a Cognee-authorized dataset."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise MemoryGatewayError("Memory item limit must be between 1 and 100.")
         async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            dataset_id, _ = await _resolve_owned_dataset(
-                user, owner_authorized.context.tenant_id, dataset_ref
-            )
-            await _authorize_dataset(dataset_id)
-            from sqlalchemy import select
-            from cognee.infrastructure.databases.relational import get_relational_engine
-            from cognee.modules.data.models import Data
-            db_engine = get_relational_engine()
-            async with db_engine.get_async_session() as session:
-                rows = (
-                    await session.execute(
-                        select(
-                            Data.id, Data.name, Data.label, Data.content_hash,
-                            Data.created_at, Data.token_count,
+            _identity, user = await _authorize_owner()
+            dataset_id, _ = await _resolve_authorized_dataset(user, dataset_ref, "read")
+            try:
+                from sqlalchemy import select
+                from cognee.infrastructure.databases.relational import get_relational_engine
+                from cognee.modules.data.models import Data
+
+                db_engine = get_relational_engine()
+                async with db_engine.get_async_session() as session:
+                    rows = (
+                        await session.execute(
+                            select(
+                                Data.id, Data.name, Data.label, Data.content_hash,
+                                Data.created_at, Data.token_count,
+                            )
+                            .where(Data.dataset_id == dataset_id, Data.owner_id == user.id)
+                            .order_by(Data.created_at.desc(), Data.id)
+                            .limit(limit)
                         )
-                        .where(
-                            Data.dataset_id == dataset_id,
-                            Data.owner_id == user.id,
-                            Data.tenant_id == owner_authorized.context.tenant_id,
-                        )
-                        .order_by(Data.created_at.desc(), Data.id)
-                        .limit(limit)
-                    )
-                ).all()
+                    ).all()
                 return [
                     {
                         "id": str(row.id),
@@ -304,126 +252,124 @@ class MemoryGateway:
                     }
                     for row in rows
                 ]
+            except Exception:
+                raise MemoryGatewayError(
+                    "Alice could not list items in the selected memory dataset."
+                ) from None
 
     async def get_memory_item(
         self, dataset_ref: str | UUID, data_id: UUID
     ) -> dict[str, Any]:
-        """Read one bounded literal-text memory item from an Alice-owned dataset."""
+        """Read one bounded local plain-text item from an authorized dataset."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
         async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            dataset_id, dataset_name = await _resolve_owned_dataset(
-                user, owner_authorized.context.tenant_id, dataset_ref
+            identity, user = await _authorize_owner()
+            dataset_id, dataset_name = await _resolve_authorized_dataset(
+                user, dataset_ref, "read"
             )
-            await _authorize_dataset(dataset_id)
+            try:
+                from sqlalchemy import select
+                from cognee.infrastructure.databases.relational import get_relational_engine
+                from cognee.modules.data.models import Data
 
-            from sqlalchemy import select
-            from cognee.infrastructure.databases.relational import get_relational_engine
-            from cognee.modules.data.models import Data
-
-            db_engine = get_relational_engine()
-            async with db_engine.get_async_session() as session:
-                row = (
-                    await session.execute(
-                        select(
-                            Data.id, Data.name, Data.extension, Data.mime_type,
-                            Data.raw_data_location, Data.data_size,
-                            Data.created_at, Data.content_hash,
-                        ).where(
-                            Data.id == data_id,
-                            Data.dataset_id == dataset_id,
-                            Data.owner_id == user.id,
-                            Data.tenant_id == owner_authorized.context.tenant_id,
+                db_engine = get_relational_engine()
+                async with db_engine.get_async_session() as session:
+                    row = (
+                        await session.execute(
+                            select(
+                                Data.id, Data.name, Data.extension, Data.mime_type,
+                                Data.raw_data_location, Data.data_size,
+                                Data.created_at, Data.content_hash,
+                            ).where(
+                                Data.id == data_id,
+                                Data.dataset_id == dataset_id,
+                                Data.owner_id == user.id,
+                            )
                         )
+                    ).one_or_none()
+
+                if row is None:
+                    raise MemoryGatewayError(
+                        "The selected memory item does not exist in that dataset."
                     )
-                ).one_or_none()
+                if (
+                    (row.mime_type or "").lower() != "text/plain"
+                    or (row.extension or "").lower().lstrip(".") != "txt"
+                    or not row.raw_data_location
+                    or row.data_size is None
+                    or row.data_size < 0
+                    or row.data_size > 65536
+                ):
+                    raise MemoryGatewayError(
+                        "The selected item is not a supported bounded plain-text memory."
+                    )
 
-            if row is None:
-                raise MemoryGatewayError(
-                    "The selected memory item does not exist in that owned dataset."
-                )
-            if (
-                (row.mime_type or "").lower() != "text/plain"
-                or (row.extension or "").lower().lstrip(".") != "txt"
-                or not row.raw_data_location
-                or row.data_size is None
-                or row.data_size < 0
-                or row.data_size > 65536
-            ):
-                raise MemoryGatewayError(
-                    "The selected item is not a supported bounded plain-text memory."
-                )
+                location = str(row.raw_data_location)
+                parsed = urlsplit(location)
+                if (
+                    parsed.scheme != "file"
+                    or parsed.netloc
+                    or parsed.query
+                    or parsed.fragment
+                    or not parsed.path.startswith("/")
+                ):
+                    raise MemoryGatewayError(
+                        "The selected memory does not use Alice's local managed text storage."
+                    )
+                root = Path(identity.storage.data_root_directory)
+                candidate = Path(unquote(parsed.path))
+                try:
+                    validate_memory_path(
+                        candidate, root, expected_kind="file", must_exist=True
+                    )
+                except UnsafeMemoryPathError:
+                    raise MemoryGatewayError(
+                        "The selected memory file is missing, symlinked, or outside "
+                        "Alice's dedicated data root."
+                    ) from None
 
-            from urllib.parse import unquote, urlsplit
-            import os
-            from cognee.infrastructure.files.storage import get_file_storage
+                from cognee.infrastructure.files.storage import get_file_storage
 
-            location = str(row.raw_data_location)
-            parsed = urlsplit(location)
-            if (
-                parsed.scheme != "file"
-                or parsed.netloc
-                or parsed.query
-                or parsed.fragment
-                or not parsed.path.startswith("/")
-            ):
-                raise MemoryGatewayError(
-                    "The selected memory does not use Alice's local managed text storage."
-                )
-            root = Path(owner_authorized.storage.data_root_directory).resolve(strict=True)
-            candidate = Path(os.path.normpath(unquote(parsed.path)))
-            try:
-                validate_memory_path(
-                    candidate, root, expected_kind="file", must_exist=True
-                )
-            except UnsafeMemoryPathError:
-                raise MemoryGatewayError(
-                    "The selected memory file is missing, symlinked, or outside "
-                    "Alice's dedicated data root."
-                ) from None
-
-            storage = get_file_storage(str(root))
-            try:
+                storage = get_file_storage(str(root))
                 async with storage.open(str(candidate), "rb") as stored_file:
                     content = stored_file.read(65537)
+                if len(content) > 65536:
+                    raise MemoryGatewayError(
+                        "The selected memory item exceeds Alice's read limit."
+                    )
+                try:
+                    decoded = content.decode("utf-8", errors="strict")
+                except UnicodeDecodeError:
+                    raise MemoryGatewayError(
+                        "The selected memory item is not valid UTF-8 text."
+                    ) from None
+
+                return {
+                    "id": str(row.id),
+                    "dataset_id": str(dataset_id),
+                    "dataset_name": dataset_name,
+                    "name": row.name,
+                    "content": decoded,
+                    "content_hash": row.content_hash,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+            except MemoryGatewayError:
+                raise
             except Exception:
                 raise MemoryGatewayError(
                     "Alice could not safely read the selected memory item."
                 ) from None
-            if len(content) > 65536:
-                raise MemoryGatewayError(
-                    "The selected memory item exceeds Alice's read limit."
-                )
-            try:
-                decoded = content.decode("utf-8", errors="strict")
-            except UnicodeDecodeError:
-                raise MemoryGatewayError(
-                    "The selected memory item is not valid UTF-8 text."
-                ) from None
-
-            return {
-                "id": str(row.id),
-                "dataset_id": str(dataset_id),
-                "dataset_name": dataset_name,
-                "name": row.name,
-                "content": decoded,
-                "content_hash": row.content_hash,
-                "created_at": row.created_at.isoformat() if row.created_at else None,
-            }
 
     async def forget_item(self, dataset_ref: str | UUID, data_id: UUID) -> dict[str, Any]:
         """Forget one exact source item through Cognee's native API."""
         if not isinstance(data_id, UUID):
             raise MemoryGatewayError("Memory item selector must be a UUID.")
-
         async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            dataset_id, dataset_name = await _resolve_owned_dataset(
-                user, owner_authorized.context.tenant_id, dataset_ref
+            _identity, user = await _authorize_owner()
+            dataset_id, dataset_name = await _resolve_authorized_dataset(
+                user, dataset_ref, "delete"
             )
-            await _authorize_dataset(dataset_id)
-
             try:
                 import cognee
 
@@ -436,47 +382,33 @@ class MemoryGateway:
                 raise MemoryGatewayError(
                     "Cognee could not complete the requested memory deletion."
                 ) from None
-
             if not isinstance(result, dict) or result.get("status") not in {
-                "success",
-                "not_found",
+                "success", "not_found"
             }:
                 raise MemoryGatewayError(
                     "Cognee did not return a confirmed result for the memory deletion."
                 )
-
-            return {
-                **result,
-                "dataset_name": dataset_name,
-            }
-
+            return {**result, "dataset_name": dataset_name}
 
     async def delete_dataset(self, dataset_ref: str | UUID) -> dict[str, Any]:
-        """Delete one Alice-owned dataset through Cognee's native forget API."""
+        """Delete one dataset Alice is authorized to delete through Cognee."""
         async with _memory_operation_guard():
-            owner_authorized, user = await _authorize_owner()
-            dataset_id, dataset_name = await _resolve_owned_dataset(
-                user, owner_authorized.context.tenant_id, dataset_ref
+            _identity, user = await _authorize_owner()
+            dataset_id, dataset_name = await _resolve_authorized_dataset(
+                user, dataset_ref, "delete"
             )
-            await _authorize_dataset(dataset_id)
-
             try:
                 import cognee
 
-                result = await cognee.forget(
-                    dataset_id=dataset_id,
-                    user=user,
-                )
+                result = await cognee.forget(dataset_id=dataset_id, user=user)
             except Exception:
                 raise MemoryGatewayError(
                     "Cognee could not complete deletion of the selected memory dataset."
                 ) from None
-
             if not isinstance(result, dict) or result.get("status") != "success":
                 raise MemoryGatewayError(
                     "Cognee did not confirm deletion of the selected memory dataset."
                 )
-
             return {
                 "id": str(dataset_id),
                 "name": dataset_name,
