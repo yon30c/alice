@@ -96,7 +96,7 @@ The review was performed against the pinned upstream Cognee 1.6.11 source. The r
 - `cognee/modules/users/api_key/hash_api_key.py`
 - `cognee/api/v1/api_keys/routers/get_api_key_management_router.py`
 
-For the complete call-path review and upstream commit pin, see [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md). For the operator-controlled, idempotent provisioning contract, see [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md).
+For the complete call-path review and upstream commit pin, see [Cognee 1.6.11 call-path review](cognee-1.6.11-call-path-review.md). For the active single-user provisioning procedure, see [Cognee identity provisioning](cognee-identity-provisioning.md).
 
 ## Provisioning and runtime status
 
