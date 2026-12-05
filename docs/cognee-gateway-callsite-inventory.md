@@ -36,15 +36,22 @@ Until Cognee's native update semantics are independently established, Alice must
 
 This is not an atomic transaction. If either result is uncertain, Alice stops and reports the uncertainty rather than guessing or replaying a mutation.
 
-## 4. Alice-specific boundary retained for now
+## 4. Alice-specific boundary retained for the next refactor
 
-- Resolve the configured Alice service identity before loading Cognee's runtime user.
-- Bind each operation to an Alice-owned dataset.
-- Keep dataset selectors, user identity, tenant identity, and storage paths out of model-controlled arguments.
-- Validate local managed-file paths before reading an individual source item.
-- Keep the local-only model and storage configuration checks while the runtime configuration is being finalized.
+The final model is one Cognee user: Alice. The current implementation has not yet caught up with that decision.
 
-The existing authorization/configuration modules are still under review. Their current size should not be interpreted as a permanent requirement.
+The current Gateway still resolves separate human, tenant, and service-user identities; opens a second read-only PostgreSQL connection; and requires a distinct runtime database role. The Cognee adapter repeats PostgreSQL privilege/schema audits and service-user tenant/role checks. These are legacy dual-principal controls, not requirements of the selected single-user product model.
+
+The next implementation pass should:
+
+- preserve Alice's HTTP Bearer authentication exactly as it is;
+- replace the human/service/tenant selector set with one trusted Cognee user ID;
+- load that user explicitly through Cognee and pass it to every native memory call;
+- retain Cognee's native dataset permission checks rather than recreating them in Alice;
+- retain bounded inputs/results, fixed local storage configuration, and safe path checks for individual source-file reads;
+- remove the separate read-only database connection and duplicate PostgreSQL privilege audit only after the new tests cover identity binding, dataset scoping, and refusal to use the default-user fallback.
+
+The Cognee user may still have its own internal tenant association. Alice does not need to maintain a separate human Cognee principal or multi-user isolation framework.
 
 ## 5. Removed from the active Gateway surface
 
