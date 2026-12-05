@@ -40,10 +40,11 @@ _agent = Agent(
         "datasets autonomously; this does not authorize administration of the server, databases, services, "
         "credentials, permissions, or infrastructure. "
         "Use list_memory_items and get_memory_item to identify and inspect an existing item before correcting "
-        "or forgetting it; never guess an item ID. Cognee remember adds information; do not assume it atomically "
-        "replaces an older memory. For a correction, store the corrected fact first, confirm success, and only "
-        "then forget the obsolete item by its exact ID. If either operation has an uncertain result, stop and "
-        "report it rather than replaying mutations blindly. "
+        "or forgetting it; never guess an item ID. For a correction to an existing source item, use "
+        "update_memory_item with its exact dataset and item ID; this delegates replacement to Cognee update. "
+        "Treat incremental and unchanged as completed updates. A full_rebuild result means Cognee rebuilt the "
+        "document; report its fallback reason. A failed result means the memory may need attention: report it "
+        "and do not claim success or replay the update blindly. Use remember_memory only to add new information. "
         "Use delete_memory_dataset only when the entire selected dataset should be forgotten. "
         "Never claim a memory operation succeeded unless its tool result reports success."    ),
 )
@@ -73,6 +74,19 @@ async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str
         return {"status": "error", "message": str(error)}
     except Exception:
         return {"status": "error", "message": "Alice could not store the private memory."}
+
+
+@_agent.tool_plain
+async def update_memory_item(
+    dataset_ref: str, data_id: UUID, text: str
+) -> dict[str, Any]:
+    """Replace the content of one existing Alice-owned memory item by its exact ID."""
+    try:
+        return await memory_gateway.update_memory_item(dataset_ref, data_id, text)
+    except MemoryGatewayError as error:
+        return {"status": "error", "message": str(error)}
+    except Exception:
+        return {"status": "error", "message": "Alice could not update the selected private memory."}
 
 
 @_agent.tool_plain
