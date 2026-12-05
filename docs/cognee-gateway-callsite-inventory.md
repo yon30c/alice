@@ -58,7 +58,7 @@ The following custom workflows were removed from `MemoryGateway` and from the mo
 - custom source-file snapshots and post-delete reconciliation;
 - private Ladybug helper monkey patching.
 
-Legacy source files and documentation references are being reviewed separately before deletion. They are not part of the reduced Gateway API.
+The obsolete `memory_recovery.py`, `memory_reconciliation.py`, `memory_journal.py`, and cleanup-intent migration have been removed. Older session/recovery documents remain historical references and are not active runtime requirements.
 
 ## 6. Validation status
 
