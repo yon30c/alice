@@ -1,10 +1,10 @@
 -- Alice-owned durable cleanup intent journal.
 -- Operator-controlled migration only. Never run from Alice's runtime.
--- Execute in the same PostgreSQL schema configured for Cognee (normally public).
+-- Set search_path to the PostgreSQL schema configured for Cognee before applying.
 -- The runtime role must be granted DML separately after reviewing its exact role name.
 -- No FK is intentional: intents must survive deletion of Cognee datasets/data.
 
-CREATE TABLE public.alice_memory_cleanup_intents (
+CREATE TABLE alice_memory_cleanup_intents (
     operation_id UUID PRIMARY KEY,
     owner_id UUID NOT NULL,
     tenant_id UUID NOT NULL,
@@ -38,10 +38,10 @@ CREATE TABLE public.alice_memory_cleanup_intents (
 );
 
 CREATE UNIQUE INDEX alice_memory_cleanup_intents_one_pending_per_dataset
-    ON public.alice_memory_cleanup_intents (owner_id, tenant_id, dataset_id)
+    ON alice_memory_cleanup_intents (owner_id, tenant_id, dataset_id)
     WHERE status = 'pending';
 
 CREATE INDEX alice_memory_cleanup_intents_pending_lookup
     ON public.alice_memory_cleanup_intents (owner_id, tenant_id, status, created_at);
 
-REVOKE ALL ON TABLE public.alice_memory_cleanup_intents FROM PUBLIC;
+REVOKE ALL ON TABLE alice_memory_cleanup_intents FROM PUBLIC;

@@ -6,7 +6,6 @@ creates schema objects and uses only the runtime role's narrowly granted DML.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -148,8 +147,10 @@ async def advance_cleanup_intent(
         raise ValueError("A completed cleanup intent must be in the completed phase.")
     if status != "completed" and phase == "completed":
         raise ValueError("The completed phase requires completed status.")
-    if phases.index(phase) < phases.index(intent.phase):
-        raise ValueError("Cleanup intent phases cannot move backwards.")
+    current_index = phases.index(intent.phase)
+    next_index = phases.index(phase)
+    if next_index < current_index or next_index > current_index + 1:
+        raise ValueError("Cleanup intent phases must advance one step at a time.")
 
     db_engine = get_relational_engine()
     try:

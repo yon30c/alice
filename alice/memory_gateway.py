@@ -1172,6 +1172,15 @@ class MemoryGateway:
                         dataset_id, data_id, user, owner_authorized.context.tenant_id
                     )
                     raise
+                if (
+                    not isinstance(receipt, dict)
+                    or receipt.get("status") != "success"
+                    or receipt.get("data_record_found") is not True
+                    or receipt.get("data_remaining") is not False
+                ):
+                    raise MemoryGatewayError(
+                        "Cognee did not confirm deletion of the selected source record."
+                    )
                 from .memory_journal import advance_cleanup_intent
                 cleanup_intent = await advance_cleanup_intent(
                     cleanup_intent, phase="source_deleted"
@@ -1182,10 +1191,6 @@ class MemoryGateway:
                 cleanup_intent = await advance_cleanup_intent(
                     cleanup_intent, phase="evidence_reconciled"
                 )
-                if not isinstance(receipt, dict):
-                    raise MemoryGatewayError(
-                        "Cognee returned an invalid source-deletion receipt."
-                    )
                 file_cleanup = await _verify_source_file_cleanup(
                     source_file_snapshot or {}, owner_authorized.storage.data_root_directory
                 )
@@ -1198,14 +1203,6 @@ class MemoryGateway:
                 if file_cleanup["status"] == "verified":
                     cleanup_intent = await advance_cleanup_intent(
                         cleanup_intent, phase="completed", status="completed"
-                    )
-                if (
-                    receipt.get("status") != "success"
-                    or receipt.get("data_record_found") is not True
-                    or receipt.get("data_remaining") is not False
-                ):
-                    raise MemoryGatewayError(
-                        "Cognee did not confirm deletion of the selected source record."
                     )
                 if file_cleanup["status"] == "pending":
                     return {
@@ -1547,6 +1544,34 @@ class MemoryGateway:
                         owner_authorized.context.tenant_id,
                         locked_authorized.storage.data_root_directory,
                     )
+                    from .memory_journal import create_cleanup_intent, advance_cleanup_intent
+                    cleanup_intent = await create_cleanup_intent(
+                        owner_id=user.id,
+                        tenant_id=owner_authorized.context.tenant_id,
+                        dataset_id=dataset_id,
+                        operation_kind="delete_dataset",
+                        source_snapshot={
+                            "items": [
+                                {
+                                    "data_id": str(item_id),
+                                    "locations": list(locations),
+                                }
+                                for item_id, locations in source_file_snapshot.items()
+                            ]
+                        },
+                        storage_snapshot={
+                            "graph_provider": locked_authorized.storage.graph_provider,
+                            "graph_handler": locked_authorized.storage.graph_handler,
+                            "vector_provider": locked_authorized.storage.vector_provider,
+                            "vector_handler": locked_authorized.storage.vector_handler,
+                            "system_root_directory": locked_authorized.storage.system_root_directory,
+                            "data_root_directory": locked_authorized.storage.data_root_directory,
+                            "dataset_store_paths": {
+                                field: locked_components.get(field)
+                                for field in safe_path_fields
+                            },
+                        },
+                    )
                     await _verify_dataset_auxiliary_attribution(
                         dataset_id, user, owner_authorized.context.tenant_id
                     )
@@ -1563,9 +1588,15 @@ class MemoryGateway:
                         ).get("source_item_ids", [])
                     ]
                     await remove_dataset_routes(dataset_id, route_data_ids)
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="routing_removed"
+                    )
                     await delete_dataset_search_history(dataset_id)
                     await _delete_dataset_edge_evidence(
                         dataset_id, user, owner_authorized.context.tenant_id
+                    )
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="auxiliary_removed"
                     )
                     try:
                         await invalidate_sessions_for_dataset(dataset_id)
@@ -1576,6 +1607,9 @@ class MemoryGateway:
                     async with record_operation("forget", user=user) as operation:
                         operation.set_dataset(dataset_id)
                         await cognee_delete_dataset(dataset)
+                    cleanup_intent = await advance_cleanup_intent(
+                        cleanup_intent, phase="cognee_delete_returned"
+                    )
 
                     from cognee.modules.provenance.tombstones import tombstone_dataset
                     await tombstone_dataset(dataset_id, user=user)
@@ -1584,6 +1618,13 @@ class MemoryGateway:
                     _remove_dropped_graph_files(locked_authorized, dataset_id)
                     await _verify_dataset_relational_cleanup(dataset_id)
                     file_cleanup = await _verify_source_file_cleanup(source_file_snapshot, locked_authorized.storage.data_root_directory)
+                    if file_cleanup["status"] == "verified":
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="files_verified"
+                        )
+                        cleanup_intent = await advance_cleanup_intent(
+                            cleanup_intent, phase="completed", status="completed"
+                        )
 
                 if file_cleanup["status"] == "pending":
                     return {
