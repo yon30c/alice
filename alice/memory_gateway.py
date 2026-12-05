@@ -790,6 +790,16 @@ async def _recover_deleted_dataset_cleanup_intent(
         raise MemoryGatewayError("The pending dataset intent is outside the authorized owner scope.")
 
     storage = record.get("storage_snapshot")
+    expected_store_paths = {
+        "ladybug": str(
+            Path(owner_authorized.storage.system_root_directory)
+            / "databases" / str(user.id) / f"{dataset_id}.lbug"
+        ),
+        "lancedb": str(
+            Path(owner_authorized.storage.system_root_directory)
+            / "databases" / str(user.id) / f"{dataset_id}.lance.db"
+        ),
+    }
     if not isinstance(storage, dict) or any((
         storage.get("graph_provider") != owner_authorized.storage.graph_provider,
         storage.get("graph_handler") != owner_authorized.storage.graph_handler,
@@ -797,6 +807,7 @@ async def _recover_deleted_dataset_cleanup_intent(
         storage.get("vector_handler") != owner_authorized.storage.vector_handler,
         storage.get("system_root_directory") != owner_authorized.storage.system_root_directory,
         storage.get("data_root_directory") != owner_authorized.storage.data_root_directory,
+        storage.get("dataset_store_paths") != expected_store_paths,
     )):
         raise MemoryGatewayError("The recorded dataset storage snapshot differs from current authorization.")
 
@@ -2322,6 +2333,16 @@ class MemoryGateway:
                             "system_root_directory": locked_authorized.storage.system_root_directory,
                             "data_root_directory": locked_authorized.storage.data_root_directory,
                             "dataset_store_paths": {
+                                "ladybug": str(
+                                    Path(locked_authorized.storage.system_root_directory)
+                                    / "databases" / str(user.id) / f"{dataset_id}.lbug"
+                                ),
+                                "lancedb": str(
+                                    Path(locked_authorized.storage.system_root_directory)
+                                    / "databases" / str(user.id) / f"{dataset_id}.lance.db"
+                                ),
+                            },
+                            "dataset_store_state": {
                                 field: locked_components.get(field)
                                 for field in safe_path_fields
                             },
