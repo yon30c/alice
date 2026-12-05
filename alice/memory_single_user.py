@@ -36,6 +36,21 @@ def _read_uuid(name: str) -> UUID:
         raise AliceMemoryIdentityError(f"Required setting {name} is missing or invalid.") from None
 
 
+def _read_reserved_email() -> str:
+    value = os.environ.get("ALICE_COGNEE_USER_EMAIL", "")
+    email = value.lower()
+    if (
+        not value
+        or value != value.strip()
+        or "@" not in email
+        or not email.endswith(".invalid")
+    ):
+        raise AliceMemoryIdentityError(
+            "ALICE_COGNEE_USER_EMAIL must be a reserved non-deliverable address."
+        )
+    return email
+
+
 def _read_root(name: str) -> str:
     value = os.environ.get(name, "")
     if not value or value != value.strip():
@@ -93,6 +108,8 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
             "Alice's configured Cognee user could not be loaded."
         ) from None
 
+    expected_email = _read_reserved_email()
+    actual_email = getattr(user, "email", None)
     roles = getattr(user, "roles", ()) or ()
     has_admin_role = any(
         str(getattr(role, "name", "")).lower() == "admin"
@@ -100,13 +117,15 @@ async def load_alice_cognee_user(identity: AliceMemoryIdentity) -> Any:
     )
     if (
         getattr(user, "id", None) != identity.user_id
+        or not isinstance(actual_email, str)
+        or actual_email.lower() != expected_email
         or getattr(user, "is_active", None) is not True
         or getattr(user, "is_superuser", None) is not False
         or getattr(user, "parent_user_id", None) is not None
         or has_admin_role
     ):
         raise AliceMemoryIdentityError(
-            "Alice's Cognee user is inactive, privileged, parented, "
-            "or does not match configuration."
+            "Alice's Cognee user is inactive, privileged, parented, or its "
+            "UUID/email does not match the reserved configuration."
         )
     return user
