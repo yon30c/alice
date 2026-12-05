@@ -123,7 +123,10 @@ class SingleUserCogneeLoaderTests(unittest.IsolatedAsyncioTestCase):
             ):
                 identity = resolve_alice_memory_identity()
 
-        user = SimpleNamespace(id=user_id, email="alice-memory@example.invalid", is_active=True, is_superuser=False)
+        user = SimpleNamespace(
+            id=user_id, email="alice-memory@example.invalid",
+            is_active=True, is_superuser=False,
+        )
         get_user = AsyncMock(return_value=user)
         module_names = (
             "cognee",
