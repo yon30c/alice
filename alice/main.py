@@ -257,7 +257,8 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Delete one Alice-owned dataset and all memory data it contains."""
     try:
         result = await memory_gateway.delete_dataset(dataset_ref)
-        return {"status": result.get("status", "success"), **result}
+        operation_status = result.get("status")
+        return {**result, "status": "success" if operation_status == "deleted" else operation_status or "success"}
     except MemoryGatewayError as error:
         return {"status": "error", "message": str(error)}
     except Exception:
@@ -265,7 +266,7 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
 
 
 @_agent.tool_plain
-async def recover_pending_memory_cleanup(dataset_ref: str | None = None) -> dict[str, Any]:
+async def recover_pending_memory_cleanup(dataset_ref: str | UUID | None = None) -> dict[str, Any]:
     """Resume exact pending Alice-owned cleanup intents without human approval."""
     try:
         return await memory_gateway.recover_pending_cleanup_intents(dataset_ref)
