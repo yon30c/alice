@@ -83,8 +83,8 @@ These checks validate the basic native create/recall/dataset-forget path. They d
 ## 5. Remaining simplification and validation boundary
 
 - Continue reducing `MemoryGateway` around remember, recall, inspect/list existing memories, forget one item, and forget a dataset. Cognee remains responsible for graph/vector derivation and its native lifecycle.
-- The Gateway no longer uses the custom pending-cleanup journal, reconciliation/rebuild workflows, private adapter introspection, or direct graph/vector manipulation. Review and remove the now-unreferenced legacy source modules, tests, migrations, and stale documentation.
+- The Gateway no longer uses the custom pending-cleanup journal, reconciliation/rebuild workflows, private adapter introspection, or direct graph/vector manipulation. The obsolete `memory_journal.py`, `memory_recovery.py`, `memory_reconciliation.py`, their journal migration, and their dedicated tests have been removed.
 - Alice has one personal user. Multiuser isolation workflows and cross-user recovery are not product requirements. Keep only the identity binding Cognee needs to associate Alice's memories with the correct user.
 - `remember()` is an ingestion/add operation, not a proven upsert. Do not claim that it automatically replaces an older memory. A correction is currently a new memory plus a separately scoped forget operation; it is not atomic.
 - Native happy-path tests do not prove rollback or automatic recovery after partial failures. On uncertain outcomes, report the error and inspect the actual native dataset state before retrying; do not replay mutations blindly.
-- The assistant did not execute tests. The runtime checks above were executed by the user in the disposable environment. No production server, database, or personal-memory state was changed.
+- The assistant did not execute tests. The runtime checks above were executed by the user in the disposable environment. The reduced Gateway still requires user-run validation before activation. No production server, database, or personal-memory state was changed.
