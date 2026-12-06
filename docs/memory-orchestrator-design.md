@@ -1,6 +1,6 @@
 # Memory Orchestrator — conversation integration design
 
-**Status:** DESIGN APPROVED FOR IMPLEMENTATION PLANNING; no runtime implementation or tests are included in this document.
+**Status:** DESIGN RECORDED; implementation and tests have not started.
 **Scope:** connect Alice Core's existing conversation path to the completed Cognee MemoryGateway without replacing Cognee or creating a second memory engine.
 
 ## 1. Problem statement
