@@ -29,6 +29,7 @@ Memory is integrated directly into Alice through one shared `AsyncMemory` instan
 - EmbeddingGemma 2 produces 768-dimensional vectors; pgvector is configured for the same dimension.
 - PostgreSQL stores vectors; SQLite stores Mem0's local change/message history.
 - Mem0 telemetry is disabled.
+- Mem0's SQLite history can contain stored conversation messages as well as change records; protect and back it up as private data.
 - Alice uses the fixed Mem0 identity `user_id="alice"`.
 - Alice can autonomously add, search, list, update and delete her own memories.
 - The embedding model must already exist in Ollama. Alice checks before initializing Mem0 so startup never triggers an implicit model download.
