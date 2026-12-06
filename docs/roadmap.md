@@ -60,6 +60,20 @@
 
 This remaining session-state item is not an open task in the completed Cognee long-term-memory phase.
 
+## A3.2 — Conversation memory orchestration (new scope)
+
+**Status: DESIGN RECORDED; implementation not started.** The Cognee memory engine and Gateway remain complete. The newly identified gap is that Alice Core does not automatically retrieve relevant memories before invoking the agent.
+
+- [x] Inspect both streaming and non-streaming chat paths and confirm the missing pre-generation retrieval stage.
+- [x] Define the Memory Orchestrator boundary, failure behavior, bounded context rules and streaming parity.
+- [ ] Implement a shared pre-generation retrieval path through MemoryGateway.
+- [ ] Add bounded, untrusted memory-context injection to the agent prompt.
+- [ ] Add sanitized retrieval outcome diagnostics without logging memory or prompt content.
+- [ ] Add focused unit and endpoint tests for success, empty results, errors, bounds and streaming parity.
+- [ ] Validate the behavior on Debian; the user runs host tests.
+
+See [Memory Orchestrator design](memory-orchestrator-design.md). This work integrates the completed memory system; it does not reopen or replace the Cognee implementation phase.
+
 ## A4 — Tool subsystem
 
 - [ ] Typed ToolRegistry and provenance metadata.
