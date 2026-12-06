@@ -1,6 +1,6 @@
 # MemoryGateway contract
 
-**Status:** active implementation contract; production Cognee identity is provisioned and verified; FastAPI startup validation is integrated, while service deployment and production memory operations remain inactive.
+**Status:** active implementation contract; production Cognee identity and guarded production memory/persistence validation are complete. Gateway service deployment and activation remain pending.
 **Pinned stack:** Cognee 1.6.11, PostgreSQL relational metadata, LadybugDB 0.22.3 graph, LanceDB 0.39.0 vectors.
 
 ## Ownership and trust boundary
@@ -11,7 +11,7 @@ Alice has one dedicated Cognee User for its personal memory. The identity UUID i
 
 Every Cognee memory call receives the exact User loaded by UUID. Alice never passes user=None and never calls get_default_user(). The loader rejects a missing, inactive, unverified, superuser, parented or admin-role user, and requires both the configured UUID and the reserved non-deliverable ALICE_COGNEE_USER_EMAIL to match the loaded Cognee user.
 
-The production identity was created through Cognee's public user API and subsequently passed the read-only provisioning `--check`. Its UUID remains only in the private environment file, not in repository documentation. No production dataset has been created or exercised.
+The production identity was created through Cognee's public user API and passed the read-only provisioning `--check`. Its UUID remains only in the private environment file, not in repository documentation. A uniquely named temporary production dataset was exercised by the guarded smoke procedure, then deleted and verified absent; no permanent production memory dataset was left behind.
 
 The memory authority boundary is deliberately different from server administration:
 
@@ -79,11 +79,13 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 ## Validation status
 
-The user completed disposable runtime checks for native Cognee remember, recall and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; native incremental update; full rebuild; and controlled failure/retry boundaries. The user also ran the updated targeted unit suite after identity hardening: 24 tests passed. The final disposable Gateway runner passed on the user's Debian host with the CPU-compatible LanceDB/Pylance wheels.
+Disposable runtime checks validated native Cognee remember, recall, update, forget and dataset deletion; the reduced Gateway flow; item listing/reading/deletion; incremental update; full rebuild; and controlled failure/retry boundaries. The user-run targeted unit suite after identity hardening passed 24 tests. The final disposable Gateway runner also passed on Debian with the CPU-compatible LanceDB/Pylance wheels.
 
-These checks validate the native API integration and Gateway behavior against disposable data. The production Cognee identity has since been created and verified with the provisioning script's read-only `--check`. FastAPI lifespan now performs a read-only configuration and identity check at startup; this does not create memory data or migrations. The startup check and disposable trials do not prove production memory operations, actual service-process filesystem ownership or persistence across a production process restart.
+The production Cognee identity passed the provisioning script's read-only `--check`. The guarded production memory runner then passed across two fresh Python processes: it verified PostgreSQL source metadata and local text persistence, graph recall after process exit, update and replacement recall, forget, exact temporary-dataset deletion, and absence verification. It did not run migrations, modify existing datasets, or activate services.
 
-The final disposable Gateway procedure is documented in [the guarded MemoryGateway smoke check](cognee-memory-gateway-smoke.md). Production identity provisioning is documented in [Cognee identity provisioning](cognee-identity-provisioning.md). The Gateway runtime remains inactive until the user explicitly approves production validation and activation.
+FastAPI lifespan performs a read-only configuration and identity check at startup; it creates no memory data or migrations. The service remains undeployed and inactive. The successful production memory smoke validates the Unix account used for that run, not a future systemd service account or every vector-retrieval quality path.
+
+The disposable procedure is documented in [the guarded MemoryGateway smoke check](cognee-memory-gateway-smoke.md), production validation in [the production memory smoke record](cognee-production-memory-smoke.md), and identity provisioning in [Cognee identity provisioning](cognee-identity-provisioning.md).
 
 ## Production validation gates
 
