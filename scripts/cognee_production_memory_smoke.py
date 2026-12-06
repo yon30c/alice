@@ -374,6 +374,7 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 2
+            state_path.unlink(missing_ok=True)
             return 1
 
         state_path.unlink(missing_ok=True)
