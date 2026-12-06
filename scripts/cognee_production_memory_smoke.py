@@ -352,6 +352,7 @@ def main() -> int:
         return 0
 
     dataset_name = f"alice_prod_validation_{uuid4().hex}"
+    print(f"Temporary validation dataset: {dataset_name}")
     fd, state_name = tempfile.mkstemp(prefix="alice-prod-memory-", suffix=".json")
     state_path = Path(state_name)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -387,6 +388,18 @@ def main() -> int:
         state_path.unlink(missing_ok=True)
         print("PASS: production memory validation across two fresh Python processes.")
         return 0
+    except KeyboardInterrupt:
+        cleanup = _run_child("cleanup", state_path, dataset_name)
+        if cleanup != 0:
+            print(
+                f"MANUAL CLEANUP REQUIRED: inspect only dataset {dataset_name}; "
+                f"state file: {state_path}",
+                file=sys.stderr,
+            )
+            return 2
+        state_path.unlink(missing_ok=True)
+        print("Interrupted; exact temporary dataset was removed.", file=sys.stderr)
+        return 130
     finally:
         if state_path.exists():
             # Keep the small, mode-0600 recovery record if cleanup was not confirmed.
