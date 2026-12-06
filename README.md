@@ -73,6 +73,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Single-user Cognee identity provisioning](docs/cognee-identity-provisioning.md)
 - [Identity provisioning command](scripts/provision_alice_memory_identity.py)
 - [Guarded final MemoryGateway smoke procedure](docs/cognee-memory-gateway-smoke.md)
+- [Guarded production memory and process-persistence check](docs/cognee-production-memory-smoke.md)
+- [Production memory smoke runner](scripts/cognee_production_memory_smoke.py)
 - [Final disposable MemoryGateway smoke runner](scripts/cognee_memory_gateway_smoke.py)
 - [Cognee adapter compatibility audit](docs/cognee-adapter-compatibility-audit.md)
 - [Cognee 1.6.11 Ladybug/LanceDB lifecycle inspection](docs/cognee-ladybug-lancedb-call-path-inspection.md)
@@ -110,4 +112,4 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - The user ran the updated targeted 24-test Gateway/configuration suite after the reserved-email and verified-user checks were finalized; all 24 tests passed.
 - The guarded final disposable MemoryGateway runner was executed successfully by the user after installing the CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 wheels in the main virtual environment. It verified remember/read/update/recall/forget/dataset deletion against the isolated smoke database and removed its unique dataset.
 - The operator-only identity provisioning command is pinned to the production PostgreSQL target (alice / alice_app on localhost:5432) and /srv/alice/cognee storage roots; it refuses the disposable smoke database and roots. It creates or verifies one passwordless, active, verified, non-superuser Cognee user through Cognee's public API; it does not run migrations, create datasets, or alter host storage.
-- The production Cognee identity has been provisioned and verified. The startup integration is committed, but no production memory dataset has been created and the service has not been deployed or activated. Production memory operations and service activation remain separate operator decisions.
+- The production Cognee identity has been provisioned and verified, including the read-only PostgreSQL identity check. A separate production memory smoke runner is prepared but has not been executed; it is guarded to create, verify across two fresh Python processes, and remove only one uniquely named temporary dataset. The service has not been deployed or activated. Production memory validation and service activation remain separate operator decisions.
