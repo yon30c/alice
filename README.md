@@ -67,6 +67,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
 - [Memory phase closure](docs/memory-phase-closure.md)
 - [Production preparation and activation boundary](docs/production-preparation.md)
+- [Non-installable systemd unit template](deploy/systemd/alice.service.in)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
 - [Cognee integration simplification audit](docs/cognee-integration-simplification-audit.md)
 - [Native Cognee integration and configuration smoke gate](docs/cognee-native-integration.md)
