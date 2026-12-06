@@ -1,10 +1,10 @@
 # LanceDB 0.39.0 CPU compatibility investigation
 
-**Status:** LanceDB 0.39.0 has been source-built, installed in a disposable virtual environment, imported, and exercised with a local vector-table round trip on the Debian i7-3770 host. The full Cognee stack is **not yet validated**: Cognee 1.6.11 also pins a separate native package, `pylance==12.0.0`, which needs its own pre-Haswell build and runtime check. No active Alice environment, server service, production database, or lockfile has been changed.
+**Status:** COMPLETED. LanceDB 0.39.0 and Pylance 12.0.0 were both source-built with a CPU-compatible baseline and validated on the Debian i7-3770. The full native Cognee/LadybugDB/LanceDB integration, disposable Gateway flows, targeted 24-test suite and guarded two-process production memory smoke subsequently passed. See [memory phase closure](memory-phase-closure.md).
 
 ## Decision
 
-Keep Cognee 1.6.11, LadybugDB 0.22.3, LanceDB 0.39.0 and its matching Lance/Pylance 12.0.x line. The exact LanceDB 0.39.0 source build succeeded and passed an isolated import plus basic vector CRUD/search on the target CPU. Before installing Cognee into that disposable environment, build and validate Pylance 12.0.0 with the same x86-64-v2 baseline. Do not move to PGVector or change pinned versions.
+Keep Cognee 1.6.11, LadybugDB 0.22.3, LanceDB 0.39.0 and its matching Lance/Pylance 12.0.x line. The exact LanceDB 0.39.0 source build succeeded and passed an isolated import plus basic vector CRUD/search on the target CPU. Pylance 12.0.0 was built and validated with the same x86-64-v2 baseline. Do not move to PGVector or change pinned versions.
 
 ## Host constraint
 
@@ -52,7 +52,7 @@ Result:
 
 This validates the LanceDB extension import and a basic vector operation on the target CPU. It does not validate every LanceDB code path, Pylance, Cognee, LadybugDB, Ollama provider behavior, or end-to-end memory lifecycle.
 
-## Pylance 12.0.0 is a separate compatibility requirement
+## Pylance 12.0.0 — separate build completed
 
 The repository's `uv.lock` resolves Cognee 1.6.11 with `pylance==12.0.0`. This is a separate Python distribution and native extension; compiling LanceDB does not rebuild Pylance.
 
@@ -63,28 +63,21 @@ Inspection of the exact Lance source tag `v12.0.0` found:
 - Both the root `.cargo/config.toml` and `python/.cargo/config.toml` set `target-cpu=haswell` and `+avx2,+fma,+f16c` for x86-64 Linux.
 - PyPI's manylinux platform tag describes the glibc/platform baseline, not the CPU instruction-set baseline; it does not prove the published Pylance wheel is safe for Ivy Bridge.
 
-Therefore do not install the published Pylance 12.0.0 wheel on the target CPU before validating it. Use `scripts/build_pylance_cpu_compat.sh` to fetch the exact `v12.0.0` source tag and build its Python package with `RUSTFLAGS="-C target-cpu=x86-64-v2"`. The script checks the CPU/toolchain, verifies the tag's package versions, writes the wheel under `.artifacts/pylance-12.0.0-cpu-compat/wheels/`, and does not install it.
+The user built the exact `v12.0.0` source tag with `RUSTFLAGS="-C target-cpu=x86-64-v2"`, installed the resulting wheel into the project environment, and validated it as part of the complete Cognee integration. The build script remains available to reproduce the wheel if needed.
 
-After the build:
-
-1. Verify the generated wheel metadata and SHA-256.
-2. Install the custom Pylance wheel into the existing disposable LanceDB test environment.
-3. Import `lance` and inspect `lance.simd_info()` if the 12.0.0 API exposes it; also run a minimal Pylance/Lance operation.
-4. Only then install the exact Cognee 1.6.11 project dependency set into that disposable environment, checking that the custom `lancedb==0.39.0` and `pylance==12.0.0` wheels remain installed.
-5. Run a native Cognee memory smoke test against temporary system/data roots and a disposable dataset, with LadybugDB 0.22.3 and LanceDB 0.39.0. Do not point this test at Alice's real memory directories or datasets.
+These build and runtime checks were completed by the user. The disposable Cognee and MemoryGateway tests passed; the guarded production smoke then validated persistence across two fresh Python processes and removed its exact temporary dataset. Do not repeat production writes as part of routine documentation or installation work.
 
 The Pylance build can also be memory-intensive because the upstream release profile uses fat LTO and one codegen unit. Let it finish without running other heavy workloads; do not change optimization settings mid-build.
 
-## Preferred validation path
+## Recorded validation path (completed)
 
-1. Confirm the host CPU flags include the complete x86-64-v2 baseline.
-2. Build exact LanceDB 0.39.0 source with the documented lower baseline.
-3. Verify the resulting wheel metadata/hash and run import plus local vector-table operations in a disposable environment.
-4. Build exact Pylance 12.0.0 source with the same lower baseline.
-5. Verify its metadata/hash, import and native runtime behavior in the same disposable environment.
-6. Install Cognee 1.6.11 and its pinned dependencies there, preserving both locally built wheels.
-7. Exercise Cognee's native high-level memory API with a disposable dataset, then confirm that its configured graph and vector adapters are the native LadybugDB and LanceDB implementations.
-8. Only after the direct path is proven, decide which parts of the existing oversized Alice memory gateway and custom bootstrap/recovery machinery can be removed. Do not enable the Gateway runtime before the user accepts the results.
+1. The user confirmed the CPU-compatible x86-64-v2 baseline on the i7-3770.
+2. The user built and validated the pinned LanceDB 0.39.0 and Pylance 12.0.0 components.
+3. The user installed the compatible wheels and verified native imports/vector operations.
+4. The user validated Cognee 1.6.11 with native LadybugDB/LanceDB adapters using disposable memory datasets.
+5. The user completed the reduced MemoryGateway flows and the targeted 24-test suite.
+6. The user completed the guarded production memory/persistence smoke across two fresh Python processes; exact temporary-dataset cleanup was verified.
+7. Alice Core subsequently initialized the same Cognee identity and native configuration under systemd.
 
 The LanceDB and Pylance source builds require Rust 1.91.0 or newer, Maturin, Protocol Buffers compiler (`protoc`) and the native build toolchain. Both scripts are build-only and do not install wheels or modify the active Alice environment.
 
@@ -92,14 +85,14 @@ The LanceDB and Pylance source builds require Rust 1.91.0 or newer, Maturin, Pro
 
 Cognee 1.6.11 has a built-in `PGVectorAdapter` and native dataset handlers. Alice's `cognee[postgres-binary]` extra installs Python-side PostgreSQL/pgvector dependencies. This does **not** install a PostgreSQL server or its `vector` extension.
 
-PGVector is not currently the simpler path for this repository:
+PGVector is not selected: the native LadybugDB/LanceDB path was validated and is the approved backend combination.
 
-- Alice's documented relational metadata store is SQLite, not PostgreSQL.
+- Alice uses PostgreSQL 17 for Cognee relational metadata.
 - Cognee's default `pgvector` dataset handler creates a separate PostgreSQL database for each dataset. It requires a reachable PostgreSQL server, `CREATEDB` privilege and permission to install the extension in each new database.
 - Cognee 1.6.11 also has `pgvector_shared`, but it requires `ENABLE_BACKEND_ACCESS_CONTROL=true` and a PostgreSQL relational database; it creates a schema per dataset in that shared relational database. It cannot share Alice's current SQLite relational store.
 - The adapter requires the PostgreSQL `vector` extension at version 0.7.0 or newer (the pinned host/extension must be verified).
 
-Do not install/start PostgreSQL, alter relational storage, change the lockfile or modify server configuration without explicit approval.
+Do not change the selected storage backends, pinned versions, lockfile or server configuration without explicit approval.
 
 References to exact Cognee 1.6.11 source:
 
@@ -111,4 +104,4 @@ References to exact Cognee 1.6.11 source:
 
 ## Validation boundary
 
-LanceDB 0.39.0 has passed the limited user-run host checks documented above. Pylance 12.0.0 and the complete Cognee/LadybugDB/LanceDB path remain unvalidated. No Cognee integration test, project test suite, active Alice environment change, lockfile update, server change, or production database operation has been performed.
+The CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 builds, native Cognee/LadybugDB/LanceDB path, disposable MemoryGateway checks and guarded production persistence validation all passed. The targeted Gateway/configuration suite passed 24 tests. This investigation is closed; remaining backup/restore and retrieval-quality work is separate operational hardening.
