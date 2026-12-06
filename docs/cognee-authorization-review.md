@@ -100,4 +100,4 @@ For the complete call-path review and upstream commit pin, see [Cognee 1.6.11 ca
 
 ## Provisioning and runtime status
 
-No users, tenants, memberships, capabilities, roles, datasets, ACLs, API keys, graph databases or Docker resources were created or modified during this source review. Host runtime verification and the user-approved disposable-dataset integration run remain outstanding.
+No users, tenants, memberships, capabilities, roles, datasets, ACLs, API keys, graph databases or Docker resources were created or modified during this source review. This sentence describes the state at the time of the historical source review only. Subsequent user-run disposable integration checks, production identity verification and guarded production persistence validation all passed. The active single-user policy and final results are documented in [Cognee identity provisioning](cognee-identity-provisioning.md), [MemoryGateway contract](memory-gateway-contract.md) and [memory phase closure](memory-phase-closure.md).
