@@ -1,6 +1,6 @@
 # MemoryGateway contract
 
-**Status:** active implementation contract; production Cognee identity and guarded production memory/persistence validation are complete. Gateway service deployment and activation remain pending.
+**Status:** active implementation contract; production Cognee identity and guarded production memory/persistence validation are complete. Alice Core is deployed as the `alice.service` systemd unit; see [the production deployment record](production-deployment-record.md).
 **Pinned stack:** Cognee 1.6.11, PostgreSQL relational metadata, LadybugDB 0.22.3 graph, LanceDB 0.39.0 vectors.
 
 ## Ownership and trust boundary
@@ -83,17 +83,10 @@ Disposable runtime checks validated native Cognee remember, recall, update, forg
 
 The production Cognee identity passed the provisioning script's read-only `--check`. The guarded production memory runner then passed across two fresh Python processes: it verified PostgreSQL source metadata and local text persistence, graph recall after process exit, update and replacement recall, forget, exact temporary-dataset deletion, and absence verification. It did not run migrations, modify existing datasets, or activate services.
 
-FastAPI lifespan performs a read-only configuration and identity check at startup; it creates no memory data or migrations. The service remains undeployed and inactive. The successful production memory smoke validates the Unix account used for that run, not a future systemd service account or every vector-retrieval quality path.
+FastAPI lifespan performs a read-only configuration and identity check at startup; it creates no memory data or migrations. The deployed service's startup logs confirmed that the configured Cognee identity and native configuration initialized successfully under systemd. The earlier production memory smoke was not repeated under systemd and does not benchmark every vector-retrieval quality path.
 
 The disposable procedure is documented in [the guarded MemoryGateway smoke check](cognee-memory-gateway-smoke.md), production validation in [the production memory smoke record](cognee-production-memory-smoke.md), and identity provisioning in [Cognee identity provisioning](cognee-identity-provisioning.md).
 
-## Production validation gates
+## Production runtime status
 
-Before production memory use, separately approve and perform:
-
-1. A read-only check of the actual process identity and effective access to the configured storage roots.
-2. A small, explicitly approved production-dataset write/read/update/delete check, using a dedicated disposable production dataset and removing it afterward.
-3. A controlled process restart and persistence check.
-4. Confirm the service process has the intended non-root identity and effective access to both configured storage roots before enabling production memory operations.
-
-No production memory operation or Gateway activation is authorized by the identity-provisioning approval alone.
+The systemd service is active under the non-root `greed` account. Its startup successfully loaded Alice's configured Cognee identity and native environment. The pre-deployment guarded memory smoke remains the recorded production persistence evidence; it was not rerun as part of service activation. Operational backup/restore and broader vector/hybrid retrieval validation remain separate hardening tasks.
