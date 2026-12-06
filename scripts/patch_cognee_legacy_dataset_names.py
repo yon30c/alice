@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
 EXPECTED_VERSION = "1.6.11"
 TARGET_MODULE = "cognee.modules.pipelines.layers.resolve_authorized_user_datasets"
