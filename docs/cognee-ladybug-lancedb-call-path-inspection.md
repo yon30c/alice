@@ -1,5 +1,7 @@
 # Cognee 1.6.11 Ladybug/LanceDB lifecycle inspection
 
+> **Historical source inspection — superseded as an implementation gate.** The custom worker/proxy adapter plan discussed in this document was not pursued. Alice uses Cognee's native LadybugDB/LanceDB adapters, and the thin MemoryGateway integration plus disposable and guarded production persistence checks passed. The memory phase is closed. Keep this file as upstream lifecycle/provenance reference only; its “current worker” and “not yet implemented” statements refer to the retired intermediate design. See [memory phase closure](memory-phase-closure.md).
+
 **Status:** source-level inspection only. No Alice adapter/factory code was changed or registered; no tests, runtime checks, Cognee calls, or host/database operations were performed.
 
 ## Artifact and source identity
