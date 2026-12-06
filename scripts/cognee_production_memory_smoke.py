@@ -133,7 +133,9 @@ def _production_gateway():
 
 def _write_state(path: Path, value: dict) -> None:
     payload = json.dumps(value, ensure_ascii=False)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    flags = os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(payload)
         handle.flush()
@@ -149,10 +151,13 @@ def _read_state(path: Path) -> dict:
             or not value["dataset_name"].startswith("alice_prod_validation_")
             or len(value["dataset_name"]) != len("alice_prod_validation_") + 32
             or any(c not in "0123456789abcdef" for c in value["dataset_name"].removeprefix("alice_prod_validation_"))
-            or not isinstance(value.get("dataset_id"), str)
         ):
             raise ValueError
-        UUID(value["dataset_id"])
+        dataset_id = value.get("dataset_id")
+        if dataset_id is not None:
+            if not isinstance(dataset_id, str):
+                raise ValueError
+            UUID(dataset_id)
         return value
     except Exception:
         raise SmokeCheckError("The private smoke state file is missing or invalid.") from None
@@ -291,7 +296,7 @@ async def _cleanup_phase(gateway, state_path: Path, dataset_name: str) -> None:
     expected_id = None
     if state_path.is_file():
         try:
-            expected_id = _read_state(state_path)["dataset_id"]
+            expected_id = _read_state(state_path).get("dataset_id")
         except SmokeCheckError:
             pass
     await _cleanup_dataset(gateway, dataset_name, expected_id)
@@ -348,9 +353,11 @@ def main() -> int:
 
     dataset_name = f"alice_prod_validation_{uuid4().hex}"
     fd, state_name = tempfile.mkstemp(prefix="alice-prod-memory-", suffix=".json")
-    os.close(fd)
     state_path = Path(state_name)
-    state_path.unlink()
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump({"dataset_name": dataset_name}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
 
     try:
         if _run_child("write", state_path, dataset_name) != 0:
