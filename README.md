@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Memory phase: COMPLETED.** Cognee 1.6.11 uses PostgreSQL 17 for relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. The single-user MemoryGateway and native operations passed disposable validation; the guarded production memory smoke also passed across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup. Alice Core is now deployed and running under systemd on Debian host `greed`; Open WebUI chat, health, model discovery, and Bearer authentication were confirmed. See [the production deployment record](docs/production-deployment-record.md) and [the memory phase closure](docs/memory-phase-closure.md).
+> **Memory phase: COMPLETED.** Cognee 1.6.11 uses PostgreSQL 17 for relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. The single-user MemoryGateway and native operations passed disposable validation; the guarded production memory smoke also passed across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup. A separate Memory Orchestrator now wires bounded pre-generation recall into both streaming and non-streaming chat paths; its source and focused tests are committed, with operator validation pending. Alice Core is deployed and running under systemd on Debian host `greed`; Open WebUI chat, health, model discovery, and Bearer authentication were confirmed. See [the production deployment record](docs/production-deployment-record.md) and [the memory phase closure](docs/memory-phase-closure.md).
 
 ## v0.1 technology decisions
 
@@ -31,7 +31,7 @@ Browser
        └── Alice Core (FastAPI; OpenAI-compatible API)
             └── PydanticAI
                  ├── Ollama (local LLM)
-                 ├── MemoryGateway ── Cognee
+                 ├── MemoryOrchestrator ── MemoryGateway ── Cognee
                  └── ToolRegistry / ToolExecutor
                       └── Policy Gateway
                            ├── permission checks
@@ -66,6 +66,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Cognee authorization review](docs/cognee-authorization-review.md)
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
 - [Memory phase closure](docs/memory-phase-closure.md)
+- [Memory Orchestrator design and implementation status](docs/memory-orchestrator-design.md)
 - [Production preparation and activation boundary](docs/production-preparation.md)
 - [Production deployment record](docs/production-deployment-record.md)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
@@ -92,7 +93,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 1. **A0 — Foundation:** repository structure, configuration conventions, architecture and project documentation.
 2. **A1 — Local integration proof:** verify Ollama, PydanticAI and Cognee compatibility with the already-installed local models.
 3. **A2 — Alice Core:** FastAPI service and Open WebUI-compatible chat endpoints.
-4. **A3 — Memory:** persistent conversations and Cognee-backed long-term memory.
+4. **A3 — Memory:** Cognee-backed long-term memory is complete; conversation-boundary retrieval orchestration is being integrated. SQLite conversation persistence and automatic post-turn memory formation remain separate work.
 5. **A4 — Tools:** tool registry, MCP integration and constrained execution.
 6. **A5 — Policy Gateway:** permissions, approvals and audit.
 7. **A6 — Integration:** end-to-end acceptance and operational hardening.
@@ -111,6 +112,7 @@ The deployed target is Debian 13 host `greed`, which already provides Docker Com
 - Native `cognee.update()` was validated through the Gateway for incremental update and full rebuild, preserving the original source-item ID. The user also ran two controlled failure/retry checks; these are documented evidence, not a requirement to exhaustively inject hypothetical Cognee failures.
 - FastAPI lifespan performs a read-only Cognee configuration/identity check at startup. Memory dependency failures do not block Alice's chat startup; the Gateway re-resolves the identity on each operation so temporary backend outages can recover without restarting Alice. Startup creates no datasets, users, memories or migrations.
 - The single-user Gateway binds one configured non-superuser Cognee identity, delegates dataset permissions to Cognee, and keeps bounded input/result handling and safe local source-file access in Alice.
+- The Memory Orchestrator performs bounded pre-generation recall through the existing Gateway for both streaming and non-streaming chat, injects retrieved records as untrusted reference data, and distinguishes successful empty recall from retrieval failure. Its focused unit and source-level wiring tests are committed; the operator has not yet run them on Debian.
 - Unused custom Ladybug/LanceDB workers, proxies, their dedicated tests, and the unapplied downstream factory patch/helper have been removed. Historical worker/protocol documents remain for provenance only.
 - The user ran the updated targeted 24-test Gateway/configuration suite after the reserved-email and verified-user checks were finalized; all 24 tests passed.
 - The guarded final disposable MemoryGateway runner was executed successfully by the user after installing the CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 wheels in the main virtual environment. It verified remember/read/update/recall/forget/dataset deletion against the isolated smoke database and removed its unique dataset.
