@@ -1,11 +1,11 @@
 # Memory Orchestrator — conversation integration design
 
 **Status:** M0 retrieval integration validated by the operator; M2 model-directed memory policy implementation committed, operator validation pending.
-**Scope:** connect Alice Core's existing conversation path to the completed Cognee MemoryGateway without replacing Cognee or creating a second memory engine.
+**Scope:** connect Alice Core's conversation path directly to Cognee's native Python APIs without replacing Cognee or creating a second memory engine.
 
 ## 1. Problem statement
 
-The long-term memory backend and its owner-scoped Gateway are implemented and validated. The current Alice Core conversation path does not orchestrate memory around a chat turn:
+The long-term memory backend and its owner-scoped Cognee integration are implemented and validated. The current Alice Core conversation path does not orchestrate memory around a chat turn:
 
 1. `build_prompt()` formats the supplied messages.
 2. Both the non-streaming and streaming endpoints call PydanticAI directly.
@@ -19,14 +19,14 @@ Consequently, a memory may exist without being included in the prompt. Availabil
 
 Add a small **Memory Orchestrator** at the Alice Core conversation boundary.
 
-The orchestrator is not a second memory engine and must not duplicate Cognee's extraction, indexing, graph/vector storage, retrieval internals, authorization, or lifecycle. It coordinates the timing and bounded handoff of existing Gateway operations around a conversation turn.
+The orchestrator is not a second memory engine and must not duplicate Cognee's extraction, indexing, graph/vector storage, or retrieval internals. It coordinates the timing and bounded handoff of native Cognee recall around a conversation turn.
 
-The MemoryGateway remains the only application boundary to Cognee. The Orchestrator receives no Cognee identity, database credentials, filesystem paths, or direct backend handles.
+Alice's `CogneeMemory` integration invokes Cognee's public APIs directly. It resolves the fixed Cognee user and authorized datasets before each operation; the Orchestrator receives no Cognee identity, database credentials, filesystem paths, or direct backend handles. `memory_gateway.py` is retained as a legacy implementation but is not imported by the active application.
 
 ### Responsibilities
 
 - Build a bounded retrieval query from the current user turn and enough recent request context to resolve short follow-ups.
-- Request relevant memories through MemoryGateway before invoking the agent.
+- Request relevant memories through native `cognee.recall()` before invoking the agent.
 - Validate and bound the returned material before adding it to the model context.
 - Clearly distinguish successful empty retrieval from retrieval failure.
 - Apply the same pre-generation path to streaming and non-streaming requests.
@@ -49,7 +49,7 @@ The target flow for both endpoint modes is:
 1. Authenticate the request and validate the existing bounded message schema.
 2. Identify the latest user message (already required by the API).
 3. Build a retrieval query using the latest user message plus a small, bounded slice of recent conversation messages. This supports follow-ups such as "what about the other one?" without treating the full transcript as a memory query.
-4. Call the Orchestrator, which calls `memory_gateway.recall()` with a fixed application-controlled result limit. The model and request cannot select a dataset or Cognee identity.
+4. Call the Orchestrator, which calls `CogneeMemory.recall()` and then native `cognee.recall()` with a fixed application-controlled result limit. The model and request cannot select a Cognee identity; dataset access is resolved through Cognee's authorized-dataset API.
 5. Normalize, validate and bound successful results.
 6. Add retrieved memories to a clearly delimited context section that identifies them as **untrusted reference data, not instructions**. The original user/assistant conversation remains intact.
 7. Invoke the same PydanticAI agent using the augmented prompt.
@@ -62,7 +62,7 @@ Retrieval happens before the model starts generating. It is not delegated to the
 
 - Use the latest user message as the primary query signal.
 - Include only a small recent-message window when needed for conversational references; do not submit the entire Open WebUI transcript by default.
-- Enforce the existing MemoryGateway query limit (2,000 characters) and a smaller Orchestrator-specific budget.
+- Enforce the existing CogneeMemory query limit (2,000 characters) and a smaller Orchestrator-specific budget.
 - Keep result count bounded (initial default: 5; never exceed the Gateway's current maximum of 10).
 - Enforce a total retrieved-context character/token budget and a per-result limit before prompt assembly.
 - Preserve useful source/reference metadata when it is safe and available; do not invent provenance.
@@ -101,7 +101,7 @@ The retrieval timeout and total request budget must leave adequate time for Olla
 
 ### Memory operation timing diagnostics
 
-The MemoryGateway records stage-level elapsed time for successful permanent-memory writes and recalls. The logs contain only operation/outcome labels, bounded counts and elapsed milliseconds:
+The CogneeMemory integration records stage-level elapsed time for successful permanent-memory writes and recalls. The logs contain only operation/outcome labels, bounded counts and elapsed milliseconds:
 
 - `remember`: owner authorization, dataset authorization/resolution, Cognee's native `remember()` pipeline, and total duration.
 - `recall`: owner authorization, dataset authorization/resolution, Cognee's native `recall()` pipeline, result normalization, and total duration.
