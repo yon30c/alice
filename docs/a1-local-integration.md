@@ -1,5 +1,7 @@
 # A1 — Local integration proof
 
+> **Historical procedure; memory acceptance is complete.** This document preserves the original A1 setup notes. Its Neo4j/PGVector assumptions, old embedded smoke instructions and pending Lance/Pylance compatibility gates are superseded. The final stack is Cognee 1.6.11 + PostgreSQL 17 metadata + LadybugDB 0.22.3 graph + LanceDB 0.39.0 vectors. The user completed the disposable Gateway checks, the 24-test targeted suite and guarded production persistence validation across two fresh Python processes. See [roadmap](roadmap.md), [memory phase closure](memory-phase-closure.md) and [production memory smoke](cognee-production-memory-smoke.md). Do not use this file's legacy Cognee commands as a current memory acceptance test.
+
 ## Scope
 
 A1 prepares a reproducible Python environment and provides two manual integration checks:
@@ -7,9 +9,9 @@ A1 prepares a reproducible Python environment and provides two manual integratio
 1. PydanticAI must call the existing Ollama Chat Completions endpoint and execute a Python function.
 2. Cognee must ingest and recall a small dataset using the configured local Ollama LLM and embedding model.
 
-These scripts are manual host checks, not automated tests. They have **not** been executed by repository maintenance. The user runs them on Debian and shares the output before A1 is marked complete.
+The scripts described here were manual host checks, not automated tests. Their original memory procedure was superseded by the final single-user MemoryGateway validation; this file is retained as historical setup/provenance, not as an open memory-phase gate.
 
-> **Current-host note (2026-12-02):** the original A1 Cognee smoke procedure below describes embedded Ladybug + LanceDB storage. The server has since been configured for PostgreSQL/PGVector and Neo4j, and Cognee's relational migrations have been applied. The old embedded-store smoke script is therefore not an accurate validation of the current host configuration. Do not run it unchanged. The current storage integration still needs a purpose-built, non-destructive verification of PostgreSQL/PGVector and Neo4j persistence. See [architecture](architecture.md), [roadmap](roadmap.md) and the [Cognee authorization review](cognee-authorization-review.md).
+**Final host note:** the selected and validated configuration is PostgreSQL 17 for Cognee relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. Neo4j and PGVector are not selected backends. The pinned LanceDB/Pylance components were built for the i7-3770 and the native Cognee/Gateway flow passed the recorded disposable and production checks.
 
 ## Host facts already observed
 
@@ -18,9 +20,8 @@ These scripts are manual host checks, not automated tests. They have **not** bee
 - Agent model: `gemma4:e2b-it-q4_K_M`.
 - Embedding model: `embeddinggemma-2:740m-q8_0`.
 - The live Ollama `/api/embed` endpoint returns 768 dimensions.
-- Cognee 1.6.11 relational migrations reached `3cb1c5e71f26` on PostgreSQL; PGVector extension 0.8.0 is installed.
-- Cognee relational tables include `users`, `datasets`, `dataset_database` and `acls`; no datasets or `ds_*` schemas have been created yet.
-- The local Neo4j image is available; graph ingestion and persistence have not yet been validated end to end.
+- Cognee 1.6.11 uses PostgreSQL 17 for relational metadata; LadybugDB 0.22.3 and LanceDB 0.39.0 are the selected graph/vector backends.
+- The production Alice Cognee identity was provisioned and verified; the guarded production memory smoke passed and removed its exact temporary dataset.
 
 No model downloads or Ollama service changes are part of A1. Cognee may fetch the small tokenizer metadata file identified by `HUGGINGFACE_TOKENIZER`; this is not a model-weight download and does not provide inference.
 
@@ -35,7 +36,7 @@ The project declares these direct dependencies:
 
 The server's i7-3770 predates Haswell and does not support AVX2. The default LanceDB wheel is compiled for Haswell (AVX2 + FMA + F16C), and the observed `_lancedb.abi3.so` invalid-opcode crash confirms that wheel cannot run on this CPU. An initial attempt to replace Cognee's pinned LanceDB 0.39.x with `lancedb-compat==0.41.0` was rejected by uv because its Lance namespace requirements conflict with Cognee 1.6.11's Pylance pin. Do not force incompatible Lance/Pylance versions.
 
-This blocker applies to the original embedded LanceDB vector path. The current host configuration uses PostgreSQL/PGVector, so do not spend further effort on a custom LanceDB wheel unless the project deliberately returns to that backend.
+The CPU blocker was resolved by building and validating the pinned LanceDB 0.39.0 and Pylance 12.0.0 components with a compatible baseline. The final native Cognee path uses those builds; do not substitute PGVector.
 
 Transitive dependencies are resolved into `uv.lock` on the Debian host and should then be committed. Do not invent a lockfile by hand.
 
@@ -92,9 +93,7 @@ A successful result confirms package installation only. It does not validate Neo
 
 ### Backend-specific test boundary
 
-The current host's intended Cognee backend is Neo4j + PostgreSQL/PGVector. Keep the first Cognee integration checks on that configured backend and use an explicitly authorized disposable dataset through MemoryGateway. Do not run the retired embedded-store smoke check.
-
-The Alice-owned Ladybug/LanceDB workers are a separate embedded-backend experiment. The host's Intel i7-3770 lacks AVX2, and the standard LanceDB wheel is already known to fail on this CPU with an invalid-opcode crash. Installing the Python package does not make that runtime compatible. Do not import or execute LanceDB in a test process on this host until a compatible build/runtime has been separately established. The package metadata verifier deliberately avoids importing it.
+The selected LadybugDB/LanceDB native backend is now validated. The former custom worker/proxy experiment was removed; the active Gateway delegates storage and lifecycle to Cognee's native adapters. The standard prebuilt LanceDB wheel was not suitable for the i7-3770, but the user-built CPU-compatible LanceDB/Pylance wheels passed the required checks.
 
 ## Confirm the embedding output dimension
 
@@ -142,7 +141,7 @@ The legacy command `uv run python -u scripts/a1_cognee_memory_check.py` is now d
 
 Cognee's current support matrix does not list the selected Gemma4 tag as a validated graph-extraction model. It may log an advisory warning, and the actual structured extraction/recall must be confirmed on the host. This is not a request to switch or compare models. Do not silently substitute another model.
 
-The legacy smoke dataset was intentionally persistent and not automatically pruned. Its default location was `.local/cognee`, ignored by Git. Do not assume it represents or verifies the current PostgreSQL/Neo4j data stores.
+The legacy smoke dataset procedure is retired. The completed disposable and production smoke runners are separately documented and clean up only their exact uniquely named datasets.
 
 ## What to send back
 
@@ -154,15 +153,6 @@ For the remaining A1 host validation, share:
 
 Redact credentials, database URLs, tokens and other secrets.
 
-## A1 completion criteria
+## A1 completion status
 
-- [ ] uv 0.13.10 available for the user account.
-- [ ] `uv.lock` generated and committed.
-- [ ] Dependencies install successfully on Python 3.13.5.
-- [ ] PydanticAI executes the Python tool through the selected Ollama model.
-- [x] Ollama embedding endpoint returns 768 dimensions.
-- [ ] Cognee stores and recalls a sample using the current PostgreSQL/PGVector + Neo4j configuration.
-- [ ] Cognee data persists across a controlled restart.
-- [ ] No model-weight downloads, external inference providers, or existing service changes were needed.
-
-Do not mark these criteria complete until the user provides the Debian output.
+The old Cognee-specific A1 checklist and legacy scripts are superseded by the completed A3 MemoryGateway acceptance. The final memory stack, disposable integration suite, 24-test targeted unit suite, production identity check and two-process production persistence smoke all passed. A1 setup notes above remain historical; do not treat the old PGVector/Neo4j or legacy embedded smoke commands as current instructions.
