@@ -123,10 +123,9 @@ class MemoryGateway:
 
         _, user = await _authorize_owner()
         # Resolve the existing owner-authorized dataset before calling Cognee.
-        # Cognee 1.6.11 validates dataset_name when it has to resolve/create a
-        # dataset; names such as "Personal Notes" are valid existing names but
-        # fail that validator. Passing the authorized UUID bypasses that
-        # name-based creation path without renaming or duplicating the dataset.
+        # Cognee 1.6.11 also validates stored names after UUID resolution.
+        # The guarded downstream compatibility patch limits that validator to
+        # name selectors; retain the authorized UUID and original name here.
         dataset_id, resolved_name = await _resolve_authorized_dataset(
             user, name, "write"
         )
