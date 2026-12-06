@@ -71,9 +71,9 @@ def bootstrap_cognee_environment() -> ModuleType:
 def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime:
     """Configure Cognee's native LadybugDB/LanceDB adapters for this process.
 
-    Call after the isolated Cognee environment has been selected and before
-    creating any Cognee engine. The public setters are deliberately used instead
-    of private config mutation or adapter wrappers.
+    Bootstrap the selected environment before configuring any Cognee engine.
+    The public setters are deliberately used instead of private config mutation
+    or adapter wrappers.
     """
     expected = ("ladybug", "ladybug", "lancedb", "lancedb")
     actual = (
