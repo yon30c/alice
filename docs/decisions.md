@@ -28,7 +28,7 @@ This file records decisions for Alice v0.1. Revisit a decision only when new evi
 
 ## ADR-004 — Long-term memory
 
-**Decision:** use Cognee directly through its native APIs and native storage adapters: LadybugDB for graph memory and LanceDB for vector memory. PostgreSQL may serve Cognee's relational metadata if required; it is not the vector backend. Use SQLite for Alice-owned conversation and transactional state.
+**Decision:** use Cognee directly through its native APIs and native storage adapters: LadybugDB for graph memory and LanceDB for vector memory. PostgreSQL 17 is Cognee's relational metadata backend; it is not the vector backend. Use SQLite for Alice-owned conversation and transactional state.
 
 **Reason:** delegate memory processing and storage to the mature external component instead of maintaining parallel database adapters and memory orchestration.
 
