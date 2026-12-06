@@ -20,6 +20,16 @@ class CogneeNativeConfigurationError(RuntimeError):
     """Cognee's effective configuration differs from Alice's selected runtime."""
 
 
+_BOOTSTRAPPED_ENV_FILE: Path | None = None
+_BOOTSTRAPPED_SETTINGS: dict[str, str] | None = None
+_ENVIRONMENT_SETTINGS = (
+    "ALICE_MEMORY_USER_ID",
+    "ALICE_COGNEE_USER_EMAIL",
+    "SYSTEM_ROOT_DIRECTORY",
+    "DATA_ROOT_DIRECTORY",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CogneeNativeRuntime:
     """Cognee module and the verified local storage configuration."""
@@ -48,17 +58,37 @@ def bootstrap_cognee_environment() -> ModuleType:
             "COGNEE_ENV_FILE must name an existing absolute file."
         )
 
+    global _BOOTSTRAPPED_ENV_FILE, _BOOTSTRAPPED_SETTINGS
+
     try:
+        selected_file = env_file.resolve()
+        if _BOOTSTRAPPED_ENV_FILE is not None and selected_file != _BOOTSTRAPPED_ENV_FILE:
+            raise CogneeNativeConfigurationError(
+                "Alice's selected Cognee environment file changed after bootstrap."
+            )
+
         cognee = importlib.import_module("cognee")
         env_file_module = importlib.import_module("cognee.shared.env_file")
         resolved_env_file = env_file_module.resolve_env_file()
         if (
             resolved_env_file is None
-            or Path(resolved_env_file).resolve() != env_file.resolve()
+            or Path(resolved_env_file).resolve() != selected_file
         ):
             raise CogneeNativeConfigurationError(
                 "Cognee did not load Alice's explicitly selected environment file."
             )
+
+        settings = {name: os.environ.get(name, "") for name in _ENVIRONMENT_SETTINGS}
+        if any(not value or value != value.strip() for value in settings.values()):
+            raise CogneeNativeConfigurationError(
+                "Alice's identity and storage settings were not loaded completely."
+            )
+        if _BOOTSTRAPPED_SETTINGS is not None and settings != _BOOTSTRAPPED_SETTINGS:
+            raise CogneeNativeConfigurationError(
+                "Alice's Cognee environment settings changed after bootstrap."
+            )
+        _BOOTSTRAPPED_ENV_FILE = selected_file
+        _BOOTSTRAPPED_SETTINGS = settings
     except CogneeNativeConfigurationError:
         raise
     except Exception:
