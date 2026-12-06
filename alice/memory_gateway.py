@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
+from .cognee_native import bootstrap_cognee_environment
 from .memory_paths import UnsafeMemoryPathError, validate_memory_path
 from .memory_single_user import (
     AliceMemoryIdentity,
@@ -39,6 +40,7 @@ def _validate_dataset_name(value: str) -> str:
 
 async def _authorize_owner() -> tuple[AliceMemoryIdentity, Any]:
     try:
+        bootstrap_cognee_environment()
         identity = resolve_alice_memory_identity()
         user = await load_alice_cognee_user(identity)
         return identity, user
