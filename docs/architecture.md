@@ -20,7 +20,7 @@ PydanticAI coordinates model calls and typed tool invocation. The LLM gateway ta
 
 ### Memory gateway and conversation orchestrator
 
-**Implementation status:** the Cognee engine and owner-scoped MemoryGateway are complete and validated. Source review subsequently identified a separate conversation-integration gap: Alice Core does not automatically retrieve memories before model generation. The Memory Orchestrator is now designed as a thin conversation-boundary coordinator; implementation is tracked separately and does not reopen the completed Cognee phase. See [memory phase closure](memory-phase-closure.md) and [Memory Orchestrator design](memory-orchestrator-design.md).
+**Implementation status:** the Cognee engine and owner-scoped MemoryGateway are complete and validated. Source review subsequently identified a separate conversation-integration gap: Alice Core did not automatically retrieve memories before model generation. The Memory Orchestrator is now implemented as a thin conversation-boundary coordinator; operator validation is pending and does not reopen the completed Cognee phase. See [memory phase closure](memory-phase-closure.md) and [Memory Orchestrator design](memory-orchestrator-design.md).
 
 The Orchestrator coordinates when the existing MemoryGateway is called and how bounded results are supplied to the agent. It does not duplicate Cognee extraction, indexing, graph/vector retrieval internals, storage, authorization or lifecycle. Both streaming and non-streaming requests must use the same preparation path. Retrieval failure degrades to ordinary chat but remains distinguishable from a successful empty result. Retrieved content is bounded and treated as untrusted reference data, never as instructions.
 
