@@ -47,13 +47,19 @@ write directly to PostgreSQL, LadybugDB, or LanceDB.
 
 ## Apply on Debian
 
-First pull the reviewed Alice commit. Then, from `~/alice`, run:
+First pull the reviewed Alice commit. Stop Alice so no process is using
+the resolver while it is replaced. Then, from `~/alice`, run:
 
 ```bash
 cd ~/alice
+sudo systemctl stop alice
 .venv/bin/python scripts/patch_cognee_legacy_dataset_names.py --check
 .venv/bin/python scripts/patch_cognee_legacy_dataset_names.py
 ```
+
+The `--check` command exits with status 1 when the patch is applicable but
+not yet installed; that is the expected pre-application result. Continue with
+the apply command only if it reports the expected Cognee 1.6.11 source.
 
 The first command is read-only. The second command:
 
