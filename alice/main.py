@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from collections.abc import AsyncIterator
+from functools import wraps
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -99,6 +100,7 @@ def _memory_tool_result_status(result: Any) -> str:
 def _trace_memory_tool(operation: str):
     """Log memory-tool execution without logging arguments or returned content."""
     def decorate(function):
+        @wraps(function)
         async def traced(*args: Any, **kwargs: Any) -> Any:
             operation_id = uuid4().hex
             started = time.perf_counter()
@@ -134,9 +136,6 @@ def _trace_memory_tool(operation: str):
             )
             return result
 
-        traced.__name__ = function.__name__
-        traced.__doc__ = function.__doc__
-        traced.__annotations__ = function.__annotations__
         return traced
     return decorate
 
