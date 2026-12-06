@@ -14,22 +14,14 @@
 
 ## A1 — Local integration proof
 
-- [x] Select direct dependencies: exact pins `pydantic-ai-slim[openai]==2.77.0`, `cognee==1.6.11`; compatible ranges `pydantic>=2.10,<3`, `psycopg[binary]>=3.2,<4`, `sqlalchemy>=2.0.36,<3` for preflight.
-- [x] Add a manual PydanticAI tool-cycle script using the selected Ollama model.
-- [x] Add a manual Cognee remember/recall script using local Ollama providers.
-- [x] Document user-level uv installation, environment preparation and manual validation steps.
-- [x] Configure both Cognee LLM and embedding providers explicitly as local in the example environment.
-- [ ] Install/use pinned `uv` on Debian and generate/commit `uv.lock`.
-- [ ] Resolve and install dependencies successfully on Python 3.13.5.
-- [x] Confirm the actual embedding vector length from Ollama's `/api/embed` endpoint (768 dimensions).
-- [ ] Verify a real PydanticAI tool execution cycle on the Debian host.
-- [ ] Verify Cognee ingestion, graph/vector persistence and recall using the current PostgreSQL/PGVector + Neo4j configuration.
-- [ ] Verify no cloud inference provider is contacted.
-- [ ] Record the user's host output and close remaining compatibility issues.
+- [x] Resolve the pinned local inference and Cognee dependencies for Python 3.13.5.
+- [x] Verify the PydanticAI/Ollama chat path on Debian through Alice Core.
+- [x] Configure Cognee's LLM and embedding providers to use the existing local Ollama service.
+- [x] Validate the i7-3770-compatible LanceDB 0.39.0 and Pylance 12.0.0 builds.
+- [x] Validate native Cognee configuration with LadybugDB 0.22.3 and LanceDB 0.39.0.
+- [x] Complete disposable native Cognee and MemoryGateway remember, recall, update, forget and dataset-cleanup checks.
 
-**Current host checkpoint (2026-12-02):** PostgreSQL relational migrations reached `3cb1c5e71f26`; PGVector extension 0.8.0 is present; Cognee tables include `users`, `datasets`, `dataset_database` and `acls`; no datasets or `ds_*` schemas have been created. The local Neo4j image is available, but end-to-end graph persistence and memory ingestion/retrieval are not yet validated. The original embedded LanceDB path is blocked by the i7-3770's lack of AVX2 and is no longer the configured host storage path; do not rerun the old embedded-store smoke check unchanged.
-
-**Constraints:** do not download or compare other models; do not alter the existing Ollama service or models; do not change other Docker services. The scripts are not tests that have already passed.
+**Final memory stack:** Cognee 1.6.11, PostgreSQL 17 for relational metadata, LadybugDB 0.22.3 for graph storage, and LanceDB 0.39.0 for vector storage. Neo4j and PGVector are not selected backends. The 2026-12-02 Neo4j/PGVector and AVX2-blocked-Lance checkpoint below earlier in the project history is superseded by the successful CPU-compatible build and final production validation. See [memory phase closure](memory-phase-closure.md).
 
 ## A2 — Alice Core
 
@@ -41,62 +33,30 @@
 - [x] Bound request messages and prompt context; request/session persistence and correlation remain pending.
 - [x] Return bounded errors for non-streaming model failures and timeouts; streaming errors are delivered as bounded SSE error frames.
 - [ ] Validate streaming chat locally on Debian with `curl -N`.
-- [ ] Connect existing Open WebUI to Alice Core after reviewing and restricting the Docker bridge connectivity path.
+- [x] Connect existing Open WebUI to Alice Core through the restricted Docker bridge; the operator confirmed a successful conversation on Debian.
 
-## A3 — Memory and persistence
+## A3 — Long-term memory <badge>COMPLETED</badge>
 
-- [x] Define the MemoryGateway least-privilege contract and explicit identity/tenant/dataset invariants.
-- [x] Add the initial immutable, typed `MemoryIdentityContext` contract; it is not yet connected to request authentication or Cognee.
-- [x] Disable the legacy A1 Cognee smoke script that selected Ladybug/LanceDB and omitted explicit identity.
-- [x] Inspect Cognee 1.6.11 DatasetDatabase model, lookup/provisioning path and remember/recall call paths from upstream source.
-- [x] Map ordinary permanent remember/recall to minimum dataset ACLs (`write` / `read`) and exclude session/tool scopes from the initial gateway.
-- [x] Document Cognee authentication fallback, API-key storage posture and explicit service identity requirements.
-- [x] Define operator-controlled, idempotent bootstrap and recovery invariants for human identity, tenant, service identity, dataset and ACLs.
-- [x] Specify a strictly read-only Cognee bootstrap preflight, including report states, exit codes, redaction and no-write acceptance criteria.
-- [x] Define typed preflight configuration and report contracts plus JSON Schemas.
-- [x] Add pure immutable Python models for preflight configuration and redacted reports (no I/O).
-- [x] Add pure static configuration checks, deterministic state classification and exit-code mapping (no I/O).
-- [x] Add a PostgreSQL SQLAlchemy connection guarded by a verified server-side read-only transaction.
-- [x] Add effective read-only role privilege and Cognee catalog/constraint/trigger inspection.
-- [x] Compare reviewed constraint types, ordered source columns, referenced tables/columns, validation state and the parent-user `ON DELETE SET NULL` action.
-- [x] Require `permissions.name` to have a valid, ready, live, non-partial, non-expression unique index over the complete column.
-- [x] Add scoped identity, tenant, dataset, DatasetDatabase and ACL SELECT inspection.
-- [x] Add operator-only CLI, redacted JSON report and stable exit codes.
-- [x] Add a pure immutable bootstrap planner with fail-closed state classification and fixed phase labels (no I/O or apply path).
-- [x] Add offline unittest coverage for the pure bootstrap planner (execution status tracked separately from implementation).
-- [x] Add offline unittest coverage for pure configuration, report, classification and exit-code contracts.
-- [x] Run the complete offline test set on the user's development environment: 60 tests passed on 2026-12-02.
-- [x] Validate both Draft 2020-12 JSON Schemas, the example configuration and the saved live preflight report on the user's development environment (2026-12-02).
-- [x] Remove Pydantic field-shadow warnings while preserving the external `schema` JSON key; user reran the contract and planner-adapter suites (36 tests passed) and the live preflight without those warnings on 2026-12-02.
-- [x] Run the expanded preflight-to-planner adapter suite locally: 19 tests passed on 2026-12-02.
-- [x] Implement a pure read-only adapter that maps complete preflight observations into planner phase states; reject stale fingerprints and incomplete/contradictory evidence.
-- [x] Add fail-closed adapter tests for fingerprint mismatch, selector/entity mismatch, missing critical checks and unknown observations.
-- [x] Cross-check top-level EMPTY/PARTIAL/CONSISTENT report state against selected phase observations before planning.
-- [x] Rerun the expanded 19-test preflight adapter suite after report-state consistency hardening: 19/19 passed on 2026-12-02.
-- [x] Run the offline PostgreSQL catalog regression suite: 14 tests passed in the user's local environment on 2026-12-02.
-- [x] Review host-specific Cognee constraint definitions and index metadata against the strict catalog contract; the live catalog checks passed on 2026-12-02.
-- [x] Review the pinned Cognee 1.6.11 DatasetDatabase model and handler semantics for both graph (`neo4j` / `neo4j_community`) and vector (`pgvector` / `pgvector_shared`) storage; confirm persisted field names and provisioning side effects.
-- [x] Extend preflight config, report and read-only inspection to validate both graph and vector provider/handler pairs.
-- [ ] Run the full offline suite and validate the updated JSON Schemas, example config and a freshly generated report after vector-metadata hardening.
-- [ ] Validate the first persisted DatasetDatabase row against both approved pairs before enabling memory operations or considering further provisioning.
-- [x] Run the read-only preflight on Debian and review the redacted report: `EMPTY`, exit 2; all applicable checks passed, inspected counts were zero, and no mutations were reported.
-- [x] Re-run the CLI and validate the saved report against the report JSON Schema: `EMPTY` (expected exit 2), no warnings, schema validation passed on 2026-12-02.
-- [ ] Verify installed-host DatasetDatabase persistence, tenant validation, container recovery and concurrency behavior.
+- [x] Select and pin Cognee 1.6.11 with PostgreSQL 17 relational metadata, LadybugDB 0.22.3 graph storage and LanceDB 0.39.0 vector storage.
+- [x] Validate CPU-compatible LanceDB/Pylance builds on the target i7-3770.
+- [x] Implement the single-user MemoryGateway using Cognee's public APIs and native authorization.
+- [x] Bind every operation to Alice's explicit, configured, non-privileged Cognee identity; prohibit default-user fallback.
+- [x] Implement bounded remember, recall, dataset listing, source-item listing/reading, update, exact-item forget and dataset forget.
+- [x] Keep memory-content autonomy separate from server, database, credential, permission and infrastructure administration.
+- [x] Enforce local-only model providers, disabled Cognee telemetry/search-history logging and read-only startup configuration checks.
+- [x] Pass the targeted Gateway/configuration unit suite: 24 tests.
+- [x] Pass disposable native Cognee and MemoryGateway integration checks, including incremental update, full rebuild, controlled failure/retry behavior and exact cleanup.
+- [x] Provision and verify the production Cognee identity.
+- [x] Pass the guarded production memory/persistence smoke across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup.
+- [x] Confirm the deployed Alice systemd service loads the same configured Cognee identity and native memory configuration.
+
+**Exit result:** all tests and runtime checks executed for the memory phase passed. The implementation and guarded production persistence validation are complete. No memory-phase test rerun, additional audit, backend substitution or feature expansion is planned. See [memory phase closure](memory-phase-closure.md), [MemoryGateway contract](memory-gateway-contract.md), and [production memory smoke](cognee-production-memory-smoke.md).
+
+## A3.1 — Session and transactional persistence (separate scope)
+
 - [ ] SQLite schema and migrations for sessions, messages and transactional state.
-- [x] Add the initial SELECT-only MemoryGateway scope validator for trusted identity, tenant membership/ownership, service least privilege, exact dataset ACL and storage metadata.
-- [x] Align validator SQL identifiers and selected fields with the existing operator preflight inspection queries (source-level review only).
-- [x] Add an initial trusted read-only PostgreSQL connection factory with `NullPool`, server-enforced read-only transactions, bounded timeouts, schema search-path validation and effective role privilege checks; it is not wired to chat or Cognee memory calls.
-- [ ] Review the validator and connection factory against the installed Cognee 1.6.11 schema and validate them on the host before any integration.
-- [ ] Implement approved, serialized and recoverable provisioning for the human tenant, Alice service identity and personal dataset (blocked pending credential policy and ORM unit-of-work verification).
-- [ ] Require an explicit Cognee service-user identity on every memory operation; reject missing identity rather than falling back to Cognee's default user.
-- [ ] Scope every memory operation to the selected tenant and an allowlisted dataset.
-- [ ] Provision a non-superuser Alice identity with no tenant-admin capabilities and no `admin` role.
-- [ ] Grant only the dataset ACL permissions required by the implemented memory operations; do not grant `share` or `delete` by default.
-- [ ] Avoid `create_authorized_dataset` until its automatic `read/write/delete/share` grants and `parent_user_id` auto-sharing are explicitly handled.
-- [ ] Retrieval with provenance and relevance boundaries.
-- [ ] User-directed remember, correct and forget flows.
-- [ ] Asynchronous memory consolidation and graceful degradation.
-- [ ] No memory operation changes tool permissions.
+
+This remaining session-state item is not an open task in the completed Cognee long-term-memory phase.
 
 ## A4 — Tool subsystem
 
