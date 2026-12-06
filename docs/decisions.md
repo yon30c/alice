@@ -156,3 +156,15 @@ See [Memory Orchestrator design](memory-orchestrator-design.md).
 **Constraints:** do not add deterministic candidate extraction, automatic per-message capture, a post-turn memory writer, or a second memory engine. Personal-memory operations remain autonomous and do not require human approval. This autonomy does not authorize administration of the host, databases, services, credentials, permissions or infrastructure.
 
 See [Memory Orchestrator design](memory-orchestrator-design.md), section 8.
+
+## ADR-016 — Sanitized memory-tool execution diagnostics
+
+**Status:** implementation committed; operator validation pending.
+
+**Decision:** wrap each model-invoked memory tool with operational start/completion logging. Record only the operation name, generated correlation ID, bounded outcome label, elapsed time, and exception class for unhandled failures.
+
+**Constraints:** never log tool arguments, memory text, returned records, dataset names, item IDs, credentials, raw exception messages, or prompts. A start event proves tool-function invocation; only an explicit successful Gateway result proves the requested memory operation completed. This diagnostic layer does not select memories, alter tool results, create a separate audit store, or change Cognee's lifecycle.
+
+**Reason:** the existing API returns only the assistant's final text and did not emit success diagnostics for model-invoked memory tools, making it impossible to distinguish a model no-op from a tool execution using the deployed journal.
+
+See [Memory Orchestrator design](memory-orchestrator-design.md), section 8.
