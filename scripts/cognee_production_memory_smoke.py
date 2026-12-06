@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 PRODUCTION_ROOT = Path("/srv/alice/cognee")
 PRODUCTION_EMAIL = "alice-memory@example.invalid"
 PRODUCTION_DB = {
