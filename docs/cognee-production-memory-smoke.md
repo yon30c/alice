@@ -1,6 +1,6 @@
 # Guarded production MemoryGateway validation
 
-**Status:** prepared, not yet executed. The production Cognee identity and PostgreSQL read-only identity check were already completed. This procedure covers only the remaining real-memory validation and persistence across fresh Python processes.
+**Status:** completed successfully by the operator. The production identity check had already passed; this guarded procedure then validated a temporary production memory dataset and persistence across two fresh Python processes. The exact temporary dataset was removed and its absence verified.
 
 ## Scope and safety
 
@@ -17,7 +17,7 @@ The script never calls migrations, changes schema, provisions users, modifies AC
 
 The check validates access using the Unix account that runs the command. Because Alice's service is not deployed/active, it does not claim to validate a future systemd service account.
 
-## Run on Debian
+## Historical execution procedure
 
 Run as the existing Unix account that owns or has read/write/traverse access to the configured Cognee storage roots (currently the `greed` account), from the Alice repository root:
 
@@ -37,7 +37,7 @@ PASS: production memory validation across two fresh Python processes.
 
 If it fails, preserve the complete sanitized terminal output. If it reports `MANUAL CLEANUP REQUIRED`, retain the named state file and report the exact dataset name; do not manually remove files from LadybugDB/LanceDB or delete PostgreSQL rows.
 
-## What a successful result proves
+## What the successful result proved
 
 - The current execution account can access the configured production storage roots.
 - The Gateway can load Alice's existing identity and use the approved PostgreSQL target with migrations disabled.
@@ -45,4 +45,13 @@ If it fails, preserve the complete sanitized terminal output. If it reports `MAN
 - A fresh process can read the source and perform graph recall.
 - The Gateway can update, recall, forget, and delete that exact temporary dataset.
 
-It does not activate Alice, deploy the Gateway, validate a future service manager identity, or authorize schema changes. The disposable runner remains separate and pinned to its own database on port 55432.
+It did not activate Alice, deploy the Gateway, validate a future service-manager identity, or authorize schema changes. The disposable runner remains separate and pinned to its own database on port 55432.
+
+**Observed final result:**
+
+```text
+PASS: exact validation dataset removed and absence verified.
+PASS: production memory validation across two fresh Python processes.
+```
+
+Do not rerun this production-write procedure as part of routine deployment. Any future production memory test requires a separate, explicit operator decision.
