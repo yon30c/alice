@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
-> **Memory phase:** functionally complete. Cognee 1.6.11 uses PostgreSQL for relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. The single-user MemoryGateway and native operations passed disposable validation; the guarded production memory smoke also passed across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup. The Gateway service has not been deployed or activated. See [the memory phase closure](docs/memory-phase-closure.md).
+> **Memory phase:** functionally complete. Cognee 1.6.11 uses PostgreSQL for relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. The single-user MemoryGateway and native operations passed disposable validation; the guarded production memory smoke also passed across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup. Alice Core is now deployed and running under systemd on Debian host `greed`; Open WebUI chat, health, model discovery, and Bearer authentication were confirmed. See [the production deployment record](docs/production-deployment-record.md) and [the memory phase closure](docs/memory-phase-closure.md).
 
 ## v0.1 technology decisions
 
@@ -67,7 +67,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
 - [Memory phase closure](docs/memory-phase-closure.md)
 - [Production preparation and activation boundary](docs/production-preparation.md)
-- [Non-installable systemd unit template](deploy/systemd/alice.service.in)
+- [Production deployment record](docs/production-deployment-record.md)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
 - [Cognee integration simplification audit](docs/cognee-integration-simplification-audit.md)
 - [Native Cognee integration and configuration smoke gate](docs/cognee-native-integration.md)
@@ -105,7 +105,7 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 
 ## Current state
 
-- Alice Core exposes the local OpenAI-compatible API through FastAPI and PydanticAI; production deployment and service activation remain separate steps.
+- Alice Core exposes the local OpenAI-compatible API through FastAPI and PydanticAI; it is deployed as the `alice.service` systemd unit on Debian host `greed`. The listener is restricted to the Open WebUI Docker bridge at `172.21.0.1:8000`.
 - Cognee 1.6.11 is the memory engine. LadybugDB 0.22.3 and LanceDB 0.39.0 are the selected graph/vector backends. The LanceDB and Pylance CPU-compatible builds passed user-run import and basic vector checks on the i7-3770.
 - The user completed disposable runtime checks for native Cognee `remember`, `recall`, dataset deletion, and the reduced MemoryGateway flow (remember, recall, item listing/reading, exact-item deletion and dataset deletion).
 - Native `cognee.update()` was validated through the Gateway for incremental update and full rebuild, preserving the original source-item ID. The user also ran two controlled failure/retry checks; these are documented evidence, not a requirement to exhaustively inject hypothetical Cognee failures.
@@ -115,4 +115,4 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - The user ran the updated targeted 24-test Gateway/configuration suite after the reserved-email and verified-user checks were finalized; all 24 tests passed.
 - The guarded final disposable MemoryGateway runner was executed successfully by the user after installing the CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 wheels in the main virtual environment. It verified remember/read/update/recall/forget/dataset deletion against the isolated smoke database and removed its unique dataset.
 - The operator-only identity provisioning command is pinned to the production PostgreSQL target (alice / alice_app on localhost:5432) and /srv/alice/cognee storage roots; it refuses the disposable smoke database and roots. It creates or verifies one passwordless, active, verified, non-superuser Cognee user through Cognee's public API; it does not run migrations, create datasets, or alter host storage.
-- The production Cognee identity has been provisioned and verified. The guarded production memory smoke completed successfully across two fresh Python processes and confirmed persistence, graph recall, update, forget, and removal of its exact temporary dataset. The memory phase is closed; production preparation is documented in `docs/production-preparation.md`, while Gateway deployment and activation remain separate operator decisions.
+- The production Cognee identity has been provisioned and verified. The guarded production memory smoke completed successfully across two fresh Python processes and confirmed persistence, graph recall, update, forget, and removal of its exact temporary dataset. The memory phase is closed. Alice Core is deployed and operational; see `docs/production-deployment-record.md` for the confirmed service configuration and verification.
