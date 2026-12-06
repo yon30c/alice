@@ -20,6 +20,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
+from .cognee_native import bootstrap_cognee_environment
 from .memory_gateway import MemoryGatewayError, memory_gateway
 from .memory_single_user import load_alice_cognee_user, resolve_alice_memory_identity
 
@@ -204,6 +205,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """
     application.state.memory_identity_ready = False
     try:
+        bootstrap_cognee_environment()
         identity = resolve_alice_memory_identity()
         await load_alice_cognee_user(identity)
     except Exception as error:
