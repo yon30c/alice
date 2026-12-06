@@ -37,11 +37,11 @@ class CogneeEnvironmentBootstrapTests(unittest.TestCase):
                     # Cognee's first import loads the explicitly selected dotenv file.
                     if not loaded_environment:
                         os.environ.update(
-                        {
-                            "ALICE_MEMORY_USER_ID": str(user_id),
-                            "SYSTEM_ROOT_DIRECTORY": str(system_root),
-                            "DATA_ROOT_DIRECTORY": str(data_root),
-                            "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
+                            {
+                                "ALICE_MEMORY_USER_ID": str(user_id),
+                                "SYSTEM_ROOT_DIRECTORY": str(system_root),
+                                "DATA_ROOT_DIRECTORY": str(data_root),
+                                "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
                             }
                         )
                         loaded_environment = True
@@ -81,17 +81,21 @@ class CogneeEnvironmentBootstrapTests(unittest.TestCase):
             user_id = str(uuid4())
             fake_cognee = ModuleType("cognee")
             fake_env_file = SimpleNamespace(resolve_env_file=lambda: str(env_file))
+            loaded_environment = False
 
             def fake_import(module_name: str):
+                nonlocal loaded_environment
                 if module_name == "cognee":
-                    os.environ.update(
-                        {
-                            "ALICE_MEMORY_USER_ID": user_id,
-                            "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
-                            "SYSTEM_ROOT_DIRECTORY": str(root / "system"),
-                            "DATA_ROOT_DIRECTORY": str(root / "data"),
-                        }
-                    )
+                    if not loaded_environment:
+                        os.environ.update(
+                            {
+                                "ALICE_MEMORY_USER_ID": user_id,
+                                "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
+                                "SYSTEM_ROOT_DIRECTORY": str(root / "system"),
+                                "DATA_ROOT_DIRECTORY": str(root / "data"),
+                            }
+                        )
+                        loaded_environment = True
                     return fake_cognee
                 if module_name == "cognee.shared.env_file":
                     return fake_env_file
