@@ -141,6 +141,8 @@ async def remember_memory(text: str) -> dict[str, Any]:
         return {"status": "error", "message": "Memory text must contain 1–10000 characters."}
     try:
         result = await _require_memory().add(text.strip(), user_id="alice", infer=True)
+        if not result:
+            return {"status": "no_memory_extracted", "results": []}
         return {"status": "stored", "results": result}
     except Exception as error:
         return _memory_error("remember", error)
