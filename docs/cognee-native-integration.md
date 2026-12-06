@@ -25,9 +25,12 @@ The selected storage remains:
 
 FastAPI's lifespan performs a read-only startup check:
 
-1. Resolve the configured Alice Cognee UUID and validate the existing, separate local storage roots.
-2. Apply and verify Cognee's native LadybugDB/LanceDB configuration through the public API.
-3. Load the exact configured Cognee user by UUID and verify its reserved email and non-privileged state.
+1. Validate `COGNEE_ENV_FILE`, import Cognee so it loads that exact file, and verify Cognee resolved the same absolute path.
+2. Resolve the configured Alice Cognee UUID and validate the existing, separate local storage roots from the now-loaded environment.
+3. Apply and verify Cognee's native LadybugDB/LanceDB configuration through the public API.
+4. Load the exact configured Cognee user by UUID and verify its reserved email and non-privileged state.
+
+The same environment bootstrap runs before every MemoryGateway identity resolution. The bootstrap is idempotent: Python reuses the imported Cognee module, while Alice verifies the selected file before reading identity or storage settings.
 
 The check does not create a Cognee user, dataset, source item or memory, and it does not run migrations. After loading the explicitly selected environment file, the native configuration gate also requires `TELEMETRY_DISABLED=1` and `COGNEE_LOG_SEARCH_HISTORY=false`; it rejects missing or enabled settings before any memory operation. It does not eagerly create graph/vector engines; those remain lazy until a memory operation. If Cognee configuration or the relational identity lookup is unavailable, Alice logs a sanitized warning and continues starting the chat API. The Gateway resolves and verifies the identity again on each operation, so it can recover after a temporary backend outage without an Alice restart. The startup flag is diagnostic only and does not disable or authorize memory tools. LadybugDB and LanceDB engines remain lazy, so their actual engine availability is first observed when a memory operation needs them. A failure in any memory tool is returned as a bounded error and logged by operation name and exception class only; it does not affect the chat endpoint.
 
