@@ -61,6 +61,10 @@ Never copy real values from `.env` into repository files, terminal transcripts, 
 
 ## Service lifecycle design
 
+A non-installable starting template is kept at [`deploy/systemd/alice.service.in`](../deploy/systemd/alice.service.in). It contains the known checkout/storage paths and a deliberate `@ALICE_BIND_HOST@` placeholder. It must not be copied into `/etc/systemd/system` or enabled as-is.
+
+Before converting that template into a final unit, confirm that systemd can parse the actual private `.env` as an `EnvironmentFile`, and check whether Cognee/Hugging Face libraries need writable cache paths outside the two Cognee roots. `ProtectHome=read-only` and `ProtectSystem=strict` are intentionally restrictive; adjust writable paths only from observed runtime requirements, not speculatively.
+
 The eventual systemd unit should:
 - run as the confirmed non-root service identity;
 - use `/home/greed/alice` as its working directory;
@@ -92,6 +96,8 @@ Do not install or enable a unit from this document. The exact unit and any syste
 - [ ] Confirm the exact checkout path and committed lockfile on the target host.
 - [ ] Confirm the current Open WebUI Docker bridge gateway and the narrow listener address.
 - [ ] Confirm the service process identity and effective access to the repository, private environment file and Cognee roots.
+- [x] Add a non-installable systemd template with a non-root account, restrictive defaults and an explicit bind-address placeholder.
+- [ ] Validate the environment-file format and any required cache paths without exposing secrets.
 - [ ] Finalize a systemd unit and its filesystem/network restrictions from those host facts.
 - [ ] Define and document backup/restore and rollback procedures.
 - [ ] Prepare a deployment command sequence that does not run migrations or provisioning.
