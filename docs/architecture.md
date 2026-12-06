@@ -45,7 +45,7 @@ The model cannot choose a different Mem0 user ID. Alice can manage her own memor
 
 PostgreSQL is the vector store only. Use a dedicated database and a dedicated non-superuser role for Alice. The role must be able to create/use the pgvector extension and objects required by Mem0 within that database; do not grant cluster-wide superuser privileges.
 
-SQLite stores Mem0's local history. Its database contains memory-change records and conversation messages, so protect it with restrictive filesystem permissions and include it in backups.
+SQLite stores Mem0's local history, including change records and conversation messages saved during memory operations. Treat it as private user data and include it in backups. Its database contains memory-change records and conversation messages, so protect it with restrictive filesystem permissions and include it in backups.
 
 ## Startup and failure behavior
 
