@@ -4,7 +4,7 @@ Alice is a local-first personal assistant designed to run on the user's own infr
 
 The project prioritizes explicit permissions, human approval for sensitive actions, traceability, and reuse of mature components over building unnecessary infrastructure.
 
- > **Memory phase: COMPLETED.** Cognee 1.6.11 uses PostgreSQL 17 for relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. The single-user MemoryGateway and native operations passed disposable validation; the guarded production memory smoke also passed across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup. Alice Core is now deployed and running under systemd on Debian host `greed`; Open WebUI chat, health, model discovery, and Bearer authentication were confirmed. See [the production deployment record](docs/production-deployment-record.md) and [the memory phase closure](docs/memory-phase-closure.md).
+> **Memory phase: COMPLETED.** Cognee 1.6.11 uses PostgreSQL 17 for relational metadata, LadybugDB 0.22.3 for graph storage and LanceDB 0.39.0 for vector storage. The single-user MemoryGateway and native operations passed disposable validation; the guarded production memory smoke also passed across two fresh Python processes, including persistence, graph recall, update, forget and exact temporary-dataset cleanup. Alice Core is now deployed and running under systemd on Debian host `greed`; Open WebUI chat, health, model discovery, and Bearer authentication were confirmed. See [the production deployment record](docs/production-deployment-record.md) and [the memory phase closure](docs/memory-phase-closure.md).
 
 ## v0.1 technology decisions
 
