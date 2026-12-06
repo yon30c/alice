@@ -86,23 +86,13 @@ See [Cognee authorization review](cognee-authorization-review.md) for source ref
 
 ## ADR-011 — Operator-controlled, recoverable Cognee bootstrap
 
-**Status:** superseded for Alice-owned memory lifecycle by ADR-012. Server, infrastructure, credentials and deployment administration remain operator-controlled; ordinary memory provisioning and management do not require human approval.
+**Status:** superseded by ADR-012 and the completed single-user memory implementation.
 
-**Decision:** Cognee identity, tenant, membership, dataset and ACL provisioning is a separate operator-controlled administrative workflow. It is not part of chat, a MemoryGateway request or a model-accessible tool. Bootstrap must be read-before-write, idempotent, serialized, phase-based and fail closed on conflicting or ambiguous state.
-
-**Identity model:** the human is a normal user and owner of the personal tenant. Alice is a distinct active non-superuser service user, an explicit tenant member but not owner, with `parent_user_id=NULL`, no `admin` role and no tenant-administration capabilities. Both explicit membership and active `tenant_id` selection must be verified.
-
-**Dataset policy:** the service identity receives only `read` and `write` on its configured personal dataset. Do not grant `delete` or `share`. Do not use Cognee's broad `create_authorized_dataset` defaults without a reviewed replacement.
-
-**Authentication:** the initial in-process Python integration passes the explicit Cognee service User object and does not require a Cognee API key. Never pass `user=None` or rely on the default-user fallback. If a future HTTP topology requires API keys, `HASH_API_KEY=true` is mandatory and keys must be managed as secrets.
-
-**Recovery constraints:** Cognee's tenant helper spans multiple commits; membership and active tenant are separate; dataset/ACL creation is not one atomic operation; ACL tuples lack a uniqueness constraint; graph-store provisioning/deletion can affect Docker containers and volumes. Bootstrap must reconcile partial state, protect ACL writes from races, never perform destructive cleanup, and stop for operator intervention when physical and relational state disagree.
-
-**Reason:** source inspection of Cognee 1.6.11 revealed default-user fallback, broad helper ACLs, tenant membership/selection separation, a non-atomic tenant creation sequence, raw API-key storage by default and an incomplete same-tenant sharing check. A repeatable reconciler is safer than a one-shot provisioning script.
-
-See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for state transitions, recovery and acceptance criteria, and [Cognee bootstrap preflight](cognee-bootstrap-preflight.md) for the strictly read-only first implementation step.
+The earlier dual-principal human/service-user, tenant reconciler, read-only preflight and planner proposal was retired. It is retained here as decision history only; it is not the active Alice memory architecture or a remaining implementation requirement. The active design uses one explicitly configured Alice Cognee identity, Cognee-native dataset authorization and native memory APIs. Alice may autonomously manage her own memories and datasets. Host, database schema/migrations, credentials, permissions, services and infrastructure administration remain operator-controlled.
 
 ## ADR-012 — Cognee-first memory integration and proportional safeguards
+
+**Status:** implemented and validated; the memory phase is closed. See [memory phase closure](memory-phase-closure.md).
 
 **Decision:** connect Alice directly to Cognee 1.6.11 and use Cognee's native APIs and native LadybugDB/LanceDB adapters. Do not build custom graph/vector workers, query protocols, adapter factories or a second memory orchestration layer unless direct integration evidence requires a specific extension.
 
@@ -116,22 +106,20 @@ See [Cognee identity and bootstrap contract](cognee-bootstrap-contract.md) for s
 - Do not duplicate Cognee's memory processing, indexing, graph/vector orchestration or lifecycle behavior.
 - Do not add broad preventive security layers. If a direct integration test reveals a concrete risk or failure, add the smallest targeted safeguard at that operation.
 - Test against disposable datasets before using personal memory.
-- Resolve the pinned LanceDB 0.39.0 and matching Pylance 12.0.0 CPU compatibility on the i7-3770 before enabling the Cognee memory path.
-- Keep unvalidated custom workers, proxies, factory patches and bootstrap machinery disabled/frozen until the direct path is proven; remove them after confirming they are unnecessary.
-- Do not enable the Gateway runtime or claim compatibility until the user has run the local acceptance checks.
+- The pinned LanceDB 0.39.0 and Pylance 12.0.0 CPU-compatible builds were validated on the i7-3770.
+- The unused custom workers, proxies, factory patch and obsolete dual-principal bootstrap machinery were removed after the native path was proven unnecessary to replace.
+- The user completed the disposable and guarded production acceptance checks; the deployed service subsequently initialized the same configured identity and native Cognee settings.
 
 **Reason:** Alice should reuse mature external tools and remain simple. The initial goal is to establish what Cognee already does correctly, then address demonstrated gaps rather than preemptively implementing a parallel memory platform.
 
-## ADR-013 — Preserve LanceDB while validating the complete Lance 12 CPU build path
+## ADR-013 — Preserve LanceDB and complete the CPU-compatible native stack
 
-**Status:** active; supersedes only the vector-backend fallback wording in ADR-004/009/012. LadybugDB remains the graph backend.
+**Status:** completed and validated; this decision's compatibility gate is closed.
 
-**Decision:** keep Cognee 1.6.11, LanceDB 0.39.0 and its matching Pylance 12.0.0 dependency. The user successfully built the exact LanceDB 0.39.0 source with the upstream-documented `x86-64-v2` baseline, imported it in a disposable environment, and completed a local vector-table create/insert/search check on the i7-3770. Pylance 12.0.0 is a separate native extension whose upstream Cargo configuration also targets Haswell by default; build it from the exact `v12.0.0` source tag with the same lower baseline before installing Cognee.
+**Decision:** keep Cognee 1.6.11, LadybugDB 0.22.3 and LanceDB 0.39.0 with Pylance 12.0.0. The user built the pinned LanceDB and Pylance native components with a CPU-compatible baseline for the Intel i7-3770, installed them in the project environment, and completed the required import/vector checks and Cognee integration validation.
 
-**PGVector fallback:** Cognee 1.6.11 includes a native PGVector adapter and handlers, and Alice already has the Python dependencies through `cognee[postgres-binary]`. However, the default handler needs a PostgreSQL server with per-dataset database-creation and extension-install privileges. The shared handler requires PostgreSQL as Cognee's relational database plus backend access control; Alice's documented relational store is SQLite. Therefore PGVector would add or require PostgreSQL infrastructure and is not currently simpler than completing the compatible Lance build path.
+**Storage:** LadybugDB remains the graph backend; LanceDB remains the vector backend; PostgreSQL 17 is used for Cognee relational metadata. Neo4j and PGVector are not selected memory backends.
 
-**Switch condition:** if either the LanceDB or Pylance source build cannot be validated, inspect actual PostgreSQL availability, version, extension and privileges on Debian, then decide whether to switch. Do not install/start PostgreSQL, alter relational storage, change the lockfile or modify server configuration without explicit approval.
+**Validation:** native Cognee configuration, disposable remember/recall/update/forget flows, the 24-test targeted Gateway/configuration suite, and the guarded production persistence check across two fresh Python processes all passed. The exact temporary production dataset was deleted and its absence verified. See [memory phase closure](memory-phase-closure.md), [production memory smoke](cognee-production-memory-smoke.md), and [LanceDB CPU compatibility investigation](lancedb-cpu-compatibility-investigation.md).
 
-**Reason:** upstream Lance documents a supported pre-Haswell source-build target. Building both pinned native components preserves the selected Cognee dependency contract and avoids introducing a second database service before there is evidence it is needed.
-
-**Validation boundary:** only LanceDB 0.39.0 has passed the limited user-run import and vector CRUD/search checks. Pylance 12.0.0 and the complete Cognee/LadybugDB/LanceDB runtime remain unvalidated. No project tests or server changes are claimed. See [LanceDB CPU compatibility investigation](lancedb-cpu-compatibility-investigation.md) and `scripts/build_pylance_cpu_compat.sh`.
+**Constraint:** do not substitute database backends, change pinned versions, or modify server configuration without an explicit architectural decision. Remaining backup/restore, monitoring and retrieval-quality work is operational hardening, not an open CPU or memory integration gate.
