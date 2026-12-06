@@ -65,6 +65,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [A1 local integration procedure](docs/a1-local-integration.md)
 - [Cognee authorization review](docs/cognee-authorization-review.md)
 - [MemoryGateway security contract](docs/memory-gateway-contract.md)
+- [Memory phase closure](docs/memory-phase-closure.md)
+- [Production preparation and activation boundary](docs/production-preparation.md)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
 - [Cognee integration simplification audit](docs/cognee-integration-simplification-audit.md)
 - [Native Cognee integration and configuration smoke gate](docs/cognee-native-integration.md)
@@ -112,4 +114,4 @@ The current target host already provides Debian 13, Docker Compose, Ollama and O
 - The user ran the updated targeted 24-test Gateway/configuration suite after the reserved-email and verified-user checks were finalized; all 24 tests passed.
 - The guarded final disposable MemoryGateway runner was executed successfully by the user after installing the CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 wheels in the main virtual environment. It verified remember/read/update/recall/forget/dataset deletion against the isolated smoke database and removed its unique dataset.
 - The operator-only identity provisioning command is pinned to the production PostgreSQL target (alice / alice_app on localhost:5432) and /srv/alice/cognee storage roots; it refuses the disposable smoke database and roots. It creates or verifies one passwordless, active, verified, non-superuser Cognee user through Cognee's public API; it does not run migrations, create datasets, or alter host storage.
-- The production Cognee identity has been provisioned and verified. The guarded production memory smoke completed successfully across two fresh Python processes and confirmed persistence, graph recall, update, forget, and removal of its exact temporary dataset. The memory phase is closed; Gateway deployment and activation remain separate operator decisions.
+- The production Cognee identity has been provisioned and verified. The guarded production memory smoke completed successfully across two fresh Python processes and confirmed persistence, graph recall, update, forget, and removal of its exact temporary dataset. The memory phase is closed; production preparation is documented in `docs/production-preparation.md`, while Gateway deployment and activation remain separate operator decisions.
