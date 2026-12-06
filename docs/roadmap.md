@@ -87,6 +87,9 @@ See [Memory Orchestrator design](memory-orchestrator-design.md). This work integ
 
 The model owns memory-content decisions. Memory tools execute those decisions; MemoryGateway enforces technical ownership and bounds; Cognee stores and retrieves; the Memory Orchestrator only performs pre-generation recall. Ordinary personal-memory operations remain autonomous and do not require administrative approval. Server, database, credential, permission and infrastructure operations remain operator-controlled.
 
+- [x] Add sanitized start/completion diagnostics around every registered memory tool, including operation correlation ID, outcome and duration without logging arguments or memory content.
+- [ ] Validate tool invocation and stored/error outcomes in the Debian journal using controlled conversational scenarios.
+
 See [Memory Orchestrator design](memory-orchestrator-design.md), section 8.
 
 ## A4 — Tool subsystem
