@@ -74,7 +74,7 @@ Retired the dual-principal implementation modules (`memory_identity.py`, `memory
 
 ### Documentation drift
 
-- `README.md`, ADR-004/009, the roadmap, and older bootstrap/preflight documents still contain superseded Neo4j/PGVector assumptions or overly broad operator-controlled memory-bootstrap requirements.
+- **Historical finding (resolved):** at the time of this audit, `README.md`, ADRs and roadmap still contained superseded Neo4j/PGVector assumptions or broad operator-controlled memory-bootstrap requirements. The active README, ADR-004/012/013 and roadmap have since been aligned with the validated PostgreSQL/LadybugDB/LanceDB single-user architecture. Retired bootstrap/preflight documents are not active requirements.
 - ADR-012 records the Cognee-first direction. Historical source reviews may remain for provenance, but must be clearly treated as historical evidence rather than active architecture requirements.
 
 ## 3. Keep / freeze / simplify
