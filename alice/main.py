@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import os
 import time
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -18,6 +21,9 @@ from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
 from .memory_gateway import MemoryGatewayError, memory_gateway
+from .memory_single_user import load_alice_cognee_user, resolve_alice_memory_identity
+
+logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -157,10 +163,40 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
         return {"status": "error", "message": "Alice could not delete the selected dataset."}
 
 
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Prepare Cognee's native configuration and verify Alice's identity.
+
+    Memory is optional: a startup failure is logged but never prevents chat
+    from starting. MemoryGateway operations resolve the identity again, so
+    they can recover when a backend becomes available later.
+    """
+    application.state.memory_identity_ready = False
+    try:
+        identity = resolve_alice_memory_identity()
+        await load_alice_cognee_user(identity)
+    except Exception as error:
+        # Do not log raw backend exceptions: they may contain connection details.
+        logger.warning(
+            "Alice memory is unavailable during startup (%s); chat will continue "
+            "and memory operations will retry on demand.",
+            type(error).__name__,
+        )
+    else:
+        application.state.memory_identity_ready = True
+        logger.info(
+            "Alice's Cognee identity and native memory configuration are ready; "
+            "graph/vector engines remain lazy until a memory operation."
+        )
+    yield
+
+
 app = FastAPI(
     title="Alice Core",
     version="0.1.0",
     description="Local-first personal assistant API.",
+    lifespan=lifespan,
 )
 
 
