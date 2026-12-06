@@ -1,6 +1,6 @@
 # Alice Cognee identity provisioning
 
-**Status:** production identity, PostgreSQL read-only identity check, and guarded production memory/persistence validation completed successfully. Gateway runtime remains inactive.
+**Status:** production identity, PostgreSQL read-only identity check, and guarded production memory/persistence validation completed successfully. The deployed Alice systemd service initialized this identity successfully at startup.
 **Pinned stack:** Cognee 1.6.11, PostgreSQL relational metadata, LadybugDB 0.22.3 graph, LanceDB 0.39.0 vectors.
 
 ## Purpose
@@ -78,10 +78,10 @@ The read-only `--check` passed against the approved production database and veri
 
 The guarded production memory runner also completed successfully. It created one uniquely named temporary dataset, exited the writer process, then verified source metadata/text persistence and graph recall in a fresh process. It updated and recalled the replacement content, forgot the source item, deleted the exact temporary dataset, and verified its absence. No migration, schema change, ACL change, service activation or mutation of pre-existing datasets occurred.
 
-This validates the Unix account that ran the command, not a future systemd service identity. Deployment must separately establish the service account and its effective access to the configured storage roots. The Gateway remains inactive until deployment and activation are explicitly approved.
+This smoke validates the Unix account that ran the command. Separately, the deployed systemd service runs as `greed`, and its startup logs confirmed that Alice's configured Cognee identity and native configuration initialized successfully. The smoke was not repeated under systemd.
 
 Hybrid/vector retrieval quality beyond the validated flow is not claimed by this test. The current graph-only retrieval policy remains unchanged.
 
 ## Safety boundary
 
-No provisioning command is exposed to Alice's model tools or HTTP API. Identity creation requires the explicit `--create` mode and operator approval. No command here changes the host, Docker, PostgreSQL roles, schema or migrations. Human approval remains required for infrastructure, service, credential, permission and deployment administration.
+No provisioning command is exposed to Alice's model tools or HTTP API. Identity creation requires the explicit `--create` mode and operator approval. Human approval remains required for infrastructure, service, credential, permission and deployment administration.
