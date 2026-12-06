@@ -123,3 +123,16 @@ The earlier dual-principal human/service-user, tenant reconciler, read-only pref
 **Validation:** native Cognee configuration, disposable remember/recall/update/forget flows, the 24-test targeted Gateway/configuration suite, and the guarded production persistence check across two fresh Python processes all passed. The exact temporary production dataset was deleted and its absence verified. See [memory phase closure](memory-phase-closure.md), [production memory smoke](cognee-production-memory-smoke.md), and [LanceDB CPU compatibility investigation](lancedb-cpu-compatibility-investigation.md).
 
 **Constraint:** do not substitute database backends, change pinned versions, or modify server configuration without an explicit architectural decision. Remaining backup/restore, monitoring and retrieval-quality work is operational hardening, not an open CPU or memory integration gate.
+
+
+## ADR-014 — Coordinate memory retrieval at the conversation boundary
+
+**Status:** design recorded; implementation pending.
+
+**Decision:** add a thin Memory Orchestrator to Alice Core. It must retrieve bounded relevant memories through the existing MemoryGateway before agent generation and provide them as untrusted reference context. Streaming and non-streaming requests share the same preparation path. Successful empty retrieval and unavailable memory remain distinct outcomes.
+
+**Reason:** source inspection of the current API confirmed that the model is merely offered an optional recall tool; the application does not retrieve memory before generation. A durable memory backend is not useful to ordinary conversation unless relevant memories are actually brought into the model context.
+
+**Constraints:** do not create a second memory engine or bypass Cognee/MemoryGateway; do not expose identity or dataset selection to the model/request; bound query and context sizes; do not log memory content; do not let retrieved text override system instructions or authorization; degrade gracefully on memory failure; do not change the validated Cognee search strategy or storage backends until a separate disposable retrieval-quality evaluation supports the change. Automatic memory formation, SQLite session persistence and the terminal console remain separate follow-up scopes.
+
+See [Memory Orchestrator design](memory-orchestrator-design.md).
