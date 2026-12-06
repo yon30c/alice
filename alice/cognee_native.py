@@ -74,6 +74,19 @@ def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime
             "Cognee could not load Alice's selected environment file."
         ) from None
 
+    if os.environ.get("TELEMETRY_DISABLED", "").lower() not in {
+        "1", "true", "yes"
+    }:
+        raise CogneeNativeConfigurationError(
+            "Cognee telemetry must be explicitly disabled for Alice's local-only runtime."
+        )
+    if os.environ.get("COGNEE_LOG_SEARCH_HISTORY", "").lower() not in {
+        "false", "0", "no"
+    }:
+        raise CogneeNativeConfigurationError(
+            "Cognee search-history logging must be explicitly disabled for Alice's private memory."
+        )
+
     if os.environ.get("DB_PROVIDER", "").lower() != "postgres":
         raise CogneeNativeConfigurationError(
             "Alice memory requires PostgreSQL for Cognee relational metadata."
