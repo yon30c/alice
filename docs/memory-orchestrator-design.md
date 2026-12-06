@@ -10,7 +10,7 @@ The long-term memory backend and its owner-scoped Gateway are implemented and va
 1. `build_prompt()` formats the supplied messages.
 2. Both the non-streaming and streaming endpoints call PydanticAI directly.
 3. Memory tools are available to the model, but the application does not perform a retrieval step before generation.
-4. The application does not have a deterministic post-turn memory-formation stage.
+4. Memory formation is model-directed through the existing memory tools; there is no application-side automatic post-turn capture stage.
 5. Session/message persistence is not implemented.
 
 Consequently, a memory may exist without being included in the prompt. Availability of a model tool is not equivalent to application-level memory integration.
@@ -31,7 +31,7 @@ The MemoryGateway remains the only application boundary to Cognee. The Orchestra
 - Clearly distinguish successful empty retrieval from retrieval failure.
 - Apply the same pre-generation path to streaming and non-streaming requests.
 - Expose bounded outcome metadata for logs/diagnostics without logging memory content.
-- Later coordinate a separate post-turn memory-formation stage after its policy and persistence contract are designed.
+- Leave all semantic memory decisions and memory-tool invocation to the model; the Orchestrator does not select, form, update, or delete memories.
 
 ### Explicit non-responsibilities
 
@@ -194,4 +194,4 @@ SQLite-backed session/message persistence remains a separate roadmap item. When 
 
 ## 12. Current status
 
-The M0 source implementation and focused tests have been committed to GitHub. No tests have been executed by the assistant, and no production memory operations or Debian host changes have been performed. The operator must run the tests on Debian and report results before this increment is considered validated.
+The M0 source implementation and focused tests are committed, and the operator has confirmed that Alice is retrieving and using stored memories in the deployed service. M2 model-directed memory policy changes are committed but have not been runtime-validated. The assistant does not run tests; the operator validates the updated service on Debian.
