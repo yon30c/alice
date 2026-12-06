@@ -1,8 +1,8 @@
 # Cognee 1.6.11 call-path review
 
-> **Storage decision update:** the Neo4j/PGVector material below records an earlier candidate analysis and is retained as historical source research only. The selected Alice profile is PostgreSQL for relational metadata, embedded Ladybug for graph storage, and embedded LanceDB for vectors. Neo4j is not an approved or fallback backend; do not use the earlier Neo4j deployment targets or credential requirements as current configuration guidance.
+ > **Historical source review — not an active implementation gate.** The Neo4j/PGVector material below records earlier candidate analysis only. Alice's selected and validated profile is PostgreSQL 17 for relational metadata, embedded LadybugDB 0.22.3 for graph storage, and embedded LanceDB 0.39.0 for vectors. The custom worker/adapter plan in this review was retired; Alice uses Cognee's native adapters. The disposable and guarded production memory checks subsequently passed. Do not use earlier Neo4j deployment targets, credential requirements, worker requirements or pending-validation statements as current configuration guidance. See [memory phase closure](memory-phase-closure.md).
 
-**Status:** source inspection completed; no runtime validation or database writes performed.  
+**Historical status:** source inspection only when this review was authored; no runtime validation or database writes were performed as part of that source review. Subsequent runtime validation is recorded in [memory phase closure](memory-phase-closure.md).  
 **Package version:** Cognee 1.6.11, as declared by the inspected source snapshot. **Source identity:** the call-path inventory below was originally inspected at commit `f63e43e4bc7df671ed3ca32a3dc4cdec616fb805`; this is not the official `v1.6.11` tag commit. The official tag resolves to `c78a56ff4a705a6f46090a1fe6a3a9737f45e17b`. The `f63e43e` commit message is a change to the MCP release workflow, not a database-worker or adapter release. Treat the call-path findings as evidence from that source snapshot until each relevant path is reconciled against the official tag and the actual installed PyPI wheel.
 
 ## Findings
@@ -795,4 +795,4 @@ The exact pinned source inspection confirms that stock subprocess mode is not sa
 
 A second discrepancy is present in Alice's current implementation: `verify_cognee_runtime_configuration()` rejects graph/vector subprocess mode, while the target adapter contract requires subprocess isolation. The Gateway still verifies exact upstream adapter module/type names. This is a transitional implementation state, not a reason to change the target contract or enable stock workers.
 
-See [Cognee 1.6.11 embedded worker implementation gates](cognee-adapter-worker-contract.md) for the staged design and acceptance requirements. No worker, adapter, registry, dependency, database, or runtime was changed during this audit.
+The staged worker implementation gate referenced by this historical review was not pursued. The final native Cognee implementation and its validation are recorded in [the MemoryGateway contract](memory-gateway-contract.md) and [memory phase closure](memory-phase-closure.md).
