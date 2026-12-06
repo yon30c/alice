@@ -133,6 +133,26 @@ The earlier dual-principal human/service-user, tenant reconciler, read-only pref
 
 **Reason:** source inspection of the current API confirmed that the model is merely offered an optional recall tool; the application does not retrieve memory before generation. A durable memory backend is not useful to ordinary conversation unless relevant memories are actually brought into the model context.
 
-**Constraints:** do not create a second memory engine or bypass Cognee/MemoryGateway; do not expose identity or dataset selection to the model/request; bound query and context sizes; do not log memory content; do not let retrieved text override system instructions or authorization; degrade gracefully on memory failure; do not change the validated Cognee search strategy or storage backends until a separate disposable retrieval-quality evaluation supports the change. Automatic memory formation, SQLite session persistence and the terminal console remain separate follow-up scopes.
+**Constraints:** do not create a second memory engine or bypass Cognee/MemoryGateway; do not expose identity or dataset selection to the model/request; bound query and context sizes; do not log memory content; do not let retrieved text override system instructions or authorization; degrade gracefully on memory failure; do not change the validated Cognee search strategy or storage backends until a separate disposable retrieval-quality evaluation supports the change. Model-directed memory lifecycle guidance is addressed separately in ADR-015; no automatic memory extractor is permitted. SQLite session persistence and the terminal console remain separate follow-up scopes.
 
 See [Memory Orchestrator design](memory-orchestrator-design.md).
+
+
+## ADR-015 — Model-owned personal memory decisions
+
+**Status:** implementation committed; operator validation pending.
+
+**Decision:** the model is the sole semantic decision-maker for whether information should be remembered, retained, updated or forgotten. It uses the existing PydanticAI memory tools to execute those decisions. The application, Memory Orchestrator, MemoryGateway and Cognee must not independently decide which conversational facts are important enough to save.
+
+**Guidance:** prefer durable, reusable information; normally ignore transient conversation, speculation and unverified assumptions; never store passwords, API keys or authentication secrets; respect explicit user requests to remember or forget within those safety limits; check for existing memories before adding duplicates; inspect exact source items before updating or forgetting; and require explicit successful tool results before claiming an operation completed.
+
+**Responsibility boundaries:**
+- The model decides the semantic action and content.
+- Memory tools execute the selected operation and return its result.
+- MemoryGateway enforces Alice's configured identity, dataset authorization, input bounds and Cognee API contract; it does not select or rank memories.
+- Cognee stores, indexes and retrieves memory through its native lifecycle.
+- Memory Orchestrator performs pre-generation recall only; it does not form, select, update or delete memories.
+
+**Constraints:** do not add deterministic candidate extraction, automatic per-message capture, a post-turn memory writer, or a second memory engine. Personal-memory operations remain autonomous and do not require human approval. This autonomy does not authorize administration of the host, databases, services, credentials, permissions or infrastructure.
+
+See [Memory Orchestrator design](memory-orchestrator-design.md), section 8.
