@@ -1,6 +1,6 @@
 # Cognee integration simplification audit
 
-**Status:** updated 2026-12-05 after disposable native Cognee validation and single-user Gateway refactor. Repository source review and user-run runtime checks are distinguished below. No tests were run by the assistant and no production server, database, or personal-memory state was changed.
+**Status:** historical implementation/simplification audit; the memory phase is now COMPLETED. All user-run tests and disposable/production memory validations recorded in the final phase closure passed. Alice's production identity was provisioned, guarded production persistence was verified across two fresh Python processes, and Alice Core was subsequently deployed. Some sections below intentionally preserve intermediate checkpoints and are historical, not current blockers. See [memory phase closure](memory-phase-closure.md) and [production deployment record](production-deployment-record.md).
 
 ## 1. Confirmed target
 
@@ -55,7 +55,7 @@ The active Gateway path now uses a single configured Cognee user:
 
 Retired the dual-principal implementation modules (`memory_identity.py`, `memory_db.py`, `memory_cognee.py`, and the old SQL authorization models in `memory.py`) together with their obsolete PostgreSQL privilege tests. `MemoryStorageTarget` now lives in the small `memory_storage.py` module. The native configuration smoke script and Cognee adapter use that standalone type.
 
-**Pending production configuration:** provision a dedicated non-superuser Cognee identity for Alice through the approved administrative process, then set `ALICE_MEMORY_USER_ID` to that identity's UUID and point `SYSTEM_ROOT_DIRECTORY` and `DATA_ROOT_DIRECTORY` to separate dedicated local directories. No production Cognee identity or memory was created during this work. Never copy a disposable smoke-test UUID into production. The old human/tenant/service selectors and read-only authorization database URL are no longer consumed by the active Gateway.
+**Historical checkpoint (superseded):** at this point in the implementation, production identity provisioning and production memory validation had not yet been performed. They were subsequently completed; the production identity passed its read-only check and the guarded production memory smoke passed. The private UUID remains outside repository documentation.
 
 ### Native item replacement: validated
 
@@ -125,7 +125,7 @@ The exact-item deletion log included two warnings worth retaining as observation
 - `remember()` remains the add operation. Corrections to an existing source item use Cognee's native `update()`; deletion uses native `forget()`.
 - The user has chosen not to pursue further artificial failure injection. The two controlled failure/retry checks remain documented as historical evidence, not as a requirement to exhaustively test Cognee's internal failure modes. Add a new safeguard or test only when an actual issue is observed or a concrete contract requires it.
 - On a real uncertain mutation outcome, Alice must report the error and inspect native state before retrying; it must not replay a mutation blindly.
-- No production server, database, or personal-memory state has been changed. The Gateway runtime remains inactive; production identity/storage configuration and activation require a separate explicit deployment decision.
+- **Historical checkpoint (superseded):** production identity/storage configuration and Gateway activation were still pending when this section was first written. The operator later provisioned and verified the production identity, completed the guarded production persistence smoke, and deployed Alice Core. See the linked final records.
 
 
 ## 6. Final identity/bootstrap simplification pass
@@ -135,5 +135,10 @@ The exact-item deletion log included two warnings worth retaining as observation
 - The identity loader now rejects a Cognee user with a parent or an `admin` role, in addition to the existing active/non-superuser/exact-UUID checks.
 - `configure_native_cognee()` now fails closed unless the relational provider is PostgreSQL, backend access control is explicitly enabled, automatic migrations are explicitly disabled, and the native LadybugDB/LanceDB configuration and separate storage roots match.
 - The first dataset remains Cognee-native: the first `remember()` allows Cognee to create it. Cognee 1.6.11 grants read/write/delete/share to the creator by default; Alice exposes no sharing or ACL mutation tools. No custom ACL manager was added.
-- Production identity creation, schema migration, storage-directory creation, memory writes and Gateway activation have not been performed. The new procedure requires an explicit operator action and a separate activation decision.
-- The user must run the updated focused Gateway tests and the provisioning command's read-only check after reviewing the new environment requirements. The assistant did not run tests.
+- **Historical checkpoint (superseded):** identity creation and production memory validation were still pending at the time. They have since completed successfully; the guarded smoke removed its exact temporary dataset and verified absence. Schema migrations and infrastructure administration remain operator-controlled.
+- The user subsequently ran the focused Gateway/configuration suite (24 tests, all passed), completed the disposable and guarded production memory checks, and verified the deployed service startup. The assistant does not claim to have executed those tests.
+
+
+## Final phase status — 2026-12-05
+
+The historical intermediate states in this audit are superseded. The final single-user Cognee integration is implemented and validated for its defined scope: remember, recall, dataset listing, source-item listing/reading, native update, exact-item forget and dataset forget. The 24-test targeted Gateway/configuration suite passed; disposable integration and controlled update/failure-retry checks passed; the guarded production persistence smoke passed across two fresh Python processes; and the deployed systemd service loaded the configured identity and native settings. The memory phase is closed. Remaining backup/restore, monitoring and retrieval-quality work is operational hardening, not unfinished memory implementation.
