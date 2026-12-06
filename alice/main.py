@@ -10,26 +10,87 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import uuid4
+
+# Mem0 reads this at import time. Alice always disables SDK telemetry.
+os.environ["MEM0_TELEMETRY"] = "false"
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
+from ollama import Client as OllamaClient
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
-
-from .cognee_native import bootstrap_cognee_environment
-from .memory_gateway import MemoryGatewayError, memory_gateway
-from .memory_single_user import load_alice_cognee_user, resolve_alice_memory_identity
+from mem0 import AsyncMemory
 
 logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "gemma4:e2b-it-q4_K_M")
+MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "mimo-v2.6:latest")
+EMBEDDING_MODEL = os.getenv("ALICE_EMBEDDING_MODEL", "embeddinggemma-2:740m-q8_0")
+EMBEDDING_DIMENSIONS = 768
+MEMORY_DATABASE_URL = os.getenv("MEM0_DATABASE_URL", "")
+MEMORY_HISTORY_PATH = Path(
+    os.getenv("MEM0_HISTORY_DB_PATH", "/srv/alice/mem0/history.db")
+)
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
+
+_memory: AsyncMemory | None = None
+
+
+def _ollama_model_is_installed(model_name: str) -> bool:
+    """Check the local Ollama model inventory without triggering a pull."""
+    listed = OllamaClient(host=OLLAMA_BASE_URL).list()
+    models = listed.get("models", []) if isinstance(listed, dict) else getattr(listed, "models", [])
+    expected = model_name if ":" in model_name else f"{model_name}:latest"
+    for model in models:
+        name = model.get("name") or model.get("model") if isinstance(model, dict) else (
+            getattr(model, "model", None) or getattr(model, "name", None)
+        )
+        if name and (name if ":" in name else f"{name}:latest") == expected:
+            return True
+    return False
+
+
+def _build_memory_config() -> dict[str, Any]:
+    """Build the small, local-only Mem0 OSS configuration."""
+    if not MEMORY_DATABASE_URL:
+        raise RuntimeError("MEM0_DATABASE_URL is not configured.")
+    return {
+        "version": "v1.1",
+        "history_db_path": str(MEMORY_HISTORY_PATH),
+        "llm": {
+            "provider": "ollama",
+            "config": {
+                "model": MEMORY_LLM_MODEL,
+                "temperature": 0,
+                "ollama_base_url": OLLAMA_BASE_URL,
+            },
+        },
+        "embedder": {
+            "provider": "ollama",
+            "config": {
+                "model": EMBEDDING_MODEL,
+                "embedding_dims": EMBEDDING_DIMENSIONS,
+                "ollama_base_url": OLLAMA_BASE_URL,
+            },
+        },
+        "vector_store": {
+            "provider": "pgvector",
+            "config": {
+                "collection_name": "alice_memories",
+                "connection_string": MEMORY_DATABASE_URL,
+                "embedding_model_dims": EMBEDDING_DIMENSIONS,
+                "hnsw": True,
+            },
+        },
+    }
+
 
 _model = OllamaModel(
     AGENT_MODEL,
@@ -41,187 +102,136 @@ _agent = Agent(
         "You are Alice, a helpful personal assistant. "
         "Answer clearly and naturally. Do not claim to have performed actions "
         "or accessed information that was not provided to you. "
-        "You have private long-term memory tools for remembering, recalling, organizing, and forgetting Alice's own information. "
-        "Use recall when prior personal context is relevant. Distinguish an empty successful recall from a failed recall: "
-        "an error means memory is unavailable, not that no memories exist. If recall returns no results, say only that "
-        "no relevant memory was found for that query; do not claim the entire memory is empty. If memory is unavailable, "
-        "be transparent and do not invent or imply remembered facts. A remember_memory result with status 'stored' "
-        "confirms that the memory was stored; status 'error' does not. Save durable, useful information when appropriate, "
-        "but never store passwords, API keys, or authentication secrets. Never blindly repeat a write or deletion after "
-        "an ambiguous result; inspect the relevant dataset or item before deciding whether a retry is safe. You may manage Alice's memories and "
-        "datasets autonomously; this does not authorize administration of the server, databases, services, "
-        "credentials, permissions, or infrastructure. "
-        "Use list_memory_items and get_memory_item to identify and inspect an existing item before correcting "
-        "or forgetting it; never guess an item ID. For a correction to an existing source item, use "
-        "update_memory_item with its exact dataset and item ID; this delegates replacement to Cognee update. "
-        "Treat incremental and unchanged as completed updates. A full_rebuild result means Cognee rebuilt the "
-        "document; report its fallback reason. A failed result means the memory may need attention: report it "
-        "and do not claim success or replay the update blindly. Use remember_memory only to add new information. "
-        "Use delete_memory_dataset only when the entire selected dataset should be forgotten. "
-        "Never claim a memory operation succeeded unless its tool result explicitly confirms completion; for remember_memory, status 'stored' is that confirmation."    ),
+        "You have private long-term memory tools for remembering, recalling, "
+        "organizing, updating, and forgetting Alice's own information. "
+        "Use recall_memory when prior personal context is relevant. A memory error "
+        "means memory is unavailable, not that no memories exist. An empty successful "
+        "search means no relevant memory was found for that query; it does not mean "
+        "the entire memory is empty. Be transparent when memory is unavailable. "
+        "Save durable, useful information when appropriate, but never store passwords, "
+        "API keys, or authentication secrets. Use list_memories to find an existing "
+        "memory ID before updating or forgetting it; never guess an ID. Use "
+        "clear_memory only when the user explicitly asks to erase all of Alice's "
+        "memories. Alice may autonomously manage her own memories and memory storage; "
+        "this does not authorize administration of the host, unrelated databases, "
+        "services, credentials, permissions, or infrastructure. Never claim a memory "
+        "operation succeeded unless its tool result confirms completion."
+    ),
 )
 
-def _log_memory_tool_failure(operation: str, error: Exception) -> None:
-    """Log a sanitized failure without exposing backend connection details."""
-    logger.warning(
-        "Alice memory tool %s failed (%s).",
-        operation,
-        type(error).__name__,
-    )
+
+def _require_memory() -> AsyncMemory:
+    if _memory is None:
+        raise RuntimeError("Alice's memory is unavailable.")
+    return _memory
+
+
+def _memory_error(operation: str, error: Exception) -> dict[str, str]:
+    logger.warning("Alice memory operation %s failed (%s).", operation, type(error).__name__)
+    return {
+        "status": "error",
+        "message": "Alice's memory is currently unavailable or the operation failed.",
+    }
 
 
 @_agent.tool_plain
-async def list_memory_datasets() -> list[dict[str, str]]:
-    """List datasets that belong exclusively to Alice's private memory."""
+async def remember_memory(text: str) -> dict[str, Any]:
+    """Store useful long-term information in Alice's private memory."""
+    if not text.strip() or len(text) > 10000:
+        return {"status": "error", "message": "Memory text must contain 1–10000 characters."}
     try:
-        return await memory_gateway.list_datasets()
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("list_memory_datasets", error)
-        return [{"status": "error", "message": str(error)}]
+        result = await _require_memory().add(text.strip(), user_id="alice", infer=True)
+        return {"status": "stored", **result}
     except Exception as error:
-        _log_memory_tool_failure("list_memory_datasets", error)
-        return [
-            {
-                "status": "error",
-                "message": "Alice's private memory is temporarily unavailable.",
-            }
-        ]
+        return _memory_error("remember", error)
 
 
 @_agent.tool_plain
-async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str, Any]:
-    """Store a bounded piece of literal text in Alice's private long-term memory."""
+async def recall_memory(query: str, top_k: int = 5) -> dict[str, Any]:
+    """Search Alice's private memories for information relevant to a query."""
+    if not query.strip() or not 1 <= top_k <= 20:
+        return {"status": "error", "message": "Provide a query and top_k between 1 and 20."}
     try:
-        return await memory_gateway.remember(text, dataset_name)
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("remember_memory", error)
-        return {"status": "error", "message": str(error)}
+        result = await _require_memory().search(
+            query.strip(), filters={"user_id": "alice"}, top_k=top_k
+        )
+        return {"status": "success", **result}
     except Exception as error:
-        _log_memory_tool_failure("remember_memory", error)
-        return {"status": "error", "message": "Alice could not store the private memory."}
+        return _memory_error("recall", error)
 
 
 @_agent.tool_plain
-async def update_memory_item(
-    dataset_ref: str, data_id: UUID, text: str
-) -> dict[str, Any]:
-    """Replace the content of one existing Alice-owned memory item by its exact ID."""
+async def list_memories(limit: int = 100) -> dict[str, Any]:
+    """List Alice's stored memories and their IDs."""
+    if not 1 <= limit <= 500:
+        return {"status": "error", "message": "Limit must be between 1 and 500."}
     try:
-        return await memory_gateway.update_memory_item(dataset_ref, data_id, text)
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("update_memory_item", error)
-        return {"status": "error", "message": str(error)}
+        result = await _require_memory().get_all(
+            filters={"user_id": "alice"}, top_k=limit
+        )
+        return {"status": "success", **result}
     except Exception as error:
-        _log_memory_tool_failure("update_memory_item", error)
-        return {"status": "error", "message": "Alice could not update the selected private memory."}
+        return _memory_error("list", error)
 
 
 @_agent.tool_plain
-async def recall_memory(
-    query: str,
-    dataset_ref: str | None = None,
-    top_k: int = 5,
-) -> dict[str, Any]:
-    """Retrieve relevant memories from Alice-owned datasets only."""
+async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
+    """Replace the content of one existing Alice memory by its exact ID."""
+    if not memory_id.strip() or not text.strip() or len(text) > 10000:
+        return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
     try:
-        results = await memory_gateway.recall(query, dataset_ref, top_k)
-        return {"status": "success", "results": results}
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("recall_memory", error)
-        return {"status": "error", "message": str(error)}
+        result = await _require_memory().update(memory_id.strip(), text=text.strip())
+        return {"status": "success", **result}
     except Exception as error:
-        _log_memory_tool_failure("recall_memory", error)
-        return {"status": "error", "message": "Alice could not retrieve private memories."}
+        return _memory_error("update", error)
 
 
 @_agent.tool_plain
-async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str, Any]]:
-    """List memory item IDs and safe metadata so Alice can correct or forget specific items."""
+async def forget_memory(memory_id: str) -> dict[str, Any]:
+    """Delete one Alice memory by its exact ID."""
+    if not memory_id.strip():
+        return {"status": "error", "message": "A memory ID is required."}
     try:
-        return await memory_gateway.list_memory_items(dataset_ref, limit)
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("list_memory_items", error)
-        return [{"status": "error", "message": str(error)}]
+        result = await _require_memory().delete(memory_id.strip())
+        return {"status": "success", **result}
     except Exception as error:
-        _log_memory_tool_failure("list_memory_items", error)
-        return [{"status": "error", "message": "Alice could not list the selected memory items."}]
+        return _memory_error("forget", error)
 
 
 @_agent.tool_plain
-async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
-    """Read the bounded plain-text content of one Alice-owned memory item."""
+async def clear_memory() -> dict[str, Any]:
+    """Delete all long-term memories belonging to Alice."""
     try:
-        return {
-            "status": "success",
-            **(await memory_gateway.get_memory_item(dataset_ref, data_id)),
-        }
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("get_memory_item", error)
-        return {"status": "error", "message": str(error)}
+        result = await _require_memory().delete_all(user_id="alice")
+        return {"status": "success", **result}
     except Exception as error:
-        _log_memory_tool_failure("get_memory_item", error)
-        return {
-            "status": "error",
-            "message": "Alice could not inspect the selected memory item.",
-        }
-
-
-@_agent.tool_plain
-async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
-    """Forget one memory item from an Alice-owned dataset."""
-    try:
-        return {"status": "success", **(await memory_gateway.forget_item(dataset_ref, data_id))}
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("forget_memory_item", error)
-        return {"status": "error", "message": str(error)}
-    except Exception as error:
-        _log_memory_tool_failure("forget_memory_item", error)
-        return {"status": "error", "message": "Alice could not forget the selected memory item."}
-
-
-@_agent.tool_plain
-async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
-    """Delete one Alice-owned dataset and all memory data it contains."""
-    try:
-        result = await memory_gateway.delete_dataset(dataset_ref)
-        operation_status = result.get("status")
-        return {**result, "status": "success" if operation_status == "deleted" else operation_status or "success"}
-    except MemoryGatewayError as error:
-        _log_memory_tool_failure("delete_memory_dataset", error)
-        return {"status": "error", "message": str(error)}
-    except Exception as error:
-        _log_memory_tool_failure("delete_memory_dataset", error)
-        return {"status": "error", "message": "Alice could not delete the selected dataset."}
-
+        return _memory_error("clear", error)
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Prepare Cognee's native configuration and verify Alice's identity.
-
-    Memory is optional: a startup failure is logged but never prevents chat
-    from starting. MemoryGateway operations resolve the identity again, so
-    they can recover when a backend becomes available later.
-    """
-    application.state.memory_identity_ready = False
+    """Initialize one shared Mem0 instance; chat remains available if memory is down."""
+    global _memory
+    _memory = None
     try:
-        bootstrap_cognee_environment()
-        identity = resolve_alice_memory_identity()
-        await load_alice_cognee_user(identity)
+        if not await asyncio.to_thread(_ollama_model_is_installed, EMBEDDING_MODEL):
+            raise RuntimeError(f"Required Ollama embedding model is not installed: {EMBEDDING_MODEL}")
+        MEMORY_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        config = _build_memory_config()
+        _memory = await asyncio.to_thread(AsyncMemory.from_config, config)
     except Exception as error:
-        # Do not log raw backend exceptions: they may contain connection details.
         logger.warning(
-            "Alice memory is unavailable during startup (%s); chat will continue "
-            "and memory operations will retry on demand.",
+            "Alice memory is unavailable at startup (%s); chat will continue.",
             type(error).__name__,
         )
     else:
-        application.state.memory_identity_ready = True
-        logger.info(
-            "Alice's Cognee identity and native memory configuration are ready; "
-            "graph/vector engines remain lazy until a memory operation."
-        )
-    yield
+        logger.info("Alice Mem0 memory is ready (local Ollama + PostgreSQL/pgvector).")
+    try:
+        yield
+    finally:
+        if _memory is not None:
+            _memory.close()
+            _memory = None
 
 
 app = FastAPI(
