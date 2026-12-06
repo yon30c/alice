@@ -63,7 +63,7 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 - Retrieval counts and item-list limits are bounded.
 - Only plain-text source items can be read or updated by the corresponding Gateway operations.
 - File reads require a local file URL, a canonical path under Alice's dedicated data root, no symlink/traversal, valid UTF-8, and a 64 KiB maximum.
-- Cognee exceptions are converted to bounded user-facing errors. Credentials, connection strings and raw exception text are not returned.
+- Cognee exceptions are converted to bounded user-facing errors. Credentials, connection strings and raw exception text are not returned. The agent tool boundary logs the operation and exception class without logging raw backend details; a failed memory call does not fail the chat request.
 - A mutation is reported successful only when Cognee returns a recognized success result. Ambiguous failures are reported; Alice does not blindly replay non-idempotent writes.
 
 ## What Alice deliberately does not implement
