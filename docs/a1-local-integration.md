@@ -77,7 +77,7 @@ uv sync --locked
 
 The `.env` file is ignored by Git. Do not publish it. `uv lock --check` verifies that the committed lockfile matches `pyproject.toml` without rewriting it. If it fails, stop and review the dependency change; do not silently regenerate the lock on the server. Resolve and review lockfile changes separately, then commit them before using `uv sync --locked`.
 
-This installs the declared Cognee 1.6.11 dependency into Alice's project-local `.venv`; it does not install packages globally, use `sudo`, create a Cognee dataset, or connect to PostgreSQL/Neo4j.
+This installs the declared Cognee 1.6.11 dependency into Alice's project-local `.venv`; it does not install packages globally, use `sudo`, create a Cognee dataset, or connect to the database.
 
 ## Verify the installed Cognee package without opening a database
 
@@ -89,7 +89,7 @@ uv run python scripts/verify_cognee_installation.py
 
 This read-only package check verifies the installed Cognee/Ladybug/LanceDB distribution versions against the reviewed pins and confirms that the expected upstream worker files are present in the Cognee distribution. It reads Python package metadata and the wheel's installed file list; it does not import Cognee, start a worker, open a database, create a dataset, contact Ollama, or modify server services.
 
-A successful result confirms package installation only. It does not validate Neo4j/PGVector connectivity, Cognee adapter compatibility, worker execution, memory ingestion, or recall.
+A successful result confirms package installation only. It does not validate database connectivity, runtime adapter behavior, memory ingestion, or recall.
 
 ### Backend-specific test boundary
 
@@ -125,7 +125,7 @@ The script asks the model to call a Python function with 19 and 23. It records t
 
 ## Cognee memory check — legacy embedded-store procedure
 
-**Do not run this section unchanged on the current host.** It documents the original embedded Ladybug/LanceDB smoke test and is retained as historical setup detail until the script is replaced with a PostgreSQL/PGVector + Neo4j check.
+**Retired historical procedure — do not run.** It documents the original embedded Ladybug/LanceDB smoke test, which lacked an explicit identity and is not the final validated procedure. The final native MemoryGateway smoke runners are documented separately.
 
 The Cognee script loads the repository's `.env` automatically; no `source .env` step is needed. The legacy embedded-store configuration expected:
 
@@ -143,15 +143,11 @@ Cognee's current support matrix does not list the selected Gemma4 tag as a valid
 
 The legacy smoke dataset procedure is retired. The completed disposable and production smoke runners are separately documented and clean up only their exact uniquely named datasets.
 
-## What to send back
+## Historical handoff notes
 
-For the remaining A1 host validation, share:
-- the PydanticAI tool-cycle output and exit code;
-- confirmation that the current PostgreSQL/PGVector and Neo4j services are reachable from the Alice environment;
-- the results of a new purpose-built memory round trip using the current Cognee storage configuration, including the final dataset identity and recall result;
-- confirmation that no cloud inference provider was contacted.
+The original A1 handoff checklist below was superseded by the completed memory phase and final deployment. In particular, no PostgreSQL/PGVector or Neo4j connectivity check is applicable to the selected architecture. Do not repeat the old memory round trip; its final disposable and guarded production results are recorded in [memory phase closure](memory-phase-closure.md) and [production memory smoke](cognee-production-memory-smoke.md).
 
-Redact credentials, database URLs, tokens and other secrets.
+Any remaining PydanticAI tool-cycle check is an independent A1 concern and does not reopen or block the completed Cognee memory phase.
 
 ## A1 completion status
 
