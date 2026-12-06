@@ -99,6 +99,17 @@ Memory is an optional dependency for chat availability, but the application must
 
 The retrieval timeout and total request budget must leave adequate time for Ollama generation under the existing `CHAT_TIMEOUT_SECONDS` contract. Measure actual latency on Debian before selecting final defaults.
 
+### Memory operation timing diagnostics
+
+The MemoryGateway records stage-level elapsed time for successful permanent-memory writes and recalls. The logs contain only operation/outcome labels, bounded counts and elapsed milliseconds:
+
+- `remember`: owner authorization, dataset authorization/resolution, Cognee's native `remember()` pipeline, and total duration.
+- `recall`: owner authorization, dataset authorization/resolution, Cognee's native `recall()` pipeline, result normalization, and total duration.
+
+These measurements distinguish time spent in Alice's authorization/coordination code from time spent inside Cognee. They do not identify the CPU/GPU share of Cognee internals; correlate them with Ollama activity and host-level CPU/GPU metrics during operator-run tests. No query text, memory content, prompt, dataset/item identifier, credential or raw backend exception is logged.
+
+Do not change retrieval algorithms, result limits, database engines, embedding dimensions or concurrency based on timing alone. First compare representative save and recall operations, then optimize only a measured stage while preserving retrieval quality and memory integrity.
+
 ## 7. Streaming parity
 
 Streaming and non-streaming requests must share one preparation function that returns the final prompt plus a sanitized memory outcome.
