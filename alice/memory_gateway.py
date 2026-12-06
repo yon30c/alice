@@ -122,22 +122,26 @@ class MemoryGateway:
         name = _validate_dataset_name(dataset_name)
 
         _, user = await _authorize_owner()
+        # Resolve the existing owner-authorized dataset before calling Cognee.
+        # Cognee 1.6.11 validates dataset_name when it has to resolve/create a
+        # dataset; names such as "Personal Notes" are valid existing names but
+        # fail that validator. Passing the authorized UUID bypasses that
+        # name-based creation path without renaming or duplicating the dataset.
+        dataset_id, resolved_name = await _resolve_authorized_dataset(
+            user, name, "write"
+        )
         stage = "cognee.remember"
         try:
             import cognee
 
             result = await cognee.remember(
                 text,
-                dataset_name=name,
+                dataset_name=resolved_name,
+                dataset_id=dataset_id,
                 run_in_background=False,
                 self_improvement=False,
                 raise_on_error=True,
                 user=user,
-            )
-
-            stage = "resolve_authorized_dataset"
-            dataset_id, resolved_name = await _resolve_authorized_dataset(
-                user, name, "read"
             )
             result_items = getattr(result, "items", []) or []
             item_ids = [
