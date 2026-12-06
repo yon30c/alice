@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "gemma4:e2b-it-q4_K_M")
+AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "mimo-v2.6:latest")
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 
 _model = OllamaModel(
