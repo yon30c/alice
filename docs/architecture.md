@@ -18,13 +18,13 @@ A FastAPI application exposing the chat API and internal service boundaries. Ali
 
 PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The model is not an authority for permissions.
 
-### Memory gateway and conversation orchestrator
+### Native Cognee integration and conversation orchestrator
 
-**Implementation status:** the Cognee engine and owner-scoped MemoryGateway are complete and validated. Source review subsequently identified a separate conversation-integration gap: Alice Core did not automatically retrieve memories before model generation. The Memory Orchestrator is now implemented as a thin conversation-boundary coordinator; operator validation is pending and does not reopen the completed Cognee phase. See [memory phase closure](memory-phase-closure.md) and [Memory Orchestrator design](memory-orchestrator-design.md).
+**Implementation status:** the Cognee engine and owner-scoped native integration are complete and validated. Source review subsequently identified a separate conversation-integration gap: Alice Core did not automatically retrieve memories before model generation. The Memory Orchestrator is now implemented as a thin conversation-boundary coordinator; operator validation is pending and does not reopen the completed Cognee phase. See [memory phase closure](memory-phase-closure.md) and [Memory Orchestrator design](memory-orchestrator-design.md).
 
-The Orchestrator coordinates when the existing MemoryGateway is called and how bounded results are supplied to the agent. It does not duplicate Cognee extraction, indexing, graph/vector retrieval internals, storage, authorization or lifecycle. Both streaming and non-streaming requests must use the same preparation path. Retrieval failure degrades to ordinary chat but remains distinguishable from a successful empty result. Retrieved content is bounded and treated as untrusted reference data, never as instructions.
+The Orchestrator coordinates bounded pre-generation recall through `CogneeMemory`, which invokes Cognee's native Python APIs directly. It does not duplicate Cognee extraction, indexing, graph/vector retrieval internals, storage or lifecycle. The native integration resolves Alice's fixed Cognee identity and authorized datasets through Cognee before each operation. Both streaming and non-streaming requests use the same preparation path. Retrieval failure degrades to ordinary chat but remains distinguishable from a successful empty result. Retrieved content is bounded and treated as untrusted reference data, never as instructions.
 
-Cognee provides Alice's long-term personal memory and retrieval. SQLite stores Alice-owned conversation/session state, approval state and other transactional metadata. PostgreSQL 17 is Cognee's relational metadata store; LadybugDB 0.22.3 and LanceDB 0.39.0 are its graph and vector backends. The thin MemoryGateway isolates the rest of Alice from Cognee-specific APIs and schemas.
+Cognee provides Alice's long-term personal memory and retrieval. SQLite stores Alice-owned conversation/session state, approval state and other transactional metadata. PostgreSQL 17 is Cognee's relational metadata store; LadybugDB 0.22.3 and LanceDB 0.39.0 are its graph and vector backends. Alice's `CogneeMemory` module is the narrow integration point for Cognee-specific APIs and schemas. The previous `memory_gateway.py` implementation is retained in the repository for reference but is not used by Alice's active runtime.
 
 A1 pins Cognee and configures both of its model providers explicitly:
 - LLM: Ollama, selected Gemma4 tag, base endpoint `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
@@ -42,7 +42,7 @@ Memory classes to support incrementally:
 
 Memory extraction/consolidation should not block the primary chat response. A failed memory subsystem must degrade gracefully and must not silently fabricate successful writes.
 
-**Authorization boundary:** Alice uses one trusted, server-configured Cognee user UUID. The model and HTTP request cannot choose or override that identity. The Gateway loads the exact active, non-superuser Cognee user and delegates dataset read/write/delete authorization to Cognee's native authorized-dataset API; memory calls always receive that explicit user. Alice may autonomously create, update, organize, recall and delete her own memories and datasets. This authority does not extend to server, database, credential, permission, service or infrastructure administration.
+**Authorization boundary:** Alice uses one trusted, server-configured Cognee user UUID. The model and HTTP request cannot choose or override that identity. The native Cognee integration loads the exact active, non-superuser Cognee user and delegates dataset read/write/delete authorization to Cognee's native authorized-dataset API; memory calls always receive that explicit user. Alice may autonomously create, update, organize, recall and delete her own memories and datasets. This authority does not extend to server, database, credential, permission, service or infrastructure administration.
 
 Cognee HTTP API keys are unnecessary for the initial in-process Python integration: Alice loads the service User explicitly. If a split-process HTTP topology is introduced later, API-key hashing must be enabled (`HASH_API_KEY=true`) and the key must be handled as a secret. Never expose Cognee's optional-auth default-user fallback.
 
@@ -62,7 +62,7 @@ A project-owned boundary that evaluates every tool invocation independently of m
 
 1. The single owner accesses Open WebUI; Open WebUI sends a chat request to Alice Core using its configured Alice Bearer credential.
 2. Alice Core validates the Bearer credential and binds the request to the server-configured owner identity; no client-supplied identity fields are trusted.
-3. Memory Orchestrator builds a bounded retrieval query from the current turn and recent request context, then calls MemoryGateway before generation.
+3. Memory Orchestrator builds a bounded retrieval query from the current turn and recent request context, then calls the native Cognee integration before generation.
 4. Successful bounded results are added as untrusted reference context; empty and unavailable outcomes remain distinct.
 5. PydanticAI runs the agent using the configured Ollama model.
 6. A proposed tool call is normalized and sent to Policy Gateway.
@@ -76,8 +76,8 @@ A project-owned boundary that evaluates every tool invocation independently of m
 Keep these boundaries explicit even if early implementations are small:
 
 - `LLMGateway`: model requests, streaming and provider health.
-- `MemoryGateway`: the sole application boundary for bounded personal-memory operations. It binds Alice's Cognee identity, delegates native authorization and exposes remember, recall, item inspection, update and forget operations.
-- `MemoryOrchestrator`: the conversation-boundary coordinator that performs bounded pre-generation recall through MemoryGateway and safely adds retrieved reference data to the prompt. It must not access Cognee or storage backends directly.
+- `CogneeMemory`: the application integration for bounded personal-memory operations. It binds Alice's Cognee identity, delegates dataset authorization to Cognee, and exposes remember, recall, item inspection, update and forget operations. The legacy `MemoryGateway` module is not part of the active runtime.
+- `MemoryOrchestrator`: the conversation-boundary coordinator that performs bounded pre-generation recall through `CogneeMemory` and safely adds retrieved reference data to the prompt. It must not access Cognee or storage backends directly.
 - `ToolRegistry`: discover and describe tools and provenance.
 - `ToolExecutor`: execute an already-authorized invocation.
 - `PolicyEngine`: evaluate a proposed operation.
