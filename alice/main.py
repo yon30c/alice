@@ -49,9 +49,10 @@ def _ollama_model_is_installed(model_name: str) -> bool:
     models = listed.get("models", []) if isinstance(listed, dict) else getattr(listed, "models", [])
     expected = model_name if ":" in model_name else f"{model_name}:latest"
     for model in models:
-        name = model.get("name") or model.get("model") if isinstance(model, dict) else (
-            getattr(model, "model", None) or getattr(model, "name", None)
-        )
+        if isinstance(model, dict):
+            name = model.get("name") or model.get("model")
+        else:
+            name = getattr(model, "model", None) or getattr(model, "name", None)
         if name and (name if ":" in name else f"{name}:latest") == expected:
             return True
     return False
