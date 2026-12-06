@@ -1,6 +1,6 @@
 # Native Cognee integration — first gate
 
-**Status:** native configuration and exact identity validation are integrated into FastAPI lifespan and the single-user Gateway. Startup failure is non-fatal; production service deployment and memory operations have not been activated.
+**Status:** COMPLETED. Native configuration and exact identity validation are integrated into FastAPI lifespan and the single-user Gateway. Disposable integration checks and guarded production memory/persistence validation passed; the deployed Alice systemd service initialized the same identity and native configuration successfully. See [memory phase closure](memory-phase-closure.md) and [production deployment record](production-deployment-record.md).
 
 ## Purpose
 
@@ -75,6 +75,6 @@ Before running, create `cognee.env` at the shown path with the isolated settings
 
 This first gate only imports Cognee and verifies effective in-process configuration. It does not connect to PostgreSQL, initialize schemas, create users/datasets, create graph/vector engines, call Ollama, or read/write memory.
 
-This configuration-only check was an initial gate. The user subsequently completed the functional disposable-database checks for native `remember()`, `recall()`, `forget()`, Gateway item listing/reading/deletion, native `update()` (incremental and full rebuild), and Gateway update behavior. See the [simplification audit](cognee-integration-simplification-audit.md) for the exact scope and limitations. The production Gateway remains inactive pending a separate deployment decision.
+This configuration-only check was an initial gate. The user subsequently completed the functional disposable-database checks for native `remember()`, `recall()`, `forget()`, Gateway item listing/reading/deletion, native `update()` (incremental and full rebuild), and Gateway update behavior. See the [simplification audit](cognee-integration-simplification-audit.md) for the exact scope and limitations. The functional memory phase and guarded production validation are complete. Alice Core has since been deployed; the service deployment is documented in [the production deployment record](production-deployment-record.md).
 
-No tests were run while preparing this change.
+This document records the original configuration gate; subsequent user-run tests and runtime checks are recorded in the linked phase-closure and production-validation documents.
