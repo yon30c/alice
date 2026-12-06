@@ -317,14 +317,11 @@ class MemoryGateway:
                 return []
 
             import cognee
-            from cognee.modules.search.types import SearchType
-
             results = await cognee.recall(
                 query.strip(),
-                query_type=SearchType.GRAPH_COMPLETION,
                 dataset_ids=dataset_ids,
                 top_k=top_k,
-                auto_route=False,
+                auto_route=True,
                 scope=["graph"],
                 session_id=None,
                 record_context_usage=False,
