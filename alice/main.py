@@ -311,7 +311,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-_memory_orchestrator = MemoryOrchestrator(memory_gateway)
+_memory_orchestrator = MemoryOrchestrator(cognee_memory)
 
 
 app = FastAPI(
