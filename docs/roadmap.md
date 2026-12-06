@@ -74,6 +74,21 @@ This remaining session-state item is not an open task in the completed Cognee lo
 
 See [Memory Orchestrator design](memory-orchestrator-design.md). This work integrates the completed memory system; it does not reopen or replace the Cognee implementation phase.
 
+## A3.3 — Model-directed memory lifecycle
+
+**Status: IMPLEMENTATION COMMITTED; operator validation pending.**
+
+- [x] Confirm that all personal-memory operations are already exposed as model-invoked PydanticAI tools.
+- [x] Explicitly assign semantic decisions about remembering, updating, retaining and forgetting to the model.
+- [x] Clarify durable-value guidance, explicit user intent, duplicate avoidance and correction/forgetting workflows in agent instructions.
+- [x] Improve memory-tool descriptions so the model uses exact item and dataset references and inspects existing items before mutation.
+- [x] Document that no application-side candidate extractor or automatic post-turn memory capture is permitted.
+- [ ] Validate model decisions through conversational scenarios on Debian, including remember, no-op, duplicate avoidance, correction and explicit forgetting.
+
+The model owns memory-content decisions. Memory tools execute those decisions; MemoryGateway enforces technical ownership and bounds; Cognee stores and retrieves; the Memory Orchestrator only performs pre-generation recall. Ordinary personal-memory operations remain autonomous and do not require administrative approval. Server, database, credential, permission and infrastructure operations remain operator-controlled.
+
+See [Memory Orchestrator design](memory-orchestrator-design.md), section 8.
+
 ## A4 — Tool subsystem
 
 - [ ] Typed ToolRegistry and provenance metadata.
