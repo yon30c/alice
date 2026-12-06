@@ -1,5 +1,7 @@
 # Cognee 1.6.11 installation and verification
 
+**Current status:** the installation and compatibility gates described here have since been completed. Alice's validated memory backends are LadybugDB 0.22.3 and LanceDB 0.39.0; PostgreSQL 17 stores Cognee relational metadata. The i7-3770-compatible LanceDB/Pylance builds and native Cognee memory flow passed user-run validation. See [memory phase closure](memory-phase-closure.md).
+
 **Purpose:** install the project's already-locked Cognee dependency into Alice's local Python environment and verify package contents without opening any database.
 
 ## Dependency source of truth
@@ -52,12 +54,18 @@ That downloads the exact wheel into ignored `.artifacts/cognee/`, verifies its e
 
 None of these checks proves database connectivity, schema compatibility, adapter correctness, memory persistence, or recall.
 
-## 4. Backend and CPU safety boundary
+## 4. Validated backend and CPU compatibility
 
-The current host's intended Cognee backend is Neo4j + PostgreSQL/PGVector. First runtime integration must use that configured backend, a trusted service identity, and an explicitly authorized disposable dataset through MemoryGateway. The retired legacy embedded smoke script must remain disabled because it bypasses the current identity and storage contract.
+The final selected Cognee stack is:
 
-The Alice-owned Ladybug/LanceDB workers are a separate embedded-backend implementation. The host CPU is Intel i7-3770 and lacks AVX2; the standard LanceDB wheel is already known to crash on this CPU with an invalid-opcode failure. Package installation and metadata inspection are safe to perform, but do not import or execute LanceDB on this host until a compatible runtime build is separately verified. Do not substitute versions outside the lockfile.
+- Cognee 1.6.11;
+- PostgreSQL 17 for relational metadata and the configured Alice identity;
+- LadybugDB 0.22.3 for graph storage;
+- LanceDB 0.39.0 with Pylance 12.0.0 for vector storage;
+- local Ollama for LLM and embedding inference.
 
-## 5. Next integration gate
+Neo4j and PGVector are not selected memory backends. The standard prebuilt Lance binary was not suitable for the Intel i7-3770, so the pinned LanceDB and Pylance components were built with a compatible CPU baseline and validated by the user. Native Cognee and MemoryGateway integration, including production persistence across two fresh Python processes, subsequently passed. Do not follow the earlier Neo4j/PGVector or “wait for CPU validation” instructions in superseded project notes.
 
-After the user provides successful package-verification output, continue with a read-only Cognee backend preflight against the existing Neo4j and PostgreSQL/PGVector configuration. It must verify the exact service identity, tenant, dataset and ACL before opening any Cognee context. Only after that preflight should a separate disposable-dataset provisioning and round-trip procedure be prepared. Do not use the legacy smoke script, implicit default user, global prune, or an unscoped dataset selector.
+## 5. Completed integration gate
+
+The package, CPU compatibility, native configuration, disposable Gateway operations, production identity and guarded production persistence checks are complete. Do not repeat production-write smoke checks as routine installation steps. The historical install commands above remain useful when reconstructing the locked environment; they are not an outstanding acceptance gate.
