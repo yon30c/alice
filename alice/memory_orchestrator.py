@@ -22,7 +22,7 @@ MEMORY_RESULT_MAX_CHARS = 1600
 RECENT_MESSAGE_WINDOW = 4
 
 
-class MemoryRecallGateway(Protocol):
+class MemoryRecallProvider(Protocol):
     async def recall(
         self, query: str, dataset_ref: str | None = None, top_k: int = 5
     ) -> list[dict[str, Any]]:
@@ -111,9 +111,9 @@ def _serialize_results(results: list[dict[str, Any]]) -> str:
 
 
 class MemoryOrchestrator:
-    """Coordinate bounded pre-generation recall through the existing Gateway."""
+    """Coordinate bounded pre-generation recall through the native Cognee integration."""
 
-    def __init__(self, gateway: MemoryRecallGateway) -> None:
+    def __init__(self, gateway: MemoryRecallProvider) -> None:
         self._gateway = gateway
 
     async def prepare(
@@ -139,7 +139,7 @@ class MemoryOrchestrator:
             if not isinstance(results, list) or any(
                 not isinstance(item, dict) for item in results
             ):
-                raise TypeError("MemoryGateway returned an invalid result shape.")
+                raise TypeError("MemoryCognee returned an invalid result shape.")
         except asyncio.CancelledError:
             raise
         except Exception as error:
