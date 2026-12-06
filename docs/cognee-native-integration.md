@@ -1,6 +1,6 @@
 # Native Cognee integration — first gate
 
-**Status:** native configuration is integrated into the single-user Gateway identity loader; disposable native memory and Gateway operations have been validated. Production runtime remains inactive.
+**Status:** native configuration and exact identity validation are integrated into FastAPI lifespan and the single-user Gateway. Startup failure is non-fatal; production service deployment and memory operations have not been activated.
 
 ## Purpose
 
@@ -20,6 +20,18 @@ The selected storage remains:
 - `scripts/cognee_native_config_smoke.py` exercises that configuration in a disposable environment.
 - The configuration helper now fails closed unless PostgreSQL relational metadata is selected, backend access control is explicitly enabled, and Cognee automatic migrations are explicitly disabled.
 - The helper is called by `load_alice_cognee_user()` before the exact configured Cognee user is loaded. The Gateway then delegates dataset authorization and memory operations to Cognee's native APIs.
+
+## FastAPI startup behavior
+
+FastAPI's lifespan performs a read-only startup check:
+
+1. Resolve the configured Alice Cognee UUID and validate the existing, separate local storage roots.
+2. Apply and verify Cognee's native LadybugDB/LanceDB configuration through the public API.
+3. Load the exact configured Cognee user by UUID and verify its reserved email and non-privileged state.
+
+The check does not create a Cognee user, dataset, source item or memory, and it does not run migrations. It does not eagerly create graph/vector engines; those remain lazy until a memory operation. If Cognee configuration or the relational identity lookup is unavailable, Alice logs a sanitized warning and continues starting the chat API. The Gateway resolves and verifies the identity again on each operation, so it can recover after a temporary backend outage without an Alice restart. The startup flag is diagnostic only and does not disable or authorize memory tools.
+
+Set `COGNEE_ENV_FILE` in the Alice process environment to the absolute path of the protected Cognee environment file before starting Uvicorn. It must be the same file used by the Gateway; Cognee does not merge it with another `.env`.
 
 ## Run the configuration-only gate
 
