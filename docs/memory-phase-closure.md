@@ -1,6 +1,6 @@
 # Memory phase closure
 
-**Status:** functionally complete and production-memory validation passed. The Gateway has not been deployed or activated.
+**Status:** memory phase functionally complete and production-memory validation passed. Alice Core was subsequently deployed as a systemd service; see [the production deployment record](production-deployment-record.md).
 
 ## Scope delivered
 
@@ -48,8 +48,8 @@ The production smoke did not run migrations, modify pre-existing datasets, chang
 
 - The production smoke used the Unix account that executed it. It does not validate the future systemd service account or its effective filesystem permissions.
 - Graph recall was verified; this is not a comprehensive benchmark of vector retrieval, hybrid retrieval quality, or all embedding/query combinations.
-- The Gateway service has not been deployed or activated.
-- No production systemd unit has been installed or started as part of this phase closure.
+- The memory smoke itself did not validate the systemd execution context. The subsequent service deployment separately confirmed that systemd can load the same configured Cognee identity and native configuration.
+- The service deployment and chat-path checks are recorded separately in [the production deployment record](production-deployment-record.md).
 
 These are deployment and retrieval-quality boundaries, not reasons to reopen the completed memory implementation phase.
 
@@ -57,4 +57,4 @@ These are deployment and retrieval-quality boundaries, not reasons to reopen the
 
 The memory implementation and its guarded production persistence check are complete. No further memory audit, test repetition, retrieval-strategy experiment, or feature expansion is planned for this phase.
 
-Subsequent work belongs to production preparation: deployment configuration, service identity and permissions, startup/shutdown behavior, logs, recovery instructions, and operator documentation. Applying configuration to the Debian host and activating the Gateway are separate final steps and require explicit operator authorization.
+The memory implementation phase remains closed. The subsequent initial Gateway deployment is complete. Remaining work belongs to operational hardening (coordinated backup/restore, monitoring, and retrieval-quality evaluation), not reopening the memory implementation.
