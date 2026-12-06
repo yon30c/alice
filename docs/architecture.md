@@ -12,21 +12,21 @@ Provides the browser interface, chat experience and user-facing model selection.
 
 ### Alice Core
 
-A FastAPI application exposing the chat API and internal service boundaries. It owns session coordination, request context, and the lifecycle of agent runs.
+A FastAPI application exposing the chat API and internal service boundaries. Alice v0.1 is single-owner: its configured Bearer API key authenticates the one owner, and the server maps that credential to a fixed owner identity. Open WebUI's browser login is not forwarded as a trusted per-user identity. Alice does not accept identity, tenant, service-user or dataset selectors from HTTP request fields or model output. Multi-user sessions are deferred.
 
 ### Agent and model gateway
 
-PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The A1 integration uses Ollama's OpenAI-compatible `/v1` endpoint through PydanticAI's Ollama provider. The model is not an authority for permissions.
+PydanticAI coordinates model calls and typed tool invocation. The LLM gateway talks to the existing local Ollama service using the selected agent model `gemma4:e2b-it-q4_K_M`. The model is not an authority for permissions.
 
 ### Memory gateway
 
-Cognee provides long-term knowledge and retrieval. SQLite stores Alice-owned conversation/session state, approval state and other transactional metadata. The gateway isolates the rest of Alice from Cognee-specific APIs and schemas.
+Cognee provides Alice's long-term personal memory and retrieval. SQLite stores Alice-owned conversation/session state, approval state and other transactional metadata. PostgreSQL may serve as Cognee's relational metadata store; LadybugDB and LanceDB remain its graph and vector backends. The thin MemoryGateway isolates the rest of Alice from Cognee-specific APIs and schemas.
 
 A1 pins Cognee and configures both of its model providers explicitly:
 - LLM: Ollama, selected Gemma4 tag, base endpoint `http://127.0.0.1:11434` (no `/v1` suffix for Cognee's default native structured-output backend).
 - Embeddings: Ollama, selected EmbeddingGemma tag, native endpoint `http://127.0.0.1:11434/api/embed`.
 - Embedding dimensions: `768` is the documented native output for EmbeddingGemma 2; the existing host metadata's `embedding_length: 512` is not by itself the final API vector length. A1 measures the live `/api/embed` response and refuses ingestion on a mismatch. If the host returns a different dimension, align configuration to the measured value before using the vector store.
-- Current host-side Cognee storage configuration has progressed beyond the original embedded A1 proposal: PostgreSQL/PGVector (extension 0.8.0) is configured for relational/vector storage, and the local Neo4j image is available for graph storage. Relational migrations reached `3cb1c5e71f26`; this does not prove end-to-end ingestion or retrieval. Do not treat the earlier embedded Ladybug/LanceDB smoke path as the current host configuration.
+- Graph storage: LadybugDB 0.22.3. Vector storage: LanceDB 0.39.0 with its matching Lance/Pylance 12.0.x core. The i7-3770 lacks AVX2. The exact LanceDB 0.39.0 source has been built with the x86-64-v2 baseline and passed user-run import plus basic vector CRUD/search checks in a disposable environment. Cognee also pins the separate native `pylance==12.0.0` package; its published wheel must not be assumed safe, so build and validate the exact Pylance 12.0.0 source with the same baseline before testing Cognee. PGVector is only a contingency if either native component cannot be validated. It requires a PostgreSQL server and the pgvector extension; Alice's current relational metadata store is SQLite, so the shared-PGVector handler is not immediately available. See [LanceDB CPU compatibility investigation](lancedb-cpu-compatibility-investigation.md).
 - Telemetry: `TELEMETRY_DISABLED=1`.
 
 Cognee defaults to OpenAI if a provider is omitted; configuring both local providers prevents an accidental cloud fallback. The selected Gemma4 tag is not listed in Cognee's validated model matrix, so Cognee may emit an advisory warning and structured graph extraction must be verified on the host. This is not authorization to substitute another model.
@@ -38,7 +38,11 @@ Memory classes to support incrementally:
 
 Memory extraction/consolidation should not block the primary chat response. A failed memory subsystem must degrade gracefully and must not silently fabricate successful writes.
 
-**Authorization boundary:** every MemoryGateway operation must supply an explicit Cognee user identity and enforce the intended tenant and dataset scope. A missing identity must fail closed; do not allow Cognee's implicit default-user fallback. Alice's model-facing tools must not expose Cognee user/tenant management, capability grants, ACL grants or ACL revocation. See [Cognee authorization review](cognee-authorization-review.md) for the source-level findings and provisioning constraints.
+**Authorization boundary:** Alice uses one trusted, server-configured Cognee user UUID. The model and HTTP request cannot choose or override that identity. The Gateway loads the exact active, non-superuser Cognee user and delegates dataset read/write/delete authorization to Cognee's native authorized-dataset API; memory calls always receive that explicit user. Alice may autonomously create, update, organize, recall and delete her own memories and datasets. This authority does not extend to server, database, credential, permission, service or infrastructure administration.
+
+Cognee HTTP API keys are unnecessary for the initial in-process Python integration: Alice loads the service User explicitly. If a split-process HTTP topology is introduced later, API-key hashing must be enabled (`HASH_API_KEY=true`) and the key must be handled as a secret. Never expose Cognee's optional-auth default-user fallback.
+
+The model-facing tools do not expose Cognee user management, tenant administration, capability grants or ACL mutation. Dataset creation and deletion are personal-memory operations delegated to Cognee and may be performed autonomously within Alice's own identity. Creating or changing the Cognee user, database, credentials, permissions or infrastructure remains an administrative operation requiring explicit human authorization. The historical bootstrap and authorization documents are design provenance; they do not override this active single-user contract.
 
 ### Tool subsystem
 
@@ -52,8 +56,8 @@ A project-owned boundary that evaluates every tool invocation independently of m
 
 ## Request flow
 
-1. Open WebUI sends a chat request to Alice Core.
-2. Alice Core loads the session and constructs a bounded context.
+1. The single owner accesses Open WebUI; Open WebUI sends a chat request to Alice Core using its configured Alice Bearer credential.
+2. Alice Core validates the Bearer credential and binds the request to the server-configured owner identity; no client-supplied identity fields are trusted.
 3. PydanticAI runs the agent using the configured Ollama model.
 4. A proposed tool call is normalized and sent to Policy Gateway.
 5. Policy either denies it, authorizes it under a pre-existing grant, or creates an approval request.
@@ -66,7 +70,7 @@ A project-owned boundary that evaluates every tool invocation independently of m
 Keep these boundaries explicit even if early implementations are small:
 
 - `LLMGateway`: model requests, streaming and provider health.
-- `MemoryGateway`: ingest, retrieve, consolidate and delete/correct memory.
+- `MemoryGateway`: the sole application boundary for bounded personal-memory operations. It binds Alice's Cognee identity, delegates native authorization and exposes remember, recall, item inspection, update and forget operations.
 - `ToolRegistry`: discover and describe tools and provenance.
 - `ToolExecutor`: execute an already-authorized invocation.
 - `PolicyEngine`: evaluate a proposed operation.
@@ -90,7 +94,7 @@ Internal API areas, to be added only when needed:
 
 Keep source code separate from persistent data. The proposed host data root is `/srv/docker/alice/`, subject to a read-only inspection of the existing host before creating it. Do not assume Docker network names, container DNS names, volume ownership or Ollama reachability; verify these on Debian before writing deployment configuration.
 
-SQLite is the initial transactional store for Alice-owned sessions and approvals. Cognee's relational/vector storage is configured against PostgreSQL/PGVector on the current host, with Neo4j available as the graph backend. Verify the actual Neo4j container/service, database connectivity, persistence paths and restart behavior on Debian before finalizing deployment configuration. Do not add another database service.
+SQLite is the initial transactional store for Alice-owned sessions and approvals. Cognee's relational metadata may use PostgreSQL; graph storage uses LadybugDB 0.22.3 and vector storage uses LanceDB 0.39.0. The user validated the CPU-compatible LanceDB/Pylance builds and the native Cognee memory path in a disposable environment. PGVector is not selected. Do not add another database service or change the selected backends without an explicit architectural decision.
 
 ## Failure behavior
 

@@ -26,10 +26,12 @@ No model downloads or Ollama service changes are part of A1. Cognee may fetch th
 
 ## Dependency pins
 
-The project pins the direct dependencies:
+The project declares these direct dependencies:
 
 - `pydantic-ai-slim[openai]==2.77.0` — PydanticAI's OpenAI-compatible/Ollama provider.
 - `cognee==1.6.11` — local memory engine.
+- `pydantic>=2.10,<3` — direct typed configuration/report models.
+- `psycopg[binary]>=3.2,<4`, `sqlalchemy>=2.0.36,<3` — direct read-only PostgreSQL preflight connection and catalog queries.
 
 The server's i7-3770 predates Haswell and does not support AVX2. The default LanceDB wheel is compiled for Haswell (AVX2 + FMA + F16C), and the observed `_lancedb.abi3.so` invalid-opcode crash confirms that wheel cannot run on this CPU. An initial attempt to replace Cognee's pinned LanceDB 0.39.x with `lancedb-compat==0.41.0` was rejected by uv because its Lance namespace requirements conflict with Cognee 1.6.11's Pylance pin. Do not force incompatible Lance/Pylance versions.
 
@@ -68,11 +70,31 @@ From the cloned Alice repository:
 ```bash
 cd /path/to/alice
 cp .env.example .env
-uv lock
+uv lock --check
 uv sync --locked
 ```
 
-The `.env` file is ignored by Git. Do not publish it. The lock operation creates `uv.lock` from the exact direct pins and the current Python/platform resolution. Commit that generated lockfile after reviewing it.
+The `.env` file is ignored by Git. Do not publish it. `uv lock --check` verifies that the committed lockfile matches `pyproject.toml` without rewriting it. If it fails, stop and review the dependency change; do not silently regenerate the lock on the server. Resolve and review lockfile changes separately, then commit them before using `uv sync --locked`.
+
+This installs the declared Cognee 1.6.11 dependency into Alice's project-local `.venv`; it does not install packages globally, use `sudo`, create a Cognee dataset, or connect to PostgreSQL/Neo4j.
+
+## Verify the installed Cognee package without opening a database
+
+After `uv sync --locked`, run:
+
+```bash
+uv run python scripts/verify_cognee_installation.py
+```
+
+This read-only package check verifies the installed Cognee/Ladybug/LanceDB distribution versions against the reviewed pins and confirms that the expected upstream worker files are present in the Cognee distribution. It reads Python package metadata and the wheel's installed file list; it does not import Cognee, start a worker, open a database, create a dataset, contact Ollama, or modify server services.
+
+A successful result confirms package installation only. It does not validate Neo4j/PGVector connectivity, Cognee adapter compatibility, worker execution, memory ingestion, or recall.
+
+### Backend-specific test boundary
+
+The current host's intended Cognee backend is Neo4j + PostgreSQL/PGVector. Keep the first Cognee integration checks on that configured backend and use an explicitly authorized disposable dataset through MemoryGateway. Do not run the retired embedded-store smoke check.
+
+The Alice-owned Ladybug/LanceDB workers are a separate embedded-backend experiment. The host's Intel i7-3770 lacks AVX2, and the standard LanceDB wheel is already known to fail on this CPU with an invalid-opcode crash. Installing the Python package does not make that runtime compatible. Do not import or execute LanceDB in a test process on this host until a compatible build/runtime has been separately established. The package metadata verifier deliberately avoids importing it.
 
 ## Confirm the embedding output dimension
 
@@ -116,13 +138,7 @@ The Cognee script loads the repository's `.env` automatically; no `source .env` 
 
 Cognee treats an Ollama model tag as a Hugging Face repository identifier when it tries to infer a tokenizer. The explicit `HUGGINGFACE_TOKENIZER` points it to the matching EmbeddingGemma 2 tokenizer instead. Cognee downloads tokenizer metadata from Hugging Face on first use; it does not download model weights or change the Ollama service. The tokenizer is used for chunk-size token counting.
 
-The legacy command was:
-
-```bash
-uv run python -u scripts/a1_cognee_memory_check.py
-```
-
-It targeted embedded Ladybug graph storage and LanceDB vector storage under `ALICE_COGNEE_DATA`. That vector backend cannot run on the current i7-3770 because the published LanceDB wheel executes an unsupported CPU instruction. This is not the configured host backend now.
+The legacy command `uv run python -u scripts/a1_cognee_memory_check.py` is now deliberately disabled. The script selected embedded Ladybug/LanceDB and called `cognee.remember()` / `cognee.recall()` without an explicit Cognee identity, so it could trigger Cognee's implicit default-user fallback. Do not bypass the guard or run the old code. A replacement must go through the MemoryGateway contract in [memory-gateway-contract.md](memory-gateway-contract.md), use an explicit service identity and tenant/dataset scope, and be approved before it provisions a disposable dataset. The old embedded-store procedure is retained here only as historical context.
 
 Cognee's current support matrix does not list the selected Gemma4 tag as a validated graph-extraction model. It may log an advisory warning, and the actual structured extraction/recall must be confirmed on the host. This is not a request to switch or compare models. Do not silently substitute another model.
 
