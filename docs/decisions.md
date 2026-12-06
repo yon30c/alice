@@ -127,7 +127,7 @@ The earlier dual-principal human/service-user, tenant reconciler, read-only pref
 
 ## ADR-014 — Coordinate memory retrieval at the conversation boundary
 
-**Status:** design recorded; implementation pending.
+**Status:** M0 implementation committed; operator validation pending.
 
 **Decision:** add a thin Memory Orchestrator to Alice Core. It must retrieve bounded relevant memories through the existing MemoryGateway before agent generation and provide them as untrusted reference context. Streaming and non-streaming requests share the same preparation path. Successful empty retrieval and unavailable memory remain distinct outcomes.
 
