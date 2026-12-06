@@ -228,7 +228,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             type(error).__name__,
         )
     else:
-        logger.info("Alice Mem0 memory is ready (local Ollama + PostgreSQL/pgvector).")
+        logger.info("Alice Mem0 client initialized; PostgreSQL connectivity is checked on the first memory operation.")
     try:
         yield
     finally:
