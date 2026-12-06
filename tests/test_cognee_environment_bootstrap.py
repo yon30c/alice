@@ -115,7 +115,10 @@ class CogneeBootstrapOrderingTests(unittest.IsolatedAsyncioTestCase):
             return identity
 
         with (
-            patch("alice.memory_gateway.bootstrap_cognee_environment", side_effect=bootstrap) as load_env,
+            patch(
+                "alice.memory_gateway.bootstrap_cognee_environment",
+                side_effect=bootstrap,
+            ) as load_env,
             patch("alice.memory_gateway.resolve_alice_memory_identity", side_effect=resolve),
             patch(
                 "alice.memory_gateway.load_alice_cognee_user",
@@ -144,7 +147,9 @@ class CogneeBootstrapOrderingTests(unittest.IsolatedAsyncioTestCase):
             return identity
 
         with (
-            patch("alice.main.bootstrap_cognee_environment", side_effect=bootstrap) as load_env,
+            patch(
+                "alice.main.bootstrap_cognee_environment", side_effect=bootstrap
+            ) as load_env,
             patch("alice.main.resolve_alice_memory_identity", side_effect=resolve),
             patch("alice.main.load_alice_cognee_user", new=AsyncMock()),
         ):
