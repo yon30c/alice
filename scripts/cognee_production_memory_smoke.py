@@ -152,6 +152,7 @@ def _read_state(path: Path) -> dict:
             or not value["dataset_name"].startswith("alice_prod_validation_")
             or len(value["dataset_name"]) != len("alice_prod_validation_") + 32
             or any(c not in "0123456789abcdef" for c in value["dataset_name"].removeprefix("alice_prod_validation_"))
+            or not isinstance(value.get("claimed"), bool)
         ):
             raise ValueError
         dataset_id = value.get("dataset_id")
@@ -200,6 +201,7 @@ async def _write_phase(gateway, state_path: Path, dataset_name: str) -> None:
     original = ORIGINAL_TEMPLATE.format(marker=marker)
     updated = UPDATED_TEMPLATE.format(marker=marker)
     try:
+        _write_state(state_path, {"dataset_name": dataset_name, "claimed": True})
         stored = await gateway.remember(original, dataset_name)
         if stored.get("status") != "stored" or not stored.get("dataset_id"):
             raise SmokeCheckError("Cognee did not confirm the production memory write.")
@@ -209,6 +211,7 @@ async def _write_phase(gateway, state_path: Path, dataset_name: str) -> None:
             {
                 "dataset_name": dataset_name,
                 "dataset_id": dataset_id,
+                "claimed": True,
                 "original_text": original,
                 "updated_text": updated,
             },
@@ -228,6 +231,8 @@ async def _write_phase(gateway, state_path: Path, dataset_name: str) -> None:
 async def _verify_phase(gateway, state_path: Path) -> None:
     state = _read_state(state_path)
     name = state["dataset_name"]
+    if not state.get("claimed") or not state.get("dataset_id"):
+        raise SmokeCheckError("The validation state does not identify a created dataset.")
     dataset_id = state["dataset_id"]
     try:
         datasets = await gateway.list_datasets()
@@ -294,13 +299,15 @@ async def _verify_phase(gateway, state_path: Path) -> None:
 
 
 async def _cleanup_phase(gateway, state_path: Path, dataset_name: str) -> None:
-    expected_id = None
-    if state_path.is_file():
-        try:
-            expected_id = _read_state(state_path).get("dataset_id")
-        except SmokeCheckError:
-            pass
-    await _cleanup_dataset(gateway, dataset_name, expected_id)
+    if not state_path.is_file():
+        raise SmokeCheckError("The recovery state file is missing; refusing dataset cleanup.")
+    state = _read_state(state_path)
+    if state["dataset_name"] != dataset_name:
+        raise SmokeCheckError("The recovery state does not match the requested dataset name.")
+    if not state["claimed"]:
+        print("PASS: no dataset was created; any pre-existing name collision was left untouched.")
+        return
+    await _cleanup_dataset(gateway, dataset_name, state.get("dataset_id"))
 
 
 def _run_child(phase: str, state_path: Path, dataset_name: str) -> int:
@@ -357,7 +364,7 @@ def main() -> int:
     fd, state_name = tempfile.mkstemp(prefix="alice-prod-memory-", suffix=".json")
     state_path = Path(state_name)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"dataset_name": dataset_name}, handle)
+        json.dump({"dataset_name": dataset_name, "claimed": False}, handle)
         handle.flush()
         os.fsync(handle.fileno())
 
