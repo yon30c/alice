@@ -8,8 +8,8 @@ import json
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -70,10 +70,10 @@ async def list_memory_datasets() -> list[dict[str, str]]:
     try:
         return await memory_gateway.list_datasets()
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("list_memory_datasets", error)
+        _log_memory_tool_failure("list_memory_datasets", error)
         return [{"status": "error", "message": str(error)}]
     except Exception as error:
-            _log_memory_tool_failure("list_memory_datasets", error)
+        _log_memory_tool_failure("list_memory_datasets", error)
         return [
             {
                 "status": "error",
@@ -88,10 +88,10 @@ async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str
     try:
         return await memory_gateway.remember(text, dataset_name)
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("remember_memory", error)
+        _log_memory_tool_failure("remember_memory", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
-            _log_memory_tool_failure("remember_memory", error)
+        _log_memory_tool_failure("remember_memory", error)
         return {"status": "error", "message": "Alice could not store the private memory."}
 
 
@@ -103,10 +103,10 @@ async def update_memory_item(
     try:
         return await memory_gateway.update_memory_item(dataset_ref, data_id, text)
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("update_memory_item", error)
+        _log_memory_tool_failure("update_memory_item", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
-            _log_memory_tool_failure("update_memory_item", error)
+        _log_memory_tool_failure("update_memory_item", error)
         return {"status": "error", "message": "Alice could not update the selected private memory."}
 
 
@@ -121,10 +121,10 @@ async def recall_memory(
         results = await memory_gateway.recall(query, dataset_ref, top_k)
         return {"status": "success", "results": results}
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("recall_memory", error)
+        _log_memory_tool_failure("recall_memory", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
-            _log_memory_tool_failure("recall_memory", error)
+        _log_memory_tool_failure("recall_memory", error)
         return {"status": "error", "message": "Alice could not retrieve private memories."}
 
 
@@ -134,10 +134,10 @@ async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str,
     try:
         return await memory_gateway.list_memory_items(dataset_ref, limit)
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("list_memory_items", error)
+        _log_memory_tool_failure("list_memory_items", error)
         return [{"status": "error", "message": str(error)}]
     except Exception as error:
-            _log_memory_tool_failure("list_memory_items", error)
+        _log_memory_tool_failure("list_memory_items", error)
         return [{"status": "error", "message": "Alice could not list the selected memory items."}]
 
 
@@ -150,10 +150,10 @@ async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
             **(await memory_gateway.get_memory_item(dataset_ref, data_id)),
         }
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("get_memory_item", error)
+        _log_memory_tool_failure("get_memory_item", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
-            _log_memory_tool_failure("get_memory_item", error)
+        _log_memory_tool_failure("get_memory_item", error)
         return {
             "status": "error",
             "message": "Alice could not inspect the selected memory item.",
@@ -166,10 +166,10 @@ async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     try:
         return {"status": "success", **(await memory_gateway.forget_item(dataset_ref, data_id))}
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("forget_memory_item", error)
+        _log_memory_tool_failure("forget_memory_item", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
-            _log_memory_tool_failure("forget_memory_item", error)
+        _log_memory_tool_failure("forget_memory_item", error)
         return {"status": "error", "message": "Alice could not forget the selected memory item."}
 
 
@@ -181,10 +181,10 @@ async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
         operation_status = result.get("status")
         return {**result, "status": "success" if operation_status == "deleted" else operation_status or "success"}
     except MemoryGatewayError as error:
-            _log_memory_tool_failure("delete_memory_dataset", error)
+        _log_memory_tool_failure("delete_memory_dataset", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
-            _log_memory_tool_failure("delete_memory_dataset", error)
+        _log_memory_tool_failure("delete_memory_dataset", error)
         return {"status": "error", "message": "Alice could not delete the selected dataset."}
 
 
