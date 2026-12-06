@@ -6,6 +6,7 @@ not create databases, datasets, users, workers, subprocesses, or memory records.
 
 from __future__ import annotations
 
+import importlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,45 @@ class CogneeNativeRuntime:
     data_root_directory: Path
 
 
+def bootstrap_cognee_environment() -> ModuleType:
+    """Load Cognee's explicitly selected environment before Alice reads its settings.
+
+    Cognee loads the selected dotenv file during its first import. Keep this gate
+    independent from storage configuration so identity resolution can safely run
+    immediately afterwards. Importing Cognee is cached by Python, so repeated
+    calls verify the same selection without reloading the package.
+    """
+    env_file_value = os.environ.get("COGNEE_ENV_FILE", "")
+    if not env_file_value or env_file_value != env_file_value.strip():
+        raise CogneeNativeConfigurationError(
+            "COGNEE_ENV_FILE must select Alice's private Cognee environment file."
+        )
+    env_file = Path(env_file_value).expanduser()
+    if not env_file.is_absolute() or not env_file.is_file():
+        raise CogneeNativeConfigurationError(
+            "COGNEE_ENV_FILE must name an existing absolute file."
+        )
+
+    try:
+        cognee = importlib.import_module("cognee")
+        env_file_module = importlib.import_module("cognee.shared.env_file")
+        resolved_env_file = env_file_module.resolve_env_file()
+        if (
+            resolved_env_file is None
+            or Path(resolved_env_file).resolve() != env_file.resolve()
+        ):
+            raise CogneeNativeConfigurationError(
+                "Cognee did not load Alice's explicitly selected environment file."
+            )
+    except CogneeNativeConfigurationError:
+        raise
+    except Exception:
+        raise CogneeNativeConfigurationError(
+            "Cognee could not load Alice's selected environment file."
+        ) from None
+    return cognee
+
+
 def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime:
     """Configure Cognee's native LadybugDB/LanceDB adapters for this process.
 
@@ -47,32 +87,7 @@ def configure_native_cognee(storage: MemoryStorageTarget) -> CogneeNativeRuntime
             "Alice memory requires the configured LadybugDB and LanceDB backends."
         )
 
-    env_file_value = os.environ.get("COGNEE_ENV_FILE", "")
-    if not env_file_value or env_file_value != env_file_value.strip():
-        raise CogneeNativeConfigurationError(
-            "COGNEE_ENV_FILE must select Alice's private Cognee environment file."
-        )
-    env_file = Path(env_file_value).expanduser()
-    if not env_file.is_absolute() or not env_file.is_file():
-        raise CogneeNativeConfigurationError(
-            "COGNEE_ENV_FILE must name an existing absolute file."
-        )
-
-    try:
-        import cognee
-        from cognee.shared.env_file import resolve_env_file
-
-        resolved_env_file = resolve_env_file()
-        if resolved_env_file is None or Path(resolved_env_file) != env_file.resolve():
-            raise CogneeNativeConfigurationError(
-                "Cognee did not load Alice's explicitly selected environment file."
-            )
-    except CogneeNativeConfigurationError:
-        raise
-    except Exception:
-        raise CogneeNativeConfigurationError(
-            "Cognee could not load Alice's selected environment file."
-        ) from None
+    cognee = bootstrap_cognee_environment()
 
     if os.environ.get("TELEMETRY_DISABLED", "").lower() not in {
         "1", "true", "yes"
