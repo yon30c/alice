@@ -1,6 +1,5 @@
 # Alice Core systemd template.
-# Replace @ALICE_BIND_HOST@ only after confirming the dedicated Open WebUI bridge
-# address on the target Debian host. Do not install this template as-is.
+# Replace @ALICE_BIND_HOST@ only after confirming the Open WebUI bridge address.
 [Unit]
 Description=Alice Personal Assistant API
 Documentation=https://github.com/yon30c/alice
@@ -13,7 +12,7 @@ User=greed
 Group=greed
 WorkingDirectory=/home/greed/alice
 EnvironmentFile=/home/greed/alice/.env
-Environment=COGNEE_ENV_FILE=/home/greed/alice/.env
+Environment=MEM0_TELEMETRY=false
 
 ExecStart=/home/greed/alice/.venv/bin/uvicorn alice.main:app --host @ALICE_BIND_HOST@ --port 8000
 Restart=on-failure
@@ -39,8 +38,7 @@ LockPersonality=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
-ReadWritePaths=/srv/alice/cognee/system
-ReadWritePaths=/srv/alice/cognee/data
+ReadWritePaths=/srv/alice/mem0
 
 StandardOutput=journal
 StandardError=journal
