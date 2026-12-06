@@ -14,6 +14,7 @@ class MemoryStartupLifecycleTests(unittest.IsolatedAsyncioTestCase):
         application = FastAPI()
 
         with (
+            patch("alice.main.bootstrap_cognee_environment"),
             patch("alice.main.resolve_alice_memory_identity", return_value=identity) as resolve,
             patch("alice.main.load_alice_cognee_user", new_callable=AsyncMock) as load_user,
         ):
@@ -28,6 +29,7 @@ class MemoryStartupLifecycleTests(unittest.IsolatedAsyncioTestCase):
         application = FastAPI()
 
         with (
+            patch("alice.main.bootstrap_cognee_environment"),
             patch("alice.main.resolve_alice_memory_identity", return_value=identity),
             patch(
                 "alice.main.load_alice_cognee_user",
