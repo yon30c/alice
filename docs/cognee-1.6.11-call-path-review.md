@@ -113,7 +113,7 @@ Consequences:
 
 ### External telemetry gate
 
-Cognee's send_telemetry() sends telemetry to its hosted proxy unless TELEMETRY_DISABLED is set. The recall path and search path both emit telemetry. For Alice's local-only requirement, the process must explicitly set TELEMETRY_DISABLED=1 before Cognee is imported or used, and Alice must fail closed if this gate is absent. Cognee documents that this also disables dltHub telemetry on dlt ingestion paths.
+Cognee's send_telemetry() sends telemetry to its hosted proxy unless TELEMETRY_DISABLED is set. The recall path and search path both emit telemetry. For Alice's local-only requirement, the explicitly selected Cognee environment file must set TELEMETRY_DISABLED=1. Alice verifies the effective value immediately after Cognee loads that file and before any Cognee operation, and fails closed if this gate is absent. Cognee documents that this also disables dltHub telemetry on dlt ingestion paths.
 
 The adapter must not attempt to change process environment variables at request time; it only verifies the operator-provided setting.
 
@@ -151,7 +151,7 @@ The PGVector adapter can use a dedicated engine for a schema-pinned store, but t
 
 1. Keep Alice's identity-validation connection SELECT-only.
 2. Do not call the Cognee public recall() until the team chooses between (a) a reviewed no-operation-record path and (b) a narrow, explicitly approved pipeline_runs insert.
-3. Require explicit COGNEE_LOG_SEARCH_HISTORY=false and TELEMETRY_DISABLED=1 before any Cognee operation.
+3. Require explicit COGNEE_LOG_SEARCH_HISTORY=false and TELEMETRY_DISABLED=1 in the selected Cognee environment file; the runtime gate verifies both before any Cognee operation.
 4. For graph completion, require SELECT on the existing vector collections as well as graph read access; source scope ["graph"] does not mean graph storage only.
 5. For permanent remember, inventory the complete relational DML and vector upsert set before defining runtime grants. The current pgvector_shared credential coupling must be addressed in that design.
 6. Keep all runtime principals unable to create schemas, extensions, collections, indexes, databases, containers or volumes.
