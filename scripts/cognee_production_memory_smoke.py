@@ -147,6 +147,8 @@ def _read_state(path: Path) -> dict:
             not isinstance(value, dict)
             or not isinstance(value.get("dataset_name"), str)
             or not value["dataset_name"].startswith("alice_prod_validation_")
+            or len(value["dataset_name"]) != len("alice_prod_validation_") + 32
+            or any(c not in "0123456789abcdef" for c in value["dataset_name"].removeprefix("alice_prod_validation_"))
             or not isinstance(value.get("dataset_id"), str)
         ):
             raise ValueError
@@ -157,6 +159,13 @@ def _read_state(path: Path) -> dict:
 
 
 async def _cleanup_dataset(gateway, dataset_name: str, expected_id: str | None = None) -> None:
+    suffix = dataset_name.removeprefix("alice_prod_validation_")
+    if (
+        not dataset_name.startswith("alice_prod_validation_")
+        or len(suffix) != 32
+        or any(c not in "0123456789abcdef" for c in suffix)
+    ):
+        raise SmokeCheckError("Refusing cleanup outside the unique production-validation namespace.")
     matches = [
         item for item in await gateway.list_datasets()
         if item.get("name") == dataset_name
@@ -353,6 +362,7 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 2
+            state_path.unlink(missing_ok=True)
             return 1
 
         if _run_child("verify", state_path, dataset_name) != 0:
