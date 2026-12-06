@@ -70,6 +70,8 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 - [Production preparation and activation boundary](docs/production-preparation.md)
 - [Production deployment record](docs/production-deployment-record.md)
 - [Cognee 1.6.11 call-path review](docs/cognee-1.6.11-call-path-review.md)
+- [Cognee legacy dataset-name compatibility patch](docs/cognee-legacy-dataset-name-compatibility.md)
+- [Guarded Cognee compatibility patch utility](scripts/patch_cognee_legacy_dataset_names.py)
 - [Cognee integration simplification audit](docs/cognee-integration-simplification-audit.md)
 - [Native Cognee integration and configuration smoke gate](docs/cognee-native-integration.md)
 - [Native Cognee configuration helper](alice/cognee_native.py)
