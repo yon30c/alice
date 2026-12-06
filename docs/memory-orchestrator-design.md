@@ -1,6 +1,6 @@
 # Memory Orchestrator — conversation integration design
 
-**Status:** DESIGN RECORDED; implementation and tests have not started.
+**Status:** M0 implementation committed; operator validation and any required corrections are pending.
 **Scope:** connect Alice Core's existing conversation path to the completed Cognee MemoryGateway without replacing Cognee or creating a second memory engine.
 
 ## 1. Problem statement
@@ -177,4 +177,4 @@ SQLite-backed session/message persistence remains a separate roadmap item. When 
 
 ## 12. Current status
 
-This is a design record based on source inspection of Alice Core and the existing MemoryGateway contract. No implementation changes, test executions, production memory operations or Debian host changes are claimed by this document.
+The M0 source implementation and focused tests have been committed to GitHub. No tests have been executed by the assistant, and no production memory operations or Debian host changes have been performed. The operator must run the tests on Debian and report results before this increment is considered validated.
