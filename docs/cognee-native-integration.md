@@ -29,7 +29,7 @@ FastAPI's lifespan performs a read-only startup check:
 2. Apply and verify Cognee's native LadybugDB/LanceDB configuration through the public API.
 3. Load the exact configured Cognee user by UUID and verify its reserved email and non-privileged state.
 
-The check does not create a Cognee user, dataset, source item or memory, and it does not run migrations. It does not eagerly create graph/vector engines; those remain lazy until a memory operation. If Cognee configuration or the relational identity lookup is unavailable, Alice logs a sanitized warning and continues starting the chat API. The Gateway resolves and verifies the identity again on each operation, so it can recover after a temporary backend outage without an Alice restart. The startup flag is diagnostic only and does not disable or authorize memory tools. LadybugDB and LanceDB engines remain lazy, so their actual engine availability is first observed when a memory operation needs them. A failure in any memory tool is returned as a bounded error and logged by operation name and exception class only; it does not affect the chat endpoint.
+The check does not create a Cognee user, dataset, source item or memory, and it does not run migrations. After loading the explicitly selected environment file, the native configuration gate also requires `TELEMETRY_DISABLED=1` and `COGNEE_LOG_SEARCH_HISTORY=false`; it rejects missing or enabled settings before any memory operation. It does not eagerly create graph/vector engines; those remain lazy until a memory operation. If Cognee configuration or the relational identity lookup is unavailable, Alice logs a sanitized warning and continues starting the chat API. The Gateway resolves and verifies the identity again on each operation, so it can recover after a temporary backend outage without an Alice restart. The startup flag is diagnostic only and does not disable or authorize memory tools. LadybugDB and LanceDB engines remain lazy, so their actual engine availability is first observed when a memory operation needs them. A failure in any memory tool is returned as a bounded error and logged by operation name and exception class only; it does not affect the chat endpoint.
 
 Set `COGNEE_ENV_FILE` in the Alice process environment to the absolute path of the protected Cognee environment file before starting Uvicorn. It must be the same file used by the Gateway; Cognee does not merge it with another `.env`.
 
@@ -46,6 +46,8 @@ The configuration-only gate does **not** require a running PostgreSQL server or 
 - `DB_PROVIDER=postgres`.
 - `ENABLE_BACKEND_ACCESS_CONTROL=true`.
 - `ENABLE_AUTO_MIGRATIONS=false`; schema upgrades remain an explicit operator action.
+- `TELEMETRY_DISABLED=1`;
+- `COGNEE_LOG_SEARCH_HISTORY=false`.
 
 Do not copy production credentials or point this test at the active database. Keep the placeholder values until the functional gate is designed and a dedicated test database is explicitly provisioned.
 
