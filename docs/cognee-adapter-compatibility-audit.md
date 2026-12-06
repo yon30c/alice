@@ -1,5 +1,7 @@
 # Cognee 1.6.11 adapter compatibility audit
 
+> **Historical audit — not the active implementation plan.** The custom Ladybug/LanceDB worker and proxy direction described below was abandoned and removed. Alice now uses Cognee's native LadybugDB/LanceDB adapters through its thin MemoryGateway. The native path, CPU-compatible dependencies, disposable Gateway operations and guarded production persistence validation passed. The memory phase is closed; see [memory phase closure](memory-phase-closure.md) and [the simplification audit](cognee-integration-simplification-audit.md). References below to “current workers”, “next coding increment” or pending adapter work describe the retired design at the time of this source review only.
+
 **Status:** source-level compatibility audit only. No adapters or factories were registered, no runtime guards were changed, and no tests or Debian runtime checks were performed.
 
 ## Exact source baseline
