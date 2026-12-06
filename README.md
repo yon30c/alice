@@ -14,14 +14,14 @@ The project prioritizes explicit permissions, human approval for sensitive actio
 | API/backend | FastAPI |
 | Agent orchestration | PydanticAI |
 | Local inference | Ollama |
-| Agent model | `mimo-v2.6:latest` (evaluation candidate) |
+| Agent and Cognee extraction model | `mimo-v2.6:latest` |
 | Embeddings model | `embeddinggemma-2:740m-q8_0` |
 | Long-term memory | Cognee |
 | Conversation/session state | SQLite |
 | Tool interoperability | MCP, plus direct APIs where appropriate |
 | Authorization and approvals | Alice Policy Gateway (project-owned) |
 
-The conversational agent model is configurable through `ALICE_AGENT_MODEL` and is currently being evaluated with MiMo. Cognee's extraction model (`LLM_MODEL`) and the embedding model remain independently configured; changing the agent model does not change the memory backends or embedding space.
+Alice uses the same local MiMo model (`mimo-v2.6:latest`) for conversation and Cognee extraction, configured through the separate `ALICE_AGENT_MODEL` and `LLM_MODEL` settings. Embeddings remain separate through `EMBEDDING_MODEL=embeddinggemma-2:740m-q8_0`. This keeps model responsibilities explicit without changing the memory backends or embedding space.
 
 ## Architecture at a glance
 
