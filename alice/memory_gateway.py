@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import traceback
+from time import monotonic
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -121,18 +122,25 @@ class MemoryGateway:
             raise MemoryGatewayError("Memory text must contain 1–8000 characters.")
         name = _validate_dataset_name(dataset_name)
 
+        total_started = monotonic()
+        authorize_started = monotonic()
         _, user = await _authorize_owner()
+        authorize_ms = int((monotonic() - authorize_started) * 1000)
+
         # Resolve the existing owner-authorized dataset before calling Cognee.
         # Cognee 1.6.11 also validates stored names after UUID resolution.
         # The guarded downstream compatibility patch limits that validator to
         # name selectors; retain the authorized UUID and original name here.
+        dataset_started = monotonic()
         dataset_id, resolved_name = await _resolve_authorized_dataset(
             user, name, "write"
         )
+        dataset_ms = int((monotonic() - dataset_started) * 1000)
         stage = "cognee.remember"
         try:
             import cognee
 
+            cognee_started = monotonic()
             result = await cognee.remember(
                 text,
                 dataset_name=resolved_name,
@@ -142,7 +150,16 @@ class MemoryGateway:
                 raise_on_error=True,
                 user=user,
             )
+            cognee_ms = int((monotonic() - cognee_started) * 1000)
             result_items = getattr(result, "items", []) or []
+            logger.info(
+                "Alice memory timing operation=remember outcome=stored "
+                "authorize_ms=%d dataset_ms=%d cognee_ms=%d total_ms=%d",
+                authorize_ms,
+                dataset_ms,
+                cognee_ms,
+                int((monotonic() - total_started) * 1000),
+            )
             item_ids = [
                 str(item["id"])
                 for item in result_items
@@ -303,8 +320,12 @@ class MemoryGateway:
         if type(top_k) is not int or not 1 <= top_k <= 10:
             raise MemoryGatewayError("Memory result limit must be between 1 and 10.")
 
+        total_started = monotonic()
+        authorize_started = monotonic()
         _, user = await _authorize_owner()
+        authorize_ms = int((monotonic() - authorize_started) * 1000)
         try:
+            dataset_started = monotonic()
             if dataset_ref is None:
                 datasets = await _authorized_datasets(user, "read")
                 dataset_ids = [dataset.id for dataset in datasets]
@@ -313,10 +334,20 @@ class MemoryGateway:
                     user, dataset_ref, "read"
                 )
                 dataset_ids = [dataset_id]
+            dataset_ms = int((monotonic() - dataset_started) * 1000)
             if not dataset_ids:
+                logger.info(
+                    "Alice memory timing operation=recall outcome=empty "
+                    "authorize_ms=%d dataset_ms=%d cognee_ms=0 normalize_ms=0 "
+                    "total_ms=%d",
+                    authorize_ms,
+                    dataset_ms,
+                    int((monotonic() - total_started) * 1000),
+                )
                 return []
 
             import cognee
+            cognee_started = monotonic()
             results = await cognee.recall(
                 query.strip(),
                 dataset_ids=dataset_ids,
@@ -329,7 +360,9 @@ class MemoryGateway:
                 tool_connections=[],
                 user=user,
             )
-            return [
+            cognee_ms = int((monotonic() - cognee_started) * 1000)
+            normalize_started = monotonic()
+            normalized = [
                 (
                     item.model_dump(mode="json")
                     if hasattr(item, "model_dump")
@@ -337,6 +370,20 @@ class MemoryGateway:
                 )
                 for item in results[:top_k]
             ]
+            normalize_ms = int((monotonic() - normalize_started) * 1000)
+            logger.info(
+                "Alice memory timing operation=recall outcome=success "
+                "dataset_count=%d result_count=%d authorize_ms=%d dataset_ms=%d "
+                "cognee_ms=%d normalize_ms=%d total_ms=%d",
+                len(dataset_ids),
+                len(normalized),
+                authorize_ms,
+                dataset_ms,
+                cognee_ms,
+                normalize_ms,
+                int((monotonic() - total_started) * 1000),
+            )
+            return normalized
         except MemoryGatewayError:
             raise
         except Exception:
