@@ -1,6 +1,6 @@
 # Cognee 1.6.11 wheel provenance and worker protocol audit
 
-**Status:** historical source/provenance audit. The artifact provenance findings remain useful; the proposed custom worker/protocol direction was superseded by direct native Cognee integration.
+**Status:** historical source/provenance audit. The artifact provenance findings remain useful; the proposed custom worker/protocol direction was superseded by direct native Cognee integration. The native LadybugDB/LanceDB path and guarded production memory validation have since passed; see [memory phase closure](memory-phase-closure.md).
 
 > No custom Alice worker/proxy layer is active. Keep only the artifact provenance and CPU-compatibility findings relevant to the selected Cognee/Ladybug/LanceDB versions.
 
@@ -88,7 +88,7 @@ Still required on a controlled environment with network access:
 5. Inspect the exact bundled Ladybug extension paths, sizes and hashes, without loading them into the running server.
 6. Do not install, import, or execute the wheel as part of this inspection.
 
-The failed download attempt in the current authoring environment means no archive contents or binary extension hashes are claimed here. Debian runtime validation remains a separate later gate.
+The failed download attempt in the original audit environment means no archive contents or binary extension hashes are claimed here. This provenance limitation is independent of the later successful Debian runtime validation of the compatible pinned packages and native Cognee memory path.
 
 ## 6. Source references
 
