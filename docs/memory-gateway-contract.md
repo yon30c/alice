@@ -1,6 +1,6 @@
 # MemoryGateway contract
 
-**Status:** active implementation contract; production Cognee identity and guarded production memory/persistence validation are complete. Alice Core is deployed as the `alice.service` systemd unit; see [the production deployment record](production-deployment-record.md).
+**Status:** implementation complete and validated. The production Cognee identity and guarded production memory/persistence validation passed; Alice Core is deployed as the `alice.service` systemd unit. The memory phase is closed; see [memory phase closure](memory-phase-closure.md) and [production deployment record](production-deployment-record.md).
 **Pinned stack:** Cognee 1.6.11, PostgreSQL relational metadata, LadybugDB 0.22.3 graph, LanceDB 0.39.0 vectors.
 
 ## Ownership and trust boundary
