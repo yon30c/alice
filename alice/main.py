@@ -77,6 +77,70 @@ _agent = Agent(
     ),
 )
 
+def _memory_tool_result_status(result: Any) -> str:
+    """Return a small, sanitized outcome label for a memory-tool result."""
+    if isinstance(result, dict):
+        status = result.get("status")
+        if isinstance(status, str) and status:
+            return status if status in {
+                "stored", "success", "deleted", "incremental", "unchanged",
+                "full_rebuild", "failed", "error", "unavailable",
+            } else "completed"
+        return "completed"
+    if isinstance(result, list):
+        if any(
+            isinstance(item, dict) and item.get("status") in {"error", "failed"}
+            for item in result
+        ):
+            return "error"
+    return "success"
+
+
+def _trace_memory_tool(operation: str):
+    """Log memory-tool execution without logging arguments or returned content."""
+    def decorate(function):
+        async def traced(*args: Any, **kwargs: Any) -> Any:
+            operation_id = uuid4().hex
+            started = time.perf_counter()
+            logger.info(
+                "Alice memory tool started operation=%s operation_id=%s",
+                operation,
+                operation_id,
+            )
+            try:
+                result = await function(*args, **kwargs)
+            except Exception as error:
+                duration_ms = int((time.perf_counter() - started) * 1000)
+                logger.warning(
+                    "Alice memory tool finished operation=%s operation_id=%s "
+                    "status=exception error_class=%s duration_ms=%d",
+                    operation,
+                    operation_id,
+                    type(error).__name__,
+                    duration_ms,
+                )
+                raise
+
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            status = _memory_tool_result_status(result)
+            log = logger.warning if status in {"error", "failed", "unavailable"} else logger.info
+            log(
+                "Alice memory tool finished operation=%s operation_id=%s "
+                "status=%s duration_ms=%d",
+                operation,
+                operation_id,
+                status,
+                duration_ms,
+            )
+            return result
+
+        traced.__name__ = function.__name__
+        traced.__doc__ = function.__doc__
+        traced.__annotations__ = function.__annotations__
+        return traced
+    return decorate
+
+
 def _log_memory_tool_failure(operation: str, error: Exception) -> None:
     """Log a sanitized failure without exposing backend connection details."""
     logger.warning(
@@ -87,6 +151,7 @@ def _log_memory_tool_failure(operation: str, error: Exception) -> None:
 
 
 @_agent.tool_plain
+@_trace_memory_tool("list_memory_datasets")
 async def list_memory_datasets() -> list[dict[str, str]]:
     """List datasets that belong exclusively to Alice's private memory."""
     try:
@@ -105,6 +170,7 @@ async def list_memory_datasets() -> list[dict[str, str]]:
 
 
 @_agent.tool_plain
+@_trace_memory_tool("remember_memory")
 async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str, Any]:
     """Store genuinely new, durable information that the model has decided to remember; consider duplicates first."""
     try:
@@ -118,6 +184,7 @@ async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str
 
 
 @_agent.tool_plain
+@_trace_memory_tool("update_memory_item")
 async def update_memory_item(
     dataset_ref: str, data_id: UUID, text: str
 ) -> dict[str, Any]:
@@ -133,6 +200,7 @@ async def update_memory_item(
 
 
 @_agent.tool_plain
+@_trace_memory_tool("recall_memory")
 async def recall_memory(
     query: str,
     dataset_ref: str | None = None,
@@ -151,6 +219,7 @@ async def recall_memory(
 
 
 @_agent.tool_plain
+@_trace_memory_tool("list_memory_items")
 async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str, Any]]:
     """List item IDs and metadata so the model can identify an exact item before updating or forgetting it."""
     try:
@@ -164,6 +233,7 @@ async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str,
 
 
 @_agent.tool_plain
+@_trace_memory_tool("get_memory_item")
 async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     """Inspect the exact existing memory item before deciding how to correct or forget it."""
     try:
@@ -183,6 +253,7 @@ async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+@_trace_memory_tool("forget_memory_item")
 async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     """Forget one exact, previously identified memory item when appropriate or explicitly requested."""
     try:
@@ -196,6 +267,7 @@ async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+@_trace_memory_tool("delete_memory_dataset")
 async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Delete an entire owned dataset only when the model determines that whole dataset should be forgotten."""
     try:
