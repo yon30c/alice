@@ -93,7 +93,7 @@ Open WebUI is the presentation layer. It must not execute privileged tools direc
 1. **A0 — Foundation:** repository structure, configuration conventions, architecture and project documentation.
 2. **A1 — Local integration proof:** verify Ollama, PydanticAI and Cognee compatibility with the already-installed local models.
 3. **A2 — Alice Core:** FastAPI service and Open WebUI-compatible chat endpoints.
-4. **A3 — Memory:** Cognee-backed long-term memory is complete; conversation-boundary retrieval orchestration is being integrated. SQLite conversation persistence and automatic post-turn memory formation remain separate work.
+4. **A3 — Memory:** Cognee-backed long-term memory and pre-generation retrieval orchestration are integrated. The model owns decisions about what to remember, update and forget through its memory tools; no automatic post-turn extractor is used. Model-directed memory policy validation and SQLite conversation persistence are separate work.
 5. **A4 — Tools:** tool registry, MCP integration and constrained execution.
 6. **A5 — Policy Gateway:** permissions, approvals and audit.
 7. **A6 — Integration:** end-to-end acceptance and operational hardening.
@@ -113,6 +113,7 @@ The deployed target is Debian 13 host `greed`, which already provides Docker Com
 - FastAPI lifespan performs a read-only Cognee configuration/identity check at startup. Memory dependency failures do not block Alice's chat startup; the Gateway re-resolves the identity on each operation so temporary backend outages can recover without restarting Alice. Startup creates no datasets, users, memories or migrations.
 - The single-user Gateway binds one configured non-superuser Cognee identity, delegates dataset permissions to Cognee, and keeps bounded input/result handling and safe local source-file access in Alice.
 - The Memory Orchestrator performs bounded pre-generation recall through the existing Gateway for both streaming and non-streaming chat, injects retrieved records as untrusted reference data, and distinguishes successful empty recall from retrieval failure. Its focused unit and source-level wiring tests are committed; the operator has not yet run them on Debian.
+- The model is explicitly responsible for semantic memory decisions. Agent instructions and memory-tool descriptions guide durable-value selection, duplicate avoidance, exact-item correction and forgetting; the application does not automatically extract or save memories. The model-directed lifecycle policy is committed and awaits operator validation.
 - Unused custom Ladybug/LanceDB workers, proxies, their dedicated tests, and the unapplied downstream factory patch/helper have been removed. Historical worker/protocol documents remain for provenance only.
 - The user ran the updated targeted 24-test Gateway/configuration suite after the reserved-email and verified-user checks were finalized; all 24 tests passed.
 - The guarded final disposable MemoryGateway runner was executed successfully by the user after installing the CPU-compatible LanceDB 0.39.0 and Pylance 12.0.0 wheels in the main virtual environment. It verified remember/read/update/recall/forget/dataset deletion against the isolated smoke database and removed its unique dataset.
