@@ -64,7 +64,10 @@ class MemoryOrchestratorTests(unittest.IsolatedAsyncioTestCase):
             "user: What do I prefer?",
         )
         self.assertEqual(result.status, "success")
-        self.assertIn("\\u003c/alice_memory_reference_data\\u003e", result.prompt)
+        # The excerpt is JSON-encoded after markup escaping, so the backslashes are escaped too.
+        escaped_payload_marker = "\\\\u003c/alice_memory_reference_data\\\\u003e"
+        self.assertIn(escaped_payload_marker, result.prompt)
+        self.assertTrue(result.prompt.endswith("</alice_memory_reference_data>"))
         section = result.prompt.split("<alice_memory_reference_data>", 1)[1]
         self.assertLessEqual(len(section), MEMORY_CONTEXT_MAX_CHARS + 500)
 
