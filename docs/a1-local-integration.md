@@ -55,7 +55,7 @@ sudo systemctl status alice.service --no-pager
 sudo journalctl -u alice.service -n 100 --no-pager
 ```
 
-Expected memory startup log: `Alice Mem0 memory is ready`. If it reports memory unavailable, inspect the sanitized startup warning and verify the database URL, pgvector extension, permissions and installed embedding model. Chat may remain available while memory is unavailable.
+Expected startup log: `Alice Mem0 client initialized`. PostgreSQL uses a lazy connection pool, so actual database connectivity is confirmed by the first memory operation. If it reports memory unavailable, inspect the sanitized startup warning and verify the database URL and installed embedding model. A database connection or pgvector permission problem may only appear on the first memory operation. Chat may remain available while memory is unavailable.
 
 ## 6. Memory operation checks
 
