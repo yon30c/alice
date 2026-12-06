@@ -50,7 +50,7 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 
 ## Cognee lifecycle details
 
-- remember() is used for adding new facts. It runs synchronously and disables Cognee's optional self-improvement stage.
+- remember() is used for adding new facts. It runs synchronously and disables Cognee's optional self-improvement stage. The Gateway returns `status="stored"` only after Cognee completes and Alice resolves the resulting owned dataset; the agent treats that status as confirmed success. An error is not a successful write.
 - update() is used to replace an existing source item. It preserves the data ID and may report incremental, unchanged, full_rebuild or failed. A failed result is never reported as success.
 - recall() currently uses Cognee's GRAPH_COMPLETION search type with graph scope and no session memory. This intentionally prioritizes graph relationships and facts.
 - Cognee 1.6.11 also provides HYBRID_COMPLETION. A controlled disposable trial with Gemma 4 returned all six answers correctly across three factual and relational questions, as did GRAPH_COMPLETION. Both calls used `scope=["graph"]`, so this compared completion strategies within graph scope, not graph-only retrieval against a full vector-plus-graph search. The current Gateway remains on GRAPH_COMPLETION. No further strategy trials are planned now; both strategies remain candidates for a later combined integration if useful.
@@ -60,7 +60,7 @@ Dataset names are validated as bounded text. UUID selectors are resolved against
 ## Input, output and local-file safeguards
 
 - Memory text and queries have explicit character limits.
-- Retrieval counts and item-list limits are bounded.
+- Retrieval counts and item-list limits are bounded. The agent distinguishes an empty successful recall from an unavailable/error result: an empty result means no relevant item was found for that query, not that all memory is empty.
 - Only plain-text source items can be read or updated by the corresponding Gateway operations.
 - File reads require a local file URL, a canonical path under Alice's dedicated data root, no symlink/traversal, valid UTF-8, and a 64 KiB maximum.
 - Cognee exceptions are converted to bounded user-facing errors. Credentials, connection strings and raw exception text are not returned. The agent tool boundary logs the operation and exception class without logging raw backend details; a failed memory call does not fail the chat request.
