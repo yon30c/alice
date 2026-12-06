@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import traceback
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -15,6 +17,9 @@ from .memory_single_user import (
     load_alice_cognee_user,
     resolve_alice_memory_identity,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class MemoryGatewayError(RuntimeError):
@@ -117,6 +122,7 @@ class MemoryGateway:
         name = _validate_dataset_name(dataset_name)
 
         _, user = await _authorize_owner()
+        stage = "cognee.remember"
         try:
             import cognee
 
@@ -128,6 +134,8 @@ class MemoryGateway:
                 raise_on_error=True,
                 user=user,
             )
+
+            stage = "resolve_authorized_dataset"
             dataset_id, resolved_name = await _resolve_authorized_dataset(
                 user, name, "read"
             )
@@ -145,9 +153,35 @@ class MemoryGateway:
                 "items_processed": int(getattr(result, "items_processed", 0)),
                 "content_hash": getattr(result, "content_hash", None),
             }
-        except MemoryGatewayError:
+        except MemoryGatewayError as error:
+            logger.error(
+                "Alice memory write diagnostic stage=%s exception_type=%s traceback_frames=%s",
+                stage,
+                type(error).__name__,
+                [
+                    {
+                        "file": Path(frame.filename).name,
+                        "line": frame.lineno,
+                        "function": frame.name,
+                    }
+                    for frame in traceback.extract_tb(error.__traceback__)
+                ],
+            )
             raise
-        except Exception:
+        except Exception as error:
+            logger.error(
+                "Alice memory write diagnostic stage=%s exception_type=%s traceback_frames=%s",
+                stage,
+                type(error).__name__,
+                [
+                    {
+                        "file": Path(frame.filename).name,
+                        "line": frame.lineno,
+                        "function": frame.name,
+                    }
+                    for frame in traceback.extract_tb(error.__traceback__)
+                ],
+            )
             raise MemoryGatewayError(
                 "Alice could not store the requested private memory."
             ) from None
