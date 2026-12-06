@@ -20,6 +20,8 @@ PydanticAI coordinates model calls and typed tool invocation. The LLM gateway ta
 
 ### Memory gateway
 
+**Implementation status:** the initial long-term memory phase is complete and validated. The selected stack, MemoryGateway operations and validation evidence are recorded in [memory phase closure](memory-phase-closure.md). Future retrieval-quality, backup/restore and monitoring work is separate operational hardening.
+
 Cognee provides Alice's long-term personal memory and retrieval. SQLite stores Alice-owned conversation/session state, approval state and other transactional metadata. PostgreSQL 17 is Cognee's relational metadata store; LadybugDB 0.22.3 and LanceDB 0.39.0 are its graph and vector backends. The thin MemoryGateway isolates the rest of Alice from Cognee-specific APIs and schemas.
 
 A1 pins Cognee and configures both of its model providers explicitly:
