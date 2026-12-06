@@ -12,7 +12,7 @@ Prepare the existing Alice Core for a controlled single-owner deployment on the 
 |---|---|
 | Host | Existing Debian 13 server `greed` |
 | Application | Alice Core, FastAPI + Uvicorn + PydanticAI |
-| Python environment | Repository-managed `.venv`, installed from committed `uv.lock` |
+| Python environment | Repository-managed `.venv`, Python 3.13, installed from committed `uv.lock` with `uv sync --locked --no-dev` |
 | HTTP API | OpenAI-compatible API, model ID `alice-local` |
 | Inference | Existing Ollama at `127.0.0.1:11434` |
 | Agent model | `gemma4:e2b-it-q4_K_M` |
@@ -24,6 +24,12 @@ Prepare the existing Alice Core for a controlled single-owner deployment on the 
 | Owner | One Alice instance; no multi-user identity or tenant system |
 
 Do not add a second Ollama, Open WebUI, PostgreSQL, graph or vector service. Do not substitute Neo4j or PGVector.
+
+## Reproducible Python environment
+
+The repository already contains both `pyproject.toml` and the committed `uv.lock`; lockfile creation is not a remaining task. The project requires Python `>=3.13`. On the target host, confirm the checked-out revision and Python/uv versions before syncing. The intended install operation is `uv sync --locked --no-dev`, which must fail rather than silently rewrite an out-of-date lockfile. Do not run `uv lock` as part of deployment, because that would resolve dependencies instead of consuming the reviewed lock. Do not install globally or reuse an unrelated virtual environment. The command is documented for a later approved deployment; it has not been run on the host as part of this preparation.
+
+Before deployment, verify that the locked dependency set installs on the actual Debian 13 / i7-3770 host. In particular, do not infer CPU compatibility from the lockfile alone: the existing AVX2 limitation means native packages must be checked on the target hardware. Keep the already selected LadybugDB and LanceDB backends; do not substitute databases to work around an installation issue without an explicit architecture decision.
 
 ## Deployment identity and filesystem
 
@@ -93,7 +99,7 @@ Do not install or enable a unit from this document. The exact unit and any syste
 - [x] Fix the application architecture and local-only model/backend choices.
 - [x] Keep production memory startup validation read-only and automatic migrations disabled.
 - [x] Keep service deployment and activation separate from memory validation.
-- [ ] Confirm the exact checkout path and committed lockfile on the target host.
+- [x] Confirm that `pyproject.toml` and the committed `uv.lock` are present in the deployment branch; target-host revision and install validation remain pending.
 - [ ] Confirm the current Open WebUI Docker bridge gateway and the narrow listener address.
 - [ ] Confirm the service process identity and effective access to the repository, private environment file and Cognee roots.
 - [x] Add a non-installable systemd template with a non-root account, restrictive defaults and an explicit bind-address placeholder.
