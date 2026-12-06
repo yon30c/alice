@@ -113,8 +113,8 @@ def _serialize_results(results: list[dict[str, Any]]) -> str:
 class MemoryOrchestrator:
     """Coordinate bounded pre-generation recall through the native Cognee integration."""
 
-    def __init__(self, gateway: MemoryRecallProvider) -> None:
-        self._gateway = gateway
+    def __init__(self, memory_provider: MemoryRecallProvider) -> None:
+        self._memory_provider = memory_provider
 
     async def prepare(
         self, messages: list[Any], base_prompt: str
@@ -131,7 +131,7 @@ class MemoryOrchestrator:
         started = monotonic()
         try:
             async with asyncio.timeout(MEMORY_RECALL_TIMEOUT_SECONDS):
-                results = await self._gateway.recall(
+                results = await self._memory_provider.recall(
                     query,
                     dataset_ref=None,
                     top_k=MEMORY_RESULT_LIMIT,
@@ -139,7 +139,7 @@ class MemoryOrchestrator:
             if not isinstance(results, list) or any(
                 not isinstance(item, dict) for item in results
             ):
-                raise TypeError("MemoryCognee returned an invalid result shape.")
+                raise TypeError("Cognee returned an invalid result shape.")
         except asyncio.CancelledError:
             raise
         except Exception as error:
