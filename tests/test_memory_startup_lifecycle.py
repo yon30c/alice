@@ -23,20 +23,22 @@ class MemoryStartupLifecycleTests(unittest.IsolatedAsyncioTestCase):
         resolve.assert_called_once_with()
         load_user.assert_awaited_once_with(identity)
 
-    async def test_memory_startup_failure_does_not_prevent_chat_lifespan(self):
+    async def test_relational_backend_failure_does_not_prevent_chat_lifespan(self):
+        identity = object()
         application = FastAPI()
 
         with (
+            patch("alice.main.resolve_alice_memory_identity", return_value=identity),
             patch(
-                "alice.main.resolve_alice_memory_identity",
+                "alice.main.load_alice_cognee_user",
+                new_callable=AsyncMock,
                 side_effect=RuntimeError("backend unavailable"),
-            ),
-            patch("alice.main.load_alice_cognee_user", new_callable=AsyncMock) as load_user,
+            ) as load_user,
         ):
             async with lifespan(application):
                 self.assertFalse(application.state.memory_identity_ready)
 
-        load_user.assert_not_awaited()
+        load_user.assert_awaited_once_with(identity)
 
 
 if __name__ == "__main__":
