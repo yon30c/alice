@@ -35,7 +35,9 @@
 - [ ] Validate streaming chat locally on Debian with `curl -N`.
 - [x] Connect existing Open WebUI to Alice Core through the restricted Docker bridge; the operator confirmed a successful conversation on Debian.
 
-## A3 — Long-term memory <badge>COMPLETED</badge>
+## A3 — Long-term memory
+
+**Status: COMPLETED.**
 
 - [x] Select and pin Cognee 1.6.11 with PostgreSQL 17 relational metadata, LadybugDB 0.22.3 graph storage and LanceDB 0.39.0 vector storage.
 - [x] Validate CPU-compatible LanceDB/Pylance builds on the target i7-3770.
