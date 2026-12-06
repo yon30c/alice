@@ -112,18 +112,6 @@ The earlier dual-principal human/service-user, tenant reconciler, read-only pref
 
 **Reason:** Alice should reuse mature external tools and remain simple. The initial goal is to establish what Cognee already does correctly, then address demonstrated gaps rather than preemptively implementing a parallel memory platform.
 
-## ADR-014 — Coordinate memory retrieval at the conversation boundary
-
-**Status:** design recorded; implementation pending.
-
-**Decision:** add a thin Memory Orchestrator to Alice Core. It must retrieve bounded relevant memories through the existing MemoryGateway before agent generation and provide them as untrusted reference context. Streaming and non-streaming requests share the same preparation path. Successful empty retrieval and unavailable memory remain distinct outcomes.
-
-**Reason:** source inspection of the current API confirmed that the model is merely offered an optional recall tool; the application does not retrieve memory before generation. A durable memory backend is not useful to ordinary conversation unless relevant memories are actually brought into the model context.
-
-**Constraints:** do not create a second memory engine or bypass Cognee/MemoryGateway; do not expose identity or dataset selection to the model/request; bound query and context sizes; do not log memory content; do not let retrieved text override system instructions or authorization; degrade gracefully on memory failure; do not change the validated Cognee search strategy or storage backends until a separate disposable retrieval-quality evaluation supports the change. Automatic memory formation, SQLite session persistence and the terminal console remain separate follow-up scopes.
-
-See [Memory Orchestrator design](memory-orchestrator-design.md).
-
 ## ADR-013 — Preserve LanceDB and complete the CPU-compatible native stack
 
 **Status:** completed and validated; this decision's compatibility gate is closed.
