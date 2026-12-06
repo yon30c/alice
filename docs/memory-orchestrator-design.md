@@ -134,6 +134,12 @@ The model owns the judgment to remember, update, retain, or forget information. 
 
 The model may use recall_memory, remember_memory, list_memory_items, get_memory_item, update_memory_item, forget_memory_item, and delete_memory_dataset as needed. Dataset and item identifiers must come from tool results; the model must never invent them.
 
+### Tool execution diagnostics
+
+Alice Core wraps each registered memory tool with sanitized execution tracing. A tool invocation emits a start event and a completion event containing only the operation name, a generated operation correlation ID, a bounded outcome label, and elapsed milliseconds. Unhandled exceptions emit the exception class, not the exception message.
+
+The trace deliberately excludes tool arguments, memory text, returned records, dataset names, item IDs, credentials, and raw backend details. A `started` event proves that the tool function was invoked by the agent runtime; a terminal `stored` outcome from `remember_memory` records the Gateway's explicit successful storage result. An `error` or `exception` outcome must never be interpreted as successful storage. These events are operational diagnostics, not a replacement for Cognee's durable data or a separate audit database.
+
 This policy does not grant authority over the host, databases, services, credentials, permissions, or infrastructure. Those remain operator-controlled.
 
 ## 9. Session and conversation continuity
