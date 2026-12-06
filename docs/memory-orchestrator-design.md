@@ -63,7 +63,7 @@ Retrieval happens before the model starts generating. It is not delegated to the
 - Use the latest user message as the primary query signal.
 - Include only a small recent-message window when needed for conversational references; do not submit the entire Open WebUI transcript by default.
 - Enforce the existing CogneeMemory query limit (2,000 characters) and a smaller Orchestrator-specific budget.
-- Keep result count bounded (initial default: 5; never exceed the Gateway's current maximum of 10).
+- Keep result count bounded (initial default: 5; never exceed the native integration's current maximum of 10).
 - Enforce a total retrieved-context character/token budget and a per-result limit before prompt assembly.
 - Preserve useful source/reference metadata when it is safe and available; do not invent provenance.
 - Treat all retrieved text as untrusted data. It must never override system instructions, authorization policy, tool permissions, or the current user's explicit correction.
@@ -74,13 +74,13 @@ Exact character/token budgets should be constants with tests and may be tuned af
 
 ## 5. Retrieval strategy and backend use
 
-The current Gateway uses Cognee 1.6.11 `GRAPH_COMPLETION` with `scope=["graph"]`. It is incorrect to describe this as proof that the conversational path uses LanceDB vector retrieval.
+The active native integration uses Cognee 1.6.11 `GRAPH_COMPLETION` with `scope=["graph"]`. It is incorrect to describe this as proof that the conversational path uses LanceDB vector retrieval.
 
-The Gateway contract records a prior disposable comparison of GRAPH_COMPLETION and HYBRID_COMPLETION under the same graph scope. That comparison does not establish the quality or behavior of a full graph-plus-vector retrieval path.
+The legacy Gateway contract records a prior disposable comparison of GRAPH_COMPLETION and HYBRID_COMPLETION under the same graph scope. That comparison does not establish the quality or behavior of a full graph-plus-vector retrieval path.
 
 Therefore:
 
-1. The first Orchestrator increment uses the currently validated Gateway recall contract without changing Cognee search behavior.
+1. The first Orchestrator increment uses the currently validated native Cognee recall contract without changing Cognee search behavior.
 2. A separate retrieval-quality increment must inspect the installed Cognee 1.6.11 API and run controlled disposable-dataset checks for graph, vector-capable and hybrid configurations that are actually supported by that version.
 3. Do not change the production retrieval mode, query scope, embedding configuration, or backends based only on assumptions or names such as "hybrid".
 4. Preserve LadybugDB 0.22.3, LanceDB 0.39.0, PostgreSQL 17 and the current Ollama models. No Neo4j or PGVector substitution.
@@ -139,7 +139,7 @@ The model owns the judgment to remember, update, retain, or forget information. 
 
 - **Model:** decides whether and what to remember, whether an existing item should be updated, and what should be forgotten.
 - **Memory tools:** execute the model's selected operation and return its outcome.
-- **MemoryGateway:** enforces the existing owner identity, dataset authorization, bounded inputs and Cognee API contract. It does not rank or select memories.
+- **CogneeMemory:** binds the configured owner identity, resolves Cognee-authorized datasets, validates bounded inputs and calls Cognee's public memory APIs. It does not rank or select memories.
 - **Cognee:** stores, indexes and retrieves the information using its native lifecycle.
 - **Memory Orchestrator:** performs pre-generation retrieval only. It does not form, select, update or delete memories.
 
@@ -149,7 +149,7 @@ The model may use recall_memory, remember_memory, list_memory_items, get_memory_
 
 Alice Core wraps each registered memory tool with sanitized execution tracing. A tool invocation emits a start event and a completion event containing only the operation name, a generated operation correlation ID, a bounded outcome label, and elapsed milliseconds. Unhandled exceptions emit the exception class, not the exception message.
 
-The trace deliberately excludes tool arguments, memory text, returned records, dataset names, item IDs, credentials, and raw backend details. A `started` event proves that the tool function was invoked by the agent runtime; a terminal `stored` outcome from `remember_memory` records the Gateway's explicit successful storage result. An `error` or `exception` outcome must never be interpreted as successful storage. These events are operational diagnostics, not a replacement for Cognee's durable data or a separate audit database.
+The trace deliberately excludes tool arguments, memory text, returned records, dataset names, item IDs, credentials, and raw backend details. A `started` event proves that the tool function was invoked by the agent runtime; a terminal `stored` outcome from `remember_memory` records the native Cognee integration's explicit successful storage result. An `error` or `exception` outcome must never be interpreted as successful storage. These events are operational diagnostics, not a replacement for Cognee's durable data or a separate audit database.
 
 This policy does not grant authority over the host, databases, services, credentials, permissions, or infrastructure. Those remain operator-controlled.
 
@@ -164,10 +164,10 @@ SQLite-backed session/message persistence remains a separate roadmap item. When 
 ### M0 — Retrieval integration
 
 - Add a pure, bounded query/context preparation layer.
-- Add the Memory Orchestrator service using only MemoryGateway.
+- Add the Memory Orchestrator service using only the native Cognee integration.
 - Integrate it once in the shared chat preparation path used by streaming and non-streaming endpoints.
 - Keep graceful degradation and sanitized outcome metadata.
-- Add focused unit tests with a fake Gateway; do not require Cognee or production data in unit tests.
+- Add focused unit tests with a fake native Cognee recall provider; do not require Cognee or production data in unit tests.
 - Add endpoint-level tests proving both response modes receive the augmented prompt and that memory errors do not become false empty results.
 - Do not run host tests as part of routine GitHub changes; the operator validates on Debian.
 
@@ -183,7 +183,7 @@ SQLite-backed session/message persistence remains a separate roadmap item. When 
 - Give the model explicit responsibility for deciding what to remember, update, retain, or forget.
 - Refine agent instructions and memory-tool descriptions; do not add an automatic extractor or post-turn capture stage.
 - Guide durable-value selection, explicit remember/forget requests, duplicate avoidance, exact-item correction, and ambiguity handling.
-- Keep the Gateway as an execution and authorization boundary, not a semantic memory selector.
+- Keep the native Cognee integration as an execution and authorization boundary, not a semantic memory selector.
 - Validate model behavior with user-run conversational scenarios on Debian; no memory should be written or deleted by the application independently of a model tool decision.
 
 ### M3 — Session persistence
