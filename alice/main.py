@@ -22,7 +22,7 @@ from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
 from .cognee_native import bootstrap_cognee_environment
-from .memory_gateway import MemoryGatewayError, memory_gateway
+from .cognee_memory import CogneeMemoryError, cognee_memory
 from .memory_orchestrator import MemoryOrchestrator
 from .memory_single_user import load_alice_cognee_user, resolve_alice_memory_identity
 
@@ -51,7 +51,7 @@ _agent = Agent(
         "no relevant memory was found for that query; do not claim the entire memory is empty. If memory is unavailable, "
         "be transparent and do not invent or imply remembered facts. "
         "You, the model, own every decision about whether information belongs in long-term memory. The application, "
-        "Memory Orchestrator, and MemoryGateway do not select, extract, rank, or automatically save memories for you. "
+        "Memory Orchestrator, and CogneeMemory do not select, extract, rank, or automatically save memories for you. "
         "There is no automatic per-message or post-turn memory capture: invoke a memory tool only when your own judgment "
         "says an operation is useful. Prefer durable, reusable information such as stable preferences, important personal "
         "facts the user chose to share, ongoing project decisions, and commitments. Usually do not store greetings, "
@@ -154,8 +154,8 @@ def _log_memory_tool_failure(operation: str, error: Exception) -> None:
 async def list_memory_datasets() -> list[dict[str, str]]:
     """List datasets that belong exclusively to Alice's private memory."""
     try:
-        return await memory_gateway.list_datasets()
-    except MemoryGatewayError as error:
+        return await cognee_memory.list_datasets()
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("list_memory_datasets", error)
         return [{"status": "error", "message": str(error)}]
     except Exception as error:
@@ -173,8 +173,8 @@ async def list_memory_datasets() -> list[dict[str, str]]:
 async def remember_memory(text: str, dataset_name: str = "personal") -> dict[str, Any]:
     """Store genuinely new, durable information that the model has decided to remember; consider duplicates first."""
     try:
-        return await memory_gateway.remember(text, dataset_name)
-    except MemoryGatewayError as error:
+        return await cognee_memory.remember(text, dataset_name)
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("remember_memory", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
@@ -189,8 +189,8 @@ async def update_memory_item(
 ) -> dict[str, Any]:
     """Correct an existing memory item selected by its exact dataset and item ID; inspect it first."""
     try:
-        return await memory_gateway.update_memory_item(dataset_ref, data_id, text)
-    except MemoryGatewayError as error:
+        return await cognee_memory.update_memory_item(dataset_ref, data_id, text)
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("update_memory_item", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
@@ -207,9 +207,9 @@ async def recall_memory(
 ) -> dict[str, Any]:
     """Recall Alice-owned memories to verify facts, avoid duplicates, resolve context, or inspect a possible correction."""
     try:
-        results = await memory_gateway.recall(query, dataset_ref, top_k)
+        results = await cognee_memory.recall(query, dataset_ref, top_k)
         return {"status": "success", "results": results}
-    except MemoryGatewayError as error:
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("recall_memory", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
@@ -222,8 +222,8 @@ async def recall_memory(
 async def list_memory_items(dataset_ref: str, limit: int = 50) -> list[dict[str, Any]]:
     """List item IDs and metadata so the model can identify an exact item before updating or forgetting it."""
     try:
-        return await memory_gateway.list_memory_items(dataset_ref, limit)
-    except MemoryGatewayError as error:
+        return await cognee_memory.list_memory_items(dataset_ref, limit)
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("list_memory_items", error)
         return [{"status": "error", "message": str(error)}]
     except Exception as error:
@@ -238,9 +238,9 @@ async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     try:
         return {
             "status": "success",
-            **(await memory_gateway.get_memory_item(dataset_ref, data_id)),
+            **(await cognee_memory.get_memory_item(dataset_ref, data_id)),
         }
-    except MemoryGatewayError as error:
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("get_memory_item", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
@@ -256,8 +256,8 @@ async def get_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
 async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
     """Forget one exact, previously identified memory item when appropriate or explicitly requested."""
     try:
-        return {"status": "success", **(await memory_gateway.forget_item(dataset_ref, data_id))}
-    except MemoryGatewayError as error:
+        return {"status": "success", **(await cognee_memory.forget_item(dataset_ref, data_id))}
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("forget_memory_item", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
@@ -270,10 +270,10 @@ async def forget_memory_item(dataset_ref: str, data_id: UUID) -> dict[str, Any]:
 async def delete_memory_dataset(dataset_ref: str) -> dict[str, Any]:
     """Delete an entire owned dataset only when the model determines that whole dataset should be forgotten."""
     try:
-        result = await memory_gateway.delete_dataset(dataset_ref)
+        result = await cognee_memory.delete_dataset(dataset_ref)
         operation_status = result.get("status")
         return {**result, "status": "success" if operation_status == "deleted" else operation_status or "success"}
-    except MemoryGatewayError as error:
+    except CogneeMemoryError as error:
         _log_memory_tool_failure("delete_memory_dataset", error)
         return {"status": "error", "message": str(error)}
     except Exception as error:
@@ -287,7 +287,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Prepare Cognee's native configuration and verify Alice's identity.
 
     Memory is optional: a startup failure is logged but never prevents chat
-    from starting. MemoryGateway operations resolve the identity again, so
+    from starting. CogneeMemory operations resolve the identity again, so
     they can recover when a backend becomes available later.
     """
     application.state.memory_identity_ready = False
