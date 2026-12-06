@@ -29,7 +29,7 @@ The Gateway configures Cognee through its public configuration API and verifies:
 - embedded LadybugDB has no remote URL;
 - graph/vector subprocess modes and the shared Ladybug lock are disabled.
 
-The private Cognee environment must select PostgreSQL relational metadata, enable backend access control, disable automatic migrations, and use local Ollama endpoints. Schema migrations remain an explicit operator action. The Gateway does not create or migrate the relational schema.
+The private Cognee environment must select PostgreSQL relational metadata, enable backend access control, disable automatic migrations, and use local Ollama endpoints. Schema migrations remain an explicit operator action. The Gateway does not create or migrate the relational schema. It must also explicitly set `TELEMETRY_DISABLED=1` and `COGNEE_LOG_SEARCH_HISTORY=false`; the native configuration gate rejects missing or enabled settings so memory operations cannot send Cognee telemetry or persist plaintext query/answer history.
 
 ## Operations exposed by MemoryGateway
 
