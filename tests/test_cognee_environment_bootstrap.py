@@ -8,6 +8,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+from alice import cognee_native
 from alice.cognee_native import (
     CogneeNativeConfigurationError,
     bootstrap_cognee_environment,
@@ -67,6 +68,44 @@ class CogneeEnvironmentBootstrapTests(unittest.TestCase):
             with self.assertRaises(CogneeNativeConfigurationError):
                 bootstrap_cognee_environment()
         import_module.assert_not_called()
+
+    def test_rejects_environment_mutation_after_successful_bootstrap(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            env_file = root / "alice.env"
+            env_file.touch()
+            user_id = str(uuid4())
+            fake_cognee = ModuleType("cognee")
+            fake_env_file = SimpleNamespace(resolve_env_file=lambda: str(env_file))
+
+            def fake_import(module_name: str):
+                if module_name == "cognee":
+                    os.environ.update(
+                        {
+                            "ALICE_MEMORY_USER_ID": user_id,
+                            "ALICE_COGNEE_USER_EMAIL": "alice-memory@example.invalid",
+                            "SYSTEM_ROOT_DIRECTORY": str(root / "system"),
+                            "DATA_ROOT_DIRECTORY": str(root / "data"),
+                        }
+                    )
+                    return fake_cognee
+                if module_name == "cognee.shared.env_file":
+                    return fake_env_file
+                raise AssertionError(f"Unexpected import: {module_name}")
+
+            with (
+                patch.object(cognee_native, "_BOOTSTRAPPED_ENV_FILE", None),
+                patch.object(cognee_native, "_BOOTSTRAPPED_SETTINGS", None),
+                patch.dict(os.environ, {"COGNEE_ENV_FILE": str(env_file)}, clear=True),
+                patch(
+                    "alice.cognee_native.importlib.import_module",
+                    side_effect=fake_import,
+                ),
+            ):
+                bootstrap_cognee_environment()
+                os.environ["ALICE_MEMORY_USER_ID"] = str(uuid4())
+                with self.assertRaises(CogneeNativeConfigurationError):
+                    bootstrap_cognee_environment()
 
     def test_rejects_when_cognee_resolves_a_different_environment_file(self):
         with tempfile.TemporaryDirectory() as temporary:
