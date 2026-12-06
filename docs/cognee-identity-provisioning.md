@@ -1,6 +1,6 @@
 # Alice Cognee identity provisioning
 
-**Status:** production identity created and verified with the read-only `--check` command. Gateway runtime remains inactive; no production memory dataset has been created or exercised.
+**Status:** production identity and PostgreSQL read-only access verified with `--check`. A guarded production memory/persistence runner is prepared but has not yet been executed. Gateway runtime remains inactive.
 **Pinned stack:** Cognee 1.6.11, PostgreSQL relational metadata, LadybugDB 0.22.3 graph, LanceDB 0.39.0 vectors.
 
 ## Purpose
@@ -72,17 +72,15 @@ Cognee 1.6.11's native new-dataset path grants its creator read, write, delete a
 
 Alice may autonomously create, organize, update, recall and delete its own memory data and datasets. This authority does not extend to PostgreSQL schema/migrations, database credentials, host directories, system services, permissions or infrastructure.
 
-## Validation still required
+## Remaining production validation
 
-Before production memory use:
+The read-only `--check` was already completed successfully against the approved production database. It verified that the configured UUID and reserved email resolve to the same Cognee user and that the identity has the expected non-privileged state. This exercised PostgreSQL connectivity and the identity lookup; do not repeat it as if it were still pending.
 
-1. Keep Gateway runtime inactive until the user explicitly approves activation.
-2. Separately approve a small production-dataset write/read/update/delete check; do not use production memory for disposable tests.
-3. Verify persistence across a controlled Alice/Cognee process restart.
-4. Verify the actual production process identity can access the configured storage roots and PostgreSQL target, without printing credentials.
-5. Evaluate whether general recall should remain graph-only or use Cognee's hybrid retrieval after representative, approved examples are available. Do not change the current retrieval policy solely on theoretical grounds.
+The remaining functional check is documented in [the guarded production MemoryGateway procedure](cognee-production-memory-smoke.md) and implemented by `scripts/cognee_production_memory_smoke.py`. It creates one unique temporary production dataset, exits the writer process, then verifies source persistence and graph recall in a fresh process before updating and deleting only that dataset. It refuses other database targets and requires an explicit `--confirm-production-write` flag. It never runs migrations or activates the Gateway.
 
-The disposable smoke tests validated the native API flow and the reduced Gateway. They do not prove that production memory operations, filesystem ownership or restart persistence are correct.
+Run that procedure only after reviewing its scope. The command validates the Unix account that runs it; because Alice's service is not deployed, a future service-manager account must be checked separately during deployment. Keep Gateway runtime inactive until deployment and activation are explicitly approved.
+
+After this functional gate, hybrid retrieval evaluation remains a separate quality decision. Do not change the current graph-only retrieval policy solely on theoretical grounds.
 
 ## Safety boundary
 
