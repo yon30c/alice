@@ -79,16 +79,6 @@ def _serialize_results(results: list[dict[str, Any]]) -> str:
             separators=(",", ":"),
             default=str,
         )
-        if len(encoded) > MEMORY_RESULT_MAX_CHARS:
-            encoded = json.dumps(
-                {
-                    "excerpt": encoded[: MEMORY_RESULT_MAX_CHARS - 64],
-                    "truncated": True,
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-
         # Escape markup delimiters before placing untrusted text inside the
         # application-owned memory section.
         encoded = (
@@ -96,6 +86,21 @@ def _serialize_results(results: list[dict[str, Any]]) -> str:
             .replace("<", "\\u003c")
             .replace(">", "\\u003e")
         )
+        if len(encoded) > MEMORY_RESULT_MAX_CHARS:
+            encoded = json.dumps(
+                {
+                    "excerpt": encoded[: MEMORY_RESULT_MAX_CHARS - 100],
+                    "truncated": True,
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            encoded = (
+                encoded.replace("&", "\\u0026")
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+            )
+
         line = encoded
         if len(line) + 1 > remaining:
             break
