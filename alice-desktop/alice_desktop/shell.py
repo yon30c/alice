@@ -104,7 +104,7 @@ def build_shell(app):
     )
     app.send_button.pack(side="right")
     app.stop_audio_button = tk.Button(
-        actions, text="Detener voz", command=app.stop_audio,
+        actions, text="Interrumpir", command=app.stop_audio,
         bg="#49303a", fg=TEXT, activebackground="#69414d",
         relief="flat", padx=10, pady=7, state="disabled",
     )
