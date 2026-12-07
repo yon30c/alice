@@ -59,6 +59,7 @@ The design proposal, including the summary lifecycle, retrieval strategy, compat
 - [Roadmap](docs/roadmap.md)
 - [Alice Core API](docs/alice-core.md)
 - [Conversation context design](docs/conversation-context.md)
+- [Conversation database migrations](migrations/conversations/README.md)
 - [Operations](docs/operations.md)
 - [Production preparation](docs/production-preparation.md)
 - [Production deployment record](docs/production-deployment-record.md)
