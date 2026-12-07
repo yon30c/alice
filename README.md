@@ -82,4 +82,4 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - Runtime tests, model compatibility comparisons, persistence checks and backup/restore validation remain pending user execution on Debian.
 - The existing systemd deployment has not yet been switched from Cognee to Mem0.
 - Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are implemented in the repository; provisioning `alice_conversations`, configuring the service, and runtime validation remain pending.
-- The Bender prototype is preserved under `Bender/`. Alice Desktop has an initial Tkinter chat UI, Gateway client, and transcript restoration in the repository; voice endpoints and Windows audio integration remain pending.
+- The Bender prototype is preserved under `Bender/`. Alice Desktop now includes Tkinter chat/transcript restoration, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Kokoro PCM playback. Windows and Debian runtime validation remain pending.
