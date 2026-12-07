@@ -249,23 +249,6 @@ class ConversationStore:
 
         async with self._pool.connection() as connection:
             async with connection.transaction():
-                request = await connection.execute(
-                    """
-                    SELECT status, lease_token
-                    FROM alice_chat.conversation_requests
-                    WHERE conversation_id = %s AND request_id = %s
-                    FOR UPDATE
-                    """,
-                    (claim.conversation_id, claim.request_id),
-                )
-                row = await request.fetchone()
-                if (
-                    row is None
-                    or row["status"] != "processing"
-                    or row["lease_token"] != claim.lease_token
-                ):
-                    raise TurnLeaseLost("The turn processing lease is no longer owned.")
-
                 conversation = await connection.execute(
                     """
                     SELECT last_sequence
@@ -278,6 +261,25 @@ class ConversationStore:
                 current = await conversation.fetchone()
                 if current is None:
                     raise ConversationNotFound(str(claim.conversation_id))
+
+                request = await connection.execute(
+                    """
+                    SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id, claim.request_id),
+                )
+                row = await request.fetchone()
+                if (
+                    row is None
+                    or row["status"] != "processing"
+                    or row["lease_token"] != claim.lease_token
+                    or not row["lease_active"]
+                ):
+                    raise TurnLeaseLost("The turn processing lease is no longer owned.")
+
                 next_sequence = int(current["last_sequence"]) + 1
 
                 await connection.execute(
