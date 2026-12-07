@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from .theme import ACCENT, BG, MUTED, PANEL, TEXT, VIOLET
+from .tooltip import ToolTip
 
 
 def build_shell(app):
@@ -16,6 +17,26 @@ def build_shell(app):
         relief="flat", padx=11, pady=7, cursor="hand2",
     )
     app.conversations_button.pack(side="left", padx=(0, 12))
+    app.menu_button = tk.Menubutton(
+        header, text="Menú ▾", bg=PANEL, fg=TEXT,
+        activebackground="#23334a", relief="flat",
+        padx=11, pady=7, cursor="hand2",
+    )
+    app.main_menu = tk.Menu(
+        app.menu_button, tearoff=False, bg=PANEL, fg=TEXT,
+        activebackground="#254354", activeforeground="#ffffff",
+        relief="flat", borderwidth=0,
+    )
+    app.main_menu.add_command(label="Nueva conversación", command=app.new_chat)
+    app.main_menu.add_command(label="Actualizar conversaciones", command=app.refresh_conversations)
+    app.main_menu.add_separator()
+    app.main_menu.add_command(label="Mostrar/ocultar conversaciones", command=app.toggle_conversations)
+    app.main_menu.add_command(label="Cambiar núcleo", command=app.open_core_picker)
+    app.main_menu.add_command(label="Ajustes", command=app.open_settings)
+    app.main_menu.add_separator()
+    app.main_menu.add_command(label="Salir", command=app.close)
+    app.menu_button.configure(menu=app.main_menu)
+    app.menu_button.pack(side="left")
     tk.Label(
         header, text="A L I C E", bg=BG, fg=TEXT,
         font=("Segoe UI", 14, "bold"),
@@ -172,4 +193,19 @@ def build_shell(app):
     app.mic_button.pack(side="right", padx=6)
     app.mic_button.bind("<ButtonPress-1>", app.ptt_press)
     app.mic_button.bind("<ButtonRelease-1>", app.ptt_release)
+
     app.mic_button.bind("<Leave>", app.ptt_release)
+
+    app.tooltips = [
+        ToolTip(app.conversations_button, "Mostrar u ocultar el historial de conversaciones."),
+        ToolTip(app.menu_button, "Acciones y navegación de Alice Desktop."),
+        ToolTip(app.settings_button, "Preferencias de ventana y audio."),
+        ToolTip(app.core_button, "Cambiar la apariencia del núcleo animado."),
+        ToolTip(app.clock_label if hasattr(app, "clock_label") else header.winfo_children()[-1], "Hora local de este equipo."),
+        ToolTip(app.refresh_conversations_button, "Actualizar la lista desde el Gateway."),
+        ToolTip(app.new_chat_button, "Crear una conversación nueva en el Gateway."),
+        ToolTip(app.retry_button, "Reintentar el último turno conservando su request_id."),
+        ToolTip(app.send_button, "Enviar el mensaje a Alice (Ctrl+Enter)."),
+        ToolTip(app.stop_audio_button, "Interrumpir la generación o reproducción de voz."),
+        ToolTip(app.mic_button, "Mantén pulsado mientras hablas y suelta para transcribir."),
+    ]
