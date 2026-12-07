@@ -8,7 +8,7 @@ The project favors simple integrations with mature components over custom infras
 
 | Concern | Choice |
 |---|---|
-| User interface | Existing Open WebUI; planned native `alice-desktop` client |
+| User interface | Existing Open WebUI and native Windows `alice-desktop` client |
 | API | FastAPI |
 | Agent/tool integration | PydanticAI |
 | Local inference | Existing Ollama service |
@@ -41,7 +41,7 @@ The current model configuration is provisional until the user performs the plann
 
 Alice owns canonical conversation history and progressive summaries independently of Open WebUI. The repository implements transactional PostgreSQL transcript storage, explicit create/continue requests, idempotent turn IDs, summary-aware context assembly, incremental summary jobs, and controlled PostgreSQL FTS retrieval through the existing OpenAI-compatible `POST /v1/chat/completions` endpoint. Conversation transcripts and summaries remain separate from Mem0 personal memories.
 
-The implementation and operating contract are documented in [Conversation history and progressive context](docs/conversation-context.md). Host provisioning, service configuration, and runtime validation remain pending; repository implementation alone does not mean persistent conversations are active on Debian.
+The implementation and operating contract are documented in [Conversation history and progressive context](docs/conversation-context.md). The conversation database migration and service configuration have been deployed on Debian; end-to-end client validation and Open WebUI integration hardening remain separate tasks.
 
 ## Core safety principles
 
@@ -83,5 +83,5 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - Runtime tests, model compatibility comparisons, persistence checks and backup/restore validation remain pending user execution on Debian.
 - The existing systemd deployment has not yet been switched from Cognee to Mem0.
 - Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are implemented in the repository; provisioning `alice_conversations`, configuring the service, and runtime validation remain pending.
-- The Bender prototype is preserved under `Bender/`. Alice Desktop now includes Tkinter chat/transcript restoration, a collapsible conversation drawer backed by authenticated `GET /v1/conversations`, a local Windows clock, a main menu, contextual tooltips, selectable Windows audio devices, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Kokoro PCM playback. Windows and Debian runtime validation remain pending. Windows setup and launch scripts are provided in `alice-desktop/`; a standalone `.exe` installer is not included.
+- The Bender prototype is preserved under `Bender/`. Alice Desktop includes Tkinter chat/transcript restoration, a collapsible conversation drawer backed by authenticated `GET /v1/conversations`, a local Windows clock, a main menu, contextual tooltips, selectable Windows audio devices, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Kokoro PCM playback. Debian STT/TTS endpoint smoke tests passed on 7 December 2026; full Windows client validation and persistent streaming chat validation remain pending. Windows setup and launch scripts are provided in `alice-desktop/`; a standalone `.exe` installer is not included. See the [manual desktop validation guide](docs/alice-desktop-validation.md).
 - A safe, operator-driven first-run database bootstrap has been accepted as a future design and documented in [database bootstrap](docs/database-bootstrap.md); no bootstrap command or automatic provisioning has been implemented.
