@@ -13,7 +13,7 @@ Cliente de escritorio Tkinter para Alice. La interfaz y la captura/reproducción
 - Botón Interrumpir y Escape interrumpen la generación o reproducción. La voz se puede desactivar desde Ajustes.
 - Ajustes permiten elegir micrófono y salida de audio de Windows, además de mantener la ventana encima de otras.
 - La captura y reproducción usan `sounddevice`; no se ejecuta Whisper ni Piper en Windows.
-- Sin pruebas ejecutadas ni validación contra el servidor Debian.
+- Los endpoints STT/TTS del Gateway pasaron pruebas de humo en Debian el 7 de diciembre de 2026; la aplicación de escritorio aún requiere validación manual en Windows.
 
 ## Configuración
 
@@ -60,4 +60,4 @@ La grabación se mantiene en memoria durante el envío y no se guarda en prefere
 
 La captura/reproducción y el transporte HTTP se ejecutan en hilos de trabajo, no en el hilo de Tkinter. El cliente exige los encabezados PCM acordados y rechaza formatos de audio inesperados.
 
-Esta integración está implementada en el repositorio, pero todavía no se ha ejecutado ni validado en Windows ni contra el Gateway desplegado. No se han ejecutado pruebas.
+El Gateway desplegado ya respondió correctamente a las pruebas de humo de STT/TTS en Debian. La aplicación Alice Desktop todavía no se ha ejecutado ni validado en Windows contra ese Gateway. Sigue la [guía de validación manual](../docs/alice-desktop-validation.md); el usuario ejecuta las pruebas en su PC y no se deben atribuir resultados de escritorio a las pruebas del servidor.
