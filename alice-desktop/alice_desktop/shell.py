@@ -88,6 +88,7 @@ def build_shell(app):
     ).pack(fill="x", pady=(8, 0))
 
     stage = tk.Frame(body, bg=BG)
+    app.stage = stage
     stage.pack(side="left", fill="both", expand=True)
     app.canvas = tk.Canvas(
         stage, width=300, height=380, bg="#030609", highlightthickness=0,
