@@ -67,8 +67,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Kokoro; CPU fallback is not permitted.
 - [x] Resolve Python 3.13 package metadata compatibility by pinning signed upstream Kokoro and Misaki commits; add an optional GPU voice dependency extra. See `docs/voice-runtime.md`.
 - [ ] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source before deployment.
-- [ ] Implement Debian-side faster-whisper CUDA lifecycle, local-model validation, upload validation, and bounded STT concurrency.
-- [ ] Implement Kokoro CUDA lifecycle, Spanish voice configuration, streaming PCM synthesis, and bounded TTS concurrency.
+- [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian runtime validation remains pending.
+- [x] Implement repository-side lazy Kokoro CUDA lifecycle, configurable Spanish voice, streamed PCM synthesis, and serialized GPU TTS access. Debian runtime validation and voice approval remain pending.
 - [ ] Add interruptible streaming chat and speech transport to Alice Desktop.
 - [ ] Adapt Bender microphone capture and playback as client-only components; remove local speech engines.
 - [ ] Integrate remote push-to-talk and voice playback after the Gateway audio contract exists.
