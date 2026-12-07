@@ -28,7 +28,7 @@ class AliceDesktop:
 
         self.settings = load_settings()
         self.client = GatewayClient(
-            base_url=self.settings.get("gateway_url"),
+            base_url=os.getenv("ALICE_GATEWAY_URL") or self.settings.get("gateway_url"),
             api_key=os.getenv("ALICE_API_KEY", ""),
         )
         self.conversation_id = self.settings.get("conversation_id")
