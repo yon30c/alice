@@ -559,7 +559,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
     completed_messages = messages[:-1] if messages and messages[-1].role == "user" else messages
-    completed_context = "\\n".join(
+    completed_context = "\n".join(
         f"{message.role}: {message.content}" for message in completed_messages
     )
     if estimate_tokens(completed_context) > SUMMARY_TRIGGER_TOKENS:
