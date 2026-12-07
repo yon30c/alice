@@ -74,6 +74,9 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
 - [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Kokoro playback, with an interruption control.
+- [x] Add authenticated `GET /v1/conversations` backed by the canonical PostgreSQL transcript store; return recent non-empty conversations and short previews.
+- [x] Add a collapsible desktop conversation drawer that loads and switches canonical Gateway conversations without storing transcripts locally.
+- [x] Add a one-second local Windows clock in the desktop header; server timestamps remain timezone-aware UTC values.
 - [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Kokoro playback on Windows against the provisioned Gateway.
 
 ## Remaining Alice work
