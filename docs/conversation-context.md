@@ -44,12 +44,12 @@ Persistent requests carry only the new user turn. The assistant response is comm
 The initial repository layer is in `alice/conversations.py`.
 
 - It uses the existing `psycopg 3` async driver and a bounded `AsyncConnectionPool`; it does not create databases or apply migrations.
-- Conversation-row locks serialize request claims and sequence allocation. Transactions end before model inference begins.
+- Conversation-row locks serialize request claims and sequence allocation. The repository allows only one live processing turn per conversation; expired leases are marked retryable before a new turn is claimed. Transactions end before model inference begins.
 - The request fingerprint currently covers the normalized user text and requested Alice model. Transport-only settings such as streaming do not change the semantic turn identity.
 - A request lease token protects retries and completion. Expired or failed requests can be reclaimed without inserting a second user message.
 - Assistant-message insertion and request completion happen in one database transaction. A completed retry reads the stored assistant response instead of invoking the model again.
 - Lock ordering is conversation row before request row to avoid claim/completion lock inversion.
-- The repository currently exposes recent transcript reads, but context assembly, summary retrieval, and full-text search are not implemented yet.
+- The repository currently exposes the most recent bounded transcript window in sequence order, but context assembly, summary retrieval, and full-text search are not implemented yet.
 
 ### Idempotency and retries
 
