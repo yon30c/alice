@@ -121,6 +121,7 @@ class ConversationToolContext:
     """Per-request scope for private transcript retrieval tools."""
 
     conversation_id: UUID | None
+    current_sequence: int | None = None
 
 
 _model = OllamaModel(
@@ -268,6 +269,9 @@ async def search_conversation_history(
         conversation_id = (
             ctx.deps.conversation_id if scope == "current" else None
         )
+        before_sequence = (
+            ctx.deps.current_sequence if scope == "current" else None
+        )
         if scope == "current" and conversation_id is None:
             return {
                 "status": "unavailable",
@@ -276,6 +280,7 @@ async def search_conversation_history(
         results = await store.search_messages(
             query,
             conversation_id=conversation_id,
+            before_sequence=before_sequence,
             limit=limit,
         )
         return {
@@ -741,7 +746,7 @@ async def _persistent_completion(
             result = await asyncio.wait_for(
                 _agent.run(
                     prompt,
-                    deps=ConversationToolContext(request.conversation_id),
+                    deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
                 ),
                 timeout=CHAT_TIMEOUT_SECONDS,
             )
