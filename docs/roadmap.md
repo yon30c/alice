@@ -25,7 +25,7 @@ Repository implementation is in place. Server validation and deployment status m
 
 ## Current phase — Alice-owned conversation context design
 
-**Design defined; transactional storage foundation drafted; API integration and host validation remain pending.**
+**Transactional storage and explicit persistent API path drafted; progressive summaries, client adaptation, and host validation remain pending.**
 
 - [x] Establish that Alice, not Open WebUI, owns canonical conversation history.
 - [x] Keep transcript history and progressive summaries separate from Mem0 personal memory.
