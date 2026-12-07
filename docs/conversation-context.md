@@ -49,7 +49,12 @@ The initial repository layer is in `alice/conversations.py`.
 - A request lease token protects retries and completion. Expired or failed requests can be reclaimed without inserting a second user message.
 - Assistant-message insertion and request completion happen in one database transaction. A completed retry reads the stored assistant response instead of invoking the model again.
 - Lock ordering is conversation row before request row to avoid claim/completion lock inversion.
-- The repository currently exposes the most recent bounded transcript window in sequence order, but context assembly, summary retrieval, and full-text search are not implemented yet.
+- The repository now exposes immutable summary retrieval, bounded transcript-delta reads, durable summary-job enqueue/claim/lease/retry operations, and atomic summary-version/job completion.
+- A background worker processes durable jobs through local Ollama using `ALICE_SUMMARY_MODEL` (defaults to `ALICE_AGENT_MODEL`; no model is downloaded automatically).
+- The persistent prompt combines the latest summary, every unsummarized complete turn in the bounded active window, and the current pending user message. It refuses to silently skip older transcript rows when the window is truncated or compaction is required.
+- Summary jobs are created after completed turns when the unsummarized transcript exceeds the configured threshold. Jobs summarize only complete older turns and preserve a recent window; successful summaries chain the next bounded batch when needed.
+- The initial token estimate is a conservative UTF-8-byte heuristic, not an exact tokenizer count. It must be calibrated against Ollama prompt-evaluation metrics on the Debian host before tuning the thresholds.
+- PostgreSQL full-text retrieval remains planned and is not implemented yet.
 
 ### Idempotency and retries
 
@@ -72,7 +77,7 @@ The persistent path is opt-in and uses the same authenticated `POST /v1/chat/com
 - A completed request retry returns its stored assistant response. A mismatched payload or concurrent active turn returns conflict. Unknown continuation returns not found; an existing ID passed to create returns conflict.
 - Streaming sends content deltas as generated, but does not send the successful finish chunk or `[DONE]` until the assistant response is committed. A disconnected/failed stream releases its lease as retryable where possible.
 - If the conversation database is not configured or cannot be opened, the legacy stateless API remains available; persistent requests fail with HTTP 503. Startup does not create databases or run migrations.
-- The current context builder uses a bounded recent transcript window. Summary-aware context assembly and token-threshold summarization are not implemented yet; do not treat this stage as the completed long-conversation lifecycle.
+- The current context builder combines the latest valid summary with the complete unsummarized transcript delta and the current user message. Token-threshold summary jobs are processed by a durable background worker. The initial token estimate is heuristic, so long-conversation lifecycle behavior still requires host validation and threshold calibration.
 
 The initial contract tests are in `tests/test_conversation_contract.py`. They have been added but not executed.
 
@@ -167,7 +172,9 @@ Do not add pgvector to the conversation database initially. PostgreSQL full-text
 Keep summarization model selection independent from the agent and Mem0 model settings:
 
 - `ALICE_AGENT_MODEL`: conversational agent.
-- `ALICE_SUMMARY_MODEL`: conversation summarization.
+- `ALICE_SUMMARY_MODEL`: conversation summarization; defaults to the configured agent model and never triggers an automatic model pull.
+- `ALICE_SUMMARY_TRIGGER_TOKENS` / `ALICE_SUMMARY_RECENT_TOKENS`: provisional defaults of 6,000 / 5,000 tokens. The current estimate is heuristic until host measurements are available.
+- `ALICE_SUMMARY_POLL_SECONDS` / `ALICE_SUMMARY_TIMEOUT_SECONDS`: background worker polling and generation timeout controls.
 - `ALICE_MEMORY_LLM_MODEL`: Mem0 memory operations.
 
 Initially, the summary model may reuse the configured local Ollama model. Do not download or replace models as part of this design. Measure prompt caching, KV-cache reuse, VRAM residency, latency, and interaction with voice workloads before making GPU-residency claims or setting a fixed VRAM budget.
