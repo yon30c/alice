@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 SUMMARY_TRIGGER_TOKENS = int(os.getenv("ALICE_SUMMARY_TRIGGER_TOKENS", "6000"))
 SUMMARY_RECENT_TOKENS = int(os.getenv("ALICE_SUMMARY_RECENT_TOKENS", "5000"))
-SUMMARY_POLL_SECONDS = float(os.getenv("ALICE_SUMMARY_POLL_SECONDS", "2"))
+SUMMARY_POLL_SECONDS = max(0.2, float(os.getenv("ALICE_SUMMARY_POLL_SECONDS", "2")))
 SUMMARY_TIMEOUT_SECONDS = min(
     3540.0,
     max(1.0, float(os.getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "180"))),
@@ -41,6 +41,9 @@ class SummaryPolicy:
             raise ValueError("The recent window must be smaller than the trigger.")
 
 
+DEFAULT_SUMMARY_POLICY = SummaryPolicy()
+
+
 def _complete_turns(messages: list[Any]) -> list[tuple[Any, Any]]:
     turns: list[tuple[Any, Any]] = []
     index = 0
@@ -62,7 +65,7 @@ async def enqueue_if_needed(
     policy: SummaryPolicy | None = None,
 ) -> bool:
     """Queue the oldest complete turns when the uncompressed context grows too large."""
-    policy = policy or SummaryPolicy()
+    policy = policy or DEFAULT_SUMMARY_POLICY
     latest = await store.latest_summary(conversation_id)
     covered = latest.covers_through_sequence if latest else 0
     messages = await store.messages_after(
@@ -150,6 +153,16 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             content = response.get("response", "") if isinstance(response, dict) else getattr(response, "response", "")
             if not isinstance(content, str) or not content.strip():
                 raise RuntimeError("Summary model returned an empty response.")
+            required_sections = (
+                "1. Objetivos y contexto",
+                "2. Decisiones confirmadas y restricciones",
+                "3. Estado actual",
+                "4. Problemas y soluciones verificadas",
+                "5. Pendientes y próximos pasos",
+                "6. Datos técnicos relevantes",
+            )
+            if any(section not in content for section in required_sections):
+                raise RuntimeError("Summary model returned an incomplete section structure.")
             await store.complete_summary_job(job, content.strip())
             logger.info(
                 "Alice summary committed for conversation %s through sequence %s.",
