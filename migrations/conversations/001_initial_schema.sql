@@ -116,6 +116,14 @@ CREATE TABLE alice_chat.summary_jobs (
         FOREIGN KEY (conversation_id, base_summary_version)
         REFERENCES alice_chat.conversation_summaries(conversation_id, version)
         ON DELETE RESTRICT,
+    CONSTRAINT summary_jobs_from_message_fk
+        FOREIGN KEY (conversation_id, from_sequence)
+        REFERENCES alice_chat.messages(conversation_id, sequence)
+        ON DELETE RESTRICT,
+    CONSTRAINT summary_jobs_through_message_fk
+        FOREIGN KEY (conversation_id, through_sequence)
+        REFERENCES alice_chat.messages(conversation_id, sequence)
+        ON DELETE RESTRICT,
     CONSTRAINT summary_jobs_range_uq
         UNIQUE (conversation_id, from_sequence, through_sequence),
     CHECK (
@@ -146,9 +154,11 @@ CREATE INDEX summary_jobs_running_lease_idx
     ON alice_chat.summary_jobs (lease_expires_at)
     WHERE status = 'running';
 
-GRANT SELECT, INSERT, UPDATE, DELETE
-    ON ALL TABLES IN SCHEMA alice_chat TO alice_chat_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA alice_chat
-    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO alice_chat_app;
+GRANT SELECT, INSERT, UPDATE
+    ON alice_chat.conversations, alice_chat.conversation_requests,
+       alice_chat.summary_jobs TO alice_chat_app;
+-- Transcript messages and summary versions are append-only for the app role.
+GRANT SELECT, INSERT
+    ON alice_chat.messages, alice_chat.conversation_summaries TO alice_chat_app;
 
 COMMIT;
