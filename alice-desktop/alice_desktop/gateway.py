@@ -12,13 +12,16 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MODEL_ID = "alice-local"
 
 class GatewayError(Exception):
     """Safe error suitable for display in the desktop UI."""
+
+class ConversationMissing(GatewayError):
+    """The saved conversation UUID does not exist on the Gateway."""
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -69,6 +72,71 @@ class GatewayClient:
         if action not in ("create", "continue"):
             raise GatewayError("La acción de conversación no es válida.")
         return PendingTurn(conversation, str(uuid.uuid4()), action, content)
+
+    def get_transcript(self, conversation_id: str) -> list[dict[str, object]]:
+        """Fetch every canonical transcript page in sequence order."""
+        if len(self.api_key) < 32:
+            raise GatewayError("Falta ALICE_API_KEY o no cumple el mínimo requerido. Configura el secreto en el entorno de Windows.")
+        try:
+            conversation = str(uuid.UUID(conversation_id))
+        except (ValueError, TypeError, AttributeError):
+            raise GatewayError("El identificador de conversación no es válido.") from None
+        messages: list[dict[str, object]] = []
+        after_sequence = 0
+        while True:
+            query = urlencode({
+                "conversation_id": conversation,
+                "after_sequence": after_sequence,
+                "limit": 100,
+            })
+            request = Request(
+                self.base_url + "/v1/chat/completions?" + query,
+                headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"},
+                method="GET",
+            )
+            try:
+                with self._opener.open(request, timeout=self.timeout) as response:
+                    data = json.loads(response.read(2_000_000).decode("utf-8"))
+            except HTTPError as error:
+                detail = self._read_error(error)
+                if error.code == 404:
+                    raise ConversationMissing("La conversación guardada ya no existe en el Gateway.") from None
+                if error.code == 401:
+                    raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
+                if error.code == 503:
+                    raise GatewayError("El Gateway de Alice no puede leer el historial. Comprueba la base de conversaciones.") from None
+                raise GatewayError(f"Alice devolvió un error HTTP {error.code}. {detail}") from None
+            except (TimeoutError, socket.timeout):
+                raise GatewayError("Se agotó el tiempo de espera al recuperar el historial de Alice.") from None
+            except URLError:
+                raise GatewayError("No pude conectar con el Gateway para recuperar el historial.") from None
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                raise GatewayError("No pude interpretar la página del historial de Alice.") from None
+            try:
+                page = data["data"]
+                has_more = data["has_more"]
+                next_sequence = data["next_after_sequence"]
+                if data["conversation_id"] != conversation or not isinstance(page, list):
+                    raise ValueError
+                for item in page:
+                    sequence = item["sequence"]
+                    role = item["role"]
+                    content = item["content"]
+                    if (not isinstance(sequence, int) or sequence <= after_sequence
+                            or role not in ("user", "assistant") or not isinstance(content, str)):
+                        raise ValueError
+                    messages.append(item)
+                if not isinstance(has_more, bool) or not isinstance(next_sequence, int):
+                    raise ValueError
+                if has_more and (not page or next_sequence <= after_sequence):
+                    raise ValueError
+                if len(messages) > 50000:
+                    raise GatewayError("El historial supera el límite de seguridad de 50.000 mensajes para restaurarlo de una vez.")
+            except (KeyError, TypeError, ValueError):
+                raise GatewayError("El Gateway devolvió una página de historial con formato inesperado.") from None
+            if not has_more:
+                return messages
+            after_sequence = next_sequence
 
     def complete(self, turn: PendingTurn) -> str:
         """Submit a persistent turn. Keep and reuse turn if the request fails."""

@@ -62,7 +62,7 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 1. El Gateway actual implementa el contrato persistente de POST, idempotencia, resúmenes y búsqueda de transcript.
 2. El servicio mantiene compatibilidad stateless si no recibe los tres identificadores, pero el nuevo cliente siempre usará el modo persistente.
 3. La configuración `ALICE_CONVERSATIONS_DATABASE_URL` no está configurada en el servidor según el estado operativo documentado. La integración real no se debe dar por funcional hasta provisionar la base `alice_conversations`, aplicar la migración y configurar el servicio.
-4. El endpoint actual devuelve la respuesta del turno, pero no ofrece un endpoint de lectura del transcript para reconstruir visualmente una conversación al reiniciar el escritorio. El Gateway sí conserva el transcript y el contexto; falta decidir cómo la UI recuperará los mensajes anteriores sin crear una API de conversaciones paralela.
+4. El Gateway devuelve la respuesta del turno y permite recuperar el transcript mediante GET paginado en la misma ruta `/v1/chat/completions`. El Gateway sí conserva el transcript y el contexto; falta decidir cómo la UI recuperará los mensajes anteriores sin crear una API de conversaciones paralela.
 5. El endpoint actual de chat no recibe audio. La integración de voz requiere un contrato explícito para audio, STT, TTS, cancelación y errores; no se simulará voz remota reutilizando los modelos locales antiguos.
 
 ## Secuencia de migración
@@ -72,7 +72,7 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 3. Sustituir el proveedor/conversación local por el cliente HTTP persistente del Gateway.
 4. Retirar del cliente los módulos y pantallas de agenda, notas, pendientes, memoria y aprendizaje.
 5. Conservar y pulir la interfaz, núcleos, chat, ajustes visuales, captura de micrófono y controles de interrupción.
-6. Resolver la recuperación visual del transcript y la persistencia local de IDs.
+6. [x] Resolver la recuperación visual del transcript mediante lectura paginada en la ruta de chat existente; persistir el UUID local antes del primer POST.
 7. Diseñar e implementar la ruta de audio de Debian con faster-whisper y Kokoro.
 8. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
 

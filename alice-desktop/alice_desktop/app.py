@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from .core_picker import CorePicker
-from .gateway import GatewayClient, GatewayError
+from .gateway import ConversationMissing, GatewayClient, GatewayError
 from .preferences import load_settings, save_settings
 from .shell import build_shell
 from .theme import BG, apply_theme
@@ -30,6 +30,7 @@ class AliceDesktop:
             self.conversation_id = self.client.new_conversation_id()
         self.pending_turn = None
         self.busy = False
+        self.restoring = bool(self.settings.get("conversation_id"))
         self.closed = False
         self.events = queue.Queue()
         self.started = time.monotonic()
@@ -38,11 +39,16 @@ class AliceDesktop:
         build_shell(self)
         self.root.attributes("-topmost", self.settings.get("topmost", False))
         self.load_avatar()
-        self.append_message(
-            "SISTEMA",
-            "Alice Desktop está lista. Escribe un mensaje y pulsa Enviar "
-            "(Ctrl+Enter también funciona).",
-        )
+        if self.restoring:
+            self.status.set("Recuperando historial…")
+            self.send_button.configure(state="disabled")
+            self.start_restore()
+        else:
+            self.append_message(
+                "SISTEMA",
+                "Alice Desktop está lista. Escribe un mensaje y pulsa Enviar "
+                "(Ctrl+Enter también funciona).",
+            )
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(80, self.poll_events)
         self.root.after(50, self.animate)
@@ -114,17 +120,33 @@ class AliceDesktop:
         ).pack(anchor="e", pady=(18, 0))
         window.grab_set()
 
+    def start_restore(self):
+        """Restore the visible transcript without moving history to the PC."""
+        conversation_id = self.conversation_id
+        def work():
+            try:
+                messages = self.client.get_transcript(conversation_id)
+                self.events.put(("restored", None, messages))
+            except ConversationMissing as exc:
+                self.events.put(("restore_missing", None, str(exc)))
+            except GatewayError as exc:
+                self.events.put(("restore_error", None, str(exc)))
+        threading.Thread(target=work, name="alice-transcript-restore", daemon=True).start()
+
     def send_event(self, event=None):
         self.send()
         return "break"
 
     def send(self):
-        if self.busy:
+        if self.busy or self.restoring:
             return
         content = self.input.get("1.0", "end-1c").strip()
         if not content:
             return
         try:
+            self.settings = save_settings(
+                dict(self.settings, conversation_id=self.conversation_id),
+            )
             self.pending_turn = self.client.prepare_turn(
                 self.conversation_id, self.conversation_action, content,
             )
@@ -172,6 +194,25 @@ class AliceDesktop:
         try:
             while True:
                 event, turn, value = self.events.get_nowait()
+                if event in ("restored", "restore_missing", "restore_error"):
+                    self.restoring = False
+                    if event == "restored":
+                        for message in value:
+                            role = "TÚ" if message["role"] == "user" else "ALICE"
+                            self.append_message(role, message["content"])
+                        self.restore_notice.set("Historial restaurado desde el Gateway de Alice.")
+                        self.status.set("Historial recuperado")
+                    elif event == "restore_missing":
+                        self.conversation_action = "create"
+                        self.append_message("SISTEMA", value + " Se conservará el UUID y se intentará crear la conversación al enviar.")
+                        self.restore_notice.set("No se encontró historial previo para este UUID.")
+                        self.status.set("Lista para iniciar conversación")
+                    else:
+                        self.append_message("SISTEMA", value)
+                        self.restore_notice.set("No se pudo recuperar el historial; la conversación sigue seleccionada.")
+                        self.status.set("Historial no disponible")
+                    self.send_button.configure(state="normal")
+                    continue
                 if self.pending_turn is not turn:
                     continue
                 self.busy = False
@@ -205,7 +246,7 @@ class AliceDesktop:
         self.root.after(80, self.poll_events)
 
     def new_chat(self):
-        if self.busy:
+        if self.busy or self.restoring:
             return
         if self.pending_turn is not None:
             if not messagebox.askyesno(

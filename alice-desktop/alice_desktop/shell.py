@@ -68,8 +68,7 @@ def build_shell(app):
     app.transcript.tag_configure("body", foreground=TEXT)
 
     app.restore_notice = tk.StringVar(
-        value="El historial permanece en Alice. La vista de mensajes anteriores "
-              "se restaurará cuando el Gateway exponga su lectura."
+        value="El historial permanece en Alice y se recupera desde el Gateway al iniciar."
     )
     tk.Label(
         panel, textvariable=app.restore_notice, bg=PANEL, fg=MUTED,

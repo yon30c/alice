@@ -843,6 +843,50 @@ async def _persistent_completion(
     )
 
 
+@app.get(
+    "/v1/chat/completions",
+    dependencies=[Depends(require_api_key)],
+)
+async def read_chat_transcript(
+    conversation_id: UUID,
+    after_sequence: int = 0,
+    limit: int = 100,
+) -> dict[str, object]:
+    """Read the canonical transcript through the existing chat resource path.
+
+    This is a paginated read representation for clients; it does not create a
+    second conversation service or expose summaries/internal request records.
+    """
+    if after_sequence < 0 or not 1 <= limit <= 200:
+        raise HTTPException(status_code=422, detail="Invalid transcript page range.")
+    store = _require_conversation_store()
+    try:
+        messages, has_more = await store.transcript_page(
+            conversation_id,
+            after_sequence=after_sequence,
+            limit=limit,
+        )
+    except ConversationNotFound as error:
+        raise _persistent_error(error) from error
+    except ConversationStoreError as error:
+        raise _persistent_error(error) from error
+    return {
+        "object": "list",
+        "conversation_id": str(conversation_id),
+        "data": [
+            {
+                "sequence": message.sequence,
+                "role": message.role,
+                "content": message.content,
+                "created_at": message.created_at.isoformat(),
+            }
+            for message in messages
+        ],
+        "has_more": has_more,
+        "next_after_sequence": messages[-1].sequence if messages else after_sequence,
+    }
+
+
 @app.post(
     "/v1/chat/completions",
     dependencies=[Depends(require_api_key)],

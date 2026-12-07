@@ -428,6 +428,49 @@ class ConversationStore:
                     ),
                 )
 
+    async def transcript_page(
+        self,
+        conversation_id: UUID,
+        *,
+        after_sequence: int = 0,
+        limit: int = 100,
+    ) -> tuple[list[StoredMessage], bool]:
+        """Read an ascending, cursor-paginated page of the canonical transcript."""
+        if after_sequence < 0 or not 1 <= limit <= 200:
+            raise ValueError("Invalid transcript page range.")
+        async with self._pool.connection() as connection:
+            exists = await connection.execute(
+                "SELECT 1 FROM alice_chat.conversations WHERE id = %s",
+                (conversation_id,),
+            )
+            if await exists.fetchone() is None:
+                raise ConversationNotFound(str(conversation_id))
+            cursor = await connection.execute(
+                """
+                SELECT sequence, role, content, created_at
+                FROM alice_chat.messages
+                WHERE conversation_id = %s AND sequence > %s
+                ORDER BY sequence ASC
+                LIMIT %s
+                """,
+                (conversation_id, after_sequence, limit + 1),
+            )
+            rows = await cursor.fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        return (
+            [
+                StoredMessage(
+                    sequence=row["sequence"],
+                    role=row["role"],
+                    content=row["content"],
+                    created_at=row["created_at"],
+                )
+                for row in page
+            ],
+            has_more,
+        )
+
     async def recent_messages(
         self,
         conversation_id: UUID,
