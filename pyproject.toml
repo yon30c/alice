@@ -15,6 +15,7 @@ dependencies = [
     "pydantic-ai-slim[openai]==2.77.0",
     "psycopg[binary]>=3.2,<4",
     "psycopg-pool>=3.2,<4",
+    "pgvector>=0.3,<1",
 ]
 
 [tool.ruff]
