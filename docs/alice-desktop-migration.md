@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: adaptación de escritorio y restauración de transcript implementadas en el repositorio; contrato de audio definido. Runtime de voz aún no implementado ni validado. No se han ejecutado pruebas.
+Estado: cliente Gateway, restauración de transcript, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto y cancelación implementados en el repositorio. No se han ejecutado pruebas ni validado Windows/Debian.
 
 ## Objetivo
 
@@ -36,7 +36,7 @@ Toda la interacción visible con Alice será en español. El prompt interno de A
 - El cliente conserva captura de micrófono y reproducción de audio.
 - Se retiran faster-whisper y Piper del PC, junto con `WhisperRecognizer`, `PiperSpeaker`, `RobotEffect`, `prepare_voice.py`, `Preparar voz.cmd`, `requirements-voice.txt`, modelos y copias vendorizadas.
 - La voz se procesará en Debian: faster-whisper para STT y Kokoro como único TTS inicial.
-- El Gateway será el punto de entrada/salida de audio. La implementación requiere definir el contrato de audio y el mecanismo de interrupción antes de activar voz en el escritorio.
+- El Gateway es el punto de entrada/salida de audio. El cliente implementa `POST /v1/audio/transcriptions`, `POST /v1/audio/speech` y streaming SSE persistente con cancelación por desconexión.
 - El modo de conversación será push-to-talk; no habrá escucha permanente ni palabra de activación.
 
 ## Contrato de chat que debe usar el cliente
@@ -51,7 +51,7 @@ Cada turno persistente enviará:
 - `conversation_action`: `create` al crearla y `continue` en los turnos posteriores.
 - `request_id`: UUID nuevo por turno; se reutiliza sin cambios al reintentar ese mismo turno.
 - `messages`: exactamente un mensaje nuevo con rol `user`.
-- `stream`: inicialmente `false`; streaming se integrará después de validar el flujo básico.
+- `stream: true` para recibir deltas SSE e interrumpir la generación cerrando la respuesta HTTP. Un reintento conserva el mismo `request_id`.
 
 Autenticación Bearer con `ALICE_API_KEY`. El secreto no se guardará en el repositorio ni en el archivo de preferencias. El cliente lo leerá de una variable de entorno segura del proceso.
 
@@ -63,7 +63,7 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 2. El servicio mantiene compatibilidad stateless si no recibe los tres identificadores, pero el nuevo cliente siempre usará el modo persistente.
 3. La configuración `ALICE_CONVERSATIONS_DATABASE_URL` no está configurada en el servidor según el estado operativo documentado. La integración real no se debe dar por funcional hasta provisionar la base `alice_conversations`, aplicar la migración y configurar el servicio.
 4. El Gateway devuelve la respuesta del turno y permite recuperar el transcript mediante GET paginado en la misma ruta `/v1/chat/completions`. Alice Desktop restaura el transcript y recupera turnos incompletos con el mismo `request_id`.
-5. El contrato de audio está definido en [Alice Gateway audio contract](audio-gateway-contract.md): STT mediante faster-whisper en Debian, TTS mediante Kokoro, audio PCM transmitido por HTTP y cancelación cerrando los streams. Los endpoints aún no están implementados.
+5. El contrato y los endpoints de audio están implementados en el repositorio: faster-whisper y Kokoro en Debian; WAV PCM16 16 kHz hacia STT; PCM16 24 kHz desde TTS; captura y reproducción con `sounddevice` en Windows. El despliegue y la validación real siguen pendientes.
 
 ## Secuencia de migración
 
@@ -80,4 +80,4 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 
 ## Límites de esta fase
 
-No se modifican Debian, PostgreSQL, la base de datos, el servicio systemd ni los secretos. No se ejecutan pruebas. No se borra ni renombra el prototipo original antes de que la nueva aplicación esté integrada y revisada.
+No se modifican Debian, PostgreSQL, la base de datos, el servicio systemd ni los secretos. No se ejecutan pruebas. No se modifica Debian ni se instalan dependencias en el servidor. `Bender/` permanece intacto como referencia; la interfaz Alice todavía requiere revisión visual y validación manual en Windows.
