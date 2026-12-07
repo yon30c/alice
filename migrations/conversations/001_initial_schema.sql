@@ -153,6 +153,9 @@ CREATE INDEX summary_jobs_pending_idx
 CREATE INDEX summary_jobs_running_lease_idx
     ON alice_chat.summary_jobs (lease_expires_at)
     WHERE status = 'running';
+CREATE UNIQUE INDEX summary_jobs_one_active_per_conversation_idx
+    ON alice_chat.summary_jobs (conversation_id)
+    WHERE status IN ('pending', 'running');
 
 GRANT SELECT, INSERT, UPDATE
     ON alice_chat.conversations, alice_chat.conversation_requests,
