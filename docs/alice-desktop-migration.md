@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto y cancelación implementados en el repositorio. No se han ejecutado pruebas ni validado Windows/Debian.
+Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto y cancelación implementados en el repositorio. No se han ejecutado pruebas ni validado Windows/Debian.
 
 ## Objetivo
 
@@ -77,7 +77,8 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 8. Implementar y validar los endpoints STT/TTS, streaming y cancelación en Debian.
 9. Integrar push-to-talk y reproducción remota en Alice Desktop.
 10. Añadir reloj local de Windows y panel lateral plegable alimentado por el índice canónico del Gateway; no se guardan transcripciones ni índices de conversación en el PC.
-11. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
+11. Completar menú principal, tooltips y selección local de dispositivos de entrada/salida de Windows; el procesamiento STT/TTS continúa en Debian.
+12. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
 
 ## Límites de esta fase
 
