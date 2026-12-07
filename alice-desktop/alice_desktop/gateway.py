@@ -79,6 +79,60 @@ class GatewayClient:
             raise GatewayError("La acción de conversación no es válida.")
         return PendingTurn(conversation, str(uuid.uuid4()), action, content)
 
+    def list_conversations(self, *, limit: int = 100) -> list[dict[str, object]]:
+        """List canonical conversations without copying transcript ownership locally."""
+        if len(self.api_key) < 32:
+            raise GatewayError("Falta ALICE_API_KEY o no cumple el mínimo requerido.")
+        if not 1 <= limit <= 200:
+            raise GatewayError("El límite de conversaciones no es válido.")
+        query = urlencode({"limit": limit})
+        request = Request(
+            self.base_url + "/v1/conversations?" + query,
+            headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with self._opener.open(request, timeout=self.timeout) as response:
+                data = json.loads(response.read(1_000_000).decode("utf-8"))
+        except HTTPError as error:
+            detail = self._read_error(error)
+            if error.code == 401:
+                raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
+            if error.code == 503:
+                raise GatewayError("El Gateway no puede consultar las conversaciones.") from None
+            raise GatewayError(f"Alice devolvió HTTP {error.code}. {detail}") from None
+        except (TimeoutError, socket.timeout):
+            raise GatewayError("Se agotó el tiempo al consultar las conversaciones.") from None
+        except URLError:
+            raise GatewayError("No pude conectar con el Gateway de Alice.") from None
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise GatewayError("No pude interpretar la lista de conversaciones.") from None
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list) or len(items) > limit:
+            raise GatewayError("El Gateway devolvió una lista de conversaciones no válida.")
+        validated = []
+        try:
+            for item in items:
+                conversation_id = str(uuid.UUID(item["conversation_id"]))
+                title = item["title"]
+                preview = item["preview"]
+                latest_at = item["latest_at"]
+                count = item["message_count"]
+                if (not isinstance(title, str) or not isinstance(preview, str)
+                        or not isinstance(latest_at, str) or not isinstance(count, int)
+                        or count < 1):
+                    raise ValueError
+                validated.append({
+                    "conversation_id": conversation_id,
+                    "title": title[:80],
+                    "preview": preview[:160],
+                    "latest_at": latest_at,
+                    "message_count": count,
+                })
+        except (KeyError, TypeError, ValueError):
+            raise GatewayError("El Gateway devolvió una conversación con formato inesperado.") from None
+        return validated
+
     def get_transcript(self, conversation_id: str) -> list[dict[str, object]]:
         """Fetch every canonical transcript page in sequence order."""
         if len(self.api_key) < 32:
