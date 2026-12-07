@@ -171,7 +171,7 @@ def build_shell(app):
     )
     app.new_chat_button.pack(side="left")
     app.retry_button = tk.Button(
-        actions, text="Reintentar", command=app.retry,
+        utility_actions, text="Reintentar", command=app.retry,
         bg="#25354a", fg=TEXT, activebackground="#334a63",
         relief="flat", padx=10, pady=7, state="disabled",
     )
