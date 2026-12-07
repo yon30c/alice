@@ -86,6 +86,16 @@ class SummaryJobClaim:
     messages: tuple[StoredMessage, ...]
 
 
+def normalize_search_query(query: str, limit: int) -> str:
+    """Validate and normalize a bounded PostgreSQL full-text query."""
+    normalized = " ".join(query.split())
+    if not 2 <= len(normalized) <= 500:
+        raise ValueError("Search query must contain 2–500 non-whitespace characters.")
+    if not 1 <= limit <= 10:
+        raise ValueError("Search limit must be between 1 and 10.")
+    return normalized
+
+
 def payload_fingerprint(*, model: str, user_content: str) -> str:
     """Return a stable SHA-256 fingerprint for the semantic turn payload."""
     canonical = json.dumps(
@@ -550,11 +560,7 @@ class ConversationStore:
         Callers must make that scope choice explicitly; this method never
         expands a current-conversation search on its own.
         """
-        normalized = " ".join(query.split())
-        if not 2 <= len(normalized) <= 500:
-            raise ValueError("Search query must contain 2–500 non-whitespace characters.")
-        if not 1 <= limit <= 10:
-            raise ValueError("Search limit must be between 1 and 10.")
+        normalized = normalize_search_query(query, limit)
 
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
