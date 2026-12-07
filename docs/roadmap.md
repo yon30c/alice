@@ -41,7 +41,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Provision `alice_conversations` and `alice_chat_app` on Debian after reviewing grants and backups.
 - [x] Draft the low-level async PostgreSQL repository for conversation creation/continuation, idempotent request claims, append-only transcript writes, leases, and atomic turn completion.
 - [x] Integrate explicit persistent conversation requests into the existing API while preserving legacy stateless requests.
-- [ ] Implement summary-aware context assembly and incremental summary generation.
+- [x] Implement summary-aware context assembly, durable summary jobs, leases/retries, and immutable incremental summary versions.
+- [ ] Calibrate the provisional token estimator and summary thresholds against Ollama prompt-evaluation metrics on Debian.
 - [ ] Implement same-conversation and controlled cross-conversation transcript search.
 - [ ] Adapt Open WebUI and future `alice-desktop` client.
 - [ ] Validate idempotency, persistence, concurrency, streaming, retrieval and failure recovery on Debian.
