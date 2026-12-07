@@ -4,9 +4,9 @@ import threading
 import time
 import tkinter as tk
 from datetime import datetime
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
-from .audio import DesktopAudioError, play_pcm, record_wav, split_speech_text
+from .audio import DesktopAudioError, list_audio_devices, play_pcm, record_wav, split_speech_text
 from .core_picker import CorePicker
 from .gateway import ConversationMissing, GatewayCancelled, GatewayClient, GatewayError, PendingTurn
 from .preferences import load_settings, save_settings
@@ -109,21 +109,89 @@ class AliceDesktop:
             frame, text="Preferencias de Alice", bg=BG, fg="#2ce0e9",
             font=("Segoe UI", 17, "bold"),
         ).pack(anchor="w", pady=(0, 16))
+
         topmost = tk.BooleanVar(value=self.settings.get("topmost", False))
         tk.Checkbutton(
             frame, text="Mantener Alice sobre otras ventanas",
             variable=topmost, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
-        ).pack(anchor="w", pady=8)
+        ).pack(anchor="w", pady=6)
         voice_enabled = tk.BooleanVar(value=self.settings.get("voice_enabled", True))
         tk.Checkbutton(
             frame, text="Leer las respuestas de Alice en voz alta",
             variable=voice_enabled, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
-        ).pack(anchor="w", pady=8)
+        ).pack(anchor="w", pady=6)
+
+        tk.Label(
+            frame, text="Dispositivos de audio", bg=BG, fg="#2ce0e9",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(anchor="w", pady=(16, 8))
+        try:
+            devices = list_audio_devices()
+            audio_error = None
+        except DesktopAudioError as exc:
+            devices = []
+            audio_error = str(exc)
+
+        default_label = "Predeterminado de Windows"
+        input_choices = [default_label] + [
+            f'{item["index"]}: {item["name"]}'
+            for item in devices if item["input_channels"] > 0
+        ]
+        output_choices = [default_label] + [
+            f'{item["index"]}: {item["name"]}'
+            for item in devices if item["output_channels"] > 0
+        ]
+        device_by_label = {
+            f'{item["index"]}: {item["name"]}': item["index"] for item in devices
+        }
+
+        def current_label(key, choices):
+            selected = self.settings.get(key)
+            if selected is None:
+                return default_label
+            for label, index in device_by_label.items():
+                if index == selected and label in choices:
+                    return label
+            return default_label
+
+        input_choice = tk.StringVar(value=current_label("input_device", input_choices))
+        output_choice = tk.StringVar(value=current_label("output_device", output_choices))
+
+        tk.Label(frame, text="Micrófono", bg=BG, fg="#e0eef5").pack(anchor="w")
+        input_box = ttk.Combobox(
+            frame, textvariable=input_choice, values=input_choices,
+            state="readonly", width=48,
+        )
+        input_box.pack(fill="x", pady=(3, 10))
+        tk.Label(frame, text="Salida de audio", bg=BG, fg="#e0eef5").pack(anchor="w")
+        output_box = ttk.Combobox(
+            frame, textvariable=output_choice, values=output_choices,
+            state="readonly", width=48,
+        )
+        output_box.pack(fill="x", pady=(3, 8))
+
+        note = (
+            audio_error or
+            "El reconocimiento y la síntesis siguen ejecutándose en el Gateway de Debian."
+        )
+        tk.Label(
+            frame, text=note, bg=BG, fg="#8298ad",
+            wraplength=420, justify="left", font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(4, 0))
+
+        def resolve_device(choice):
+            return device_by_label.get(choice)
 
         def save():
-            updated = dict(self.settings, topmost=topmost.get(), voice_enabled=voice_enabled.get())
+            updated = dict(
+                self.settings,
+                topmost=topmost.get(),
+                voice_enabled=voice_enabled.get(),
+                input_device=resolve_device(input_choice.get()),
+                output_device=resolve_device(output_choice.get()),
+            )
             try:
                 self.settings = save_settings(updated)
             except (OSError, ValueError) as exc:
@@ -241,7 +309,7 @@ class AliceDesktop:
 
         def work():
             try:
-                wav_bytes = record_wav(stop_event)
+                wav_bytes = record_wav(stop_event, device=self.settings.get("input_device"))
                 if wav_bytes and not self.record_cancelled:
                     self.events.put(("transcribing", None, None))
                     transcript = self.client.transcribe_audio(wav_bytes)
@@ -303,7 +371,7 @@ class AliceDesktop:
                         if stop_event.is_set():
                             return
                         yield from self.client.stream_speech(part, stop_event)
-                play_pcm(pcm_chunks(), stop_event)
+                play_pcm(pcm_chunks(), stop_event, device=self.settings.get("output_device"))
                 self.events.put(("speech_stopped" if stop_event.is_set() else "speech_done", None, None))
             except (DesktopAudioError, GatewayError) as exc:
                 self.events.put(("speech_error", None, str(exc)))
