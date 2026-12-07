@@ -14,9 +14,9 @@ from alice.conversations import ConversationStore, SummaryJobClaim
 logger = logging.getLogger(__name__)
 
 SUMMARY_TRIGGER_TOKENS = int(os.getenv("ALICE_SUMMARY_TRIGGER_TOKENS", "6000"))
-SUMMARY_RECENT_TOKENS = int(__import__("os").getenv("ALICE_SUMMARY_RECENT_TOKENS", "5000"))
+SUMMARY_RECENT_TOKENS = int(os.getenv("ALICE_SUMMARY_RECENT_TOKENS", "5000"))
 SUMMARY_POLL_SECONDS = float(os.getenv("ALICE_SUMMARY_POLL_SECONDS", "2"))
-SUMMARY_TIMEOUT_SECONDS = float(__import__("os").getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "180"))
+SUMMARY_TIMEOUT_SECONDS = float(os.getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "180"))
 
 
 def estimate_tokens(text: str) -> int:
