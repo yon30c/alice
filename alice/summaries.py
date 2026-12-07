@@ -169,6 +169,14 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             # Leave the lease to expire: the synchronous Ollama call may still
             # be running in its worker thread after this coroutine is cancelled.
             raise
+        except TimeoutError:
+            # asyncio cannot stop an already-running to_thread call. Keep the
+            # lease until expiry so a second worker cannot duplicate inference.
+            logger.warning(
+                "Alice summary job %s timed out; its lease will expire before retry.",
+                job.id,
+            )
+            return True
         except Exception as error:
             logger.warning(
                 "Alice summary job %s failed (%s); previous summary remains valid.",
