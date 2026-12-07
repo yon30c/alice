@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import threading
 import uuid
 from dataclasses import dataclass
 from typing import Literal
@@ -22,6 +23,9 @@ class GatewayError(Exception):
 
 class ConversationMissing(GatewayError):
     """The saved conversation UUID does not exist on the Gateway."""
+
+class GatewayCancelled(GatewayError):
+    """The active persistent chat stream was deliberately interrupted."""
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -43,6 +47,8 @@ class GatewayClient:
         self.timeout = timeout
         self.base_url = self._normalize_url(raw_url)
         self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+        self._chat_lock = threading.Lock()
+        self._active_chat_response = None
 
     @staticmethod
     def _normalize_url(value: str) -> str:
@@ -190,6 +196,105 @@ class GatewayClient:
         if not isinstance(content, str) or not content.strip():
             raise GatewayError("Alice devolvió una respuesta vacía.")
         return content.strip()
+
+    def cancel_chat(self) -> None:
+        """Close the active SSE response; the Gateway marks the turn retryable."""
+        with self._chat_lock:
+            response = self._active_chat_response
+        if response is not None:
+            response.close()
+
+    def complete_stream(self, turn: PendingTurn, on_delta, stop_event) -> str:
+        """Stream one persistent assistant turn and preserve request identity on retry."""
+        if len(self.api_key) < 32:
+            raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
+        payload = {
+            "model": MODEL_ID,
+            "messages": [{"role": "user", "content": turn.content}],
+            "stream": True,
+            "conversation_id": turn.conversation_id,
+            "conversation_action": turn.action,
+            "request_id": turn.request_id,
+        }
+        request = Request(
+            self.base_url + "/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+            },
+            method="POST",
+        )
+        response = None
+        pieces: list[str] = []
+        completed = False
+        try:
+            try:
+                response = self._opener.open(request, timeout=self.timeout)
+            except HTTPError as error:
+                detail = self._read_error(error)
+                if error.code == 401:
+                    raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
+                if error.code == 404:
+                    raise GatewayError("Alice no encontró la conversación o el recurso solicitado.") from None
+                if error.code == 409:
+                    raise GatewayError("Alice detectó un conflicto de conversación o de reintento. " + detail) from None
+                if error.code == 503:
+                    raise GatewayError("El Gateway de Alice no está disponible para conversaciones persistentes.") from None
+                raise GatewayError(f"Alice devolvió HTTP {error.code}. {detail}") from None
+            with self._chat_lock:
+                self._active_chat_response = response
+            if stop_event.is_set():
+                response.close()
+                raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.")
+            for raw_line in response:
+                if stop_event.is_set():
+                    raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.")
+                line = raw_line.decode("utf-8").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    completed = True
+                    break
+                try:
+                    event = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event, dict) and "error" in event:
+                    raise GatewayError("Alice no pudo completar la respuesta. El turno queda disponible para reintentar.")
+                try:
+                    delta = event["choices"][0]["delta"].get("content", "")
+                except (KeyError, IndexError, TypeError, AttributeError):
+                    continue
+                if isinstance(delta, str) and delta:
+                    pieces.append(delta)
+                    on_delta(delta)
+            if stop_event.is_set():
+                raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.")
+            if not completed:
+                raise GatewayError("La transmisión terminó antes de confirmar la respuesta. Puedes reintentar el mismo turno.")
+            answer = "".join(pieces).strip()
+            if not answer:
+                raise GatewayError("Alice devolvió una respuesta vacía.")
+            return answer
+        except GatewayCancelled:
+            raise
+        except (OSError, UnicodeError, socket.timeout):
+            if stop_event.is_set():
+                raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.") from None
+            raise GatewayError("Se perdió la transmisión de Alice. El turno conserva su request_id para reintentar.") from None
+        except URLError:
+            if stop_event.is_set():
+                raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.") from None
+            raise GatewayError("No pude conectar con el Gateway de Alice.") from None
+        finally:
+            if response is not None:
+                response.close()
+            with self._chat_lock:
+                if self._active_chat_response is response:
+                    self._active_chat_response = None
 
     def transcribe_audio(self, wav_bytes: bytes) -> str:
         """Upload an ephemeral WAV recording to the authenticated Debian STT endpoint."""
