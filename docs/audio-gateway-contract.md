@@ -92,7 +92,7 @@ Response headers:
 - `X-Audio-Sample-Rate: 24000`
 - `X-Audio-Channels: 1`
 
-The initial output format is mono signed 16-bit little-endian PCM at 24 kHz. No full WAV file needs to be buffered before playback. Desktop consumes chunks on a playback worker and must not block Tkinter's UI thread.
+The initial output format is mono signed 16-bit little-endian PCM at 24 kHz. No full WAV file needs to be buffered before playback. Desktop consumes chunks on a playback worker and must not block Tkinter's UI thread. The implementation uses `sounddevice` on Windows and validates the PCM response headers before playback.
 
 The exact female, natural, calm Kokoro voice is selected/configured on Debian after listening tests. Do not hardcode an unverified voice ID in the desktop or offer Piper/another TTS engine as fallback. Verify `torch.cuda.is_available()` before loading Kokoro and treat a CUDA model-load failure as a service error, never as permission to retry on CPU.
 
@@ -100,7 +100,7 @@ The exact female, natural, calm Kokoro voice is selected/configured on Debian af
 
 ### Assistant generation
 
-The desktop uses the existing chat endpoint with `stream: true`. It reads SSE deltas and incrementally renders text. When the user interrupts:
+The desktop uses the existing chat endpoint with `stream: true`. It reads SSE deltas and incrementally renders text. The Interrumpir button and Escape close the active response. When the user interrupts:
 - close the active HTTP response;
 - stop accepting further deltas;
 - the Gateway's streaming generator observes disconnect/cancellation and marks the persistent request retryable according to the existing turn state machine;
@@ -118,7 +118,7 @@ No standalone cancellation endpoint is required initially. If later measurements
 
 ## 5. Desktop state machine
 
-The UI should expose clear states:
+Alice Desktop now implements the core states below in its repository code. Manual Windows/Gateway validation remains pending:
 - `idle`: waiting.
 - `capturing`: push-to-talk button held and microphone active.
 - `transcribing`: upload sent; faster-whisper processing.
