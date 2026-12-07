@@ -23,9 +23,9 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Verify chat remains available when memory initialization fails.
 - [ ] Perform later model comparisons (MiMo, Qwen and Gemma) with real Alice tasks.
 
-## Current phase — Alice-owned conversation context design
+## Completed repository phase — Alice-owned conversation context
 
-**Transactional storage, explicit persistent API path, and repository-level incremental summaries are implemented; token calibration, client adaptation, and host validation remain pending.**
+**Transactional storage, explicit persistent API path, incremental summaries, and transcript retrieval are implemented in the repository. Host provisioning, token calibration, and client integration remain pending.**
 
 - [x] Establish that Alice, not Open WebUI, owns canonical conversation history.
 - [x] Keep transcript history and progressive summaries separate from Mem0 personal memory.
@@ -45,9 +45,23 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Calibrate the provisional token estimator and summary thresholds against Ollama prompt-evaluation metrics on Debian.
 - [x] Implement same-conversation and controlled cross-conversation transcript search with PostgreSQL FTS and the search_conversation_history agent tool.
 - [ ] Validate FTS ranking, query behavior, least-privilege grants, and retrieval relevance against the deployed PostgreSQL database.
-- [ ] Adapt Open WebUI and future `alice-desktop` client.
+- [ ] Adapt Open WebUI to the persistent request contract.
+- [ ] Adapt the Bender prototype into `alice-desktop` using the migration plan in [alice-desktop-migration.md](alice-desktop-migration.md).
 - [ ] Validate idempotency, persistence, concurrency, streaming, retrieval and failure recovery on Debian.
 - [ ] Measure MiMo context latency, Ollama cache behavior, VRAM use and future voice coexistence.
+
+## Current phase — Alice Desktop adaptation
+
+- [x] Preserve the original Bender prototype under `Bender/` as the migration reference.
+- [x] Inspect the prototype and classify reusable UI/audio capture modules versus legacy provider, memory, agenda, organizer, and voice components to retire.
+- [x] Document the target Gateway contract, audio architecture, migration boundaries, and known API gaps.
+- [ ] Create the renamed `alice-desktop` application/package and update all visible identity, paths, launchers, and documentation.
+- [ ] Replace local Ollama/OpenAI providers and in-memory conversation state with the persistent Gateway client.
+- [ ] Remove the prototype's independent memory, learning, agenda, notes, and task features.
+- [ ] Preserve and adapt the visual shell, three procedural cores, chat, settings, push-to-talk capture, and interruption controls.
+- [ ] Decide how the desktop restores the visible transcript after restart without creating a parallel conversation API.
+- [ ] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streaming playback, and cancellation.
+- [ ] Integrate and validate text chat before implementing remote voice.
 
 ## Remaining Alice work
 
