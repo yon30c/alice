@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from .audio import DesktopAudioError, play_pcm, record_wav
+from .audio import DesktopAudioError, play_pcm, record_wav, split_speech_text
 from .core_picker import CorePicker
 from .gateway import ConversationMissing, GatewayClient, GatewayError, PendingTurn
 from .preferences import load_settings, save_settings
@@ -55,6 +55,7 @@ class AliceDesktop:
                 "(Ctrl+Enter también funciona).",
             )
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.bind("<Escape>", lambda event: self.stop_audio())
         self.root.after(80, self.poll_events)
         self.root.after(50, self.animate)
 
@@ -203,7 +204,12 @@ class AliceDesktop:
 
         def work():
             try:
-                play_pcm(self.client.stream_speech(text[:4000], stop_event), stop_event)
+                def pcm_chunks():
+                    for part in split_speech_text(text):
+                        if stop_event.is_set():
+                            return
+                        yield from self.client.stream_speech(part, stop_event)
+                play_pcm(pcm_chunks(), stop_event)
                 self.events.put(("speech_stopped" if stop_event.is_set() else "speech_done", None, None))
             except (DesktopAudioError, GatewayError) as exc:
                 self.events.put(("speech_error", None, str(exc)))
