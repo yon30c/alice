@@ -73,6 +73,7 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source; synchronize the dedicated Debian voice environment.
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
 - [x] Implement repository-side lazy Kokoro CUDA lifecycle, configurable Spanish voice, streamed PCM synthesis, and serialized GPU TTS access. Debian TTS API smoke test passed on 7 December 2026; final voice-quality approval remains pending.
+- [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Kokoro chunks. Windows pronunciation validation remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
 - [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Kokoro playback, with an interruption control.
