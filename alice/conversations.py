@@ -430,6 +430,60 @@ class ConversationStore:
                     ),
                 )
 
+    async def list_conversations(self, *, limit: int = 100) -> list[dict[str, object]]:
+        """Return recent non-empty conversations with a short transcript preview."""
+        if not 1 <= limit <= 200:
+            raise ValueError("Conversation list limit must be between 1 and 200.")
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT
+                    c.id,
+                    c.created_at,
+                    c.updated_at,
+                    c.last_sequence,
+                    COALESCE(
+                        NULLIF(c.title, ''),
+                        first_message.content,
+                        'Conversación nueva'
+                    ) AS title,
+                    latest_message.content AS preview,
+                    latest_message.created_at AS latest_at
+                FROM alice_chat.conversations AS c
+                JOIN LATERAL (
+                    SELECT content
+                    FROM alice_chat.messages
+                    WHERE conversation_id = c.id AND role = 'user'
+                    ORDER BY sequence ASC
+                    LIMIT 1
+                ) AS first_message ON TRUE
+                JOIN LATERAL (
+                    SELECT content, created_at
+                    FROM alice_chat.messages
+                    WHERE conversation_id = c.id
+                    ORDER BY sequence DESC
+                    LIMIT 1
+                ) AS latest_message ON TRUE
+                WHERE c.last_sequence > 0
+                ORDER BY latest_message.created_at DESC, c.id DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = await cursor.fetchall()
+        return [
+            {
+                "conversation_id": str(row["id"]),
+                "title": str(row["title"])[:80],
+                "preview": str(row["preview"])[:160],
+                "created_at": row["created_at"].isoformat(),
+                "updated_at": row["updated_at"].isoformat(),
+                "latest_at": row["latest_at"].isoformat(),
+                "message_count": int(row["last_sequence"]),
+            }
+            for row in rows
+        ]
+
     async def transcript_page(
         self,
         conversation_id: UUID,
