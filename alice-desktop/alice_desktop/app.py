@@ -148,7 +148,7 @@ class AliceDesktop:
         threading.Thread(target=work, name="alice-transcript-restore", daemon=True).start()
 
     def ptt_press(self, event=None):
-        if self.busy or self.restoring or self.recording or self.pending_turn is not None:
+        if self.busy or self.restoring or self.recording or self.speaking or self.pending_turn is not None:
             return "break"
         self.stop_audio()
         self.record_stop = threading.Event()
@@ -161,7 +161,7 @@ class AliceDesktop:
         def work():
             try:
                 wav_bytes = record_wav(stop_event)
-                if stop_event.is_set() and wav_bytes:
+                if wav_bytes:
                     self.events.put(("transcribing", None, None))
                     transcript = self.client.transcribe_audio(wav_bytes)
                     if not transcript:
@@ -230,6 +230,8 @@ class AliceDesktop:
     def send(self):
         if self.busy or self.restoring or self.pending_turn is not None:
             return
+        if self.speaking:
+            self.stop_audio()
         content = self.input.get("1.0", "end-1c").strip()
         if not content:
             return
@@ -441,6 +443,8 @@ class AliceDesktop:
     def new_chat(self):
         if self.busy or self.restoring:
             return
+        if self.speaking:
+            self.stop_audio()
         if self.pending_turn is not None:
             if not messagebox.askyesno(
                 "Turno pendiente",
