@@ -200,7 +200,7 @@ Use foreign keys, unique constraints, and transactional sequence allocation. A r
 4. Finalize schema, idempotent turn processing, and transactional sequencing.
 5. Implement persistent conversation storage while preserving legacy stateless requests.
 6. Replace the stateless prompt builder for persistent requests with a context assembler.
-7. Implement incremental summaries and failure recovery.
+7. [x] Implement incremental summaries and failure recovery in the repository.
 8. Implement same-conversation and controlled cross-conversation transcript search.
 9. Adapt Open WebUI and the future `alice-desktop` client to the stable conversation contract.
 10. Measure context latency, Ollama cache behavior, VRAM, and voice coexistence on the Debian host.
