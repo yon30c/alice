@@ -79,7 +79,6 @@ class PersistentChatContractTests(unittest.TestCase):
         )
 
 
-
 class ProgressiveSummaryTests(unittest.TestCase):
     def test_summary_policy_requires_recent_window_below_trigger(self) -> None:
         with self.assertRaises(ValueError):
