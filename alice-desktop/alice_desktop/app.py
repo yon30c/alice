@@ -12,6 +12,7 @@ from .gateway import ConversationMissing, GatewayCancelled, GatewayClient, Gatew
 from .preferences import load_settings, save_settings
 from .shell import build_shell
 from .theme import BG, apply_theme
+from .tooltip import ToolTip
 from .visual import ParticleCore
 
 
@@ -111,17 +112,19 @@ class AliceDesktop:
         ).pack(anchor="w", pady=(0, 16))
 
         topmost = tk.BooleanVar(value=self.settings.get("topmost", False))
-        tk.Checkbutton(
+        topmost_control = tk.Checkbutton(
             frame, text="Mantener Alice sobre otras ventanas",
             variable=topmost, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
-        ).pack(anchor="w", pady=6)
+        )
+        topmost_control.pack(anchor="w", pady=6)
         voice_enabled = tk.BooleanVar(value=self.settings.get("voice_enabled", True))
-        tk.Checkbutton(
+        voice_control = tk.Checkbutton(
             frame, text="Leer las respuestas de Alice en voz alta",
             variable=voice_enabled, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
-        ).pack(anchor="w", pady=6)
+        )
+        voice_control.pack(anchor="w", pady=6)
 
         tk.Label(
             frame, text="Dispositivos de audio", bg=BG, fg="#2ce0e9",
@@ -200,10 +203,18 @@ class AliceDesktop:
             self.root.attributes("-topmost", self.settings["topmost"])
             window.destroy()
 
-        tk.Button(
+        save_button = tk.Button(
             frame, text="Guardar", command=save, bg="#2ce0e9",
             fg=BG, relief="flat", padx=16, pady=8,
-        ).pack(anchor="e", pady=(18, 0))
+        )
+        save_button.pack(anchor="e", pady=(18, 0))
+        self.settings_tooltips = [
+            ToolTip(topmost_control, "Mantiene la ventana de Alice por encima de otras aplicaciones."),
+            ToolTip(voice_control, "Activa o desactiva la lectura de respuestas mediante Kokoro en Debian."),
+            ToolTip(input_box, "Selecciona el micrófono que Windows usará para pulsar para hablar."),
+            ToolTip(output_box, "Selecciona el dispositivo donde se reproducirá la voz de Alice."),
+            ToolTip(save_button, "Guardar estas preferencias en este equipo."),
+        ]
         window.grab_set()
 
     def update_clock(self):
