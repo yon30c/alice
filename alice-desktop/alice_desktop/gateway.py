@@ -1,0 +1,126 @@
+"""Authenticated client for Alice persistent OpenAI-compatible Gateway API.
+
+The desktop sends one new user message per request. Transcript, identity,
+memory, summaries, retrieval, and inference remain server-owned.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import uuid
+from dataclasses import dataclass
+from typing import Literal
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+MODEL_ID = "alice-local"
+
+class GatewayError(Exception):
+    """Safe error suitable for display in the desktop UI."""
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+@dataclass(frozen=True, slots=True)
+class PendingTurn:
+    """Immutable request identity; reuse the same object for a retry."""
+    conversation_id: str
+    request_id: str
+    action: Literal["create", "continue"]
+    content: str
+
+class GatewayClient:
+    """Small synchronous HTTP client; call it from a worker thread, never Tk."""
+    def __init__(self, base_url: str | None = None, api_key: str | None = None, *, timeout: float = 180.0) -> None:
+        raw_url = (base_url or os.getenv("ALICE_GATEWAY_URL", "http://10.0.0.81:8000")).strip()
+        self.api_key = (api_key if api_key is not None else os.getenv("ALICE_API_KEY", "")).strip()
+        self.timeout = timeout
+        self.base_url = self._normalize_url(raw_url)
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+
+    @staticmethod
+    def _normalize_url(value: str) -> str:
+        try:
+            parsed = urlsplit(value.rstrip("/"))
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username
+                    or parsed.password or parsed.path or parsed.query or parsed.fragment):
+                raise ValueError
+            return f"{parsed.scheme}://{parsed.netloc}"
+        except (ValueError, AttributeError):
+            raise GatewayError("La dirección del Gateway no es válida. Usa, por ejemplo, http://10.0.0.81:8000.") from None
+
+    @staticmethod
+    def new_conversation_id() -> str:
+        return str(uuid.uuid4())
+
+    @staticmethod
+    def prepare_turn(conversation_id: str, action: Literal["create", "continue"], content: str) -> PendingTurn:
+        if not content.strip():
+            raise GatewayError("Escribe un mensaje antes de enviarlo.")
+        if len(content) > 4000:
+            raise GatewayError("El mensaje supera el límite de 4.000 caracteres.")
+        try:
+            conversation = str(uuid.UUID(conversation_id))
+        except (ValueError, TypeError, AttributeError):
+            raise GatewayError("El identificador de conversación no es válido.") from None
+        if action not in ("create", "continue"):
+            raise GatewayError("La acción de conversación no es válida.")
+        return PendingTurn(conversation, str(uuid.uuid4()), action, content)
+
+    def complete(self, turn: PendingTurn) -> str:
+        """Submit a persistent turn. Keep and reuse turn if the request fails."""
+        if len(self.api_key) < 32:
+            raise GatewayError("Falta ALICE_API_KEY o no cumple el mínimo requerido. Configura el secreto en el entorno de Windows.")
+        payload = {
+            "model": MODEL_ID,
+            "messages": [{"role": "user", "content": turn.content}],
+            "stream": False,
+            "conversation_id": turn.conversation_id,
+            "conversation_action": turn.action,
+            "request_id": turn.request_id,
+        }
+        request = Request(self.base_url + "/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json", "Accept": "application/json"},
+            method="POST")
+        try:
+            with self._opener.open(request, timeout=self.timeout) as response:
+                data = json.loads(response.read(2_000_000).decode("utf-8"))
+        except HTTPError as error:
+            detail = self._read_error(error)
+            if error.code == 401:
+                raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
+            if error.code == 404:
+                raise GatewayError("Alice no encontró la conversación o el recurso solicitado. Comprueba el identificador y si corresponde crear o continuar.") from None
+            if error.code == 409:
+                raise GatewayError("Alice detectó un conflicto de conversación o de reintento. No se generó otro identificador automáticamente. " + detail) from None
+            if error.code == 503:
+                raise GatewayError("El Gateway de Alice no está disponible para conversaciones persistentes. Comprueba el servicio y la base de conversaciones.") from None
+            if error.code == 504:
+                raise GatewayError("El modelo local agotó el tiempo de espera. Puedes reintentar el mismo turno.") from None
+            raise GatewayError(f"Alice devolvió un error HTTP {error.code}. {detail}") from None
+        except (TimeoutError, socket.timeout):
+            raise GatewayError("Se agotó el tiempo de espera al contactar con Alice. Puedes reintentar este mismo turno usando el mismo request_id.") from None
+        except URLError:
+            raise GatewayError("No pude conectar con el Gateway de Alice. Comprueba la red y su dirección.") from None
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise GatewayError("No pude interpretar la respuesta del Gateway de Alice.") from None
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise GatewayError("El Gateway devolvió una respuesta con formato inesperado.") from None
+        if not isinstance(content, str) or not content.strip():
+            raise GatewayError("Alice devolvió una respuesta vacía.")
+        return content.strip()
+
+    @staticmethod
+    def _read_error(error: HTTPError) -> str:
+        try:
+            body = json.loads(error.read(8192).decode("utf-8"))
+            detail = body.get("detail", "") if isinstance(body, dict) else ""
+            return detail[:500] if isinstance(detail, str) else ""
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return ""
