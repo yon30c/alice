@@ -37,6 +37,7 @@ from alice.conversations import (
 )
 from alice.summaries import (
     SUMMARY_TRIGGER_TOKENS,
+    SummaryPolicy,
     enqueue_if_needed,
     estimate_tokens,
     summary_worker,
@@ -61,7 +62,6 @@ _memory: AsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
-CONVERSATION_RECENT_MESSAGES = int(os.getenv("ALICE_CONVERSATION_RECENT_MESSAGES", "200"))
 
 
 def _ollama_model_is_installed(model_name: str) -> bool:
@@ -550,20 +550,38 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
     messages = await store.recent_messages(
         conversation_id,
         after_sequence=covered,
-        limit=min(max(CONVERSATION_RECENT_MESSAGES, 1), 200),
+        limit=200,
     )
     if messages and messages[0].sequence > covered + 1:
-        await enqueue_if_needed(store, conversation_id)
+        await enqueue_if_needed(
+            store,
+            conversation_id,
+            policy=SummaryPolicy(trigger_tokens=256, recent_tokens=128),
+        )
         raise HTTPException(
             status_code=503,
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
-    completed_messages = messages[:-1] if messages and messages[-1].role == "user" else messages
-    completed_context = "\n".join(
-        f"{message.role}: {message.content}" for message in completed_messages
+
+    current_user_tokens = (
+        estimate_tokens(messages[-1].content)
+        if messages and messages[-1].role == "user"
+        else 0
     )
-    if estimate_tokens(completed_context) > SUMMARY_TRIGGER_TOKENS:
-        await enqueue_if_needed(store, conversation_id)
+    effective_trigger = max(256, SUMMARY_TRIGGER_TOKENS - current_user_tokens)
+    effective_recent = max(128, min(5000, effective_trigger - 1))
+    full_transcript = "\n".join(
+        f"{message.role}: {message.content}" for message in messages
+    )
+    if estimate_tokens(full_transcript) > SUMMARY_TRIGGER_TOKENS:
+        await enqueue_if_needed(
+            store,
+            conversation_id,
+            policy=SummaryPolicy(
+                trigger_tokens=effective_trigger,
+                recent_tokens=effective_recent,
+            ),
+        )
         raise HTTPException(
             status_code=503,
             detail="Alice is compacting older conversation history; retry this turn shortly.",
@@ -572,7 +590,6 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
         messages,
         summary_content=summary.content if summary else None,
     )
-
 
 async def _enqueue_summary_if_needed(conversation_id: UUID) -> None:
     """Queue summary work after a completed turn without affecting chat success."""
