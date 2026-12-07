@@ -30,6 +30,7 @@ if ([string]::IsNullOrWhiteSpace($Gateway)) {
 $env:ALICE_GATEWAY_URL = $Gateway.Trim()
 
 $CreatedSecret = $false
+$PushedLocation = $false
 $Bstr = [IntPtr]::Zero
 try {
     if ([string]::IsNullOrWhiteSpace($env:ALICE_API_KEY)) {
@@ -46,6 +47,8 @@ try {
         Stop-Launcher "ALICE_API_KEY no cumple el mínimo de 32 caracteres."
     }
 
+    Push-Location -LiteralPath $DesktopRoot
+    $PushedLocation = $true
     Write-Host ""
     Write-Host "Conectando con $env:ALICE_GATEWAY_URL ..." -ForegroundColor Cyan
     & $Python -m alice_desktop
@@ -61,6 +64,9 @@ finally {
     }
     if ($CreatedSecret) {
         Remove-Item Env:ALICE_API_KEY -ErrorAction SilentlyContinue
+    }
+    if ($PushedLocation) {
+        Pop-Location
     }
     Remove-Item Env:ALICE_GATEWAY_URL -ErrorAction SilentlyContinue
 }
