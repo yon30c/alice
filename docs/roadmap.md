@@ -12,7 +12,7 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Replace Cognee-specific memory tools in Alice Core.
 - [x] Remove Cognee/LadybugDB/LanceDB runtime dependencies and integration modules.
 - [x] Update active architecture and deployment documentation.
-- [ ] Regenerate `uv.lock` on Debian with `uv lock`.
+- [x] Regenerate `uv.lock` on Debian with `uv lock` and install the locked voice extra in the dedicated `/srv/alice/voice/venv` environment.
 - [ ] Verify PostgreSQL database, role and pgvector extension on Debian.
 - [ ] Create and permission `/srv/alice/mem0`.
 - [ ] Update the installed systemd unit and private `.env`.
@@ -62,15 +62,17 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Add the initial Tkinter chat window, asynchronous Gateway calls, explicit create/continue behavior, and same-request retry handling.
 - [x] Remove legacy local provider, memory, learning, agenda, notes, and task behavior from the new desktop shell.
 - [x] Document transcript restoration, first-turn recovery, and remote audio/cancellation API gaps.
-- [x] Add a Windows PowerShell setup script and CMD launcher; create an isolated Python 3.13 environment and install desktop audio dependencies.\n- [x] Move Gateway URL and API key entry into Alice Desktop settings; keep the API key in memory only, add an authenticated connection/storage test, and make the launcher start the UI without credential prompts.\n- [ ] Consider a signed standalone Windows installer after validating the script-based launcher on the target PC.
+- [x] Add a Windows PowerShell setup script and CMD launcher; create an isolated Python 3.13 environment and install desktop audio dependencies.
+- [x] Move Gateway URL and API key entry into Alice Desktop settings; keep the API key in memory only, add an authenticated connection/storage test, and make the launcher start the UI without credential prompts.
+- [ ] Consider a signed standalone Windows installer after validating the script-based launcher on the target PC.
 - [x] Implement transcript restoration through a paginated GET representation on the existing `/v1/chat/completions` resource; persist the conversation UUID before the first POST.
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
 - [x] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
 - [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Kokoro; CPU fallback is not permitted.
 - [x] Resolve Python 3.13 package metadata compatibility by pinning signed upstream Kokoro and Misaki commits; add an optional GPU voice dependency extra. See `docs/voice-runtime.md`.
-- [ ] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source before deployment.
-- [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian runtime validation remains pending.
-- [x] Implement repository-side lazy Kokoro CUDA lifecycle, configurable Spanish voice, streamed PCM synthesis, and serialized GPU TTS access. Debian runtime validation and voice approval remain pending.
+- [x] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source; synchronize the dedicated Debian voice environment.
+- [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
+- [x] Implement repository-side lazy Kokoro CUDA lifecycle, configurable Spanish voice, streamed PCM synthesis, and serialized GPU TTS access. Debian TTS API smoke test passed on 7 December 2026; final voice-quality approval remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
 - [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Kokoro playback, with an interruption control.
@@ -79,11 +81,12 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Add a one-second local Windows clock in the desktop header; server timestamps remain timezone-aware UTC values.
 - [x] Add the desktop main menu and delayed contextual tooltips for navigation, chat, and audio controls.
 - [x] Add Windows microphone/output device selection in preferences; device IDs remain local and STT/TTS inference stays on the Gateway.
+- [x] Add a manual Windows validation runbook covering connection, transcript restore, PTT, STT confirmation, chat, TTS and cancellation. See `docs/alice-desktop-validation.md`.
 - [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Kokoro playback on Windows against the provisioned Gateway.
 
 ## Remaining Alice work
 
-- [ ] Validate streaming chat on Debian.
+- [ ] Validate persistent streaming chat, cancellation and retry behavior on Debian.
 - [ ] Complete Open WebUI integration hardening.
 - [ ] Implement the broader tool registry and policy execution workflow.
 - [ ] Define and rehearse backups for PostgreSQL and Mem0 SQLite history.
