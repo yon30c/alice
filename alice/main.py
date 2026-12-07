@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 # Mem0 reads this at import time. Alice always disables SDK telemetry.
 os.environ["MEM0_TELEMETRY"] = "false"
@@ -20,11 +20,21 @@ os.environ["MEM0_TELEMETRY"] = "false"
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from ollama import Client as OllamaClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 from mem0 import AsyncMemory
+
+from alice.conversations import (
+    ConversationAlreadyExists,
+    ConversationNotFound,
+    ConversationStore,
+    ConversationStoreError,
+    IdempotencyConflict,
+    TurnClaim,
+    TurnInProgress,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +51,9 @@ MEMORY_HISTORY_PATH = Path(
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 
 _memory: AsyncMemory | None = None
+_conversation_store: ConversationStore | None = None
+CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
+CONVERSATION_RECENT_MESSAGES = int(os.getenv("ALICE_CONVERSATION_RECENT_MESSAGES", "40"))
 
 
 def _ollama_model_is_installed(model_name: str) -> bool:
@@ -325,6 +338,29 @@ class ChatCompletionRequest(BaseModel):
     model: str = APP_MODEL_ID
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     stream: bool = False
+    conversation_id: UUID | None = None
+    conversation_action: Literal["create", "continue"] | None = None
+    request_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_persistent_contract(self) -> ChatCompletionRequest:
+        fields = (self.conversation_id, self.conversation_action, self.request_id)
+        if any(value is not None for value in fields) and not all(
+            value is not None for value in fields
+        ):
+            raise ValueError(
+                "conversation_id, conversation_action, and request_id must be provided together."
+            )
+        if self.conversation_id is not None:
+            if len(self.messages) != 1 or self.messages[0].role != "user":
+                raise ValueError(
+                    "Persistent requests must contain exactly one new user message."
+                )
+        return self
+
+    @property
+    def is_persistent(self) -> bool:
+        return self.conversation_id is not None
 
 
 def build_prompt(request: ChatCompletionRequest) -> str:
