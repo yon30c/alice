@@ -102,7 +102,7 @@ def play_pcm(chunks, stop_event: threading.Event) -> None:
 
 def split_speech_text(text: str, limit: int = 3500) -> list[str]:
     """Split long assistant replies at sentence/paragraph boundaries without dropping text."""
-    remaining = re.sub(r"\\s+", " ", text).strip()
+    remaining = re.sub(r"\s+", " ", text).strip()
     parts: list[str] = []
     while len(remaining) > limit:
         boundary = max(
