@@ -20,6 +20,22 @@ class DesktopAudioError(Exception):
     """Safe audio-device error suitable for the UI."""
 
 
+def list_audio_devices() -> list[dict[str, object]]:
+    """Return available Windows audio devices without making audio mandatory."""
+    sd = _sounddevice()
+    try:
+        devices = sd.query_devices()
+        return [
+            {"index": index, "name": str(device["name"]),
+             "input_channels": int(device["max_input_channels"]),
+             "output_channels": int(device["max_output_channels"])}
+            for index, device in enumerate(devices)
+            if int(device["max_input_channels"]) > 0 or int(device["max_output_channels"]) > 0
+        ]
+    except Exception:
+        raise DesktopAudioError("No pude consultar los dispositivos de audio de Windows.") from None
+
+
 def _sounddevice():
     try:
         import sounddevice as sd
@@ -30,11 +46,11 @@ def _sounddevice():
         ) from None
 
 
-def record_wav(stop_event: threading.Event, on_started: Callable[[], None] | None = None) -> bytes:
+def record_wav(stop_event: threading.Event, on_started: Callable[[], None] | None = None, device: int | None = None) -> bytes:
     """Capture mono PCM16 at 16 kHz until the PTT button is released."""
     sd = _sounddevice()
     try:
-        device = sd.default.device[0]
+        device = sd.default.device[0] if device is None else device
         if device is None or int(device) < 0:
             raise DesktopAudioError("Windows no tiene un micrófono de entrada predeterminado.")
         sd.check_input_settings(device=device, channels=1, dtype="int16", samplerate=SAMPLE_RATE)
@@ -73,12 +89,12 @@ def record_wav(stop_event: threading.Event, on_started: Callable[[], None] | Non
         ) from None
 
 
-def play_pcm(chunks, stop_event: threading.Event) -> None:
+def play_pcm(chunks, stop_event: threading.Event, device: int | None = None) -> None:
     """Play streamed mono PCM16LE at 24 kHz; stop promptly when requested."""
     sd = _sounddevice()
     try:
         with sd.RawOutputStream(
-            samplerate=24000, channels=1, dtype="int16", blocksize=2048,
+            device=device, samplerate=24000, channels=1, dtype="int16", blocksize=2048,
         ) as stream:
             pending = b""
             for chunk in chunks:
