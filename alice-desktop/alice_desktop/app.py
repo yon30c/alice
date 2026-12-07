@@ -294,7 +294,7 @@ class AliceDesktop:
         if not self.stream_active:
             self.transcript.mark_set("alice_stream_start", "end-1c")
             self.transcript.mark_gravity("alice_stream_start", "left")
-            self.transcript.insert("end", "ALICE\\n", "ALICE")
+            self.transcript.insert("end", "ALICE\n", "ALICE")
             self.stream_active = True
         self.transcript.insert("end", delta, "body")
         self.transcript.see("end")
@@ -304,7 +304,7 @@ class AliceDesktop:
         if self.stream_active:
             self.transcript.configure(state="normal")
             if keep:
-                self.transcript.insert("end", "\\n\\n")
+                self.transcript.insert("end", "\n\n")
             else:
                 self.transcript.delete("alice_stream_start", "end")
             self.transcript.mark_unset("alice_stream_start")
