@@ -36,6 +36,7 @@ from alice.conversations import (
     TurnInProgress,
 )
 from alice.summaries import (
+    SUMMARY_RECENT_TOKENS,
     SUMMARY_TRIGGER_TOKENS,
     SummaryPolicy,
     enqueue_if_needed,
@@ -569,7 +570,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
         else 0
     )
     effective_trigger = max(256, SUMMARY_TRIGGER_TOKENS - current_user_tokens)
-    effective_recent = max(128, min(5000, effective_trigger - 1))
+    effective_recent = max(128, min(SUMMARY_RECENT_TOKENS, effective_trigger - 1))
     full_transcript = "\n".join(
         f"{message.role}: {message.content}" for message in messages
     )
