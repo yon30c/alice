@@ -272,6 +272,9 @@ async def search_conversation_history(
         before_sequence = (
             ctx.deps.current_sequence if scope == "current" else None
         )
+        exclude_conversation_id = (
+            ctx.deps.conversation_id if scope == "all" else None
+        )
         if scope == "current" and conversation_id is None:
             return {
                 "status": "unavailable",
@@ -281,6 +284,7 @@ async def search_conversation_history(
             query,
             conversation_id=conversation_id,
             before_sequence=before_sequence,
+            exclude_conversation_id=exclude_conversation_id,
             limit=limit,
         )
         return {
