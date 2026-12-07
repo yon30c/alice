@@ -48,7 +48,7 @@ Migration 001 creates:
 - `alice_chat.conversation_requests`: per-turn idempotency key, payload fingerprint, processing state, and recoverable lease.
 - `alice_chat.messages`: immutable user/assistant transcript rows, sequence ordering, and PostgreSQL full-text search vector.
 - `alice_chat.conversation_summaries`: immutable, versioned summaries with exact transcript coverage and predecessor linkage.
-- `alice_chat.summary_jobs`: durable incremental-summary work with retry and lease state.
+- `alice_chat.summary_jobs`: durable incremental-summary work with retry and lease state; a partial unique index allows only one pending/running job per conversation.
 
 Messages are retained; no foreign key cascades delete conversation content. Summary rows reference the exact message sequence they cover. Request IDs are unique within a conversation, and each request can have at most one user and one assistant message.
 
@@ -68,6 +68,8 @@ The application setting is `ALICE_CONVERSATIONS_DATABASE_URL`, pointing to the e
 - Implement request claiming/retry under a transaction and lease token; do not hold a database transaction open while waiting for Ollama inference.
 - The final assistant message and request completion are committed atomically.
 - Do not mark a summary job complete until the summary row and job state are committed together.
+- The background worker uses `ALICE_SUMMARY_MODEL` (defaulting to `ALICE_AGENT_MODEL`) and never downloads a missing model. Failed generation attempts are retried with bounded backoff; obsolete ranges remain inspectable but are not retried.
+- Initial defaults are a 6,000-token trigger and a 5,000-token recent window. Token sizing currently uses a conservative UTF-8 byte heuristic, not the model's exact tokenizer; calibrate it against Ollama metrics before production tuning.
 - Do not deploy or apply this migration until the user reviews the target host's existing PostgreSQL state.
 
 Repository schema files are not evidence that the migration has been applied or validated.
