@@ -513,6 +513,141 @@ async def list_models() -> dict[str, object]:
     }
 
 
+def _persistent_replay_stream(
+    *,
+    completion_id: str,
+    created: int,
+    content: str,
+) -> StreamingResponse:
+    async def stream_response():
+        base = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": APP_MODEL_ID,
+        }
+        yield encode_sse({
+            **base,
+            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+        })
+        if content:
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+            })
+        yield encode_sse({
+            **base,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        })
+        yield encode_sse("[DONE]")
+
+    return StreamingResponse(
+        stream_response(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _persistent_completion(
+    *,
+    request: ChatCompletionRequest,
+    claim: TurnClaim,
+    prompt: str,
+    completion_id: str,
+    created: int,
+) -> dict[str, object] | StreamingResponse:
+    store = _require_conversation_store()
+
+    if not request.stream:
+        try:
+            result = await asyncio.wait_for(
+                _agent.run(prompt),
+                timeout=CHAT_TIMEOUT_SECONDS,
+            )
+            content = str(result.output)
+            await store.complete_turn(claim, content)
+        except TimeoutError as error:
+            await store.fail_turn(claim, error_code="timeout")
+            raise HTTPException(
+                status_code=504,
+                detail="Local model request timed out.",
+            ) from error
+        except Exception as error:
+            await store.fail_turn(claim, error_code="model_or_storage_error")
+            if isinstance(error, ConversationStoreError):
+                raise _persistent_error(error) from error
+            raise HTTPException(
+                status_code=503,
+                detail="The local model is unavailable or the response could not be stored.",
+            ) from error
+        return _completion_response(
+            completion_id=completion_id,
+            created=created,
+            content=content,
+        )
+
+    async def stream_response():
+        base = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": APP_MODEL_ID,
+        }
+        accumulated: list[str] = []
+        try:
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+            })
+            async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
+                async with _agent.run_stream(prompt) as result:
+                    async for delta in result.stream_text(delta=True, debounce_by=None):
+                        if delta:
+                            accumulated.append(delta)
+                            yield encode_sse({
+                                **base,
+                                "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
+                            })
+            content = "".join(accumulated)
+            await store.complete_turn(claim, content)
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            })
+            yield encode_sse("[DONE]")
+        except asyncio.CancelledError:
+            await asyncio.shield(
+                store.fail_turn(claim, error_code="client_disconnected")
+            )
+            raise
+        except TimeoutError:
+            await store.fail_turn(claim, error_code="timeout")
+            yield encode_sse({
+                "error": {
+                    "message": "Local model request timed out.",
+                    "type": "server_error",
+                    "code": "timeout",
+                }
+            })
+            yield encode_sse("[DONE]")
+        except Exception:
+            await store.fail_turn(claim, error_code="model_or_storage_error")
+            yield encode_sse({
+                "error": {
+                    "message": "The local model failed or the response could not be stored.",
+                    "type": "server_error",
+                    "code": "model_error",
+                }
+            })
+            yield encode_sse("[DONE]")
+
+    return StreamingResponse(
+        stream_response(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post(
     "/v1/chat/completions",
     dependencies=[Depends(require_api_key)],
