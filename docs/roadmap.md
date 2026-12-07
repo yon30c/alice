@@ -64,6 +64,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Implement transcript restoration through a paginated GET representation on the existing `/v1/chat/completions` resource; persist the conversation UUID before the first POST.
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
 - [x] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
+- [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Kokoro; CPU fallback is not permitted.
+- [ ] Resolve Python 3.13 compatibility and reproducible dependency packaging for the Kokoro/Misaki stack before adding runtime pins.
 - [ ] Implement Debian-side faster-whisper lifecycle, upload validation, and bounded STT concurrency.
 - [ ] Implement Kokoro streaming PCM synthesis and bounded TTS concurrency.
 - [ ] Add interruptible streaming chat and speech transport to Alice Desktop.

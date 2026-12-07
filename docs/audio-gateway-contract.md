@@ -55,7 +55,7 @@ Example response:
 }
 ```
 
-The server runs faster-whisper locally. It must not call a cloud transcription API or download a model implicitly at request time. The exact faster-whisper model, compute type, CPU/GPU placement, and concurrency limit remain deployment decisions to profile on the Debian host with the RTX 3060 12 GB.
+The server runs faster-whisper locally. It must not call a cloud transcription API or download a model implicitly at request time. The deployment is GPU-only: initialize faster-whisper with `device="cuda"` and an explicitly selected CUDA compute type (initial candidate: `float16`). Never use `device="auto"`, CPU mode, or a CPU fallback. If CUDA or the selected compute type is unavailable, fail initialization and report a safe service-unavailable error. The exact Whisper model and bounded concurrency limit remain to be selected by profiling on the RTX 3060 12 GB.
 
 An empty or low-confidence transcription must not be submitted to chat automatically. Return the recognized text to the desktop for confirmation/editing, then let the user send it.
 
@@ -84,7 +84,7 @@ Authenticated JSON request:
 - `voice`: optional configured Kokoro voice identifier. If omitted, use the single server-configured default.
 - `response_format`: fixed to `pcm_s16le` in the first version.
 
-The Gateway runs Kokoro locally and streams raw PCM chunks as they become available.
+The Gateway runs Kokoro locally with an explicit `device="cuda"` and streams raw PCM chunks as they become available. CPU fallback is prohibited; CUDA initialization failure must fail the TTS service clearly.
 
 Response headers:
 - `Content-Type: application/octet-stream` (raw PCM; do not label little-endian samples as RFC 2586 `audio/L16`, which specifies network byte order)
@@ -94,7 +94,7 @@ Response headers:
 
 The initial output format is mono signed 16-bit little-endian PCM at 24 kHz. No full WAV file needs to be buffered before playback. Desktop consumes chunks on a playback worker and must not block Tkinter's UI thread.
 
-The exact female, natural, calm Kokoro voice is selected/configured on Debian after listening tests. Do not hardcode an unverified voice ID in the desktop or offer Piper/another TTS engine as fallback.
+The exact female, natural, calm Kokoro voice is selected/configured on Debian after listening tests. Do not hardcode an unverified voice ID in the desktop or offer Piper/another TTS engine as fallback. Verify `torch.cuda.is_available()` before loading Kokoro and treat a CUDA model-load failure as a service error, never as permission to retry on CPU.
 
 ## 4. Streaming and interruption
 
@@ -143,12 +143,13 @@ The UI may capture and play audio locally, but all STT/TTS/model work stays on D
 
 ## 7. Implementation order
 
-1. Add server-side configuration and lifecycle for faster-whisper and Kokoro without implicit downloads.
-2. Implement and validate `POST /v1/audio/transcriptions` on Debian with bounded uploads and concurrency.
-3. Implement and validate streamed `POST /v1/audio/speech` using the agreed PCM format.
-4. Add streaming chat support to Alice Desktop and verify that closing the response cancels generation and leaves a retryable idempotent turn.
-5. Adapt the preserved Bender microphone capture code into a client-only PCM/WAV recorder; do not copy its Piper/Whisper engines.
-6. Add a playback worker and stop control; integrate push-to-talk -> STT -> transcript confirmation -> persistent chat -> Kokoro playback.
-7. Profile model VRAM, latency, simultaneous Ollama/faster-whisper/Kokoro load, and cancellation behavior on the actual Debian server.
+1. Resolve and document Python/package compatibility for the existing Python 3.13 application environment; add server-side configuration and lifecycle for faster-whisper and Kokoro without implicit downloads.
+2. Require CUDA for Ollama, faster-whisper, and Kokoro. Make CUDA initialization a hard requirement for both audio engines; no automatic device selection or CPU fallback.
+3. Implement and validate `POST /v1/audio/transcriptions` on Debian with bounded uploads and concurrency.
+4. Implement and validate streamed `POST /v1/audio/speech` using the agreed PCM format.
+5. Add streaming chat support to Alice Desktop and verify that closing the response cancels generation and leaves a retryable idempotent turn.
+6. Adapt the preserved Bender microphone capture code into a client-only PCM/WAV recorder; do not copy its Piper/Whisper engines.
+7. Add a playback worker and stop control; integrate push-to-talk -> STT -> transcript confirmation -> persistent chat -> Kokoro playback.
+8. Profile model VRAM, latency, simultaneous Ollama/faster-whisper/Kokoro load, and cancellation behavior on the actual Debian server.
 
 Do not install, download, or configure anything on the server as part of repository-only work. The user performs host-level setup and validation.
