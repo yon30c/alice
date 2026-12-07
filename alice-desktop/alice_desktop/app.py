@@ -577,7 +577,6 @@ class AliceDesktop:
                     else:
                         self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
-                    self.refresh_conversations()
                     continue
                 if self.pending_turn is not turn:
                     continue
@@ -605,6 +604,7 @@ class AliceDesktop:
                     self.set_core_state("idle")
                     self.retry_button.configure(state="disabled")
                     self.stop_audio_button.configure(text="Interrumpir", state="disabled")
+                    self.refresh_conversations()
                     self.start_speech(value)
                 else:
                     self.finish_stream(False)
