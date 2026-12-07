@@ -1,0 +1,174 @@
+"""Incremental, durable conversation summarization for Alice."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from alice.conversations import ConversationStore, SummaryJobClaim
+
+logger = logging.getLogger(__name__)
+
+SUMMARY_TRIGGER_TOKENS = int(__import__("os").getenv("ALICE_SUMMARY_TRIGGER_TOKENS", "6000"))
+SUMMARY_RECENT_TOKENS = int(__import__("os").getenv("ALICE_SUMMARY_RECENT_TOKENS", "5000"))
+SUMMARY_POLL_SECONDS = float(__import__("os").getenv("ALICE_SUMMARY_POLL_SECONDS", "2"))
+SUMMARY_TIMEOUT_SECONDS = float(__import__("os").getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "180"))
+
+
+def estimate_tokens(text: str) -> int:
+    """Conservative byte-based estimate; not a model tokenizer measurement."""
+    if not text:
+        return 0
+    return max(1, (len(text.encode("utf-8")) + 2) // 3)
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryPolicy:
+    trigger_tokens: int = SUMMARY_TRIGGER_TOKENS
+    recent_tokens: int = SUMMARY_RECENT_TOKENS
+
+    def __post_init__(self) -> None:
+        if self.trigger_tokens < 256 or self.recent_tokens < 128:
+            raise ValueError("Summary token budgets are too small.")
+        if self.recent_tokens >= self.trigger_tokens:
+            raise ValueError("The recent window must be smaller than the trigger.")
+
+
+def _complete_turns(messages: list[Any]) -> list[tuple[Any, Any]]:
+    turns: list[tuple[Any, Any]] = []
+    index = 0
+    while index + 1 < len(messages):
+        user, assistant = messages[index], messages[index + 1]
+        if user.role != "user" or assistant.role != "assistant":
+            break
+        if assistant.sequence != user.sequence + 1:
+            break
+        turns.append((user, assistant))
+        index += 2
+    return turns
+
+
+async def enqueue_if_needed(
+    store: ConversationStore,
+    conversation_id: UUID,
+    *,
+    policy: SummaryPolicy | None = None,
+) -> bool:
+    """Queue the oldest complete turns when the uncompressed context grows too large."""
+    policy = policy or SummaryPolicy()
+    latest = await store.latest_summary(conversation_id)
+    covered = latest.covers_through_sequence if latest else 0
+    messages = await store.messages_after(conversation_id, after_sequence=covered)
+    turns = _complete_turns(messages)
+    if not turns:
+        return False
+
+    turn_costs = [
+        estimate_tokens(f"user: {user.content}\nassistant: {assistant.content}") + 8
+        for user, assistant in turns
+    ]
+    total_tokens = sum(turn_costs)
+    if total_tokens <= policy.trigger_tokens:
+        return False
+
+    remaining = total_tokens
+    selected_turns: list[tuple[Any, Any]] = []
+    for turn, cost in zip(turns, turn_costs, strict=True):
+        if remaining <= policy.recent_tokens:
+            break
+        selected_turns.append(turn)
+        remaining -= cost
+
+    if not selected_turns:
+        return False
+    through_sequence = selected_turns[-1][1].sequence
+    return await store.enqueue_summary_job(
+        conversation_id,
+        through_sequence=through_sequence,
+    )
+
+
+def build_summary_prompt(job: SummaryJobClaim) -> str:
+    previous = job.base_summary or "(No previous summary.)"
+    transcript = "\n".join(
+        f"{message.role.upper()} [sequence {message.sequence}]: {message.content}"
+        for message in job.messages
+    )
+    return f"""You are Alice's conversation-history summarizer. Produce a faithful, compact, cumulative summary in Spanish.
+
+The previous summary is authoritative context, not a replacement for the new transcript. Extend it using ONLY the new transcript range below. Preserve relevant facts and decisions from the previous summary. Do not invent details, resolve uncertainty, or turn proposals into accepted decisions.
+
+Use these exact sections:
+1. Objetivos y contexto
+2. Decisiones confirmadas y restricciones
+3. Estado actual
+4. Problemas y soluciones verificadas
+5. Pendientes y próximos pasos
+6. Datos técnicos relevantes
+
+Explicitly distinguish confirmed facts from proposals, inferences, pending checks, and discarded alternatives. Preserve exact identifiers, versions, paths, configuration values, and error messages when still relevant. Remove obsolete details only when the new transcript clearly supersedes them. Keep the summary concise but sufficiently detailed to resume the conversation.
+
+PREVIOUS SUMMARY (covers through sequence {job.base_covers_through or 0}):
+{previous}
+
+NEW TRANSCRIPT (sequences {job.from_sequence} through {job.through_sequence}; append this range exactly once):
+{transcript}
+
+Return only the complete updated summary in Spanish."""
+
+
+async def process_one_summary(store: ConversationStore, ollama_client: Any, model: str) -> bool:
+    job_ids = await store.pending_summary_job_ids(limit=10)
+    for job_id in job_ids:
+        job = await store.claim_summary_job(job_id)
+        if job is None:
+            continue
+        try:
+            prompt = build_summary_prompt(job)
+            response = await asyncio.wait_for(
+                asyncio.to_thread(
+                    ollama_client.generate,
+                    model=model,
+                    prompt=prompt,
+                    options={"temperature": 0},
+                ),
+                timeout=SUMMARY_TIMEOUT_SECONDS,
+            )
+            content = response.get("response", "") if isinstance(response, dict) else getattr(response, "response", "")
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError("Summary model returned an empty response.")
+            await store.complete_summary_job(job, content.strip())
+            logger.info(
+                "Alice summary committed for conversation %s through sequence %s.",
+                job.conversation_id,
+                job.through_sequence,
+            )
+            return True
+        except asyncio.CancelledError:
+            await asyncio.shield(
+                store.fail_summary_job(job, error_code="worker_cancelled")
+            )
+            raise
+        except Exception as error:
+            logger.warning(
+                "Alice summary job %s failed (%s); previous summary remains valid.",
+                job.id,
+                type(error).__name__,
+            )
+            try:
+                await store.fail_summary_job(job, error_code="summary_generation_failed")
+            except Exception:
+                logger.exception("Could not release failed Alice summary job %s.", job.id)
+            return True
+    return False
+
+
+async def summary_worker(store: ConversationStore, ollama_client: Any, model: str) -> None:
+    """Poll the durable queue; unfinished jobs survive process restarts."""
+    while True:
+        did_work = await process_one_summary(store, ollama_client, model)
+        if not did_work:
+            await asyncio.sleep(SUMMARY_POLL_SECONDS)
