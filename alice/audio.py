@@ -183,12 +183,15 @@ def _pcm_chunks(text: str, voice: str) -> Iterator[bytes]:
 @_router.post("/v1/audio/transcriptions")
 async def transcribe_audio(request: Request) -> dict[str, Any]:
     try:
-        form = await request.form()
-        uploaded = form.get("file")
-        if uploaded is None or not hasattr(uploaded, "read"):
-            raise HTTPException(status_code=422, detail="A WAV file field is required.")
-        payload = await uploaded.read(MAX_UPLOAD_BYTES + 1)
-        language = str(form.get("language") or STT_LANGUAGE_DEFAULT).strip().lower()
+        content_length = request.headers.get("content-length")
+        if content_length and int(content_length) > MAX_UPLOAD_BYTES + 65536:
+            raise HTTPException(status_code=413, detail="Audio upload exceeds the configured size limit.")
+        async with request.form() as form:
+            uploaded = form.get("file")
+            if uploaded is None or not hasattr(uploaded, "read"):
+                raise HTTPException(status_code=422, detail="A WAV file field is required.")
+            payload = await uploaded.read(MAX_UPLOAD_BYTES + 1)
+            language = str(form.get("language") or STT_LANGUAGE_DEFAULT).strip().lower()
         if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", language):
             raise HTTPException(status_code=422, detail="Invalid language hint.")
         if len(payload) > MAX_UPLOAD_BYTES:
