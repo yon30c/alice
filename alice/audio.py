@@ -32,8 +32,7 @@ STT_LANGUAGE_DEFAULT = os.getenv("ALICE_STT_LANGUAGE", "es")
 
 _router = APIRouter()
 _model_lock = threading.Lock()
-_stt_gate = threading.BoundedSemaphore(1)
-_tts_gate = threading.BoundedSemaphore(1)
+_gpu_gate = threading.BoundedSemaphore(1)
 _whisper: Any | None = None
 _kokoro: Any | None = None
 _numpy: Any | None = None
@@ -174,6 +173,8 @@ def _pcm_chunks(text: str, voice: str) -> Iterator[bytes]:
     for _, _, audio in pipeline(text, voice=voice, speed=1.0):
         if audio is None:
             continue
+        if hasattr(audio, "detach"):
+            audio = audio.detach().to("cpu").numpy()
         samples = np.asarray(audio, dtype=np.float32)
         pcm = np.clip(samples, -1.0, 1.0)
         yield (pcm * 32767.0).astype("<i2", copy=False).tobytes()
@@ -192,12 +193,17 @@ async def transcribe_audio(request: Request) -> dict[str, Any]:
             raise HTTPException(status_code=422, detail="Invalid language hint.")
         if len(payload) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Audio upload exceeds the configured size limit.")
-        if not _stt_gate.acquire(blocking=False):
-            raise HTTPException(status_code=429, detail="Speech recognition is busy; retry shortly.")
+        if not _gpu_gate.acquire(blocking=False):
+            raise HTTPException(status_code=429, detail="Alice GPU voice capacity is busy; retry shortly.")
+        worker = asyncio.create_task(asyncio.to_thread(_transcribe, payload, language))
         try:
-            return await asyncio.to_thread(_transcribe, payload, language)
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Keep the GPU slot reserved until the non-cancellable worker exits.
+            await asyncio.shield(worker)
+            raise
         finally:
-            _stt_gate.release()
+            _gpu_gate.release()
     except HTTPException:
         raise
     except ValueError as error:
@@ -212,8 +218,8 @@ async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
     voice = body.voice or KOKORO_DEFAULT_VOICE
     if not re.fullmatch(r"[a-z]{2,3}_[a-z0-9_]+", voice):
         raise HTTPException(status_code=422, detail="Invalid Kokoro voice identifier.")
-    if not _tts_gate.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="Speech synthesis is busy; retry shortly.")
+    if not _gpu_gate.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Alice GPU voice capacity is busy; retry shortly.")
 
     def stream() -> Iterator[bytes]:
         try:
@@ -222,12 +228,12 @@ async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
             logger.warning("Alice TTS stream failed (%s).", type(error).__name__)
             # Headers may already have been sent; terminate the stream safely.
         finally:
-            _tts_gate.release()
+            _gpu_gate.release()
 
     try:
-        _load_kokoro()
+        await asyncio.to_thread(_load_kokoro)
     except Exception as error:
-        _tts_gate.release()
+        _gpu_gate.release()
         logger.warning("Alice Kokoro initialization failed (%s).", type(error).__name__)
         raise _service_unavailable("Speech synthesis is not ready on the GPU.") from error
 
