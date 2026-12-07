@@ -1,0 +1,81 @@
+# Migración de Bender a alice-desktop
+
+Estado: inventario y diseño inicial. No se han modificado los archivos del prototipo ni se han ejecutado pruebas.
+
+## Objetivo
+
+Convertir el prototipo Tkinter de `Bender/` en un cliente de escritorio ligero para Alice. El cliente se limita a interfaz, captura de micrófono, reproducción de audio recibido y transporte HTTP. La inteligencia, identidad, personalidad, memoria, transcript, resúmenes, recuperación y herramientas pertenecen al Gateway de Alice en Debian.
+
+Toda la interacción visible con Alice será en español. El prompt interno de Alice permanece en inglés y vive exclusivamente en el servidor.
+
+## Inventario del prototipo
+
+### Conservar como base visual y de interacción
+
+- `app.py`: ventana principal, cola de eventos, ejecución de red/trabajo fuera del hilo Tkinter, controles y ciclo de vida. Requiere una refactorización amplia.
+- `bender/shell.py`: composición de la ventana, panel de chat, botones, atajos F8/Escape y distribución.
+- `bender/theme.py`: paleta oscura y estilos ttk.
+- `bender/visual.py`: los tres núcleos procedurales y su animación.
+- `bender/core_picker.py`: comparador y selector de los tres núcleos.
+- Parte de `bender/config.py`: preferencias puramente visuales, dispositivo de entrada y preferencias locales de interfaz. Se eliminarán las opciones de proveedor/modelo, memoria, agenda y aprendizaje.
+- Captura de micrófono de `bender/audio.py`: se puede reutilizar como captura PCM/WAV en Windows, separándola de los motores STT/TTS.
+
+### Retirar del cliente
+
+- `bender/core.py`: proveedores Ollama/OpenAI y conversación efímera local. Se reemplaza por un cliente del Gateway.
+- `bender/dialogue.py`: estado conversacional local; la continuidad pasa al Gateway.
+- `bender/memory.py`, `server/memory_rpc.py`, `server/memory_store.py`, `deploy_memory.py`: memoria SQLite/SSH independiente. Alice usa Mem0 en Debian.
+- `bender/learning.py`: aprendizaje y extracción de recuerdos locales. La memoria autónoma pertenece a Alice.
+- `bender/agenda.py`, `bender/agenda_ui.py`, `server/agenda_store.py`: agenda independiente del prototipo.
+- `bender/organizer.py`, `server/organizer_store.py`: notas y pendientes independientes.
+- `bender/voice.py`: parser local de órdenes de voz y controles que dependen de las herramientas retiradas.
+- Funcionalidades de Shell/comandos del PC y todo flujo que permita al cliente decidir o ejecutar acciones de Alice.
+
+### Reemplazar para la arquitectura de voz acordada
+
+- El cliente conserva captura de micrófono y reproducción de audio.
+- Se retiran faster-whisper y Piper del PC, junto con `WhisperRecognizer`, `PiperSpeaker`, `RobotEffect`, `prepare_voice.py`, `Preparar voz.cmd`, `requirements-voice.txt`, modelos y copias vendorizadas.
+- La voz se procesará en Debian: faster-whisper para STT y Kokoro como único TTS inicial.
+- El Gateway será el punto de entrada/salida de audio. La implementación requiere definir el contrato de audio y el mecanismo de interrupción antes de activar voz en el escritorio.
+- El modo de conversación será push-to-talk; no habrá escucha permanente ni palabra de activación.
+
+## Contrato de chat que debe usar el cliente
+
+Usar exclusivamente el endpoint OpenAI-compatible existente:
+
+`POST /v1/chat/completions`
+
+Cada turno persistente enviará:
+- `model: "alice-local"`
+- `conversation_id`: UUID persistente de la conversación.
+- `conversation_action`: `create` al crearla y `continue` en los turnos posteriores.
+- `request_id`: UUID nuevo por turno; se reutiliza sin cambios al reintentar ese mismo turno.
+- `messages`: exactamente un mensaje nuevo con rol `user`.
+- `stream`: inicialmente `false`; streaming se integrará después de validar el flujo básico.
+
+Autenticación Bearer con `ALICE_API_KEY`. El secreto no se guardará en el repositorio ni en el archivo de preferencias. El cliente lo leerá de una variable de entorno segura del proceso.
+
+No enviar el historial completo, instrucciones de personalidad, recuerdos, resumen ni mensajes assistant desde el cliente. El Gateway es la autoridad de todo ese contexto.
+
+## Hallazgos que condicionan la implementación
+
+1. El Gateway actual implementa el contrato persistente de POST, idempotencia, resúmenes y búsqueda de transcript.
+2. El servicio mantiene compatibilidad stateless si no recibe los tres identificadores, pero el nuevo cliente siempre usará el modo persistente.
+3. La configuración `ALICE_CONVERSATIONS_DATABASE_URL` no está configurada en el servidor según el estado operativo documentado. La integración real no se debe dar por funcional hasta provisionar la base `alice_conversations`, aplicar la migración y configurar el servicio.
+4. El endpoint actual devuelve la respuesta del turno, pero no ofrece un endpoint de lectura del transcript para reconstruir visualmente una conversación al reiniciar el escritorio. El Gateway sí conserva el transcript y el contexto; falta decidir cómo la UI recuperará los mensajes anteriores sin crear una API de conversaciones paralela.
+5. El endpoint actual de chat no recibe audio. La integración de voz requiere un contrato explícito para audio, STT, TTS, cancelación y errores; no se simulará voz remota reutilizando los modelos locales antiguos.
+
+## Secuencia de migración
+
+1. Mantener `Bender/` intacto como referencia hasta completar la adaptación.
+2. Crear el cliente `alice-desktop` con identidad, nombres, rutas y documentación propios.
+3. Sustituir el proveedor/conversación local por el cliente HTTP persistente del Gateway.
+4. Retirar del cliente los módulos y pantallas de agenda, notas, pendientes, memoria y aprendizaje.
+5. Conservar y pulir la interfaz, núcleos, chat, ajustes visuales, captura de micrófono y controles de interrupción.
+6. Resolver la recuperación visual del transcript y la persistencia local de IDs.
+7. Diseñar e implementar la ruta de audio de Debian con faster-whisper y Kokoro.
+8. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
+
+## Límites de esta fase
+
+No se modifican Debian, PostgreSQL, la base de datos, el servicio systemd ni los secretos. No se ejecutan pruebas. No se borra ni renombra el prototipo original antes de que la nueva aplicación esté integrada y revisada.
