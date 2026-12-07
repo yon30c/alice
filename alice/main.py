@@ -35,12 +35,19 @@ from alice.conversations import (
     TurnClaim,
     TurnInProgress,
 )
+from alice.summaries import (
+    SUMMARY_RECENT_TOKENS,
+    enqueue_if_needed,
+    estimate_tokens,
+    summary_worker,
+)
 
 logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "gemma4:e2b-it-q4_K_M")
+SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", AGENT_MODEL)
 MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "mimo-v2.6:latest")
 EMBEDDING_MODEL = os.getenv("ALICE_EMBEDDING_MODEL", "embeddinggemma-2:740m-q8_0")
 EMBEDDING_DIMENSIONS = 768
@@ -52,6 +59,7 @@ CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 
 _memory: AsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
+_summary_worker_task: asyncio.Task[None] | None = None
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 CONVERSATION_RECENT_MESSAGES = int(os.getenv("ALICE_CONVERSATION_RECENT_MESSAGES", "40"))
 
@@ -275,10 +283,11 @@ async def clear_memory() -> dict[str, Any]:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Initialize one shared Mem0 instance; chat remains available if memory is down."""
-    global _memory, _conversation_store
+    """Initialize memory, conversation storage, and the durable summary worker."""
+    global _memory, _conversation_store, _summary_worker_task
     _memory = None
     _conversation_store = None
+    _summary_worker_task = None
     try:
         if not await asyncio.to_thread(_ollama_model_is_installed, EMBEDDING_MODEL):
             raise RuntimeError(f"Required Ollama embedding model is not installed: {EMBEDDING_MODEL}")
@@ -305,13 +314,26 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await store.close()
         else:
             _conversation_store = store
-            logger.info("Alice conversation database pool initialized.")
+            summary_client = OllamaClient(host=OLLAMA_BASE_URL)
+            _summary_worker_task = asyncio.create_task(
+                summary_worker(store, summary_client, SUMMARY_MODEL),
+                name="alice-conversation-summary-worker",
+            )
+            logger.info(
+                "Alice conversation database pool and summary worker initialized "
+                "(summary model: %s).",
+                SUMMARY_MODEL,
+            )
     else:
         logger.info("Alice conversation persistence is not configured; legacy stateless chat remains available.")
 
     try:
         yield
     finally:
+        if _summary_worker_task is not None:
+            _summary_worker_task.cancel()
+            await asyncio.gather(_summary_worker_task, return_exceptions=True)
+            _summary_worker_task = None
         if _conversation_store is not None:
             await _conversation_store.close()
             _conversation_store = None
@@ -424,20 +446,47 @@ def _require_conversation_store() -> ConversationStore:
     return _conversation_store
 
 
-def _persistent_prompt(messages: list[Any]) -> str:
-    """Build a bounded prompt from Alice's stored transcript."""
+def _persistent_prompt(
+    messages: list[Any],
+    *,
+    summary_content: str | None = None,
+) -> str:
+    """Build context from the latest summary and recent complete transcript turns."""
     selected: list[str] = []
-    total = 0
-    for message in reversed(messages):
-        line = f"{message.role}: {message.content}"
-        extra = len(line) + (1 if selected else 0)
-        if total + extra > 12000:
+    estimated_tokens = 0
+    index = len(messages) - 1
+    while index >= 1:
+        assistant = messages[index]
+        user = messages[index - 1]
+        if user.role != "user" or assistant.role != "assistant":
+            index -= 1
+            continue
+        turn = f"user: {user.content}\nassistant: {assistant.content}"
+        turn_tokens = estimate_tokens(turn) + 8
+        if selected and estimated_tokens + turn_tokens > SUMMARY_RECENT_TOKENS:
             break
-        selected.append(line)
-        total += extra
-    if not selected:
+        selected.insert(0, turn)
+        estimated_tokens += turn_tokens
+        index -= 2
+
+    if not selected and messages:
+        latest = messages[-1]
+        selected.append(f"{latest.role}: {latest.content}")
+    if not selected and not summary_content:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
-    return "\n".join(reversed(selected))
+
+    sections: list[str] = []
+    if summary_content:
+        sections.append(
+            "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\n"
+            + summary_content
+        )
+    if selected:
+        sections.append("RECENT COMPLETE TURNS:\n" + "\n".join(selected))
+    prompt = "\n\n".join(sections)
+    if len(prompt) > 48000:
+        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    return prompt
 
 
 def _completion_response(
@@ -492,11 +541,33 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
 
 async def _build_stored_prompt(conversation_id: UUID) -> str:
     store = _require_conversation_store()
+    summary = await store.latest_summary(conversation_id)
+    covered = summary.covers_through_sequence if summary else 0
     messages = await store.recent_messages(
         conversation_id,
-        limit=CONVERSATION_RECENT_MESSAGES,
+        after_sequence=covered,
+        limit=max(CONVERSATION_RECENT_MESSAGES, 200),
     )
-    return _persistent_prompt(messages)
+    return _persistent_prompt(
+        messages,
+        summary_content=summary.content if summary else None,
+    )
+
+
+async def _enqueue_summary_if_needed(conversation_id: UUID) -> None:
+    """Queue summary work after a completed turn without affecting chat success."""
+    try:
+        queued = await enqueue_if_needed(
+            _require_conversation_store(),
+            conversation_id,
+        )
+        if queued:
+            logger.info("Queued an incremental summary for conversation %s.", conversation_id)
+    except Exception as error:
+        logger.warning(
+            "Could not enqueue a conversation summary (%s); transcript remains intact.",
+            type(error).__name__,
+        )
 
 
 @app.get("/health")
@@ -573,6 +644,7 @@ async def _persistent_completion(
             )
             content = str(result.output)
             await store.complete_turn(claim, content)
+            await _enqueue_summary_if_needed(claim.conversation_id)
         except TimeoutError as error:
             await store.fail_turn(claim, error_code="timeout")
             raise HTTPException(
@@ -617,6 +689,7 @@ async def _persistent_completion(
                             })
             content = "".join(accumulated)
             await store.complete_turn(claim, content)
+            await _enqueue_summary_if_needed(claim.conversation_id)
             yield encode_sse({
                 **base,
                 "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
