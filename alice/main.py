@@ -591,6 +591,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
         summary_content=summary.content if summary else None,
     )
 
+
 async def _enqueue_summary_if_needed(conversation_id: UUID) -> None:
     """Queue summary work after a completed turn without affecting chat success."""
     try:
