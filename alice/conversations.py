@@ -114,8 +114,19 @@ class ConversationStore:
         )
 
     async def open(self) -> None:
-        """Open the bounded pool and verify database connectivity."""
+        """Open the bounded pool and verify the complete conversation schema."""
         await self._pool.open(wait=True)
+        async with self._pool.connection() as connection:
+            for table in (
+                "conversations",
+                "conversation_requests",
+                "messages",
+                "conversation_summaries",
+                "summary_jobs",
+            ):
+                await connection.execute(
+                    f"SELECT 1 FROM alice_chat.{table} LIMIT 0"
+                )
 
     async def close(self) -> None:
         """Close all pooled database connections."""
