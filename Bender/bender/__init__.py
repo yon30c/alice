@@ -1,0 +1,1 @@
+"""Bender desktop assistant prototype."""
