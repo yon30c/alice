@@ -289,6 +289,10 @@ class GatewayClient:
             if stop_event.is_set():
                 raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.") from None
             raise GatewayError("No pude conectar con el Gateway de Alice.") from None
+        except Exception:
+            if stop_event.is_set():
+                raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.") from None
+            raise GatewayError("Falló la transmisión de Alice. El turno conserva su request_id para reintentar.") from None
         finally:
             if response is not None:
                 response.close()
