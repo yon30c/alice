@@ -234,11 +234,14 @@ async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
             _gpu_gate.release()
 
     try:
-        await asyncio.to_thread(_load_kokoro)
+        pipeline = await asyncio.to_thread(_load_kokoro)
+        # Resolve the voice pack before response headers are sent; offline mode
+        # makes a missing local pack a clear 503 instead of a broken 200 stream.
+        await asyncio.to_thread(pipeline.load_voice, voice)
     except Exception as error:
         _gpu_gate.release()
-        logger.warning("Alice Kokoro initialization failed (%s).", type(error).__name__)
-        raise _service_unavailable("Speech synthesis is not ready on the GPU.") from error
+        logger.warning("Alice Kokoro or voice-pack initialization failed (%s).", type(error).__name__)
+        raise _service_unavailable("Speech synthesis or its configured voice is not ready locally.") from error
 
     return StreamingResponse(
         stream(),
