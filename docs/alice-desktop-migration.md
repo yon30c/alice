@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto y cancelación implementados en el repositorio. No se han ejecutado pruebas ni validado Windows/Debian.
+Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación y scripts de preparación/lanzamiento para Windows implementados en el repositorio. No se han ejecutado pruebas ni validado Windows/Debian.
 
 ## Objetivo
 
@@ -82,4 +82,4 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 
 ## Límites de esta fase
 
-No se modifican Debian, PostgreSQL, la base de datos, el servicio systemd ni los secretos. No se ejecutan pruebas. No se modifica Debian ni se instalan dependencias en el servidor. `Bender/` permanece intacto como referencia; la interfaz Alice todavía requiere revisión visual y validación manual en Windows.
+No se modifican Debian, PostgreSQL, la base de datos, el servicio systemd ni los secretos. No se ejecutan pruebas. No se modifica Debian ni se instalan dependencias en el servidor. `Bender/` permanece intacto como referencia; el lanzador de Windows está implementado, pero todavía requiere ejecución y validación manual en Windows. No se ha creado un `.exe` autónomo.
