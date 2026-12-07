@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -12,9 +13,9 @@ from alice.conversations import ConversationStore, SummaryJobClaim
 
 logger = logging.getLogger(__name__)
 
-SUMMARY_TRIGGER_TOKENS = int(__import__("os").getenv("ALICE_SUMMARY_TRIGGER_TOKENS", "6000"))
+SUMMARY_TRIGGER_TOKENS = int(os.getenv("ALICE_SUMMARY_TRIGGER_TOKENS", "6000"))
 SUMMARY_RECENT_TOKENS = int(__import__("os").getenv("ALICE_SUMMARY_RECENT_TOKENS", "5000"))
-SUMMARY_POLL_SECONDS = float(__import__("os").getenv("ALICE_SUMMARY_POLL_SECONDS", "2"))
+SUMMARY_POLL_SECONDS = float(os.getenv("ALICE_SUMMARY_POLL_SECONDS", "2"))
 SUMMARY_TIMEOUT_SECONDS = float(__import__("os").getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "180"))
 
 
@@ -148,9 +149,8 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             )
             return True
         except asyncio.CancelledError:
-            await asyncio.shield(
-                store.fail_summary_job(job, error_code="worker_cancelled")
-            )
+            # Leave the lease to expire: the synchronous Ollama call may still
+            # be running in its worker thread after this coroutine is cancelled.
             raise
         except Exception as error:
             logger.warning(
