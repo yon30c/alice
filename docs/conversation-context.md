@@ -2,9 +2,9 @@
 
 ## Status
 
-**Design and initial DDL drafted — application integration not started.**
+**Design and initial DDL drafted; low-level async storage repository added; API integration and runtime validation remain pending.**
 
-This document records the conversation-context direction agreed in project discussion. It is not evidence that the API, database schema, Open WebUI integration, or runtime behavior has been implemented or validated.
+`alice/conversations.py` now contains the bounded async PostgreSQL pool wrapper and transactional primitives for explicit create/continue, per-turn request claims, payload fingerprint checks, lease-based retries, append-only user/assistant messages, and recent transcript reads. The repository does not yet connect to FastAPI, build model context, generate summaries, or adapt Open WebUI. This code has not been run against the target database; the migration remains unapplied.
 
 ## Ownership and boundaries
 
@@ -38,6 +38,18 @@ Keep the existing `POST /v1/chat/completions` endpoint. Add explicit fields for 
 Invalid UUIDs and invalid message shapes are rejected. A failed continuation is never silently redirected to a new or different conversation.
 
 Persistent requests carry only the new user turn. The assistant response is committed with it as one logical turn. Do not accept a full prior transcript in persistent mode and append it again.
+
+### Storage implementation notes
+
+The initial repository layer is in `alice/conversations.py`.
+
+- It uses the existing `psycopg 3` async driver and a bounded `AsyncConnectionPool`; it does not create databases or apply migrations.
+- Conversation-row locks serialize request claims and sequence allocation. Transactions end before model inference begins.
+- The request fingerprint currently covers the normalized user text and requested Alice model. Transport-only settings such as streaming do not change the semantic turn identity.
+- A request lease token protects retries and completion. Expired or failed requests can be reclaimed without inserting a second user message.
+- Assistant-message insertion and request completion happen in one database transaction. A completed retry reads the stored assistant response instead of invoking the model again.
+- Lock ordering is conversation row before request row to avoid claim/completion lock inversion.
+- The repository currently exposes recent transcript reads, but context assembly, summary retrieval, and full-text search are not implemented yet.
 
 ### Idempotency and retries
 
