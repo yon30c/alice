@@ -1,6 +1,6 @@
 # Alice voice runtime
 
-Status: the Gateway audio routes and lazy GPU-only model lifecycle are implemented in the repository. They have not been tested or deployed on Debian; the lockfile, local model provisioning, and hardware validation remain pending.
+Status: the Gateway audio routes and lazy GPU-only model lifecycle are implemented and smoke-tested on Debian (7 December 2026). The voice dependency lock, packages, local models, CUDA access under systemd, offline loading, STT and TTS API paths have been validated. Extended latency/concurrency profiling and final voice-quality approval remain pending; Windows desktop validation is separate.
 
 ## Runtime placement
 
@@ -55,7 +55,7 @@ Model weights must be provisioned deliberately before enabling the audio service
 
 The RTX 3060 has 12 GB VRAM shared by Ollama, faster-whisper, and Kokoro. Do not assume all three model sets can remain resident concurrently. Start with bounded STT and TTS concurrency (one job each), measure model residency and peak VRAM, then decide whether model unload/reload or serialization is needed. Do not solve pressure by moving any inference to CPU.
 
-The first host validation must record:
+The extended host profile still to complete should record:
 
 - `nvidia-smi` process and memory snapshots while Ollama is idle and generating.
 - faster-whisper model load, transcription latency, and peak VRAM.
@@ -66,7 +66,19 @@ The first host validation must record:
 
 ## Lockfile and deployment
 
-After reviewing this dependency change, regenerate `uv.lock` with the project's pinned uv toolchain and review the resulting PyTorch/CUDA and Git source entries before deployment. Do not run `uv sync` on the Debian host until the lockfile has been reviewed. No server package or model installation is part of this repository change.
+The user regenerated `uv.lock` with `uv lock`, reviewed the voice dependency resolution, and completed `uv sync --locked --extra voice --python 3.13` in `/srv/alice/voice/venv`. PyTorch 2.6.0+cu124, faster-whisper 1.2.1, Kokoro 0.9.4, Misaki 0.9.4 and PyAV 19.0.2 import successfully. Whisper small and Kokoro assets were deliberately provisioned under `/srv/alice`; Hugging Face offline mode was verified. No system CUDA toolkit was installed.
+
+## Debian host smoke validation — 7 December 2026
+
+The user validated both authenticated endpoints through the running `alice.service` process:
+
+- `POST /v1/audio/speech`: HTTP 200; `ef_dora` generated 282,000 bytes of mono PCM16 at 24 kHz (5.88 seconds).
+- `POST /v1/audio/transcriptions`: HTTP 200; faster-whisper recognized the generated sample in Spanish and returned the expected text with a duration of 5.875 seconds.
+- PyTorch reported CUDA available on the RTX 3060. CTranslate2 reported one CUDA device and float16 support. The service process could access the NVIDIA device nodes.
+- A post-request `nvidia-smi` snapshot showed 1,206 MiB attributed to Alice while two Ollama processes used 6,368 MiB and 1,642 MiB; total use was 9,227 MiB of 12,288 MiB. This is one observed snapshot, not a peak-memory or concurrency benchmark.
+- The PyTorch kernel cache warning was resolved by setting `PYTORCH_KERNEL_CACHE_PATH=/srv/alice/torch-cache` and granting that path through systemd `ReadWritePaths`. ONNX Runtime's telemetry-ID persistence warning remains non-critical.
+
+These are endpoint smoke tests, not a full quality, latency, cancellation, simultaneous-load, or Windows client validation. `ef_dora` remains subject to the user's listening approval.
 
 ## Gateway implementation status
 
@@ -85,4 +97,4 @@ Configuration:
 - `ALICE_KOKORO_VOICE` (default candidate `ef_dora`); this is not a user-approved final voice.
 - `ALICE_TTS_MAX_CHARACTERS` (default 4000).
 
-Repository implementation is not runtime validation. Before enabling voice on Debian, regenerate and review `uv.lock`, provision local model assets deliberately, verify the CUDA libraries under systemd, and perform the GPU/latency/quality tests listed above. No tests or host changes have been performed as part of this commit.
+Repository implementation and host validation are tracked separately. The Debian endpoint smoke tests above passed. Remaining host work is extended latency/peak-VRAM/concurrency/cancellation profiling and final Spanish voice evaluation; Alice Desktop still requires manual validation on Windows.
