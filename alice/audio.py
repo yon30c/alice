@@ -186,7 +186,7 @@ async def transcribe_audio(request: Request) -> dict[str, Any]:
         content_length = request.headers.get("content-length")
         if content_length and int(content_length) > MAX_UPLOAD_BYTES + 65536:
             raise HTTPException(status_code=413, detail="Audio upload exceeds the configured size limit.")
-        async with request.form() as form:
+        async with request.form(max_files=1, max_fields=1, max_part_size=MAX_UPLOAD_BYTES) as form:
             uploaded = form.get("file")
             if uploaded is None or not hasattr(uploaded, "read"):
                 raise HTTPException(status_code=422, detail="A WAV file field is required.")
