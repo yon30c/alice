@@ -21,7 +21,7 @@ The latest PyPI releases `kokoro==0.9.4` and `misaki==0.9.4` still declare `Pyth
 - Kokoro: `dfb907a02bba8152ca444717ca5d78747ccb4bec`
 - Misaki: `fba1236595f2d2bf21d414ba6e57d25256afada3`
 
-Alice pins those exact upstream commits through uv rather than bypassing package metadata or installing unpinned `main` branches. The Kokoro change was reported tested with a basic CLI synthesis on Python 3.13; the upstream issue discussion also records a Python 3.13 test on Windows. Neither source establishes that Alice's full Linux + CUDA + Spanish configuration has been validated. That remains an explicit host test.
+Alice pins those exact upstream commits through uv rather than bypassing package metadata or installing unpinned `main` branches. The Kokoro change was reported tested with a basic CLI synthesis on Python 3.13; the upstream issue discussion also records a Python 3.13 test on Windows. Alice's Linux + CUDA + Spanish configuration has since passed the Debian endpoint smoke tests recorded below. Full voice-quality evaluation and extended performance profiling remain pending.
 
 ## Dependency set
 
