@@ -10,7 +10,7 @@ Alice is a local-first, single-host personal assistant integrated with the exist
 
 Open WebUI provides the browser interface. Alice Core is a FastAPI application exposing an OpenAI-compatible API. PydanticAI coordinates the local Ollama agent and its tools.
 
-### Long-term memory
+### Long-term personal memory
 
 Alice integrates Mem0 OSS directly through one shared `AsyncMemory` instance created in FastAPI's lifespan.
 
@@ -18,7 +18,7 @@ Alice integrates Mem0 OSS directly through one shared `AsyncMemory` instance cre
 - Embedder: Ollama, configured by `ALICE_EMBEDDING_MODEL`.
 - Embedding dimension: 768.
 - Vector store: PostgreSQL + pgvector, collection `alice_memories`.
-- Change history: SQLite at `MEM0_HISTORY_DB_PATH`.
+- Mem0 operation/history records: SQLite at `MEM0_HISTORY_DB_PATH`.
 - Fixed identity: `user_id="alice"`.
 - Telemetry: `MEM0_TELEMETRY=false`.
 
@@ -26,7 +26,7 @@ The embedding dimension is configured as 768 in both the Ollama embedder and pgv
 
 The embedding model must already be installed in Ollama. Alice checks its local inventory before constructing Mem0; it does not permit Mem0's embedder to download a missing model automatically.
 
-No separate Mem0 service, Memory Gateway, graph database, entity database, or custom orchestration layer is required. Mem0's OSS vector memory is sufficient for the initial implementation.
+No separate Mem0 service, Memory Gateway, graph database, entity database, or custom orchestration layer is required. Mem0's OSS vector memory is sufficient for the initial personal-memory implementation.
 
 ### Memory tools
 
@@ -41,30 +41,53 @@ Alice exposes six direct memory operations:
 
 The model cannot choose a different Mem0 user ID. Alice can manage her own memory without asking for separate database or dataset permissions. This authority does not extend to unrelated databases, host administration, credentials, services or infrastructure.
 
-### PostgreSQL and SQLite
+### Mem0 SQLite boundary
 
-PostgreSQL is the vector store only. Use a dedicated database and a dedicated non-superuser role for Alice. The role must be able to create/use the pgvector extension and objects required by Mem0 within that database; do not grant cluster-wide superuser privileges.
+The local SQLite file is Mem0's own operation/history store. It is not the canonical transcript database for Alice conversations. Do not rely on it to provide conversation continuity, full transcript retention, or cross-session chat retrieval. Protect it as private Mem0 data and include it in backups.
 
-SQLite stores Mem0's local history, including change records and conversation messages saved during memory operations. Treat it as private user data and include it in backups. Its database contains memory-change records and conversation messages, so protect it with restrictive filesystem permissions and include it in backups.
+## Conversation history and progressive context
+
+**Status: design proposal; not implemented in the current API.**
+
+Alice is intended to own canonical conversation transcripts and progressive summaries independently of Open WebUI. The existing authenticated `POST /v1/chat/completions` endpoint remains the intended client API for both Open WebUI and the planned `alice-desktop` client.
+
+The design is specified in [conversation-context.md](conversation-context.md). Its main principles are:
+
+- Persist original messages; summaries never replace transcripts.
+- Keep transcript history and summaries separate from Mem0 personal memories.
+- Use a token/context-size threshold to trigger incremental summaries.
+- Retain a tunable window of recent complete turns; the initial 4,000–6,000-token target is provisional and must be measured with MiMo on the RTX 3060.
+- Version summaries and record the last covered message sequence.
+- Retrieve older exact details from the transcript, initially with PostgreSQL full-text search. Defer semantic transcript indexing until needed.
+- Keep stable personality instructions and selected priority memories as possible prompt-prefix optimizations, not as VRAM-backed durable storage.
+- Never claim cache residency or GPU performance without measurement.
+
+Open design points include explicit create/continue semantics for conversation IDs, Open WebUI's actual request/deduplication behavior, cross-conversation retrieval policy, database isolation/permissions, and inactivity lifecycle.
+
+## PostgreSQL boundaries
+
+PostgreSQL currently serves Mem0's pgvector storage. Conversation persistence will require a deliberate database/schema and permission decision. Do not place conversation tables inside Mem0-owned tables or assume the existing application role has the necessary grants. Reuse the existing PostgreSQL service; do not deploy a second server without demonstrated need.
 
 ## Startup and failure behavior
 
 1. FastAPI starts.
 2. Alice checks that the configured embedding model is already installed in Ollama.
-3. Alice creates the history directory and initializes one shared Mem0 instance.
+3. Alice creates the Mem0 history directory and initializes one shared Mem0 instance.
 4. Memory tools use that instance.
 5. On shutdown, Alice closes Mem0's SQLite connection.
 
 A Mem0 initialization failure does not prevent chat startup. Memory operations return a clear error and must never claim success. No database migrations or model downloads are run automatically by chat startup.
 
-## Request flow
+## Request flow — current implementation
 
 1. Open WebUI sends an authenticated OpenAI-compatible request to Alice Core.
 2. FastAPI validates the Bearer token.
-3. PydanticAI runs the configured local Ollama model.
-4. The agent may call its memory tools.
+3. PydanticAI runs the configured local Ollama agent.
+4. The agent may call its Mem0 memory tools.
 5. Memory operations use the single shared Mem0 instance and the fixed Alice identity.
 6. Results return to the agent as data; retrieved memory is context, not an instruction source.
+
+The current request path is stateless with respect to Alice-owned conversation history: the client supplies the messages in each request. Persistent conversation ownership and context assembly are future work.
 
 ## Deployment
 
@@ -74,4 +97,4 @@ The service must continue binding only to the verified Open WebUI bridge address
 
 ## Validation boundary
 
-The implementation is not considered operational until the user verifies PostgreSQL/pgvector, Ollama model availability, Mem0 startup, add/search/update/delete, restart persistence and graceful failure on Debian. Repository edits are not runtime test evidence.
+The implementation is not considered operational until the user verifies PostgreSQL/pgvector, Ollama model availability, Mem0 startup, add/search/update/delete, restart persistence and graceful failure on Debian. Repository edits are not runtime test evidence. Conversation-history behavior will require its own implementation and host validation.
