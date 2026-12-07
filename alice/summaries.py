@@ -140,8 +140,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
         try:
             prompt = build_summary_prompt(job)
             response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    ollama_client.generate,
+                ollama_client.generate(
                     model=model,
                     prompt=prompt,
                     options={"temperature": 0},
@@ -170,12 +169,11 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             # be running in its worker thread after this coroutine is cancelled.
             raise
         except TimeoutError:
-            # asyncio cannot stop an already-running to_thread call. Keep the
-            # lease until expiry so a second worker cannot duplicate inference.
-            logger.warning(
-                "Alice summary job %s timed out; its lease will expire before retry.",
-                job.id,
-            )
+            logger.warning("Alice summary job %s timed out; it will be retried with backoff.", job.id)
+            try:
+                await store.fail_summary_job(job, error_code="summary_timeout")
+            except Exception:
+                logger.exception("Could not release timed-out Alice summary job %s.", job.id)
             return True
         except Exception as error:
             logger.warning(
