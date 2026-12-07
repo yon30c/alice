@@ -12,20 +12,26 @@ The current API accepts plain-text user/assistant messages, up to 20 messages of
 
 **Current limitation:** Alice does not yet assign persistent conversation IDs or own canonical conversation history. The current request is stateless; clients resend the message context on each call.
 
-## Planned conversation contract
+## Planned persistent conversation contract
 
-The intended direction is to preserve `POST /v1/chat/completions` and add an optional stable UUID `conversation_id` for persistent conversations. Open WebUI and the planned `alice-desktop` client should use this same API; the UI must not own the canonical transcript.
+The endpoint remains `POST /v1/chat/completions`. Persistent requests add:
 
-The detailed design and unresolved compatibility points are documented in [Conversation history and progressive context](conversation-context.md).
+- `conversation_id`: UUID identifying the conversation.
+- `conversation_action`: `create` or `continue`.
+- `request_id`: UUID idempotency key for one user turn, reused across retries.
+- `messages`: exactly one new user message in persistent mode. Alice stores the assistant response.
 
-The following are design intentions, not implemented API guarantees:
+All three persistent metadata fields must be present together. If all are absent, the request uses the legacy stateless compatibility path. Partial metadata is rejected.
 
-- Requests without a conversation ID retain the legacy stateless compatibility behavior and do not silently attach to an earlier conversation.
-- Explicit conversation creation and continuation will use a stable client-supplied identifier.
-- Invalid IDs must be rejected, and a failed continuation must never be silently redirected to another conversation.
-- The exact create-versus-continue discriminator remains undecided.
-- Open WebUI's actual request shape, identifier availability, and full-history deduplication behavior must be inspected before implementation. Do not assume its chat ID is already mapped to `conversation_id`.
-- Persistent requests must not append a client's entire prior transcript on every turn and thereby duplicate messages.
+- `create` requires a previously unused conversation ID; collision returns HTTP 409.
+- `continue` requires an existing conversation; unknown ID returns HTTP 404.
+- Reusing a request ID with the same payload returns its stored result without duplicate insertion.
+- Reusing a request ID with a different payload returns HTTP 409.
+- Persistent requests do not resend or reinsert the full prior transcript.
+
+These are design decisions, not implemented API guarantees. The detailed contract and Open WebUI adapter requirements are in [conversation-context.md](conversation-context.md).
+
+Open WebUI's deployed request payload and identifier behavior must be inspected before implementation. Do not assume its chat identifier is already compatible with Alice's UUID or that its full message array can be safely appended. The future `alice-desktop` client can implement the persistent contract directly.
 
 ## Authentication
 
@@ -54,6 +60,8 @@ Memory initialization is optional for chat. If PostgreSQL or the embedding model
 ## Streaming
 
 When `stream=true`, Alice uses PydanticAI's `Agent.run_stream()` and emits OpenAI-compatible SSE chunks. The stream ends with `data: [DONE]`. Errors after streaming begins are returned as bounded SSE error frames.
+
+For persistent conversations, the implementation must define how a completed assistant response is durably committed before the stream is considered complete. Disconnects and retries must not create duplicate turns. Streaming persistence is an implementation requirement, not yet validated behavior.
 
 ## Manual API checks
 
