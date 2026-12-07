@@ -43,7 +43,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Integrate explicit persistent conversation requests into the existing API while preserving legacy stateless requests.
 - [x] Implement summary-aware context assembly, durable summary jobs, leases/retries, and immutable incremental summary versions.
 - [ ] Calibrate the provisional token estimator and summary thresholds against Ollama prompt-evaluation metrics on Debian.
-- [ ] Implement same-conversation and controlled cross-conversation transcript search.
+- [x] Implement same-conversation and controlled cross-conversation transcript search with PostgreSQL FTS and the search_conversation_history agent tool.
+- [ ] Validate FTS ranking, query behavior, least-privilege grants, and retrieval relevance against the deployed PostgreSQL database.
 - [ ] Adapt Open WebUI and future `alice-desktop` client.
 - [ ] Validate idempotency, persistence, concurrency, streaming, retrieval and failure recovery on Debian.
 - [ ] Measure MiMo context latency, Ollama cache behavior, VRAM use and future voice coexistence.
