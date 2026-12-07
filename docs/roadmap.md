@@ -25,27 +25,24 @@ Repository implementation is in place. Server validation and deployment status m
 
 ## Current phase — Alice-owned conversation context design
 
-**Design in progress; implementation has not started.**
+**Design defined; implementation has not started.**
 
 - [x] Establish that Alice, not Open WebUI, owns canonical conversation history.
 - [x] Keep transcript history and progressive summaries separate from Mem0 personal memory.
-- [x] Define token-threshold incremental summarization as the proposed lifecycle.
-- [x] Define a tunable recent complete-turn window (initial 4,000–6,000-token target).
+- [x] Define token-threshold incremental summarization and a tunable recent complete-turn window.
 - [x] Define versioned summaries with sequence coverage and transcript preservation.
-- [x] Define PostgreSQL full-text search as the initial exact-history retrieval approach.
-- [x] Document failure safety and concurrency/idempotency requirements.
-- [ ] Finalize explicit conversation create/continue API semantics.
-- [ ] Inspect actual Open WebUI request identifiers and transcript behavior.
-- [ ] Define safe full-history adaptation and duplicate-message prevention.
-- [ ] Decide cross-conversation retrieval policy.
-- [ ] Decide inactivity lifecycle.
-- [ ] Choose PostgreSQL database/schema isolation and role grants for transcripts.
-- [ ] Finalize conversation, message and summary schema.
-- [ ] Implement persistent conversation storage and transactional sequencing.
+- [x] Define PostgreSQL full-text search as the initial transcript retrieval approach.
+- [x] Define explicit create/continue request semantics and idempotent turn request IDs.
+- [x] Define no automatic inactivity closure and controlled cross-conversation retrieval.
+- [x] Select a separate PostgreSQL conversation database and least-privilege application role as the design.
+- [ ] Inspect actual deployed Open WebUI request IDs, chat IDs, payload and retry behavior.
+- [ ] Finalize exact database schema, migrations, indexes and transaction state machine.
+- [ ] Provision `alice_conversations` and `alice_chat_app` on Debian after reviewing grants and backups.
+- [ ] Implement persistent conversation storage while preserving legacy stateless requests.
 - [ ] Implement context assembly and incremental summary generation.
-- [ ] Implement transcript retrieval.
+- [ ] Implement same-conversation and controlled cross-conversation transcript search.
 - [ ] Adapt Open WebUI and future `alice-desktop` client.
-- [ ] Validate persistence, concurrency, streaming, retrieval and failure behavior on Debian.
+- [ ] Validate idempotency, persistence, concurrency, streaming, retrieval and failure recovery on Debian.
 - [ ] Measure MiMo context latency, Ollama cache behavior, VRAM use and future voice coexistence.
 
 ## Remaining Alice work
