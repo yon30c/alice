@@ -21,7 +21,7 @@ Variables de entorno del proceso:
 - `ALICE_GATEWAY_URL`: URL base del Gateway (por defecto, `http://10.0.0.81:8000`).
 - `ALICE_API_KEY`: token Bearer. No se almacena en las preferencias locales.
 
-Las preferencias locales solo contienen ajustes visuales, el interruptor de lectura en voz alta, los índices de dispositivos de audio elegidos y el UUID de la conversación activa. No contienen transcripciones, audio ni secretos. No se guardan transcripciones, mensajes, audio ni secretos.
+Las preferencias locales solo contienen ajustes visuales, el interruptor de lectura en voz alta, los índices de dispositivos de audio elegidos y el UUID de la conversación activa. No contienen transcripciones, mensajes, audio ni secretos.
 
 ## Instalación y lanzamiento en Windows 11
 
