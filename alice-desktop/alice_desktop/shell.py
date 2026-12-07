@@ -103,3 +103,18 @@ def build_shell(app):
         relief="flat", padx=14, pady=7,
     )
     app.send_button.pack(side="right")
+    app.stop_audio_button = tk.Button(
+        actions, text="Detener voz", command=app.stop_audio,
+        bg="#49303a", fg=TEXT, activebackground="#69414d",
+        relief="flat", padx=10, pady=7, state="disabled",
+    )
+    app.stop_audio_button.pack(side="right", padx=6)
+    app.mic_button = tk.Button(
+        actions, text="◉ Mantener para hablar",
+        bg="#25354a", fg=TEXT, activebackground="#334a63",
+        relief="flat", padx=10, pady=7, cursor="hand2",
+    )
+    app.mic_button.pack(side="right", padx=6)
+    app.mic_button.bind("<ButtonPress-1>", app.ptt_press)
+    app.mic_button.bind("<ButtonRelease-1>", app.ptt_release)
+    app.mic_button.bind("<Leave>", app.ptt_release)
