@@ -77,6 +77,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Add authenticated `GET /v1/conversations` backed by the canonical PostgreSQL transcript store; return recent non-empty conversations and short previews.
 - [x] Add a collapsible desktop conversation drawer that loads and switches canonical Gateway conversations without storing transcripts locally.
 - [x] Add a one-second local Windows clock in the desktop header; server timestamps remain timezone-aware UTC values.
+- [x] Add the desktop main menu and delayed contextual tooltips for navigation, chat, and audio controls.
+- [x] Add Windows microphone/output device selection in preferences; device IDs remain local and STT/TTS inference stays on the Gateway.
 - [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Kokoro playback on Windows against the provisioned Gateway.
 
 ## Remaining Alice work
