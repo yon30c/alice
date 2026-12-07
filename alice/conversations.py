@@ -537,6 +537,72 @@ class ConversationStore:
             raise ConversationStoreError("Request has no persisted user message.")
         return int(row["sequence"])
 
+    async def search_messages(
+        self,
+        query: str,
+        *,
+        conversation_id: UUID | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, object]]:
+        """Search transcript messages with PostgreSQL FTS.
+
+        A null conversation_id deliberately searches across all conversations.
+        Callers must make that scope choice explicitly; this method never
+        expands a current-conversation search on its own.
+        """
+        normalized = " ".join(query.split())
+        if not 2 <= len(normalized) <= 500:
+            raise ValueError("Search query must contain 2–500 non-whitespace characters.")
+        if not 1 <= limit <= 10:
+            raise ValueError("Search limit must be between 1 and 10.")
+
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                WITH search AS (
+                    SELECT plainto_tsquery('simple', %s) AS terms
+                )
+                SELECT
+                    m.conversation_id,
+                    c.title AS conversation_title,
+                    m.sequence,
+                    m.role,
+                    m.content,
+                    m.created_at,
+                    ts_rank_cd(m.search_vector, search.terms) AS rank,
+                    ts_headline(
+                        'simple',
+                        m.content,
+                        search.terms,
+                        'MaxFragments=2,MaxWords=32,MinWords=12,ShortWord=2'
+                    ) AS excerpt
+                FROM alice_chat.messages AS m
+                JOIN alice_chat.conversations AS c
+                  ON c.id = m.conversation_id
+                CROSS JOIN search
+                WHERE m.search_vector @@ search.terms
+                  AND (%s::uuid IS NULL OR m.conversation_id = %s::uuid)
+                ORDER BY rank DESC, m.created_at DESC, m.sequence DESC
+                LIMIT %s
+                """,
+                (normalized, conversation_id, conversation_id, limit),
+            )
+            rows = await cursor.fetchall()
+
+        return [
+            {
+                "conversation_id": str(row["conversation_id"]),
+                "conversation_title": row["conversation_title"],
+                "sequence": int(row["sequence"]),
+                "role": row["role"],
+                "content": row["content"][:2000],
+                "excerpt": row["excerpt"],
+                "created_at": row["created_at"].isoformat(),
+                "rank": float(row["rank"]),
+            }
+            for row in rows
+        ]
+
     async def latest_summary(self, conversation_id: UUID) -> SummaryVersion | None:
         """Return the newest immutable summary version, if one exists."""
         async with self._pool.connection() as connection:
