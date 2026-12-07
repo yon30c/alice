@@ -148,5 +148,7 @@ CREATE INDEX summary_jobs_running_lease_idx
 
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON ALL TABLES IN SCHEMA alice_chat TO alice_chat_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA alice_chat
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO alice_chat_app;
 
 COMMIT;
