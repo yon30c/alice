@@ -372,6 +372,7 @@ class AliceDesktop:
                         self.append_stream_delta(value)
                     continue
                 if event == "transcribing":
+                    self.mic_button.configure(text="Reconociendo…", bg="#25354a")
                     self.status.set("Reconociendo voz en Debian…")
                     self.set_core_state("thinking")
                     continue
