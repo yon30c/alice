@@ -102,7 +102,7 @@ class AliceDesktop:
         frame = tk.Frame(window, bg=BG, padx=24, pady=22)
         frame.pack(fill="both", expand=True)
         tk.Label(
-            frame, text="Preferencias visuales", bg=BG, fg="#2ce0e9",
+            frame, text="Preferencias de Alice", bg=BG, fg="#2ce0e9",
             font=("Segoe UI", 17, "bold"),
         ).pack(anchor="w", pady=(0, 16))
         topmost = tk.BooleanVar(value=self.settings.get("topmost", False))
@@ -423,7 +423,7 @@ class AliceDesktop:
                     self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
                     self.retry_button.configure(state="disabled")
-                    self.stop_audio_button.configure(text="Detener voz", state="disabled")
+                    self.stop_audio_button.configure(text="Interrumpir", state="disabled")
                     self.start_speech(value)
                 else:
                     self.finish_stream(False)
