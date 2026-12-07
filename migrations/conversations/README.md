@@ -36,9 +36,9 @@ sudo -u postgres psql \
   --file=migrations/conversations/001_initial_schema.sql
 ```
 
-The migration creates schema `alice_chat`, tables, constraints, indexes, and grants required DML access to `alice_chat_app`. Default privileges are also set for future tables created by the same migration owner. Run future migrations using the same migration owner or configure matching default privileges explicitly.
+The migration creates schema `alice_chat`, tables, constraints, and indexes. The application role can update conversation/request/job state, but transcript messages and summary versions are append-only for that role: it receives SELECT/INSERT on those tables and no UPDATE/DELETE privileges. Future migrations must grant privileges explicitly for each new table.
 
-The application role receives schema usage and table SELECT/INSERT/UPDATE/DELETE only. It is not granted superuser, role creation, database creation, or schema ownership.
+The application role is not granted superuser, role creation, database creation, schema ownership, or DELETE privileges.
 
 ## Initial schema
 
