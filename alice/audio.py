@@ -229,7 +229,8 @@ async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
             yield from _pcm_chunks(body.input, voice)
         except Exception as error:
             logger.warning("Alice TTS stream failed (%s).", type(error).__name__)
-            # Headers may already have been sent; terminate the stream safely.
+            # Propagate so the client sees a broken stream, not a false success.
+            raise
         finally:
             _gpu_gate.release()
 
