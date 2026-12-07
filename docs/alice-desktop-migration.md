@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación, configuración de URL/API key dentro de la aplicación y prueba explícita de conexión implementados en el repositorio. El lanzador abre directamente sin pedir credenciales. No se han ejecutado pruebas ni validado Windows/Debian.
+Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación, configuración de URL/API key dentro de la aplicación y prueba explícita de conexión implementados en el repositorio. El lanzador abre directamente sin pedir credenciales. El Gateway STT/TTS pasó pruebas de humo en Debian el 7 de diciembre de 2026; la validación integral del cliente en Windows sigue pendiente. Consulta la [guía de validación manual](alice-desktop-validation.md).
 
 ## Objetivo
 
@@ -61,9 +61,9 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 
 1. El Gateway actual implementa el contrato persistente de POST, idempotencia, resúmenes y búsqueda de transcript.
 2. El servicio mantiene compatibilidad stateless si no recibe los tres identificadores, pero el nuevo cliente siempre usará el modo persistente.
-3. La configuración `ALICE_CONVERSATIONS_DATABASE_URL` no está configurada en el servidor según el estado operativo documentado. La integración real no se debe dar por funcional hasta provisionar la base `alice_conversations`, aplicar la migración y configurar el servicio.
+3. La integración persistente requiere que `ALICE_CONVERSATIONS_DATABASE_URL`, la base `alice_conversations` y el rol `alice_chat_app` estén provisionados en Debian. El despliegue operativo ya tiene la variable configurada y la migración aplicada; la conexión desde Alice Desktop y la restauración real del transcript deben validarse desde Windows.
 4. El Gateway devuelve la respuesta del turno y permite recuperar el transcript mediante GET paginado en la misma ruta `/v1/chat/completions`. También expone `GET /v1/conversations` para listar conversaciones no vacías con título derivado del primer mensaje, vista previa y fecha de actividad. Alice Desktop restaura el transcript y recupera turnos incompletos con el mismo `request_id`.
-5. El contrato y los endpoints de audio están implementados en el repositorio: faster-whisper y Kokoro en Debian; WAV PCM16 16 kHz hacia STT; PCM16 24 kHz desde TTS; captura y reproducción con `sounddevice` en Windows. El despliegue y la validación real siguen pendientes.
+5. El contrato y los endpoints de audio están implementados y pasaron pruebas de humo en Debian: faster-whisper reconoce WAV PCM16 16 kHz y Kokoro devuelve PCM16 24 kHz. La captura y reproducción con `sounddevice` están implementadas en Windows; falta validarlas desde la aplicación de escritorio.
 
 ## Secuencia de migración
 
@@ -74,12 +74,12 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 5. Conservar y pulir la interfaz, núcleos, chat, ajustes visuales, captura de micrófono y controles de interrupción.
 6. [x] Resolver la recuperación visual del transcript mediante lectura paginada en la ruta de chat existente; persistir el UUID local antes del primer POST.
 7. [x] Definir el contrato de audio de Debian con faster-whisper y Kokoro.
-8. Implementar y validar los endpoints STT/TTS, streaming y cancelación en Debian.
+8. [x] Implementar y validar mediante pruebas de humo los endpoints STT/TTS en Debian. El perfil extendido de latencia, VRAM, concurrencia y cancelación sigue pendiente.
 9. Integrar push-to-talk y reproducción remota en Alice Desktop.
 10. Añadir reloj local de Windows y panel lateral plegable alimentado por el índice canónico del Gateway; no se guardan transcripciones ni índices de conversación en el PC.
 11. Completar menú principal, tooltips y selección local de dispositivos de entrada/salida de Windows; el procesamiento STT/TTS continúa en Debian.
 12. [x] Mover URL y API key a Ajustes dentro de Alice; añadir prueba de conexión autenticada y del almacenamiento persistente; hacer que el lanzador abra la interfaz sin prompts.
-13. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
+13. Validar con el usuario la aplicación en Windows contra el Gateway desplegado; las pruebas automatizadas y la validación de escritorio las ejecutará el usuario localmente.
 
 ## Límites de esta fase
 
