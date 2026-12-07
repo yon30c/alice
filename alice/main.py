@@ -36,7 +36,7 @@ from alice.conversations import (
     TurnInProgress,
 )
 from alice.summaries import (
-    SUMMARY_RECENT_TOKENS,
+    SUMMARY_TRIGGER_TOKENS,
     enqueue_if_needed,
     estimate_tokens,
     summary_worker,
@@ -451,41 +451,42 @@ def _persistent_prompt(
     *,
     summary_content: str | None = None,
 ) -> str:
-    """Build context from the latest summary, complete turns, and current user turn."""
-    selected: list[str] = []
-    estimated_tokens = 0
-    pending_user: Any | None = None
-    index = len(messages) - 1
-    if messages and messages[-1].role == "user":
-        pending_user = messages[-1]
-        index -= 1
-
-    while index >= 1:
-        assistant = messages[index]
-        user = messages[index - 1]
-        if user.role != "user" or assistant.role != "assistant":
-            index -= 1
-            continue
-        turn = f"user: {user.content}\nassistant: {assistant.content}"
-        turn_tokens = estimate_tokens(turn) + 8
-        if selected and estimated_tokens + turn_tokens > SUMMARY_RECENT_TOKENS:
-            break
-        selected.insert(0, turn)
-        estimated_tokens += turn_tokens
-        index -= 2
-
+    """Build context without dropping any unsummarized transcript messages."""
     sections: list[str] = []
     if summary_content:
         sections.append(
             "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\n"
             + summary_content
         )
-    if selected:
-        sections.append("RECENT COMPLETE TURNS:\n" + "\n".join(selected))
-    if pending_user is not None:
-        sections.append("CURRENT USER MESSAGE:\n" + pending_user.content)
+
+    transcript: list[str] = []
+    index = 0
+    while index + 1 < len(messages):
+        user, assistant = messages[index], messages[index + 1]
+        if user.role != "user" or assistant.role != "assistant":
+            raise HTTPException(
+                status_code=503,
+                detail="Alice found an incomplete transcript range; retry this turn shortly.",
+            )
+        transcript.append(
+            f"user: {user.content}\nassistant: {assistant.content}"
+        )
+        index += 2
+
+    if index < len(messages):
+        pending = messages[index]
+        if pending.role != "user":
+            raise HTTPException(
+                status_code=503,
+                detail="Alice found an incomplete transcript range; retry this turn shortly.",
+            )
+        transcript.append(f"current user: {pending.content}")
+
+    if transcript:
+        sections.append("CONVERSATION TRANSCRIPT:\n" + "\n".join(transcript))
     if not sections:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
+
     prompt = "\n\n".join(sections)
     if len(prompt) > 48000:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
@@ -552,6 +553,16 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
         limit=min(max(CONVERSATION_RECENT_MESSAGES, 1), 200),
     )
     if messages and messages[0].sequence > covered + 1:
+        await enqueue_if_needed(store, conversation_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Alice is compacting older conversation history; retry this turn shortly.",
+        )
+    completed_messages = messages[:-1] if messages and messages[-1].role == "user" else messages
+    completed_context = "\\n".join(
+        f"{message.role}: {message.content}" for message in completed_messages
+    )
+    if estimate_tokens(completed_context) > SUMMARY_TRIGGER_TOKENS:
         await enqueue_if_needed(store, conversation_id)
         raise HTTPException(
             status_code=503,
