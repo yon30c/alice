@@ -1,6 +1,6 @@
 # Alice Gateway audio contract
 
-Status: the contract and repository-side Gateway endpoints are implemented. Neither endpoint has been tested or deployed on Debian; lockfile regeneration, local model provisioning, and GPU validation remain pending.
+Status: the contract and repository-side Gateway endpoints are implemented. Both authenticated audio endpoints passed smoke tests through the deployed Debian `alice.service` on 7 December 2026. The Windows desktop client has not yet been manually validated against that Gateway; extended latency, concurrency, cancellation and voice-quality profiling remain pending.
 
 ## Goals and boundaries
 
@@ -11,7 +11,7 @@ Status: the contract and repository-side Gateway endpoints are implemented. Neit
 - The canonical transcript stores recognized text and Alice's text answer. Raw microphone audio and generated PCM are transient and are not stored in the conversation database.
 - All endpoints require the existing Bearer `ALICE_API_KEY`; they must not expose model paths, host paths, internal errors, or credentials.
 
-The route implementation lives in `alice/audio.py` and is mounted by `alice/main.py` behind Bearer authentication. The repository implementation does not establish runtime readiness: dependency locking, local model provisioning, CUDA library resolution, and host validation are still required.
+The route implementation lives in `alice/audio.py` and is mounted by `alice/main.py` behind Bearer authentication. On 7 December 2026, the user confirmed HTTP 200 from STT and TTS through the running systemd service. TTS returned mono PCM16 at 24 kHz; STT correctly transcribed the generated Spanish sample. This smoke test does not replace the pending full profile or Windows client validation.
 
 ## Transport choice
 
@@ -145,11 +145,11 @@ The UI may capture and play audio locally, but all STT/TTS/model work stays on D
 
 1. Resolve and document Python/package compatibility for the existing Python 3.13 application environment. The optional `voice` extra pins upstream Kokoro and Misaki commits with Python 3.13 metadata support; see `docs/voice-runtime.md`. Add server-side configuration and lifecycle without implicit model downloads.
 2. Require CUDA for Ollama, faster-whisper, and Kokoro. Make CUDA initialization a hard requirement for both audio engines; no automatic device selection or CPU fallback.
-3. Implement and validate `POST /v1/audio/transcriptions` on Debian with bounded uploads and concurrency.
-4. Implement and validate streamed `POST /v1/audio/speech` using the agreed PCM format.
-5. Add streaming chat support to Alice Desktop and verify that closing the response cancels generation and leaves a retryable idempotent turn.
-6. Adapt the preserved Bender microphone capture code into a client-only PCM/WAV recorder; do not copy its Piper/Whisper engines.
-7. Add a playback worker and stop control; integrate push-to-talk -> STT -> transcript confirmation -> persistent chat -> Kokoro playback.
-8. Profile model VRAM, latency, simultaneous Ollama/faster-whisper/Kokoro load, and cancellation behavior on the actual Debian server.
+3. [x] Implement and smoke-test `POST /v1/audio/transcriptions` on Debian with bounded uploads and CUDA inference.
+4. [x] Implement and smoke-test `POST /v1/audio/speech` using the agreed PCM format.
+5. [x] Add streaming chat support to Alice Desktop and implement disconnect cancellation with retryable idempotent turns; manual runtime validation remains pending.
+6. [x] Adapt the preserved Bender microphone capture code into a client-only PCM/WAV recorder; no local Piper/Whisper engines are included.
+7. [x] Add a playback worker and stop control; integrate push-to-talk -> STT -> transcript confirmation -> persistent chat -> Kokoro playback.
+8. [ ] Complete peak-VRAM, latency, simultaneous Ollama + STT/TTS, and cancellation profiling on Debian.
 
 Do not install, download, or configure anything on the server as part of repository-only work. The user performs host-level setup and validation.
