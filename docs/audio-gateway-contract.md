@@ -87,7 +87,7 @@ Authenticated JSON request:
 The Gateway runs Kokoro locally and streams raw PCM chunks as they become available.
 
 Response headers:
-- `Content-Type: audio/L16; rate=24000; channels=1`
+- `Content-Type: application/octet-stream` (raw PCM; do not label little-endian samples as RFC 2586 `audio/L16`, which specifies network byte order)
 - `X-Audio-Encoding: pcm_s16le`
 - `X-Audio-Sample-Rate: 24000`
 - `X-Audio-Channels: 1`
