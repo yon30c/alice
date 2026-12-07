@@ -65,9 +65,10 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
 - [x] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
 - [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Kokoro; CPU fallback is not permitted.
-- [ ] Resolve Python 3.13 compatibility and reproducible dependency packaging for the Kokoro/Misaki stack before adding runtime pins.
-- [ ] Implement Debian-side faster-whisper lifecycle, upload validation, and bounded STT concurrency.
-- [ ] Implement Kokoro streaming PCM synthesis and bounded TTS concurrency.
+- [x] Resolve Python 3.13 package metadata compatibility by pinning signed upstream Kokoro and Misaki commits; add an optional GPU voice dependency extra. See `docs/voice-runtime.md`.
+- [ ] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source before deployment.
+- [ ] Implement Debian-side faster-whisper CUDA lifecycle, local-model validation, upload validation, and bounded STT concurrency.
+- [ ] Implement Kokoro CUDA lifecycle, Spanish voice configuration, streaming PCM synthesis, and bounded TTS concurrency.
 - [ ] Add interruptible streaming chat and speech transport to Alice Desktop.
 - [ ] Adapt Bender microphone capture and playback as client-only components; remove local speech engines.
 - [ ] Integrate remote push-to-talk and voice playback after the Gateway audio contract exists.

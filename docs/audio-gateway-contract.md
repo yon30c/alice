@@ -143,7 +143,7 @@ The UI may capture and play audio locally, but all STT/TTS/model work stays on D
 
 ## 7. Implementation order
 
-1. Resolve and document Python/package compatibility for the existing Python 3.13 application environment; add server-side configuration and lifecycle for faster-whisper and Kokoro without implicit downloads.
+1. Resolve and document Python/package compatibility for the existing Python 3.13 application environment. The optional `voice` extra pins upstream Kokoro and Misaki commits with Python 3.13 metadata support; see `docs/voice-runtime.md`. Add server-side configuration and lifecycle without implicit model downloads.
 2. Require CUDA for Ollama, faster-whisper, and Kokoro. Make CUDA initialization a hard requirement for both audio engines; no automatic device selection or CPU fallback.
 3. Implement and validate `POST /v1/audio/transcriptions` on Debian with bounded uploads and concurrency.
 4. Implement and validate streamed `POST /v1/audio/speech` using the agreed PCM format.
