@@ -17,11 +17,9 @@ Cliente de escritorio Tkinter para Alice. La interfaz y la captura/reproducción
 
 ## Configuración
 
-Variables de entorno del proceso:
-- `ALICE_GATEWAY_URL`: URL base del Gateway (por defecto, `http://10.0.0.81:8000`).
-- `ALICE_API_KEY`: token Bearer. No se almacena en las preferencias locales.
+La URL del Gateway y la API key Bearer también se pueden introducir desde **Ajustes** dentro de la aplicación. La URL se guarda en preferencias; la API key solo permanece en memoria durante la sesión y nunca se escribe en disco. También se aceptan las variables de entorno `ALICE_GATEWAY_URL` y `ALICE_API_KEY`.
 
-Las preferencias locales solo contienen ajustes visuales, el interruptor de lectura en voz alta, los índices de dispositivos de audio elegidos y el UUID de la conversación activa. No contienen transcripciones, mensajes, audio ni secretos.
+Las preferencias locales contienen ajustes visuales, la URL del Gateway, el interruptor de lectura en voz alta, índices de dispositivos de audio y el UUID de la conversación activa. No contienen transcripciones, mensajes, audio ni secretos.
 
 ## Instalación y lanzamiento en Windows 11
 
@@ -36,9 +34,9 @@ Requisitos: Windows 10/11 de 64 bits, Python 3.13 de 64 bits instalado desde pyt
 
    El preparador crea `.venv` local e instala `sounddevice` para el micrófono y la salida de audio. No modifica Python global ni instala nada en Debian.
 3. Inicia Alice con doble clic en `Iniciar Alice.cmd`.
-4. Introduce la URL del Gateway si se solicita (por defecto `http://10.0.0.81:8000`) y pega la clave API cuando aparezca el prompt oculto.
+4. Si falta la API key, Alice abre **Ajustes** automáticamente. También puedes abrir Ajustes desde la ventana e introducir la URL del Gateway y la API key. Pulsa **Guardar conexión y preferencias**.
 
-El lanzador solicita la clave en cada inicio si `ALICE_API_KEY` no está ya definida en el entorno del proceso. La clave se entrega al proceso de Alice mediante una variable de entorno temporal; no se escribe en `settings.json`, en scripts ni en el repositorio. También elimina esa variable al cerrar. Si defines previamente `ALICE_API_KEY` o `ALICE_GATEWAY_URL` en el entorno desde el que inicias el script, se reutilizan para esa ejecución.
+El lanzador puede seguir solicitando la clave al iniciar. Si ya se entregó al proceso, el campo de API key en Ajustes puede dejarse vacío para conservarla en memoria. El secreto no se escribe en `settings.json`, scripts ni repositorio.
 
 Para iniciar desde una terminal sin el script interactivo, con el entorno preparado y ambas variables definidas, ejecuta `python -m alice_desktop` desde esta carpeta. El paquete aún no incluye un ejecutable autónomo `.exe`; el lanzador utiliza el Python 3.13 instalado en Windows.
 
