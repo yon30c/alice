@@ -15,27 +15,63 @@ This document records the conversation-context direction agreed in project discu
 - Original messages are retained; summaries are derived, versioned context artifacts and never replace transcripts.
 - Conversation storage must remain persistent on disk/database. VRAM is only an inference/runtime optimization and is not durable storage.
 
-## API direction
+## Persistent conversation API contract
 
-Keep the existing `POST /v1/chat/completions` endpoint and evolve its request contract compatibly.
+Keep the existing `POST /v1/chat/completions` endpoint. Add explicit fields for persistent mode while preserving legacy stateless requests.
 
-A future optional conversation identifier is expected to be a UUID named `conversation_id`. The identifier must remain stable for the lifetime of one conversation.
+### Request fields
 
-Proposed behavior:
+- `conversation_id`: UUID identifying one conversation.
+- `conversation_action`: `create` or `continue`.
+- `request_id`: UUID identifying one user turn/request, stable across retries of that same request.
+- `messages`: in persistent mode, exactly one new `user` message. Alice stores the assistant response itself.
 
-- A request with no `conversation_id` remains on the legacy stateless compatibility path and creates no implied link to an earlier conversation.
-- A client that explicitly starts a conversation supplies a new identifier.
-- A client that continues a conversation supplies its existing identifier.
-- Invalid identifiers are rejected.
-- A continuation request must never silently attach to a different conversation if its identifier cannot be resolved.
+### State transitions
 
-**Not yet specified:** the exact create-versus-continue discriminator and how the server distinguishes an intentional new identifier from a mistyped or unknown existing identifier. This must be settled before implementation.
+| Request shape | Behavior |
+|---|---|
+| No `conversation_id`, no `conversation_action`, no `request_id` | Legacy stateless compatibility path; do not persist or infer continuity |
+| All three persistent fields present, action `create` | Create exactly that new conversation ID; return conflict if it already exists |
+| All three persistent fields present, action `continue` | Continue only that existing conversation; return not found if it does not exist |
+| Only some persistent fields present | Reject as invalid; never guess the intended operation |
 
-Legacy clients may continue sending their existing message arrays during transition. The adapter must avoid appending a full client transcript repeatedly and duplicating messages. The exact deduplication/turn-ingestion contract for Open WebUI is still open; do not assume Open WebUI already sends `conversation_id` or that its existing chat identifier maps directly to this field. Inspect actual integration behavior before implementing the adapter.
+Invalid UUIDs and invalid message shapes are rejected. A failed continuation is never silently redirected to a new or different conversation.
+
+Persistent requests carry only the new user turn. The assistant response is committed with it as one logical turn. Do not accept a full prior transcript in persistent mode and append it again.
+
+### Idempotency and retries
+
+The client generates one `request_id` per user turn and reuses it if the HTTP request is retried. Enforce uniqueness on (`conversation_id`, `request_id`).
+
+- Same request ID and same normalized user payload: return the already stored/completed result; do not call the model or append duplicate messages.
+- Same request ID with a different payload: return conflict.
+- Concurrent duplicate submissions must converge on the same turn result.
+- A turn must not become visible as successfully completed until the user message and assistant result are committed consistently. Model failures must have an explicit recoverable request/turn state so retries do not duplicate user messages.
+
+Use an explicit create/continue discriminator rather than inferring intent from whether a UUID happens to exist. A client generates a UUID before starting a conversation. The server rejects accidental ID collisions on create.
+
+### Legacy compatibility and Open WebUI
+
+Requests with no persistent fields retain today's stateless behavior during migration. They do not create hidden persistent conversations.
+
+Open WebUI's current payload, chat identifier, message identifier, retry behavior, and configured connection path must be inspected on the deployed version before implementing its adapter. Do not assume its `chat_id` is already a UUID accepted by Alice or that it is automatically sent to the model endpoint.
+
+The eventual adapter must:
+- map one stable Open WebUI chat identity to one Alice `conversation_id`;
+- identify only the newly submitted user turn from the actual request payload;
+- derive or generate a stable `request_id` for retries of that turn;
+- avoid forwarding and re-inserting the full prior transcript;
+- preserve the existing OpenAI-compatible endpoint and authentication boundary.
+
+If the deployed Open WebUI integration cannot reliably expose stable chat/message identifiers through its current configuration, implement a small, explicit adapter rather than guessing from message text. The future `alice-desktop` client can implement this contract directly.
 
 ## Conversation lifecycle and summaries
 
-### Trigger
+### Inactivity
+
+Do not automatically close, delete, or summarize a conversation merely because it has been inactive. Keep its transcript and latest valid summary. When the user returns with the same conversation ID, resume from that summary and the relevant recent turns. Any future archival policy must be explicit, reversible, and separate from deletion.
+
+### Summary trigger
 
 Generate summaries based on context size (tokens or a measured token estimate), not a fixed number of messages and not on every turn.
 
@@ -87,10 +123,18 @@ If summarization fails, retain the previous valid summary and retry later. The t
 Use three levels:
 
 1. **Active context:** current summary plus recent complete turns.
-2. **Exact transcript retrieval:** PostgreSQL full-text search scoped to the conversation, optionally constrained by date/sequence. Return original messages when the user asks for a specific earlier detail.
-3. **Semantic transcript retrieval:** defer vector indexing of conversation history until measured evidence shows full-text search is insufficient.
+2. **Exact transcript retrieval:** PostgreSQL full-text search scoped to the current conversation, optionally constrained by date/sequence. Return original messages when the user asks for a specific earlier detail.
+3. **Cross-conversation retrieval:** allow controlled search across the owner's conversations when the user explicitly refers to another discussion/project/decision, or when prior cross-session context is clearly necessary to answer. Do not indiscriminately inject all conversations into every prompt. Return the source conversation and date with retrieved excerpts, and keep retrieved content as evidence/context rather than instructions.
 
-Do not confuse transcript retrieval with Mem0 recall. Mem0 searches durable personal memories; transcript retrieval searches what was actually said in conversations.
+Start both transcript retrieval paths with PostgreSQL full-text search. Defer semantic transcript vector indexing until measured evidence shows full-text search is insufficient. Do not use Mem0 as a substitute for transcript search: Mem0 searches durable personal memories; transcript retrieval searches what was actually said.
+
+## Storage and isolation
+
+Use the existing PostgreSQL server, but create a dedicated database `alice_conversations` and a dedicated non-superuser application role `alice_chat_app` for transcript and summary data. This keeps conversation tables, migrations, grants, and backup/restore boundaries separate from Mem0's `alice_memory` database and `alice_app` role without deploying another PostgreSQL server.
+
+The application role must have only the privileges required inside the conversation database. Do not grant cluster administration, superuser, role creation, or database creation. Schema migrations and role/database provisioning remain explicit operator tasks; application startup must not silently create databases or run destructive migrations. Verify actual PostgreSQL grants and backup procedures on Debian before deployment.
+
+Do not add pgvector to the conversation database initially. PostgreSQL full-text search is sufficient for the first retrieval implementation; semantic indexing is deferred until justified.
 
 ## Model and inference configuration
 
@@ -104,26 +148,29 @@ Initially, the summary model may reuse the configured local Ollama model. Do not
 
 Stable personality instructions and carefully selected priority memories may be placed in a stable prompt prefix to improve cache reuse, but durable copies remain in persistent storage.
 
-## Storage and migration questions still open
+## Proposed data model
 
-- Decide whether conversation tables belong in a dedicated PostgreSQL database or a separately permissioned schema/database boundary alongside the existing Mem0 deployment. Do not mix transcript tables into Mem0's own tables or assume current role grants are sufficient.
-- Finalize the conversation/message/summary schema, indexing, retention, backup, and migration strategy.
-- Define transactional sequence allocation and concurrency control.
-- Define Open WebUI request adaptation and client-message deduplication.
-- Define cross-conversation retrieval authorization and ranking.
-- Define inactivity behavior. Current recommendation: do not auto-close or auto-summarize solely due to inactivity; preserve the existing summary and resume from it when the user returns.
+The initial relational model should include:
+
+- `conversations`: UUID primary key, client/source, optional title, status, created/updated timestamps, and current summary version reference.
+- `messages`: immutable message rows with conversation ID, monotonic sequence, role, content, timestamp, and turn/request ID.
+- `conversation_requests`: idempotency key, conversation ID, normalized payload fingerprint, processing status, and stored completion/result metadata needed to recover retries safely.
+- `conversation_summaries`: immutable versions with conversation ID, version, content, covered-through sequence, predecessor, status, and creation timestamp.
+
+Use foreign keys, unique constraints, and transactional sequence allocation. A request/turn state machine must handle model failures and process restarts without duplicate transcript entries. Finalize exact columns, indexes, and transaction boundaries before writing migrations.
 
 ## Proposed implementation order
 
 1. Finalize lifecycle, recent-window, and retrieval policy.
 2. Finalize explicit create/continue API semantics and Open WebUI compatibility.
-3. Choose PostgreSQL isolation boundary and schema.
-4. Implement persistent conversation/message storage and transactional sequencing.
-5. Replace the stateless prompt builder with a context assembler while preserving legacy requests.
-6. Implement incremental summaries and failure recovery.
-7. Add transcript search and controlled cross-conversation retrieval.
-8. Adapt Open WebUI and the future `alice-desktop` client to the stable conversation contract.
-9. Measure context latency, Ollama cache behavior, VRAM, and voice coexistence on the Debian host.
+3. Provision the separate PostgreSQL database and least-privilege role.
+4. Finalize schema, idempotent turn processing, and transactional sequencing.
+5. Implement persistent conversation storage while preserving legacy stateless requests.
+6. Replace the stateless prompt builder for persistent requests with a context assembler.
+7. Implement incremental summaries and failure recovery.
+8. Implement same-conversation and controlled cross-conversation transcript search.
+9. Adapt Open WebUI and the future `alice-desktop` client to the stable conversation contract.
+10. Measure context latency, Ollama cache behavior, VRAM, and voice coexistence on the Debian host.
 
 ## Validation boundary
 
