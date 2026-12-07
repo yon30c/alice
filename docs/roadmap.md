@@ -39,6 +39,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Inspect actual deployed Open WebUI request IDs, chat IDs, payload and retry behavior.
 - [ ] Review and finalize migration 001, indexes, and transaction state machine.
 - [ ] Provision `alice_conversations` and `alice_chat_app` on Debian after reviewing grants and backups.
+- [x] Accept and document the future operator-driven first-run database bootstrap design (read-only inspection, dry-run plan, explicit provisioning, versioned migrations, least-privilege runtime roles, and verification); implementation remains deferred. See [database bootstrap design](database-bootstrap.md).
+- [ ] Implement and validate the database bootstrap command; do not make normal Alice startup perform privileged provisioning or automatic migrations.
 - [x] Draft the low-level async PostgreSQL repository for conversation creation/continuation, idempotent request claims, append-only transcript writes, leases, and atomic turn completion.
 - [x] Integrate explicit persistent conversation requests into the existing API while preserving legacy stateless requests.
 - [x] Implement summary-aware context assembly, durable summary jobs, leases/retries, and immutable incremental summary versions.
