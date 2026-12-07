@@ -20,6 +20,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from alice.tts_text import prepare_tts_text, split_sentences
+
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = int(os.getenv("ALICE_STT_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
@@ -166,18 +168,19 @@ def _transcribe(payload: bytes, language: str) -> dict[str, Any]:
     }
 
 
-def _pcm_chunks(text: str, voice: str) -> Iterator[bytes]:
+def _pcm_chunks(chunks: list[str], voice: str) -> Iterator[bytes]:
     import numpy as np
 
     pipeline = _load_kokoro()
-    for _, _, audio in pipeline(text, voice=voice, speed=1.0):
-        if audio is None:
-            continue
-        if hasattr(audio, "detach"):
-            audio = audio.detach().to("cpu").numpy()
-        samples = np.asarray(audio, dtype=np.float32)
-        pcm = np.clip(samples, -1.0, 1.0)
-        yield (pcm * 32767.0).astype("<i2", copy=False).tobytes()
+    for chunk in chunks:
+        for _, _, audio in pipeline(chunk, voice=voice, speed=1.0):
+            if audio is None:
+                continue
+            if hasattr(audio, "detach"):
+                audio = audio.detach().to("cpu").numpy()
+            samples = np.asarray(audio, dtype=np.float32)
+            pcm = np.clip(samples, -1.0, 1.0)
+            yield (pcm * 32767.0).astype("<i2", copy=False).tobytes()
 
 
 @_router.post("/v1/audio/transcriptions")
@@ -221,12 +224,22 @@ async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
     voice = body.voice or KOKORO_DEFAULT_VOICE
     if not re.fullmatch(r"[a-z]{2,3}_[a-z0-9_]+", voice):
         raise HTTPException(status_code=422, detail="Invalid Kokoro voice identifier.")
+
+    # Normalize only the TTS copy; the original assistant response stays intact
+    # in the conversation transcript and in the desktop UI.
+    spoken_text = prepare_tts_text(body.input)
+    if not spoken_text:
+        raise HTTPException(status_code=422, detail="The input contains no speakable text.")
+    chunks = split_sentences(spoken_text)
+    if not chunks:
+        raise HTTPException(status_code=422, detail="The input contains no speakable text.")
+
     if not _gpu_gate.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="Alice GPU voice capacity is busy; retry shortly.")
 
     def stream() -> Iterator[bytes]:
         try:
-            yield from _pcm_chunks(body.input, voice)
+            yield from _pcm_chunks(chunks, voice)
         except Exception as error:
             logger.warning("Alice TTS stream failed (%s).", type(error).__name__)
             # Propagate so the client sees a broken stream, not a false success.
