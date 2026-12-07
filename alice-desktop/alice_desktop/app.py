@@ -7,7 +7,7 @@ from tkinter import messagebox
 
 from .audio import DesktopAudioError, play_pcm, record_wav, split_speech_text
 from .core_picker import CorePicker
-from .gateway import ConversationMissing, GatewayClient, GatewayError, PendingTurn
+from .gateway import ConversationMissing, GatewayCancelled, GatewayClient, GatewayError, PendingTurn
 from .preferences import load_settings, save_settings
 from .shell import build_shell
 from .theme import BG, apply_theme
@@ -40,6 +40,8 @@ class AliceDesktop:
         self.recording = False
         self.speech_stop = None
         self.speaking = False
+        self.chat_cancel = None
+        self.stream_active = False
 
         build_shell(self)
         self.root.attributes("-topmost", self.settings.get("topmost", False))
@@ -182,6 +184,10 @@ class AliceDesktop:
         return "break"
 
     def stop_audio(self):
+        if self.busy and self.chat_cancel is not None:
+            self.chat_cancel.set()
+            self.client.cancel_chat()
+            self.status.set("Interrumpiendo la respuesta de Alice…")
         if self.speech_stop is not None:
             self.speech_stop.set()
         if self.record_stop is not None:
@@ -256,11 +262,20 @@ class AliceDesktop:
         self.new_chat_button.configure(state="disabled")
         self.status.set("Alice está pensando…")
         self.set_core_state("thinking")
+        self.chat_cancel = threading.Event()
+        self.stream_active = False
+        self.stop_audio_button.configure(text="Interrumpir", state="normal")
 
         def work():
             try:
-                answer = self.client.complete(turn)
+                answer = self.client.complete_stream(
+                    turn,
+                    lambda delta: self.events.put(("chat_delta", turn, delta)),
+                    self.chat_cancel,
+                )
                 self.events.put(("success", turn, answer))
+            except GatewayCancelled as exc:
+                self.events.put(("cancelled", turn, str(exc)))
             except GatewayError as exc:
                 self.events.put(("error", turn, str(exc)))
             except Exception:
@@ -271,6 +286,28 @@ class AliceDesktop:
                 ))
 
         threading.Thread(target=work, name="alice-gateway", daemon=True).start()
+
+    def append_stream_delta(self, delta):
+        self.transcript.configure(state="normal")
+        if not self.stream_active:
+            self.transcript.mark_set("alice_stream_start", "end-1c")
+            self.transcript.mark_gravity("alice_stream_start", "left")
+            self.transcript.insert("end", "ALICE\\n", "ALICE")
+            self.stream_active = True
+        self.transcript.insert("end", delta, "body")
+        self.transcript.see("end")
+        self.transcript.configure(state="disabled")
+
+    def finish_stream(self, keep):
+        if self.stream_active:
+            self.transcript.configure(state="normal")
+            if keep:
+                self.transcript.insert("end", "\\n\\n")
+            else:
+                self.transcript.delete("alice_stream_start", "end")
+            self.transcript.mark_unset("alice_stream_start")
+            self.transcript.configure(state="disabled")
+            self.stream_active = False
 
     def poll_events(self):
         if self.closed:
@@ -319,6 +356,10 @@ class AliceDesktop:
                         state="disabled" if self.pending_turn is not None else "normal"
                     )
                     continue
+                if event == "chat_delta":
+                    if self.pending_turn is turn:
+                        self.append_stream_delta(value)
+                    continue
                 if event == "transcribing":
                     self.status.set("Reconociendo voz en Debian…")
                     self.set_core_state("thinking")
@@ -358,8 +399,12 @@ class AliceDesktop:
                 if self.pending_turn is not turn:
                     continue
                 self.busy = False
+                self.chat_cancel = None
                 if event == "success":
-                    self.append_message("ALICE", value)
+                    if self.stream_active:
+                        self.finish_stream(True)
+                    else:
+                        self.append_message("ALICE", value)
                     self.pending_turn = None
                     self.conversation_action = "continue"
                     updated = dict(
@@ -376,12 +421,15 @@ class AliceDesktop:
                     self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
                     self.retry_button.configure(state="disabled")
+                    self.stop_audio_button.configure(text="Detener voz", state="disabled")
                     self.start_speech(value)
                 else:
+                    self.finish_stream(False)
                     self.append_message("SISTEMA", value)
                     self.status.set("Turno pendiente · puedes reintentar")
                     self.set_core_state("idle")
                     self.retry_button.configure(state="normal")
+                    self.stop_audio_button.configure(text="Detener voz", state="disabled")
                 self.send_button.configure(
                     state="disabled" if self.pending_turn is not None else "normal"
                 )
