@@ -79,6 +79,15 @@ class GatewayClient:
             raise GatewayError("La acción de conversación no es válida.")
         return PendingTurn(conversation, str(uuid.uuid4()), action, content)
 
+    def test_connection(self) -> str:
+        """Verify network access, Bearer authentication, and persistent storage."""
+        items = self.list_conversations(limit=1)
+        count = len(items)
+        return (
+            "Conexión correcta: Gateway accesible, API key aceptada y "
+            f"almacenamiento de conversaciones operativo ({count} conversación(es) reciente(s) visible(s))."
+        )
+
     def list_conversations(self, *, limit: int = 100) -> list[dict[str, object]]:
         """List canonical conversations without copying transcript ownership locally."""
         if len(self.api_key) < 32:
@@ -99,7 +108,7 @@ class GatewayClient:
             if error.code == 401:
                 raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
             if error.code == 503:
-                raise GatewayError("El Gateway no puede consultar las conversaciones.") from None
+                raise GatewayError("El Gateway respondió, pero el almacenamiento persistente de conversaciones no está disponible.") from None
             raise GatewayError(f"Alice devolvió HTTP {error.code}. {detail}") from None
         except (TimeoutError, socket.timeout):
             raise GatewayError("Se agotó el tiempo al consultar las conversaciones.") from None
