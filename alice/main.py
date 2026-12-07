@@ -61,7 +61,7 @@ _memory: AsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
-CONVERSATION_RECENT_MESSAGES = int(os.getenv("ALICE_CONVERSATION_RECENT_MESSAGES", "40"))
+CONVERSATION_RECENT_MESSAGES = int(os.getenv("ALICE_CONVERSATION_RECENT_MESSAGES", "200"))
 
 
 def _ollama_model_is_installed(model_name: str) -> bool:
@@ -451,17 +451,22 @@ def _persistent_prompt(
     *,
     summary_content: str | None = None,
 ) -> str:
-    """Build context from the latest summary and recent complete transcript turns."""
+    """Build context from the latest summary, complete turns, and current user turn."""
     selected: list[str] = []
     estimated_tokens = 0
+    pending_user: Any | None = None
     index = len(messages) - 1
+    if messages and messages[-1].role == "user":
+        pending_user = messages[-1]
+        index -= 1
+
     while index >= 1:
         assistant = messages[index]
         user = messages[index - 1]
         if user.role != "user" or assistant.role != "assistant":
             index -= 1
             continue
-        turn = f"user: {user.content}\nassistant: {assistant.content}"
+        turn = f"user: {user.content}\\nassistant: {assistant.content}"
         turn_tokens = estimate_tokens(turn) + 8
         if selected and estimated_tokens + turn_tokens > SUMMARY_RECENT_TOKENS:
             break
@@ -469,21 +474,19 @@ def _persistent_prompt(
         estimated_tokens += turn_tokens
         index -= 2
 
-    if not selected and messages:
-        latest = messages[-1]
-        selected.append(f"{latest.role}: {latest.content}")
-    if not selected and not summary_content:
-        raise HTTPException(status_code=413, detail="Conversation context is too large.")
-
     sections: list[str] = []
     if summary_content:
         sections.append(
-            "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\n"
+            "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\\n"
             + summary_content
         )
     if selected:
-        sections.append("RECENT COMPLETE TURNS:\n" + "\n".join(selected))
-    prompt = "\n\n".join(sections)
+        sections.append("RECENT COMPLETE TURNS:\\n" + "\\n".join(selected))
+    if pending_user is not None:
+        sections.append("CURRENT USER MESSAGE:\\n" + pending_user.content)
+    if not sections:
+        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    prompt = "\\n\\n".join(sections)
     if len(prompt) > 48000:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
     return prompt
@@ -546,8 +549,14 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
     messages = await store.recent_messages(
         conversation_id,
         after_sequence=covered,
-        limit=max(CONVERSATION_RECENT_MESSAGES, 200),
+        limit=min(max(CONVERSATION_RECENT_MESSAGES, 1), 200),
     )
+    if messages and messages[0].sequence > covered + 1:
+        await enqueue_if_needed(store, conversation_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Alice is compacting older conversation history; retry this turn shortly.",
+        )
     return _persistent_prompt(
         messages,
         summary_content=summary.content if summary else None,
