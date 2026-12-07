@@ -20,7 +20,7 @@ os.environ["MEM0_TELEMETRY"] = "false"
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from mem0 import AsyncMemory
-from ollama import Client as OllamaClient
+from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
@@ -314,7 +314,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await store.close()
         else:
             _conversation_store = store
-            summary_client = OllamaClient(host=OLLAMA_BASE_URL)
+            summary_client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
             _summary_worker_task = asyncio.create_task(
                 summary_worker(store, summary_client, SUMMARY_MODEL),
                 name="alice-conversation-summary-worker",
