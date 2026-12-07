@@ -86,8 +86,10 @@ def play_pcm(chunks, stop_event: threading.Event) -> None:
                     break
                 data = pending + chunk
                 usable = len(data) & ~1
-                if usable:
-                    stream.write(data[:usable])
+                for offset in range(0, usable, 4096):
+                    if stop_event.is_set():
+                        break
+                    stream.write(data[offset:min(offset + 4096, usable)])
                 pending = data[usable:]
             if pending and not stop_event.is_set():
                 stream.write(pending)
