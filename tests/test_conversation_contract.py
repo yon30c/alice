@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from alice.conversations import payload_fingerprint
+from alice.conversations import normalize_search_query, payload_fingerprint
 from alice.main import APP_MODEL_ID, ChatCompletionRequest, _persistent_prompt
 from alice.summaries import SummaryPolicy, estimate_tokens
 
@@ -77,6 +77,23 @@ class PersistentChatContractTests(unittest.TestCase):
             baseline,
             payload_fingerprint(model="another-model", user_content="Hola, Alice."),
         )
+
+
+class TranscriptSearchInputTests(unittest.TestCase):
+    def test_search_query_whitespace_is_normalized(self) -> None:
+        self.assertEqual(normalize_search_query("  Alice   PostgreSQL  ", 5), "Alice PostgreSQL")
+
+    def test_search_query_rejects_empty_or_oversized_input(self) -> None:
+        for query in (" ", "x", "x" * 501):
+            with self.subTest(query_length=len(query)):
+                with self.assertRaises(ValueError):
+                    normalize_search_query(query, 5)
+
+    def test_search_limit_is_bounded(self) -> None:
+        for limit in (0, 11):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    normalize_search_query("Alice", limit)
 
 
 class ProgressiveSummaryTests(unittest.TestCase):
