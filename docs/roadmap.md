@@ -25,7 +25,7 @@ Repository implementation is in place. Server validation and deployment status m
 
 ## Current phase — Alice-owned conversation context design
 
-**Design defined; implementation has not started.**
+**Design defined; transactional storage foundation drafted; API integration and host validation remain pending.**
 
 - [x] Establish that Alice, not Open WebUI, owns canonical conversation history.
 - [x] Keep transcript history and progressive summaries separate from Mem0 personal memory.
@@ -39,7 +39,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Inspect actual deployed Open WebUI request IDs, chat IDs, payload and retry behavior.
 - [ ] Review and finalize migration 001, indexes, and transaction state machine.
 - [ ] Provision `alice_conversations` and `alice_chat_app` on Debian after reviewing grants and backups.
-- [ ] Implement persistent conversation storage while preserving legacy stateless requests.
+- [x] Draft the low-level async PostgreSQL repository for conversation creation/continuation, idempotent request claims, append-only transcript writes, leases, and atomic turn completion.
+- [ ] Integrate persistent conversation storage into the API while preserving legacy stateless requests.
 - [ ] Implement context assembly and incremental summary generation.
 - [ ] Implement same-conversation and controlled cross-conversation transcript search.
 - [ ] Adapt Open WebUI and future `alice-desktop` client.
