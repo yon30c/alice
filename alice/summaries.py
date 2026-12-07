@@ -174,6 +174,12 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
 async def summary_worker(store: ConversationStore, ollama_client: Any, model: str) -> None:
     """Poll the durable queue; unfinished jobs survive process restarts."""
     while True:
-        did_work = await process_one_summary(store, ollama_client, model)
+        try:
+            did_work = await process_one_summary(store, ollama_client, model)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Alice summary worker iteration failed; it will retry.")
+            did_work = False
         if not did_work:
             await asyncio.sleep(SUMMARY_POLL_SECONDS)
