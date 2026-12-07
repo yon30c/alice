@@ -62,7 +62,7 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Add the initial Tkinter chat window, asynchronous Gateway calls, explicit create/continue behavior, and same-request retry handling.
 - [x] Remove legacy local provider, memory, learning, agenda, notes, and task behavior from the new desktop shell.
 - [x] Document transcript restoration, first-turn recovery, and remote audio/cancellation API gaps.
-- [x] Add a Windows PowerShell setup script and CMD launcher; create an isolated Python 3.13 environment, install desktop audio dependencies, and request the Gateway API key interactively without persisting it.\n- [ ] Consider a signed standalone Windows installer after validating the script-based launcher on the target PC.
+- [x] Add a Windows PowerShell setup script and CMD launcher; create an isolated Python 3.13 environment and install desktop audio dependencies.\n- [x] Move Gateway URL and API key entry into Alice Desktop settings; keep the API key in memory only, add an authenticated connection/storage test, and make the launcher start the UI without credential prompts.\n- [ ] Consider a signed standalone Windows installer after validating the script-based launcher on the target PC.
 - [x] Implement transcript restoration through a paginated GET representation on the existing `/v1/chat/completions` resource; persist the conversation UUID before the first POST.
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
 - [x] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
