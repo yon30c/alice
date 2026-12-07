@@ -553,6 +553,7 @@ class ConversationStore:
         *,
         conversation_id: UUID | None = None,
         before_sequence: int | None = None,
+        exclude_conversation_id: UUID | None = None,
         limit: int = 5,
     ) -> list[dict[str, object]]:
         """Search transcript messages with PostgreSQL FTS.
@@ -590,10 +591,11 @@ class ConversationStore:
                 WHERE m.search_vector @@ search.terms
                   AND (%s::uuid IS NULL OR m.conversation_id = %s::uuid)
                   AND (%s::bigint IS NULL OR m.sequence < %s::bigint)
+                  AND (%s::uuid IS NULL OR m.conversation_id <> %s::uuid)
                 ORDER BY rank DESC, m.created_at DESC, m.sequence DESC
                 LIMIT %s
                 """,
-                (normalized, conversation_id, conversation_id, before_sequence, before_sequence, limit),
+                (normalized, conversation_id, conversation_id, before_sequence, before_sequence, exclude_conversation_id, exclude_conversation_id, limit),
             )
             rows = await cursor.fetchall()
 
