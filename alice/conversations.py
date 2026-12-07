@@ -706,9 +706,15 @@ class ConversationStore:
                 SELECT id
                 FROM alice_chat.summary_jobs
                 WHERE status = 'pending'
-                   OR (status = 'failed' AND error_code NOT IN (
-                       'stale_summary_base', 'invalid_summary_range'
-                   ))
+                   OR (
+                       status = 'failed'
+                       AND (error_code IS NULL OR error_code NOT IN (
+                           'stale_summary_base', 'invalid_summary_range'
+                       ))
+                       AND updated_at <= now() - make_interval(
+                           secs => LEAST(300, power(2, LEAST(attempt_count, 8))::integer)
+                       )
+                   )
                    OR (status = 'running' AND lease_expires_at <= now())
                 ORDER BY created_at ASC
                 LIMIT %s
