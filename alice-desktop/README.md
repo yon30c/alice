@@ -23,15 +23,24 @@ Variables de entorno del proceso:
 
 Las preferencias locales solo contienen ajustes visuales, el interruptor de lectura en voz alta, los índices de dispositivos de audio elegidos y el UUID de la conversación activa. No contienen transcripciones, audio ni secretos. No se guardan transcripciones, mensajes, audio ni secretos.
 
-## Ejecutar desde el repositorio
+## Instalación y lanzamiento en Windows 11
 
-Desde `alice-desktop/`, con Python y Tkinter disponibles:
+Requisitos: Windows 10/11 de 64 bits, Python 3.13 de 64 bits instalado desde python.org con **Python Launcher** y **Tcl/Tk** habilitados, y acceso de red al Gateway de Debian. El instalador no descarga ni instala Python por su cuenta.
 
-```powershell
-python -m alice_desktop
-```
+1. Descarga o clona el repositorio y conserva la carpeta `alice-desktop` completa.
+2. Haz clic derecho en `Preparar Alice.ps1` y ejecútalo con PowerShell, o abre PowerShell en esta carpeta y ejecuta:
 
-El lanzador/paquete de Windows aún está pendiente; esta instrucción documenta el punto de entrada previsto y no afirma que el empaquetado esté listo.
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\\Preparar Alice.ps1"
+   ```
+
+   El preparador crea `.venv` local e instala `sounddevice` para el micrófono y la salida de audio. No modifica Python global ni instala nada en Debian.
+3. Inicia Alice con doble clic en `Iniciar Alice.cmd`.
+4. Introduce la URL del Gateway si se solicita (por defecto `http://10.0.0.81:8000`) y pega la clave API cuando aparezca el prompt oculto.
+
+El lanzador solicita la clave en cada inicio si `ALICE_API_KEY` no está ya definida en el entorno del proceso. La clave se entrega al proceso de Alice mediante una variable de entorno temporal; no se escribe en `settings.json`, en scripts ni en el repositorio. También elimina esa variable al cerrar. Si defines previamente `ALICE_API_KEY` o `ALICE_GATEWAY_URL` en el entorno desde el que inicias el script, se reutilizan para esa ejecución.
+
+Para iniciar desde una terminal sin el script interactivo, con el entorno preparado y ambas variables definidas, ejecuta `python -m alice_desktop` desde esta carpeta. El paquete aún no incluye un ejecutable autónomo `.exe`; el lanzador utiliza el Python 3.13 instalado en Windows.
 
 ## Audio en Windows
 
