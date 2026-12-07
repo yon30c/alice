@@ -2,9 +2,9 @@
 
 ## Status
 
-**Design and initial DDL drafted; low-level async storage repository added; API integration and runtime validation remain pending.**
+**Transactional storage and the persistent API path drafted; progressive summaries, client adaptation, and runtime validation remain pending.**
 
-`alice/conversations.py` now contains the bounded async PostgreSQL pool wrapper and transactional primitives for explicit create/continue, per-turn request claims, payload fingerprint checks, lease-based retries, append-only user/assistant messages, and recent transcript reads. The repository does not yet connect to FastAPI, build model context, generate summaries, or adapt Open WebUI. This code has not been run against the target database; the migration remains unapplied.
+`alice/conversations.py` provides the bounded async PostgreSQL pool and transactional turn repository. `alice/main.py` now accepts the explicit persistent request contract on the existing endpoint, builds prompts from Alice's stored transcript, persists completed responses, and replays completed request IDs. Legacy requests without persistent metadata retain the previous stateless path. This implementation has not been run against the target database; the migration remains unapplied.
 
 ## Ownership and boundaries
 
@@ -61,6 +61,20 @@ The client generates one `request_id` per user turn and reuses it if the HTTP re
 - A turn must not become visible as successfully completed until the user message and assistant result are committed consistently. Model failures must have an explicit recoverable request/turn state so retries do not duplicate user messages.
 
 Use an explicit create/continue discriminator rather than inferring intent from whether a UUID happens to exist. A client generates a UUID before starting a conversation. The server rejects accidental ID collisions on create.
+
+### Current API implementation boundary
+
+The persistent path is opt-in and uses the same authenticated `POST /v1/chat/completions` endpoint.
+
+- All three metadata fields must be supplied together: `conversation_id`, `conversation_action`, and `request_id`. Explicit null/partial metadata is rejected rather than silently treated as legacy mode.
+- Persistent requests contain exactly one new user message. The client must not send the previous transcript.
+- The server validates the public model ID, claims the turn, reads the stored recent transcript, invokes the existing Alice agent, and commits the assistant response before reporting completion.
+- A completed request retry returns its stored assistant response. A mismatched payload or concurrent active turn returns conflict. Unknown continuation returns not found; an existing ID passed to create returns conflict.
+- Streaming sends content deltas as generated, but does not send the successful finish chunk or `[DONE]` until the assistant response is committed. A disconnected/failed stream releases its lease as retryable where possible.
+- If the conversation database is not configured or cannot be opened, the legacy stateless API remains available; persistent requests fail with HTTP 503. Startup does not create databases or run migrations.
+- The current context builder uses a bounded recent transcript window. Summary-aware context assembly and token-threshold summarization are not implemented yet; do not treat this stage as the completed long-conversation lifecycle.
+
+The initial contract tests are in `tests/test_conversation_contract.py`. They have been added but not executed.
 
 ### Legacy compatibility and Open WebUI
 
