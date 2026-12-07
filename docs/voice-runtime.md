@@ -1,6 +1,6 @@
 # Alice voice runtime
 
-Status: dependency strategy documented; the audio runtime and endpoints are not yet implemented or deployed.
+Status: the Gateway audio routes and lazy GPU-only model lifecycle are implemented in the repository. They have not been tested or deployed on Debian; the lockfile, local model provisioning, and hardware validation remain pending.
 
 ## Runtime placement
 
@@ -67,3 +67,22 @@ The first host validation must record:
 ## Lockfile and deployment
 
 After reviewing this dependency change, regenerate `uv.lock` with the project's pinned uv toolchain and review the resulting PyTorch/CUDA and Git source entries before deployment. Do not run `uv sync` on the Debian host until the lockfile has been reviewed. No server package or model installation is part of this repository change.
+
+## Gateway implementation status
+
+The repository now contains `alice/audio.py` and mounts its routes from `alice/main.py` behind the same Bearer authentication dependency as chat:
+
+- `POST /v1/audio/transcriptions`: multipart WAV upload, bounded payload/duration, PCM16 validation, mono 16 kHz resampling through PyAV, and faster-whisper CUDA inference from `ALICE_WHISPER_MODEL_PATH`.
+- `POST /v1/audio/speech`: Kokoro Spanish synthesis streamed as raw mono PCM16 little-endian at 24 kHz.
+- Both engines are loaded lazily. Missing optional packages, missing local assets, or unavailable CUDA produce a safe 503 rather than breaking normal chat startup.
+- A shared GPU semaphore serializes STT and TTS inference and rejects overlapping voice work with 429. This is an initial safety guard, not proof that both model sets can remain resident together in 12 GB VRAM.
+- Audio model references are cleared during application shutdown. Raw audio is not written by Alice application code; multipart parsing may use Starlette's temporary spooled upload file, which is closed with the form context.
+
+Configuration:
+- `ALICE_WHISPER_MODEL_PATH`: required local faster-whisper model directory; no model identifier that can trigger a download.
+- `ALICE_STT_MAX_UPLOAD_BYTES` (default 10485760), `ALICE_STT_MAX_SECONDS` (default 60), `ALICE_STT_LANGUAGE` (default `es`).
+- `ALICE_KOKORO_REPO_ID` (default `hexgrad/Kokoro-82M`) must already be available in the local Hugging Face cache while offline mode is enabled.
+- `ALICE_KOKORO_VOICE` (default candidate `ef_dora`); this is not a user-approved final voice.
+- `ALICE_TTS_MAX_CHARACTERS` (default 4000).
+
+Repository implementation is not runtime validation. Before enabling voice on Debian, regenerate and review `uv.lock`, provision local model assets deliberately, verify the CUDA libraries under systemd, and perform the GPU/latency/quality tests listed above. No tests or host changes have been performed as part of this commit.
