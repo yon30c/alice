@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -18,7 +16,6 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-logger = logging.getLogger(__name__)
 
 ConversationAction = Literal["create", "continue"]
 
@@ -126,7 +123,7 @@ class ConversationStore:
 
         async with self._pool.connection() as connection:
             async with connection.transaction():
-                conversation = await self._lock_conversation(
+                conversation, conversation_created = await self._lock_conversation(
                     connection,
                     conversation_id=conversation_id,
                     action=action,
@@ -137,6 +134,9 @@ class ConversationStore:
                     conversation_id=conversation_id,
                     request_id=request_id,
                 )
+
+                if action == "create" and not conversation_created and existing is None:
+                    raise ConversationAlreadyExists(str(conversation_id))
 
                 if existing is not None:
                     if existing["payload_sha256"].strip() != fingerprint:
@@ -169,10 +169,7 @@ class ConversationStore:
                             user_sequence=user_sequence,
                             replayed_response=row["content"],
                         )
-                    if (
-                        existing["status"] == "processing"
-                        and existing["lease_expires_at"] > datetime.now().astimezone()
-                    ):
+                    if existing["status"] == "processing" and existing["lease_active"]:
                         raise TurnInProgress("This turn is already being processed.")
 
                     await connection.execute(
@@ -393,7 +390,7 @@ class ConversationStore:
         conversation_id: UUID,
         action: ConversationAction,
         source: str,
-    ) -> dict[str, object]:
+    ) -> tuple[dict[str, object], bool]:
         if action == "create":
             cursor = await connection.execute(
                 """
@@ -405,9 +402,16 @@ class ConversationStore:
                 (conversation_id, source),
             )
             row = await cursor.fetchone()
-            if row is None:
-                raise ConversationAlreadyExists(str(conversation_id))
-            return row
+            if row is not None:
+                return row, True
+            cursor = await connection.execute(
+                "SELECT id, last_sequence FROM alice_chat.conversations WHERE id = %s FOR UPDATE",
+                (conversation_id,),
+            )
+            existing = await cursor.fetchone()
+            if existing is None:
+                raise ConversationStoreError("Conversation create collision could not be resolved.")
+            return existing, False
 
         cursor = await connection.execute(
             """
@@ -421,7 +425,7 @@ class ConversationStore:
         row = await cursor.fetchone()
         if row is None:
             raise ConversationNotFound(str(conversation_id))
-        return row
+        return row, False
 
     @staticmethod
     async def _get_request(
@@ -432,7 +436,7 @@ class ConversationStore:
     ) -> dict[str, object] | None:
         cursor = await connection.execute(
             """
-            SELECT payload_sha256, status, lease_expires_at
+            SELECT payload_sha256, status, (lease_expires_at > now()) AS lease_active
             FROM alice_chat.conversation_requests
             WHERE conversation_id = %s AND request_id = %s
             FOR UPDATE
