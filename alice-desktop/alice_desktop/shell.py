@@ -1,4 +1,4 @@
-"""Minimal Alice Desktop chat shell; all intelligence remains in the Gateway."""
+"""Alice Desktop shell: collapsible canonical conversation drawer and chat layout."""
 import tkinter as tk
 from tkinter import ttk
 
@@ -9,6 +9,13 @@ def build_shell(app):
     root = app.root
     header = tk.Frame(root, bg=BG, padx=22, pady=14)
     header.pack(fill="x")
+
+    app.conversations_button = tk.Button(
+        header, text="☰", command=app.toggle_conversations,
+        bg=PANEL, fg=TEXT, activebackground="#23334a",
+        relief="flat", padx=11, pady=7, cursor="hand2",
+    )
+    app.conversations_button.pack(side="left", padx=(0, 12))
     tk.Label(
         header, text="A L I C E", bg=BG, fg=TEXT,
         font=("Segoe UI", 14, "bold"),
@@ -18,6 +25,12 @@ def build_shell(app):
         header, textvariable=app.status, bg=BG, fg=MUTED,
         font=("Segoe UI", 9),
     ).pack(side="left", padx=22)
+
+    app.clock = tk.StringVar(value="--:--")
+    tk.Label(
+        header, textvariable=app.clock, bg=BG, fg=ACCENT,
+        font=("Segoe UI", 10, "bold"),
+    ).pack(side="right", padx=(14, 2))
     app.core_button = tk.Button(
         header, text="Núcleo", command=app.open_core_picker,
         bg=PANEL, fg=TEXT, activebackground="#23334a",
@@ -33,10 +46,51 @@ def build_shell(app):
 
     body = tk.Frame(root, bg=BG)
     body.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+
+    app.conversation_sidebar = tk.Frame(
+        body, bg=PANEL, width=220, padx=10, pady=12,
+    )
+    app.conversation_sidebar.pack(side="left", fill="y", padx=(0, 12))
+    app.conversation_sidebar.pack_propagate(False)
+    sidebar_heading = tk.Frame(app.conversation_sidebar, bg=PANEL)
+    sidebar_heading.pack(fill="x", pady=(0, 8))
+    tk.Label(
+        sidebar_heading, text="CONVERSACIONES", bg=PANEL, fg=TEXT,
+        font=("Segoe UI", 9, "bold"),
+    ).pack(side="left")
+    app.refresh_conversations_button = tk.Button(
+        sidebar_heading, text="↻", command=app.refresh_conversations,
+        bg=PANEL, fg=MUTED, activebackground="#23334a",
+        relief="flat", padx=7, pady=3, cursor="hand2",
+    )
+    app.refresh_conversations_button.pack(side="right")
+    list_frame = tk.Frame(app.conversation_sidebar, bg=PANEL)
+    list_frame.pack(fill="both", expand=True)
+    app.conversation_list = tk.Listbox(
+        list_frame, bg=PANEL, fg=TEXT, selectbackground="#254354",
+        selectforeground="#ffffff", activestyle="none", relief="flat",
+        borderwidth=0, highlightthickness=0, font=("Segoe UI", 9),
+        exportselection=False,
+    )
+    list_scroll = ttk.Scrollbar(
+        list_frame, orient="vertical", command=app.conversation_list.yview,
+    )
+    app.conversation_list.configure(yscrollcommand=list_scroll.set)
+    app.conversation_list.pack(side="left", fill="both", expand=True)
+    list_scroll.pack(side="right", fill="y")
+    app.conversation_list.bind("<<ListboxSelect>>", app.select_conversation)
+    app.conversation_items = []
+    app.conversation_list_status = tk.StringVar(value="Cargando conversaciones…")
+    tk.Label(
+        app.conversation_sidebar, textvariable=app.conversation_list_status,
+        bg=PANEL, fg=MUTED, wraplength=190, justify="left",
+        font=("Segoe UI", 8),
+    ).pack(fill="x", pady=(8, 0))
+
     stage = tk.Frame(body, bg=BG)
     stage.pack(side="left", fill="both", expand=True)
     app.canvas = tk.Canvas(
-        stage, width=360, height=380, bg="#030609", highlightthickness=0,
+        stage, width=300, height=380, bg="#030609", highlightthickness=0,
     )
     app.canvas.pack(fill="both", expand=True, pady=(4, 8))
     app.core_state = tk.StringVar(value="En espera")
@@ -45,8 +99,8 @@ def build_shell(app):
         font=("Segoe UI", 10),
     ).pack(pady=(0, 8))
 
-    panel = tk.Frame(body, bg=PANEL, width=440, padx=14, pady=14)
-    panel.pack(side="right", fill="both", padx=(14, 0))
+    panel = tk.Frame(body, bg=PANEL, width=420, padx=14, pady=14)
+    panel.pack(side="right", fill="both", padx=(12, 0))
     panel.pack_propagate(False)
     tk.Label(
         panel, text="CONVERSACIÓN", bg=PANEL, fg=TEXT,
@@ -72,7 +126,7 @@ def build_shell(app):
     )
     tk.Label(
         panel, textvariable=app.restore_notice, bg=PANEL, fg=MUTED,
-        wraplength=380, justify="left", font=("Segoe UI", 8),
+        wraplength=360, justify="left", font=("Segoe UI", 8),
     ).pack(fill="x", pady=(8, 4))
     composer = tk.Frame(panel, bg=PANEL)
     composer.pack(fill="x", pady=(8, 0))
@@ -88,7 +142,7 @@ def build_shell(app):
     app.new_chat_button = tk.Button(
         actions, text="Nueva conversación", command=app.new_chat,
         bg=PANEL, fg=MUTED, activebackground="#23334a",
-        relief="flat", padx=8, pady=7,
+        relief="flat", padx=8, pady=7, cursor="hand2",
     )
     app.new_chat_button.pack(side="left")
     app.retry_button = tk.Button(
