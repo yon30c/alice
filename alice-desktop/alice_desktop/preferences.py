@@ -11,6 +11,7 @@ DEFAULTS = {
     "input_device": None,
     "output_device": None,
     "conversation_id": None,
+    "gateway_url": "http://10.0.0.81:8000",
 }
 VALID_STYLES = {"resonancia", "canalla", "umbral"}
 SETTINGS_DIR = Path.home() / ".alice-desktop"
@@ -39,6 +40,8 @@ def load_settings():
     if raw.get("topmost") in (True, False):
         settings["topmost"] = raw["topmost"]
     settings["conversation_id"] = _valid_conversation_id(raw.get("conversation_id"))
+    if isinstance(raw.get("gateway_url"), str) and len(raw["gateway_url"]) <= 300:
+        settings["gateway_url"] = raw["gateway_url"]
     if isinstance(raw.get("voice_enabled"), bool):
         settings["voice_enabled"] = raw["voice_enabled"]
     for key in ("input_device", "output_device"):
@@ -58,6 +61,7 @@ def save_settings(settings):
         "input_device": settings.get("input_device") if isinstance(settings.get("input_device"), int) and not isinstance(settings.get("input_device"), bool) and settings.get("input_device") >= 0 else None,
         "output_device": settings.get("output_device") if isinstance(settings.get("output_device"), int) and not isinstance(settings.get("output_device"), bool) and settings.get("output_device") >= 0 else None,
         "conversation_id": _valid_conversation_id(settings.get("conversation_id")),
+        "gateway_url": settings.get("gateway_url", DEFAULTS["gateway_url"]) if isinstance(settings.get("gateway_url", DEFAULTS["gateway_url"]), str) and len(settings.get("gateway_url", DEFAULTS["gateway_url"])) <= 300 else DEFAULTS["gateway_url"],
     }
     if safe["core_style"] not in VALID_STYLES:
         raise ValueError("Unknown Alice core style")
