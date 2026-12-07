@@ -276,8 +276,9 @@ async def clear_memory() -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize one shared Mem0 instance; chat remains available if memory is down."""
-    global _memory
+    global _memory, _conversation_store
     _memory = None
+    _conversation_store = None
     try:
         if not await asyncio.to_thread(_ollama_model_is_installed, EMBEDDING_MODEL):
             raise RuntimeError(f"Required Ollama embedding model is not installed: {EMBEDDING_MODEL}")
@@ -291,9 +292,29 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
     else:
         logger.info("Alice Mem0 client initialized; PostgreSQL connectivity is checked on the first memory operation.")
+
+    if CONVERSATIONS_DATABASE_URL:
+        store = ConversationStore(CONVERSATIONS_DATABASE_URL)
+        try:
+            await store.open()
+        except Exception as error:
+            logger.error(
+                "Alice conversation persistence is unavailable at startup (%s); legacy stateless chat remains available.",
+                type(error).__name__,
+            )
+            await store.close()
+        else:
+            _conversation_store = store
+            logger.info("Alice conversation database pool initialized.")
+    else:
+        logger.info("Alice conversation persistence is not configured; legacy stateless chat remains available.")
+
     try:
         yield
     finally:
+        if _conversation_store is not None:
+            await _conversation_store.close()
+            _conversation_store = None
         if _memory is not None:
             _memory.close()
             _memory = None
