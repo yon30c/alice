@@ -789,7 +789,7 @@ async def _persistent_completion(
             async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
                 async with _agent.run_stream(
                     prompt,
-                    deps=ConversationToolContext(request.conversation_id),
+                    deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
                 ) as result:
                     async for delta in result.stream_text(delta=True, debounce_by=None):
                         if delta:
@@ -906,7 +906,10 @@ async def create_chat_completion(
                     }
                 )
                 async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                    async with _agent.run_stream(prompt) as result:
+                    async with _agent.run_stream(
+                        prompt,
+                        deps=ConversationToolContext(None),
+                    ) as result:
                         async for delta in result.stream_text(
                             delta=True,
                             debounce_by=None,
@@ -969,7 +972,7 @@ async def create_chat_completion(
 
     try:
         result = await asyncio.wait_for(
-            _agent.run(prompt),
+            _agent.run(prompt, deps=ConversationToolContext(None)),
             timeout=CHAT_TIMEOUT_SECONDS,
         )
     except TimeoutError as exc:
