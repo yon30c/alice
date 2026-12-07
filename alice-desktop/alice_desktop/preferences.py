@@ -7,6 +7,7 @@ DEFAULTS = {
     "avatar_mode": "abstract",
     "core_style": "resonancia",
     "topmost": False,
+    "voice_enabled": True,
     "conversation_id": None,
 }
 VALID_STYLES = {"resonancia", "canalla", "umbral"}
@@ -36,15 +37,18 @@ def load_settings():
     if raw.get("topmost") in (True, False):
         settings["topmost"] = raw["topmost"]
     settings["conversation_id"] = _valid_conversation_id(raw.get("conversation_id"))
+    if isinstance(raw.get("voice_enabled"), bool):
+        settings["voice_enabled"] = raw["voice_enabled"]
     return settings
 
 
 def save_settings(settings):
-    """Persist only visual preferences and a conversation UUID, never chat text or secrets."""
+    """Persist only visual preferences and a conversation UUID, never chat text, audio, or secrets."""
     safe = {
         "avatar_mode": "abstract",
         "core_style": settings.get("core_style", DEFAULTS["core_style"]),
         "topmost": bool(settings.get("topmost", False)),
+        "voice_enabled": bool(settings.get("voice_enabled", True)),
         "conversation_id": _valid_conversation_id(settings.get("conversation_id")),
     }
     if safe["core_style"] not in VALID_STYLES:
