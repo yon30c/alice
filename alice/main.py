@@ -19,12 +19,12 @@ os.environ["MEM0_TELEMETRY"] = "false"
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
+from mem0 import AsyncMemory
 from ollama import Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
-from mem0 import AsyncMemory
 
 from alice.conversations import (
     ConversationAlreadyExists,
