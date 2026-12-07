@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación y scripts de preparación/lanzamiento para Windows implementados en el repositorio. No se han ejecutado pruebas ni validado Windows/Debian.
+Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación, configuración de URL/API key dentro de la aplicación y prueba explícita de conexión implementados en el repositorio. El lanzador abre directamente sin pedir credenciales. No se han ejecutado pruebas ni validado Windows/Debian.
 
 ## Objetivo
 
@@ -53,7 +53,7 @@ Cada turno persistente enviará:
 - `messages`: exactamente un mensaje nuevo con rol `user`.
 - `stream: true` para recibir deltas SSE e interrumpir la generación cerrando la respuesta HTTP. Un reintento conserva el mismo `request_id`.
 
-Autenticación Bearer con `ALICE_API_KEY`. El secreto no se guardará en el repositorio ni en el archivo de preferencias. El cliente lo leerá de una variable de entorno segura del proceso.
+Autenticación Bearer con `ALICE_API_KEY`. La URL se guarda en las preferencias locales. La API key se introduce en Ajustes y permanece solo en memoria durante la sesión; el lanzador no solicita credenciales ni las persiste.
 
 No enviar el historial completo, instrucciones de personalidad, recuerdos, resumen ni mensajes assistant desde el cliente. El Gateway es la autoridad de todo ese contexto.
 
@@ -78,7 +78,8 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 9. Integrar push-to-talk y reproducción remota en Alice Desktop.
 10. Añadir reloj local de Windows y panel lateral plegable alimentado por el índice canónico del Gateway; no se guardan transcripciones ni índices de conversación en el PC.
 11. Completar menú principal, tooltips y selección local de dispositivos de entrada/salida de Windows; el procesamiento STT/TTS continúa en Debian.
-12. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
+12. [x] Mover URL y API key a Ajustes dentro de Alice; añadir prueba de conexión autenticada y del almacenamiento persistente; hacer que el lanzador abra la interfaz sin prompts.
+13. Validar con el usuario en Windows y Debian; las pruebas automatizadas las ejecutará el usuario localmente.
 
 ## Límites de esta fase
 
