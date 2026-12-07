@@ -365,9 +365,16 @@ class ChatCompletionRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_persistent_contract(self) -> ChatCompletionRequest:
-        fields = (self.conversation_id, self.conversation_action, self.request_id)
-        if any(value is not None for value in fields) and not all(
-            value is not None for value in fields
+        persistent_fields = {
+            "conversation_id",
+            "conversation_action",
+            "request_id",
+        }
+        provided = persistent_fields.intersection(self.model_fields_set)
+        values = (self.conversation_id, self.conversation_action, self.request_id)
+        if provided and (
+            len(provided) != len(persistent_fields)
+            or any(value is None for value in values)
         ):
             raise ValueError(
                 "conversation_id, conversation_action, and request_id must be provided together."
@@ -656,6 +663,8 @@ async def _persistent_completion(
 async def create_chat_completion(
     request: ChatCompletionRequest,
 ) -> dict[str, object] | StreamingResponse:
+    if request.model != APP_MODEL_ID:
+        raise HTTPException(status_code=404, detail="Unknown Alice model.")
     completion_id = f"chatcmpl-{uuid4().hex}"
     created = int(time.time())
 
