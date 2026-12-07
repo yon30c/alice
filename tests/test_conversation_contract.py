@@ -1,0 +1,131 @@
+"""Contract tests for Alice's explicit persistent chat request mode."""
+
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from uuid import uuid4
+
+from pydantic import ValidationError
+
+from alice.conversations import normalize_search_query, payload_fingerprint
+from alice.main import APP_MODEL_ID, ChatCompletionRequest, _persistent_prompt
+from alice.summaries import SummaryPolicy, estimate_tokens
+
+
+class PersistentChatContractTests(unittest.TestCase):
+    def test_legacy_request_without_persistence_fields_remains_valid(self) -> None:
+        request = ChatCompletionRequest(
+            messages=[{"role": "user", "content": "Hola, Alice."}]
+        )
+
+        self.assertFalse(request.is_persistent)
+
+    def test_persistent_request_requires_all_three_identifiers(self) -> None:
+        with self.assertRaises(ValidationError):
+            ChatCompletionRequest(
+                conversation_id=uuid4(),
+                messages=[{"role": "user", "content": "Hola, Alice."}],
+            )
+
+    def test_explicit_null_persistent_metadata_is_not_legacy_mode(self) -> None:
+        with self.assertRaises(ValidationError):
+            ChatCompletionRequest.model_validate(
+                {
+                    "conversation_id": None,
+                    "messages": [{"role": "user", "content": "Hola, Alice."}],
+                }
+            )
+
+    def test_persistent_request_accepts_one_new_user_message(self) -> None:
+        request = ChatCompletionRequest(
+            conversation_id=uuid4(),
+            conversation_action="create",
+            request_id=uuid4(),
+            messages=[{"role": "user", "content": "Hola, Alice."}],
+        )
+
+        self.assertTrue(request.is_persistent)
+
+    def test_persistent_request_rejects_client_supplied_history(self) -> None:
+        with self.assertRaises(ValidationError):
+            ChatCompletionRequest(
+                conversation_id=uuid4(),
+                conversation_action="continue",
+                request_id=uuid4(),
+                messages=[
+                    {"role": "assistant", "content": "Hola."},
+                    {"role": "user", "content": "¿Qué hablamos?"},
+                ],
+            )
+
+    def test_fingerprint_is_stable_and_bound_to_model_and_user_text(self) -> None:
+        baseline = payload_fingerprint(
+            model=APP_MODEL_ID,
+            user_content="Hola, Alice.",
+        )
+
+        self.assertEqual(
+            baseline,
+            payload_fingerprint(model=APP_MODEL_ID, user_content="Hola, Alice."),
+        )
+        self.assertNotEqual(
+            baseline,
+            payload_fingerprint(model=APP_MODEL_ID, user_content="Hola, Alice!"),
+        )
+        self.assertNotEqual(
+            baseline,
+            payload_fingerprint(model="another-model", user_content="Hola, Alice."),
+        )
+
+
+class TranscriptSearchInputTests(unittest.TestCase):
+    def test_search_query_whitespace_is_normalized(self) -> None:
+        self.assertEqual(normalize_search_query("  Alice   PostgreSQL  ", 5), "Alice PostgreSQL")
+
+    def test_search_query_rejects_empty_or_oversized_input(self) -> None:
+        for query in (" ", "x", "x" * 501):
+            with self.subTest(query_length=len(query)):
+                with self.assertRaises(ValueError):
+                    normalize_search_query(query, 5)
+
+    def test_search_limit_is_bounded(self) -> None:
+        for limit in (0, 11):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    normalize_search_query("Alice", limit)
+
+
+class ProgressiveSummaryTests(unittest.TestCase):
+    def test_summary_policy_requires_recent_window_below_trigger(self) -> None:
+        with self.assertRaises(ValueError):
+            SummaryPolicy(trigger_tokens=5000, recent_tokens=5000)
+
+    def test_byte_token_estimate_is_nonzero_and_deterministic(self) -> None:
+        self.assertEqual(estimate_tokens(""), 0)
+        self.assertEqual(estimate_tokens("Alice"), 2)
+        self.assertEqual(estimate_tokens("Alice"), estimate_tokens("Alice"))
+
+    def test_prompt_keeps_summary_complete_turns_and_current_user_message(self) -> None:
+        messages = [
+            SimpleNamespace(sequence=1, role="user", content="Primera pregunta."),
+            SimpleNamespace(sequence=2, role="assistant", content="Primera respuesta."),
+            SimpleNamespace(sequence=3, role="user", content="Segunda pregunta."),
+            SimpleNamespace(sequence=4, role="assistant", content="Segunda respuesta."),
+            SimpleNamespace(sequence=5, role="user", content="Mensaje actual."),
+        ]
+        prompt = _persistent_prompt(
+            messages,
+            summary_content="Resumen previo confirmado.",
+        )
+
+        self.assertIn("Resumen previo confirmado.", prompt)
+        self.assertIn("Primera pregunta.", prompt)
+        self.assertIn("Primera respuesta.", prompt)
+        self.assertIn("Segunda pregunta.", prompt)
+        self.assertIn("Segunda respuesta.", prompt)
+        self.assertIn("Mensaje actual.", prompt)
+
+
+if __name__ == "__main__":
+    unittest.main()

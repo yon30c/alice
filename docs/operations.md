@@ -1,49 +1,40 @@
-# Operations notes
+# Operations
 
-## Current deployment status
+## Existing deployment
 
-Alice is not deployed. This repository contains documentation, configuration baselines and A1 manual integration scripts. No service, port, container, database or host directory should be inferred to exist. The A1 scripts have not been executed on the user's Debian host.
+Alice Core is deployed as a systemd service on Debian host `greed`, running as user `greed` from `/home/greed/alice`. It uses the existing Open WebUI bridge listener and existing Ollama service. Preserve the current bind address and network boundary.
 
-## Host safety requirements
+The repository now contains the Mem0 integration, but the installed service has not yet been switched or validated. Follow the pending host checklist in [the roadmap](roadmap.md).
 
-Before any deployment change on the Debian host:
+## Memory data
 
-1. Inspect existing Docker containers, networks, volumes and compose projects read-only.
-2. Confirm how Open WebUI reaches Ollama today.
-3. Determine the correct network path from Alice Core to Ollama and Open WebUI.
-4. Choose a dedicated persistent data directory under `/srv/docker/alice/` only after checking ownership, free space and mount layout.
-5. Keep secrets outside Git and restrict permissions on environment files.
-6. Avoid publishing internal service ports to the LAN unless explicitly required.
-7. Back up relevant configuration before any change.
-8. Make changes incrementally and provide a rollback path.
+- PostgreSQL 17 + pgvector: Mem0 vector collection `alice_memories`.
+- SQLite: `/srv/alice/mem0/history.db`.
+- Private environment: `/home/greed/alice/.env`.
+- Mem0 telemetry: disabled.
+- The embedding model must already exist in Ollama; Alice will not pull it automatically.
 
-## Proposed data layout
+Back up both PostgreSQL and the SQLite history file. SQLite contains change history and conversation messages. Keep the history directory private (mode 0700) and the database file private (mode 0600).
 
-This is a proposal, not an instruction to create it yet:
+## Host transition checklist
 
-```text
-/srv/docker/alice/
-├── compose.yaml
-├── .env
-├── config/
-├── data/
-│   ├── conversations/
-│   ├── cognee/
-│   ├── approvals/
-│   └── audit/
-└── backups/
+1. Inspect PostgreSQL databases, roles and pgvector availability without deleting existing objects.
+2. Create or select a dedicated Mem0 database and non-superuser role.
+3. Create `/srv/alice/mem0` owned by `greed:greed`, mode 0700.
+4. Update the private `.env` with `MEM0_DATABASE_URL`, `MEM0_HISTORY_DB_PATH`, model names and existing Alice settings.
+5. Regenerate `uv.lock` and synchronize the virtual environment.
+6. Update the installed systemd unit from the repository template while preserving the verified Open WebUI bind address.
+7. Restart Alice and inspect the journal.
+8. Run the memory operation and persistence checks from the user-run server test procedure.
+
+Do not drop Cognee tables, schemas, roles, files or directories until the new Mem0 setup has been verified and the user explicitly approves cleanup. Cognee data is disposable, but cleanup should not be mixed into the first service cutover.
+
+## Service commands
+
+```bash
+sudo systemctl status alice.service --no-pager
+sudo journalctl -u alice.service -n 100 --no-pager
+sudo systemctl restart alice.service
 ```
 
-Source code remains in the Git repository and must not be mixed with mutable runtime data.
-
-## A1 local development
-
-A1 uses a user-level uv installation and a project-local `.venv`. Runtime memory created by the A1 Cognee check defaults to `.local/cognee` in the checkout; that directory is ignored by Git. It is a disposable development location, not the final production data path.
-
-Cognee's LLM and embedding providers must both be explicitly configured to the existing local Ollama instance. Its graph/vector stores are embedded (Ladybug and LanceDB); do not add a Postgres or vector database container for A1. The actual Ollama embedding vector length must be checked before writing data.
-
-Follow [A1 local integration](a1-local-integration.md) for the commands and expected evidence.
-
-## Test and validation policy
-
-The user performs test execution and host-level validation on Debian. Do not claim tests passed based only on code review or GitHub commits. Record supplied command output and observed results in project status documentation when available.
+The user owns host validation. Repository work does not imply that tests or deployment have succeeded.
