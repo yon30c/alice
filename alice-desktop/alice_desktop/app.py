@@ -1,4 +1,5 @@
 """Alice Desktop entry point: Tk UI plus a thin asynchronous Gateway client."""
+import os
 import queue
 import threading
 import time
@@ -26,7 +27,10 @@ class AliceDesktop:
         apply_theme(root)
 
         self.settings = load_settings()
-        self.client = GatewayClient()
+        self.client = GatewayClient(
+            base_url=self.settings.get("gateway_url"),
+            api_key=os.getenv("ALICE_API_KEY", ""),
+        )
         self.conversation_id = self.settings.get("conversation_id")
         self.conversation_action = "continue" if self.conversation_id else "create"
         if not self.conversation_id:
@@ -103,16 +107,47 @@ class AliceDesktop:
 
     def open_settings(self):
         window = tk.Toplevel(self.root)
-        window.title("Ajustes de Alice")
+        window.title("Conexión y ajustes de Alice")
         window.configure(bg=BG)
         window.resizable(False, False)
         window.transient(self.root)
         frame = tk.Frame(window, bg=BG, padx=24, pady=22)
         frame.pack(fill="both", expand=True)
+
         tk.Label(
-            frame, text="Preferencias de Alice", bg=BG, fg="#2ce0e9",
+            frame, text="Conexión con Alice", bg=BG, fg="#2ce0e9",
             font=("Segoe UI", 17, "bold"),
-        ).pack(anchor="w", pady=(0, 16))
+        ).pack(anchor="w", pady=(0, 12))
+
+        tk.Label(frame, text="URL del Gateway", bg=BG, fg="#e0eef5").pack(anchor="w")
+        gateway_url = tk.StringVar(value=self.client.base_url)
+        gateway_entry = tk.Entry(
+            frame, textvariable=gateway_url, width=54,
+            bg="#142033", fg="#e0eef5", insertbackground="#2ce0e9",
+            relief="flat",
+        )
+        gateway_entry.pack(fill="x", pady=(3, 10), ipady=6)
+
+        tk.Label(frame, text="API key", bg=BG, fg="#e0eef5").pack(anchor="w")
+        api_key = tk.StringVar()
+        api_entry = tk.Entry(
+            frame, textvariable=api_key, show="*", width=54,
+            bg="#142033", fg="#e0eef5", insertbackground="#2ce0e9",
+            relief="flat",
+        )
+        api_entry.pack(fill="x", pady=(3, 3), ipady=6)
+        tk.Label(
+            frame,
+            text="La clave no se guarda en disco. Si la dejas vacía, se conserva la clave de esta sesión.",
+            bg=BG, fg="#8298ad", wraplength=430, justify="left",
+            font=("Segoe UI", 8),
+        ).pack(anchor="w")
+
+        connection_status = tk.StringVar(value="Introduce los datos y pulsa «Probar conexión».")
+        tk.Label(
+            frame, textvariable=connection_status, bg=BG, fg="#a8bacb",
+            wraplength=430, justify="left", font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(8, 4))
 
         topmost = tk.BooleanVar(value=self.settings.get("topmost", False))
         topmost_control = tk.Checkbutton(
@@ -120,19 +155,19 @@ class AliceDesktop:
             variable=topmost, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
         )
-        topmost_control.pack(anchor="w", pady=6)
+        topmost_control.pack(anchor="w", pady=(12, 4))
         voice_enabled = tk.BooleanVar(value=self.settings.get("voice_enabled", True))
         voice_control = tk.Checkbutton(
             frame, text="Leer las respuestas de Alice en voz alta",
             variable=voice_enabled, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
         )
-        voice_control.pack(anchor="w", pady=6)
+        voice_control.pack(anchor="w", pady=4)
 
         tk.Label(
             frame, text="Dispositivos de audio", bg=BG, fg="#2ce0e9",
             font=("Segoe UI", 11, "bold"),
-        ).pack(anchor="w", pady=(16, 8))
+        ).pack(anchor="w", pady=(14, 8))
         try:
             devices = list_audio_devices()
             audio_error = None
@@ -178,29 +213,50 @@ class AliceDesktop:
         )
         output_box.pack(fill="x", pady=(3, 8))
 
-        note = (
-            audio_error or
-            "El reconocimiento y la síntesis siguen ejecutándose en el Gateway de Debian."
-        )
+        note = audio_error or "El reconocimiento y la síntesis siguen ejecutándose en el Gateway de Debian."
         tk.Label(
             frame, text=note, bg=BG, fg="#8298ad",
-            wraplength=420, justify="left", font=("Segoe UI", 8),
+            wraplength=430, justify="left", font=("Segoe UI", 8),
         ).pack(anchor="w", pady=(4, 0))
 
         def resolve_device(choice):
             return device_by_label.get(choice)
 
-        def save():
+        def build_candidate():
             secret = api_key.get().strip() or self.client.api_key
             if len(secret) < 32:
-                messagebox.showerror("Conexión", "Introduce una API key válida de al menos 32 caracteres.", parent=window)
-                return
+                raise GatewayError("Introduce una API key válida de al menos 32 caracteres.")
+            return GatewayClient(base_url=gateway_url.get().strip(), api_key=secret)
+
+        def test_connection(candidate=None):
             try:
-                candidate = GatewayClient(base_url=gateway_url.get().strip(), api_key=secret)
-                updated = dict(self.settings, gateway_url=candidate.base_url,
-                    topmost=topmost.get(), voice_enabled=voice_enabled.get(),
+                target = candidate or build_candidate()
+            except GatewayError as exc:
+                connection_status.set(str(exc))
+                return
+            connection_status.set("Probando URL, autenticación y almacenamiento de conversaciones…")
+            test_button.configure(state="disabled")
+
+            def work():
+                try:
+                    result = target.test_connection()
+                    self.events.put(("connection_test_ok", target, result))
+                except GatewayError as exc:
+                    self.events.put(("connection_test_error", target, str(exc)))
+
+            threading.Thread(target=work, name="alice-connection-test", daemon=True).start()
+
+        def save():
+            try:
+                candidate = build_candidate()
+                updated = dict(
+                    self.settings,
+                    gateway_url=candidate.base_url,
+                    topmost=topmost.get(),
+                    voice_enabled=voice_enabled.get(),
                     input_device=resolve_device(input_choice.get()),
-                    output_device=resolve_device(output_choice.get()))
+                    output_device=resolve_device(output_choice.get()),
+                )
                 saved = save_settings(updated)
             except (GatewayError, OSError, ValueError) as exc:
                 messagebox.showerror("Ajustes", str(exc), parent=window)
@@ -208,20 +264,35 @@ class AliceDesktop:
             self.settings = saved
             self.client = candidate
             self.root.attributes("-topmost", self.settings["topmost"])
-            window.destroy()
-            self.status.set("Comprobando conexión con Alice…")
-            self.refresh_conversations()
+            connection_status.set("Configuración guardada. Comprobando conexión…")
+            test_connection(candidate)
 
-        save_button = tk.Button(frame, text="Guardar conexión y preferencias",
-            command=save, bg="#2ce0e9", fg=BG, relief="flat", padx=16, pady=8)
-        save_button.pack(anchor="e", pady=(18, 0))
+        connection_actions = tk.Frame(frame, bg=BG)
+        connection_actions.pack(fill="x", pady=(8, 4))
+        test_button = tk.Button(
+            connection_actions, text="Probar conexión",
+            command=test_connection, bg="#25354a", fg="#e0eef5",
+            activebackground="#334a63", relief="flat", padx=14, pady=8,
+        )
+        test_button.pack(side="left")
+        save_button = tk.Button(
+            connection_actions, text="Guardar conexión y preferencias",
+            command=save, bg="#2ce0e9", fg=BG, relief="flat", padx=14, pady=8,
+        )
+        save_button.pack(side="right")
+
         self.settings_tooltips = [
+            ToolTip(gateway_entry, "Dirección HTTP o HTTPS del Gateway de Alice en Debian."),
+            ToolTip(api_entry, "Clave Bearer configurada en el Gateway. Solo se conserva en memoria."),
+            ToolTip(test_button, "Comprueba conectividad, API key y almacenamiento persistente."),
+            ToolTip(save_button, "Guarda la URL y preferencias; la API key solo queda en memoria."),
             ToolTip(topmost_control, "Mantiene la ventana de Alice por encima de otras aplicaciones."),
             ToolTip(voice_control, "Activa o desactiva la lectura de respuestas mediante Kokoro en Debian."),
             ToolTip(input_box, "Selecciona el micrófono que Windows usará para pulsar para hablar."),
             ToolTip(output_box, "Selecciona el dispositivo donde se reproducirá la voz de Alice."),
-            ToolTip(save_button, "Guardar estas preferencias en este equipo."),
         ]
+        self.connection_settings_status = connection_status
+        self.connection_settings_test_button = test_button
         window.grab_set()
 
     def update_clock(self):
@@ -491,6 +562,27 @@ class AliceDesktop:
         try:
             while True:
                 event, turn, value = self.events.get_nowait()
+                if event in ("connection_test_ok", "connection_test_error"):
+                    try:
+                        connection_status = getattr(self, "connection_settings_status", None)
+                        if connection_status is not None:
+                            connection_status.set(value)
+                        test_button = getattr(self, "connection_settings_test_button", None)
+                        if test_button is not None and test_button.winfo_exists():
+                            test_button.configure(state="normal")
+                    except tk.TclError:
+                        pass
+                    if event == "connection_test_ok":
+                        self.client = turn
+                        self.status.set("Conexión con Alice correcta")
+                        self.refresh_conversations()
+                        if self.settings.get("conversation_id"):
+                            self.restoring = True
+                            self.send_button.configure(state="disabled")
+                            self.start_restore()
+                    else:
+                        self.status.set("No se pudo conectar con Alice")
+                    continue
                 if event == "conversation_list":
                     self.conversation_items = value
                     self.conversation_list.delete(0, "end")
