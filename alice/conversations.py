@@ -64,6 +64,8 @@ class StoredMessage:
     role: Literal["user", "assistant"]
     content: str
     created_at: datetime
+    request_id: UUID | None = None
+    request_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,10 +449,14 @@ class ConversationStore:
                 raise ConversationNotFound(str(conversation_id))
             cursor = await connection.execute(
                 """
-                SELECT sequence, role, content, created_at
-                FROM alice_chat.messages
-                WHERE conversation_id = %s AND sequence > %s
-                ORDER BY sequence ASC
+                SELECT m.sequence, m.role, m.content, m.created_at,
+                       m.request_id, r.status AS request_status
+                FROM alice_chat.messages AS m
+                LEFT JOIN alice_chat.conversation_requests AS r
+                  ON r.conversation_id = m.conversation_id
+                 AND r.request_id = m.request_id
+                WHERE m.conversation_id = %s AND m.sequence > %s
+                ORDER BY m.sequence ASC
                 LIMIT %s
                 """,
                 (conversation_id, after_sequence, limit + 1),
@@ -465,6 +471,8 @@ class ConversationStore:
                     role=row["role"],
                     content=row["content"],
                     created_at=row["created_at"],
+                    request_id=row["request_id"],
+                    request_status=row["request_status"],
                 )
                 for row in page
             ],

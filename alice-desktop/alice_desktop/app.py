@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from .core_picker import CorePicker
-from .gateway import ConversationMissing, GatewayClient, GatewayError
+from .gateway import ConversationMissing, GatewayClient, GatewayError, PendingTurn
 from .preferences import load_settings, save_settings
 from .shell import build_shell
 from .theme import BG, apply_theme
@@ -138,7 +138,7 @@ class AliceDesktop:
         return "break"
 
     def send(self):
-        if self.busy or self.restoring:
+        if self.busy or self.restoring or self.pending_turn is not None:
             return
         content = self.input.get("1.0", "end-1c").strip()
         if not content:
@@ -200,8 +200,28 @@ class AliceDesktop:
                         for message in value:
                             role = "TÚ" if message["role"] == "user" else "ALICE"
                             self.append_message(role, message["content"])
+                        incomplete = next((
+                            message for message in reversed(value)
+                            if message["role"] == "user"
+                            and message["request_status"] in ("processing", "failed")
+                        ), None)
+                        if incomplete is not None:
+                            self.pending_turn = PendingTurn(
+                                self.conversation_id,
+                                incomplete["request_id"],
+                                "continue",
+                                incomplete["content"],
+                            )
+                            self.retry_button.configure(state="normal")
+                            self.send_button.configure(state="disabled")
+                            self.status.set("Turno pendiente · puedes reintentar")
+                            self.append_message(
+                                "SISTEMA",
+                                "He encontrado un turno sin respuesta confirmada. Puedes reintentar; Alice reutilizará su request_id original.",
+                            )
+                        else:
+                            self.status.set("Historial recuperado")
                         self.restore_notice.set("Historial restaurado desde el Gateway de Alice.")
-                        self.status.set("Historial recuperado")
                     elif event == "restore_missing":
                         self.conversation_action = "create"
                         self.append_message("SISTEMA", value + " Se conservará el UUID y se intentará crear la conversación al enviar.")
@@ -239,7 +259,9 @@ class AliceDesktop:
                     self.status.set("Turno pendiente · puedes reintentar")
                     self.set_core_state("idle")
                     self.retry_button.configure(state="normal")
-                self.send_button.configure(state="normal")
+                self.send_button.configure(
+                    state="disabled" if self.pending_turn is not None else "normal"
+                )
                 self.new_chat_button.configure(state="normal")
         except queue.Empty:
             pass

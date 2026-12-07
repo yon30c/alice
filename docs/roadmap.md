@@ -62,6 +62,7 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Document transcript restoration, first-turn recovery, and remote audio/cancellation API gaps.
 - [ ] Add secure packaging/installation and a Windows launcher.
 - [x] Implement transcript restoration through a paginated GET representation on the existing `/v1/chat/completions` resource; persist the conversation UUID before the first POST.
+- [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
 - [ ] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streaming playback, and cancellation.
 - [ ] Integrate remote push-to-talk and voice playback after the Gateway audio contract exists.
 - [ ] Validate transcript pagination, restoration, first-turn recovery and desktop text chat against the provisioned Gateway.
