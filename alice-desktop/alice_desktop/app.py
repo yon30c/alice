@@ -3,6 +3,7 @@ import queue
 import threading
 import time
 import tkinter as tk
+from datetime import datetime
 from tkinter import messagebox
 
 from .audio import DesktopAudioError, play_pcm, record_wav, split_speech_text
@@ -61,6 +62,8 @@ class AliceDesktop:
         self.root.bind("<Escape>", lambda event: self.stop_audio())
         self.root.after(80, self.poll_events)
         self.root.after(50, self.animate)
+        self.update_clock()
+        self.refresh_conversations()
 
     def append_message(self, role, content):
         self.transcript.configure(state="normal")
@@ -134,6 +137,82 @@ class AliceDesktop:
             fg=BG, relief="flat", padx=16, pady=8,
         ).pack(anchor="e", pady=(18, 0))
         window.grab_set()
+
+    def update_clock(self):
+        """Display the Windows local clock; Gateway timestamps remain UTC."""
+        if self.closed:
+            return
+        self.clock.set(datetime.now().astimezone().strftime("%H:%M"))
+        self.root.after(1000, self.update_clock)
+
+    def toggle_conversations(self):
+        """Show or hide the server-owned conversation drawer."""
+        if self.conversation_sidebar.winfo_manager():
+            self.conversation_sidebar.pack_forget()
+            self.conversations_button.configure(text="☰")
+        else:
+            self.conversation_sidebar.pack(
+                side="left", before=self.stage, fill="y", padx=(0, 12),
+            )
+            self.conversations_button.configure(text="×")
+
+    def refresh_conversations(self):
+        """Fetch the canonical conversation index on a worker thread."""
+        self.conversation_list_status.set("Actualizando…")
+
+        def work():
+            try:
+                items = self.client.list_conversations()
+                self.events.put(("conversation_list", None, items))
+            except GatewayError as exc:
+                self.events.put(("conversation_list_error", None, str(exc)))
+
+        threading.Thread(
+            target=work, name="alice-conversation-index", daemon=True,
+        ).start()
+
+    def select_conversation(self, event=None):
+        selection = self.conversation_list.curselection()
+        if not selection or self.busy or self.restoring:
+            return
+        index = selection[0]
+        if index >= len(self.conversation_items):
+            return
+        item = self.conversation_items[index]
+        target_id = item["conversation_id"]
+        if target_id == self.conversation_id:
+            return
+        if self.pending_turn is not None:
+            if not messagebox.askyesno(
+                "Turno pendiente",
+                "Hay un turno sin respuesta confirmada. Si cambias de conversación, "
+                "no podrás reintentarlo desde esta ventana. ¿Continuar?",
+                parent=self.root,
+            ):
+                return
+        if self.speaking:
+            self.stop_audio()
+        self.pending_turn = None
+        self.retry_button.configure(state="disabled")
+        self.conversation_id = target_id
+        self.conversation_action = "continue"
+        try:
+            self.settings = save_settings(
+                dict(self.settings, conversation_id=target_id),
+            )
+        except (OSError, ValueError):
+            self.append_message(
+                "SISTEMA",
+                "No pude guardar localmente la conversación seleccionada. "
+                "El historial sigue intacto en el Gateway.",
+            )
+        self.transcript.configure(state="normal")
+        self.transcript.delete("1.0", "end")
+        self.transcript.configure(state="disabled")
+        self.restoring = True
+        self.send_button.configure(state="disabled")
+        self.status.set("Recuperando conversación…")
+        self.start_restore()
 
     def start_restore(self):
         """Restore the visible transcript without moving history to the PC."""
@@ -326,6 +405,22 @@ class AliceDesktop:
         try:
             while True:
                 event, turn, value = self.events.get_nowait()
+                if event == "conversation_list":
+                    self.conversation_items = value
+                    self.conversation_list.delete(0, "end")
+                    for item in value:
+                        title = " ".join(item["title"].split())
+                        if len(title) > 27:
+                            title = title[:26] + "…"
+                        self.conversation_list.insert("end", title or "Conversación")
+                    self.conversation_list_status.set(
+                        f"{len(value)} conversaciones" if value else "Aún no hay conversaciones"
+                    )
+                    continue
+                if event == "conversation_list_error":
+                    self.conversation_list_status.set("No se pudo cargar la lista")
+                    self.status.set(value)
+                    continue
                 if event in ("restored", "restore_missing", "restore_error"):
                     self.restoring = False
                     if event == "restored":
@@ -414,6 +509,7 @@ class AliceDesktop:
                     else:
                         self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
+                    self.refresh_conversations()
                     continue
                 if self.pending_turn is not turn:
                     continue
@@ -473,6 +569,7 @@ class AliceDesktop:
         self.conversation_id = self.client.new_conversation_id()
         self.conversation_action = "create"
         self.pending_turn = None
+        self.conversation_list.selection_clear(0, "end")
         self.retry_button.configure(state="disabled")
         try:
             self.settings = save_settings(
