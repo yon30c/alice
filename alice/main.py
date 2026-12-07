@@ -20,6 +20,8 @@ os.environ["MEM0_TELEMETRY"] = "false"
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
+
+from alice.audio import router as audio_router, shutdown_audio_runtime
 from mem0 import AsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
@@ -411,6 +413,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if _memory is not None:
             _memory.close()
             _memory = None
+        shutdown_audio_runtime()
 
 
 app = FastAPI(
@@ -442,6 +445,8 @@ def require_api_key(authorization: str | None = Header(default=None)) -> None:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+
+app.include_router(audio_router, dependencies=[Depends(require_api_key)])
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
