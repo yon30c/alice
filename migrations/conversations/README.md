@@ -56,17 +56,17 @@ The generated search vector uses PostgreSQL's `simple` text configuration to avo
 
 ## Connection configuration (future application setting)
 
-The planned application setting is `ALICE_CONVERSATIONS_DATABASE_URL`, pointing to the existing local PostgreSQL service and the `alice_conversations` database. It must be stored only in the private server environment file, never committed. The current application does not yet read this setting.
+The application setting is `ALICE_CONVERSATIONS_DATABASE_URL`, pointing to the existing local PostgreSQL service and the `alice_conversations` database. It is optional: when unset or unavailable, legacy stateless chat remains available and persistent requests return HTTP 503. Store it only in the private server environment file, never commit it. The application opens a bounded async pool at startup and closes it at shutdown; it does not provision the database or run migrations.
 
 ## Operational requirements before activation
 
 - Verify the database, role, schema, grants, and connection from the Alice service account.
 - Include `alice_conversations` in PostgreSQL backup and restore procedures independently of Mem0.
 - Test restore of transcripts, request state, summaries, and pending summary jobs.
-- Ensure the app uses a bounded connection pool and closes it at shutdown.
-- Implement sequence allocation under a row lock on the conversation record.
+- The app uses a bounded async connection pool and closes it at shutdown.
+- Sequence allocation and turn claims use a row lock on the conversation record.
 - Implement request claiming/retry under a transaction and lease token; do not hold a database transaction open while waiting for Ollama inference.
-- Commit the final assistant message and request completion atomically.
+- The final assistant message and request completion are committed atomically.
 - Do not mark a summary job complete until the summary row and job state are committed together.
 - Do not deploy or apply this migration until the user reviews the target host's existing PostgreSQL state.
 
