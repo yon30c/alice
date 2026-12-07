@@ -35,8 +35,9 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Define explicit create/continue request semantics and idempotent turn request IDs.
 - [x] Define no automatic inactivity closure and controlled cross-conversation retrieval.
 - [x] Select a separate PostgreSQL conversation database and least-privilege application role as the design.
+- [x] Draft migration 001 for conversations, requests/idempotency, messages, summaries, and summary jobs.
 - [ ] Inspect actual deployed Open WebUI request IDs, chat IDs, payload and retry behavior.
-- [ ] Finalize exact database schema, migrations, indexes and transaction state machine.
+- [ ] Review and finalize migration 001, indexes, and transaction state machine.
 - [ ] Provision `alice_conversations` and `alice_chat_app` on Debian after reviewing grants and backups.
 - [ ] Implement persistent conversation storage while preserving legacy stateless requests.
 - [ ] Implement context assembly and incremental summary generation.
