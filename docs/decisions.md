@@ -32,11 +32,11 @@
 
 ## ADR-005 — Local SQLite history
 
-**Decision:** keep Mem0's change history in a local SQLite file at `/srv/alice/mem0/history.db`.
+**Decision:** keep Mem0's operation/history records in a local SQLite file at `/srv/alice/mem0/history.db`.
 
 **Reason:** it is part of Mem0 OSS and does not justify a second storage abstraction.
 
-**Constraint:** include it in backups; it contains change history and stored conversation messages.
+**Constraint:** this file is not Alice's canonical conversation transcript store. Protect it as private Mem0 data and include it in backups.
 
 ## ADR-006 — Memory autonomy boundary
 
@@ -57,3 +57,22 @@
 **Decision:** the user performs tests and host-level validation on Debian. Repository changes are not described as tested until actual output is supplied.
 
 **Reason:** the target server is the source of truth for runtime compatibility and persistence.
+
+## ADR-009 — Alice-owned conversation context (design direction)
+
+**Status:** design direction documented; implementation and several contract details remain pending.
+
+**Decision direction:** Alice will own canonical conversation transcripts and progressive summaries independently of Open WebUI. Open WebUI and the planned `alice-desktop` client will use the existing authenticated `POST /v1/chat/completions` endpoint.
+
+**Principles:**
+- Keep full original messages persistent and immutable; summaries are versioned derivatives, not replacements.
+- Keep conversation transcripts and summaries separate from Mem0 personal memories.
+- Trigger incremental summaries by context/token threshold, not by a fixed message count or every turn.
+- Preserve a tunable window of recent complete turns. An initial 4,000–6,000-token target is provisional and requires measurement with the selected local model and RTX 3060.
+- Track summary version and `covers_through_sequence`; make updates idempotent and concurrency-safe.
+- Initially retrieve older exact transcript details with PostgreSQL full-text search. Defer semantic transcript indexing until demonstrated necessary.
+- Keep persistent data on disk/database. VRAM and model KV cache are inference optimizations, not durable memory.
+
+**Still undecided:** create-versus-continue semantics for `conversation_id`, Open WebUI identifier/deduplication adaptation, cross-conversation retrieval policy, inactivity lifecycle, and PostgreSQL database/schema/role isolation. These must be resolved before implementing the conversation API and schema.
+
+**Reference:** [Conversation history and progressive context](conversation-context.md).
