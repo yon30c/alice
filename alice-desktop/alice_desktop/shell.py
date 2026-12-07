@@ -48,10 +48,11 @@ def build_shell(app):
     ).pack(side="left", padx=22)
 
     app.clock = tk.StringVar(value="--:--")
-    tk.Label(
+    app.clock_label = tk.Label(
         header, textvariable=app.clock, bg=BG, fg=ACCENT,
         font=("Segoe UI", 10, "bold"),
-    ).pack(side="right", padx=(14, 2))
+    )
+    app.clock_label.pack(side="right", padx=(14, 2))
     app.core_button = tk.Button(
         header, text="Núcleo", command=app.open_core_picker,
         bg=PANEL, fg=TEXT, activebackground="#23334a",
@@ -201,7 +202,7 @@ def build_shell(app):
         ToolTip(app.menu_button, "Acciones y navegación de Alice Desktop."),
         ToolTip(app.settings_button, "Preferencias de ventana y audio."),
         ToolTip(app.core_button, "Cambiar la apariencia del núcleo animado."),
-        ToolTip(app.clock_label if hasattr(app, "clock_label") else header.winfo_children()[-1], "Hora local de este equipo."),
+        ToolTip(app.clock_label, "Hora local de este equipo."),
         ToolTip(app.refresh_conversations_button, "Actualizar la lista desde el Gateway."),
         ToolTip(app.new_chat_button, "Crear una conversación nueva en el Gateway."),
         ToolTip(app.retry_button, "Reintentar el último turno conservando su request_id."),
