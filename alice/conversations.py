@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -553,10 +553,11 @@ class ConversationStore:
         conversation_id: UUID,
         *,
         after_sequence: int = 0,
+        limit: int = 500,
     ) -> list[StoredMessage]:
-        """Read the immutable transcript delta after a summary coverage point."""
-        if after_sequence < 0:
-            raise ValueError("after_sequence cannot be negative.")
+        """Read a bounded immutable transcript delta after a summary coverage point."""
+        if after_sequence < 0 or not 1 <= limit <= 5000:
+            raise ValueError("Invalid transcript delta range.")
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
@@ -564,8 +565,9 @@ class ConversationStore:
                 FROM alice_chat.messages
                 WHERE conversation_id = %s AND sequence > %s
                 ORDER BY sequence ASC
+                LIMIT %s
                 """,
-                (conversation_id, after_sequence),
+                (conversation_id, after_sequence, limit),
             )
             rows = await cursor.fetchall()
         return [
@@ -703,7 +705,10 @@ class ConversationStore:
                 """
                 SELECT id
                 FROM alice_chat.summary_jobs
-                WHERE status IN ('pending', 'failed')
+                WHERE status = 'pending'
+                   OR (status = 'failed' AND error_code NOT IN (
+                       'stale_summary_base', 'invalid_summary_range'
+                   ))
                    OR (status = 'running' AND lease_expires_at <= now())
                 ORDER BY created_at ASC
                 LIMIT %s
