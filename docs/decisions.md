@@ -48,7 +48,7 @@
 
 ## ADR-007 — Telemetry and model downloads
 
-**Decision:** Mem0 telemetry is permanently disabled with `MEM0_TELEMETRY=false` before importing Mem0. The embedding model must be present locally before initialization.
+**Decision:** Mem0 telemetry is permanently disabled with `MEM0_TELEMETRY=false`. The embedding model must be present locally before initialization.
 
 **Reason:** keep memory processing local and prevent implicit external model downloads.
 
@@ -58,11 +58,11 @@
 
 **Reason:** the target server is the source of truth for runtime compatibility and persistence.
 
-## ADR-009 — Alice-owned conversation context (design direction)
+## ADR-009 — Alice-owned conversation context
 
-**Status:** design direction documented; implementation and several contract details remain pending.
+**Status:** design direction; implementation not started.
 
-**Decision direction:** Alice will own canonical conversation transcripts and progressive summaries independently of Open WebUI. Open WebUI and the planned `alice-desktop` client will use the existing authenticated `POST /v1/chat/completions` endpoint.
+**Decision:** Alice will own canonical conversation transcripts and progressive summaries independently of Open WebUI. Open WebUI and the planned `alice-desktop` client will use the existing authenticated `POST /v1/chat/completions` endpoint.
 
 **Principles:**
 - Keep full original messages persistent and immutable; summaries are versioned derivatives, not replacements.
@@ -73,6 +73,43 @@
 - Initially retrieve older exact transcript details with PostgreSQL full-text search. Defer semantic transcript indexing until demonstrated necessary.
 - Keep persistent data on disk/database. VRAM and model KV cache are inference optimizations, not durable memory.
 
-**Still undecided:** create-versus-continue semantics for `conversation_id`, Open WebUI identifier/deduplication adaptation, cross-conversation retrieval policy, inactivity lifecycle, and PostgreSQL database/schema/role isolation. These must be resolved before implementing the conversation API and schema.
+## ADR-010 — Persistent conversation request semantics
+
+**Status:** selected design contract; implementation and Open WebUI adaptation pending.
+
+**Decision:** retain `POST /v1/chat/completions` and use three explicit fields for persistent requests: UUID `conversation_id`, `conversation_action` (`create` or `continue`), and UUID `request_id` for idempotent user-turn retries.
+
+**Behavior:**
+- Requests with none of these fields retain the legacy stateless path.
+- Persistent requests must supply all three fields and exactly one new user message.
+- `create` requires an unused ID and returns conflict on collision.
+- `continue` requires an existing conversation and returns not found otherwise.
+- Same request ID and same payload returns the prior result without duplicate insertion; same ID with a different payload returns conflict.
+- Partial persistent metadata is rejected. The server never guesses create/continue intent or silently attaches to another conversation.
+
+**Reason:** explicit state transitions and idempotency prevent accidental session creation, cross-session attachment, and duplicate messages on retries.
+
+**Constraint:** inspect the deployed Open WebUI payload and identifiers before implementing its adapter. Do not assume `chat_id` or message IDs map directly to this contract.
+
+## ADR-011 — Conversation storage isolation
+
+**Status:** selected design direction; provisioning and grants not implemented.
+
+**Decision:** use the existing PostgreSQL server but a separate `alice_conversations` database and non-superuser `alice_chat_app` role for transcripts, request idempotency, and summaries. Keep Mem0 in its existing database and role.
+
+**Reason:** separate privilege, migration, backup, and restore boundaries without adding another database server.
+
+**Constraints:** no cluster-wide privileges; no automatic database creation or destructive schema migration at application startup. Do not add pgvector to the conversation database until semantic transcript retrieval is justified.
+
+## ADR-012 — Cross-conversation retrieval and inactivity
+
+**Status:** selected behavior; implementation pending.
+
+**Decision:**
+- Do not automatically close, delete, or summarize conversations solely because of inactivity. Resume the same conversation from its saved summary and relevant recent turns.
+- Permit controlled transcript search across the owner's conversations when the user explicitly references another discussion/project/decision or prior cross-session context is clearly needed.
+- Do not inject all past conversations into every prompt. Include source conversation/date and retrieve original excerpts as evidence.
+
+**Reason:** preserve continuity without polluting every request with unrelated history or silently losing old sessions.
 
 **Reference:** [Conversation history and progressive context](conversation-context.md).
