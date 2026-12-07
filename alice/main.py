@@ -466,7 +466,7 @@ def _persistent_prompt(
         if user.role != "user" or assistant.role != "assistant":
             index -= 1
             continue
-        turn = f"user: {user.content}\\nassistant: {assistant.content}"
+        turn = f"user: {user.content}\nassistant: {assistant.content}"
         turn_tokens = estimate_tokens(turn) + 8
         if selected and estimated_tokens + turn_tokens > SUMMARY_RECENT_TOKENS:
             break
@@ -477,16 +477,16 @@ def _persistent_prompt(
     sections: list[str] = []
     if summary_content:
         sections.append(
-            "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\\n"
+            "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\n"
             + summary_content
         )
     if selected:
-        sections.append("RECENT COMPLETE TURNS:\\n" + "\\n".join(selected))
+        sections.append("RECENT COMPLETE TURNS:\n" + "\n".join(selected))
     if pending_user is not None:
-        sections.append("CURRENT USER MESSAGE:\\n" + pending_user.content)
+        sections.append("CURRENT USER MESSAGE:\n" + pending_user.content)
     if not sections:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
-    prompt = "\\n\\n".join(sections)
+    prompt = "\n\n".join(sections)
     if len(prompt) > 48000:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
     return prompt
