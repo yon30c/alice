@@ -65,6 +65,9 @@ class AliceDesktop:
         self.root.after(50, self.animate)
         self.update_clock()
         self.refresh_conversations()
+        if len(self.client.api_key) < 32:
+            self.status.set("Configura URL y API key en Ajustes")
+            self.root.after(250, self.open_settings)
 
     def append_message(self, role, content):
         self.transcript.configure(state="normal")
@@ -188,25 +191,29 @@ class AliceDesktop:
             return device_by_label.get(choice)
 
         def save():
-            updated = dict(
-                self.settings,
-                topmost=topmost.get(),
-                voice_enabled=voice_enabled.get(),
-                input_device=resolve_device(input_choice.get()),
-                output_device=resolve_device(output_choice.get()),
-            )
+            secret = api_key.get().strip() or self.client.api_key
+            if len(secret) < 32:
+                messagebox.showerror("Conexión", "Introduce una API key válida de al menos 32 caracteres.", parent=window)
+                return
             try:
-                self.settings = save_settings(updated)
-            except (OSError, ValueError) as exc:
+                candidate = GatewayClient(base_url=gateway_url.get().strip(), api_key=secret)
+                updated = dict(self.settings, gateway_url=candidate.base_url,
+                    topmost=topmost.get(), voice_enabled=voice_enabled.get(),
+                    input_device=resolve_device(input_choice.get()),
+                    output_device=resolve_device(output_choice.get()))
+                saved = save_settings(updated)
+            except (GatewayError, OSError, ValueError) as exc:
                 messagebox.showerror("Ajustes", str(exc), parent=window)
                 return
+            self.settings = saved
+            self.client = candidate
             self.root.attributes("-topmost", self.settings["topmost"])
             window.destroy()
+            self.status.set("Comprobando conexión con Alice…")
+            self.refresh_conversations()
 
-        save_button = tk.Button(
-            frame, text="Guardar", command=save, bg="#2ce0e9",
-            fg=BG, relief="flat", padx=16, pady=8,
-        )
+        save_button = tk.Button(frame, text="Guardar conexión y preferencias",
+            command=save, bg="#2ce0e9", fg=BG, relief="flat", padx=16, pady=8)
         save_button.pack(anchor="e", pady=(18, 0))
         self.settings_tooltips = [
             ToolTip(topmost_control, "Mantiene la ventana de Alice por encima de otras aplicaciones."),
