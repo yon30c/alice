@@ -13,15 +13,16 @@ Cliente de escritorio Tkinter para Alice. La aplicación conserva la presentaci�
 
 ## Ejecutar desde el repositorio
 
-Desde la raíz del repositorio:
+Desde la raíz del repositorio, en PowerShell:
 
 ```powershell
+$env:PYTHONPATH = "$PWD\alice-desktop"
 $env:ALICE_GATEWAY_URL = "http://10.0.0.81:8000"
 $env:ALICE_API_KEY = "<token>"
-py -m alice_desktop.app
+py -m alice_desktop
 ```
 
-Añade `alice-desktop` al `PYTHONPATH` o instala el paquete cuando se incorpore el empaquetado.
+Todavía no hay instalador ni ejecutable empaquetado; eso queda para una fase posterior.
 
 ## Responsabilidades
 
