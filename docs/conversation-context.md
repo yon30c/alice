@@ -150,7 +150,7 @@ Stable personality instructions and carefully selected priority memories may be 
 
 ## Proposed data model
 
-The initial relational model is drafted in [migration 001](../migrations/conversations/001_initial_schema.sql), with operator instructions in [the migration README](../migrations/README.md). It includes:
+The initial relational model is drafted in [migration 001](../migrations/conversations/001_initial_schema.sql), with operator instructions in [the migration README](../migrations/conversations/README.md). It includes:
 
 - `conversations`: UUID primary key, client/source, optional title, status, created/updated timestamps, and current summary version reference.
 - `messages`: immutable message rows with conversation ID, monotonic sequence, role, content, timestamp, and turn/request ID.
