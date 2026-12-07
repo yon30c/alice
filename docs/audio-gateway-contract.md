@@ -1,6 +1,6 @@
 # Alice Gateway audio contract
 
-Status: contract proposal documented in the repository. No audio endpoint or voice runtime is implemented or deployed yet.
+Status: the contract and repository-side Gateway endpoints are implemented. Neither endpoint has been tested or deployed on Debian; lockfile regeneration, local model provisioning, and GPU validation remain pending.
 
 ## Goals and boundaries
 
@@ -11,7 +11,7 @@ Status: contract proposal documented in the repository. No audio endpoint or voi
 - The canonical transcript stores recognized text and Alice's text answer. Raw microphone audio and generated PCM are transient and are not stored in the conversation database.
 - All endpoints require the existing Bearer `ALICE_API_KEY`; they must not expose model paths, host paths, internal errors, or credentials.
 
-This document defines an API contract, not an implementation claim. The server still needs dependency, model, resource-limit, deployment, and runtime validation work.
+The route implementation lives in `alice/audio.py` and is mounted by `alice/main.py` behind Bearer authentication. The repository implementation does not establish runtime readiness: dependency locking, local model provisioning, CUDA library resolution, and host validation are still required.
 
 ## Transport choice
 
