@@ -30,6 +30,7 @@ if ([string]::IsNullOrWhiteSpace($Gateway)) {
 $env:ALICE_GATEWAY_URL = $Gateway.Trim()
 
 $CreatedSecret = $false
+$SecureKey = $null
 $PushedLocation = $false
 $Bstr = [IntPtr]::Zero
 try {
@@ -61,6 +62,9 @@ catch {
 finally {
     if ($Bstr -ne [IntPtr]::Zero) {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Bstr)
+    }
+    if ($null -ne $SecureKey) {
+        $SecureKey.Dispose()
     }
     if ($CreatedSecret) {
         Remove-Item Env:ALICE_API_KEY -ErrorAction SilentlyContinue
