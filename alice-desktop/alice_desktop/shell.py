@@ -204,6 +204,8 @@ def build_shell(app):
         ToolTip(app.core_button, "Cambiar la apariencia del núcleo animado."),
         ToolTip(app.clock_label, "Hora local de este equipo."),
         ToolTip(app.refresh_conversations_button, "Actualizar la lista desde el Gateway."),
+        ToolTip(app.conversation_list, "Selecciona una conversación para recuperar su historial desde Alice."),
+        ToolTip(app.input, "Escribe aquí. Ctrl+Enter envía el mensaje."),
         ToolTip(app.new_chat_button, "Crear una conversación nueva en el Gateway."),
         ToolTip(app.retry_button, "Reintentar el último turno conservando su request_id."),
         ToolTip(app.send_button, "Enviar el mensaje a Alice (Ctrl+Enter)."),
