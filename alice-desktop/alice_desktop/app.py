@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
+from .audio import DesktopAudioError, play_pcm, record_wav
 from .core_picker import CorePicker
 from .gateway import ConversationMissing, GatewayClient, GatewayError, PendingTurn
 from .preferences import load_settings, save_settings
@@ -35,6 +36,10 @@ class AliceDesktop:
         self.events = queue.Queue()
         self.started = time.monotonic()
         self.core_picker = None
+        self.record_stop = None
+        self.recording = False
+        self.speech_stop = None
+        self.speaking = False
 
         build_shell(self)
         self.root.attributes("-topmost", self.settings.get("topmost", False))
@@ -103,9 +108,15 @@ class AliceDesktop:
             variable=topmost, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
             activebackground=BG,
         ).pack(anchor="w", pady=8)
+        voice_enabled = tk.BooleanVar(value=self.settings.get("voice_enabled", True))
+        tk.Checkbutton(
+            frame, text="Leer las respuestas de Alice en voz alta",
+            variable=voice_enabled, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
+            activebackground=BG,
+        ).pack(anchor="w", pady=8)
 
         def save():
-            updated = dict(self.settings, topmost=topmost.get())
+            updated = dict(self.settings, topmost=topmost.get(), voice_enabled=voice_enabled.get())
             try:
                 self.settings = save_settings(updated)
             except (OSError, ValueError) as exc:
@@ -132,6 +143,73 @@ class AliceDesktop:
             except GatewayError as exc:
                 self.events.put(("restore_error", None, str(exc)))
         threading.Thread(target=work, name="alice-transcript-restore", daemon=True).start()
+
+    def ptt_press(self, event=None):
+        if self.busy or self.restoring or self.recording or self.pending_turn is not None:
+            return "break"
+        self.stop_audio()
+        self.record_stop = threading.Event()
+        self.recording = True
+        self.mic_button.configure(text="Escuchando…", bg="#285b62")
+        self.status.set("Escuchando · suelta para transcribir")
+        self.set_core_state("listening")
+        stop_event = self.record_stop
+
+        def work():
+            try:
+                wav_bytes = record_wav(stop_event)
+                if stop_event.is_set() and wav_bytes:
+                    self.events.put(("transcribing", None, None))
+                    transcript = self.client.transcribe_audio(wav_bytes)
+                    if not transcript:
+                        raise DesktopAudioError("No pude reconocer palabras. Intenta otra vez.")
+                    self.events.put(("transcribed", None, transcript))
+                else:
+                    raise DesktopAudioError("La grabación no contiene audio.")
+            except (DesktopAudioError, GatewayError) as exc:
+                self.events.put(("audio_error", None, str(exc)))
+            except Exception:
+                self.events.put(("audio_error", None, "No pude completar la captura o el reconocimiento de voz."))
+        threading.Thread(target=work, name="alice-push-to-talk", daemon=True).start()
+        return "break"
+
+    def ptt_release(self, event=None):
+        if self.recording and self.record_stop is not None:
+            self.record_stop.set()
+            self.mic_button.configure(text="Procesando voz…", bg="#25354a")
+            self.status.set("Enviando grabación al Gateway…")
+        return "break"
+
+    def stop_audio(self):
+        if self.speech_stop is not None:
+            self.speech_stop.set()
+        if self.record_stop is not None:
+            self.record_stop.set()
+        if self.speaking:
+            self.status.set("Deteniendo reproducción…")
+            self.stop_audio_button.configure(state="disabled")
+        return "break"
+
+    def start_speech(self, text):
+        if not self.settings.get("voice_enabled", True) or not text.strip():
+            return
+        self.stop_audio()
+        stop_event = threading.Event()
+        self.speech_stop = stop_event
+        self.speaking = True
+        self.stop_audio_button.configure(state="normal")
+        self.status.set("Alice está hablando…")
+        self.set_core_state("speaking")
+
+        def work():
+            try:
+                play_pcm(self.client.stream_speech(text[:4000], stop_event), stop_event)
+                self.events.put(("speech_stopped" if stop_event.is_set() else "speech_done", None, None))
+            except (DesktopAudioError, GatewayError) as exc:
+                self.events.put(("speech_error", None, str(exc)))
+            except Exception:
+                self.events.put(("speech_error", None, "No pude reproducir la respuesta de Alice."))
+        threading.Thread(target=work, name="alice-kokoro-playback", daemon=True).start()
 
     def send_event(self, event=None):
         self.send()
@@ -235,6 +313,42 @@ class AliceDesktop:
                         state="disabled" if self.pending_turn is not None else "normal"
                     )
                     continue
+                if event == "transcribing":
+                    self.status.set("Reconociendo voz en Debian…")
+                    self.set_core_state("thinking")
+                    continue
+                if event == "transcribed":
+                    self.recording = False
+                    self.record_stop = None
+                    self.mic_button.configure(text="◉ Mantener para hablar", bg="#25354a")
+                    self.input.delete("1.0", "end")
+                    self.input.insert("1.0", value)
+                    self.input.focus_set()
+                    self.append_message("SISTEMA", "Transcripción recibida. Revísala, corrígela si hace falta y pulsa Enviar.")
+                    self.status.set("Transcripción lista para confirmar")
+                    self.set_core_state("idle")
+                    continue
+                if event == "audio_error":
+                    self.recording = False
+                    self.record_stop = None
+                    self.mic_button.configure(text="◉ Mantener para hablar", bg="#25354a")
+                    self.append_message("SISTEMA", value)
+                    self.status.set("Audio no disponible")
+                    self.set_core_state("idle")
+                    continue
+                if event in ("speech_done", "speech_stopped", "speech_error"):
+                    self.speaking = False
+                    self.speech_stop = None
+                    self.stop_audio_button.configure(state="disabled")
+                    if event == "speech_error":
+                        self.append_message("SISTEMA", value)
+                        self.status.set("Respuesta disponible en el chat · audio fallido")
+                    elif event == "speech_stopped":
+                        self.status.set("Reproducción detenida")
+                    else:
+                        self.status.set("Respuesta recibida")
+                    self.set_core_state("idle")
+                    continue
                 if self.pending_turn is not turn:
                     continue
                 self.busy = False
@@ -256,6 +370,7 @@ class AliceDesktop:
                     self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
                     self.retry_button.configure(state="disabled")
+                    self.start_speech(value)
                 else:
                     self.append_message("SISTEMA", value)
                     self.status.set("Turno pendiente · puedes reintentar")
@@ -316,6 +431,7 @@ class AliceDesktop:
             parent=self.root,
         ):
             return
+        self.stop_audio()
         self.closed = True
         self.root.destroy()
 
