@@ -2,7 +2,7 @@
 
 ## Status
 
-**Design proposal — implementation not started.**
+**Design and initial DDL drafted — application integration not started.**
 
 This document records the conversation-context direction agreed in project discussion. It is not evidence that the API, database schema, Open WebUI integration, or runtime behavior has been implemented or validated.
 
@@ -150,7 +150,7 @@ Stable personality instructions and carefully selected priority memories may be 
 
 ## Proposed data model
 
-The initial relational model should include:
+The initial relational model is drafted in [migration 001](../migrations/conversations/001_initial_schema.sql), with operator instructions in [the migration README](../migrations/README.md). It includes:
 
 - `conversations`: UUID primary key, client/source, optional title, status, created/updated timestamps, and current summary version reference.
 - `messages`: immutable message rows with conversation ID, monotonic sequence, role, content, timestamp, and turn/request ID.
