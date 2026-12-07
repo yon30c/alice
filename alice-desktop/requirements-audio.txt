@@ -1,0 +1,2 @@
+# Optional Windows microphone capture and PCM playback for Alice Desktop.
+sounddevice>=0.5.1,<1
