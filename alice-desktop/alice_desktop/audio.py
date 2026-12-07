@@ -92,7 +92,7 @@ def play_pcm(chunks, stop_event: threading.Event) -> None:
                     stream.write(data[offset:min(offset + 4096, usable)])
                 pending = data[usable:]
             if pending and not stop_event.is_set():
-                stream.write(pending)
+                raise DesktopAudioError("La transmisión terminó con una muestra PCM incompleta.")
     except DesktopAudioError:
         raise
     except Exception:
