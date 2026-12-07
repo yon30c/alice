@@ -135,6 +135,8 @@ class GatewayClient:
                     raise ValueError
                 if has_more and (not page or next_sequence <= after_sequence):
                     raise ValueError
+                if page and next_sequence != page[-1]["sequence"]:
+                    raise ValueError
                 if len(messages) > 50000:
                     raise GatewayError("El historial supera el límite de seguridad de 50.000 mensajes para restaurarlo de una vez.")
             except (KeyError, TypeError, ValueError):

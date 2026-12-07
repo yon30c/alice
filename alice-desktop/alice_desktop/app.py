@@ -150,8 +150,8 @@ class AliceDesktop:
             self.pending_turn = self.client.prepare_turn(
                 self.conversation_id, self.conversation_action, content,
             )
-        except GatewayError as exc:
-            self.append_message("SISTEMA", str(exc))
+        except (GatewayError, OSError, ValueError) as exc:
+            self.append_message("SISTEMA", f"No pude preparar el envío de forma segura: {exc}")
             return
         self.input.delete("1.0", "end")
         self.append_message("TÚ", content)
@@ -231,7 +231,9 @@ class AliceDesktop:
                         self.append_message("SISTEMA", value)
                         self.restore_notice.set("No se pudo recuperar el historial; la conversación sigue seleccionada.")
                         self.status.set("Historial no disponible")
-                    self.send_button.configure(state="normal")
+                    self.send_button.configure(
+                        state="disabled" if self.pending_turn is not None else "normal"
+                    )
                     continue
                 if self.pending_turn is not turn:
                     continue
