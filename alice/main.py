@@ -849,6 +849,21 @@ async def _persistent_completion(
 
 
 @app.get(
+    "/v1/conversations",
+    dependencies=[Depends(require_api_key)],
+)
+async def list_conversations(limit: int = 100) -> dict[str, object]:
+    """List recent non-empty canonical conversations for trusted clients."""
+    if not 1 <= limit <= 200:
+        raise HTTPException(status_code=422, detail="Invalid conversation list limit.")
+    try:
+        items = await _require_conversation_store().list_conversations(limit=limit)
+    except ConversationStoreError as error:
+        raise _persistent_error(error) from error
+    return {"object": "list", "data": items}
+
+
+@app.get(
     "/v1/chat/completions",
     dependencies=[Depends(require_api_key)],
 )
