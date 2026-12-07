@@ -191,6 +191,115 @@ class GatewayClient:
             raise GatewayError("Alice devolvió una respuesta vacía.")
         return content.strip()
 
+    def transcribe_audio(self, wav_bytes: bytes) -> str:
+        """Upload an ephemeral WAV recording to the authenticated Debian STT endpoint."""
+        if len(self.api_key) < 32:
+            raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
+        if not wav_bytes or len(wav_bytes) > 10 * 1024 * 1024:
+            raise GatewayError("La grabación está vacía o supera el límite de 10 MiB.")
+        boundary = "----AliceDesktop" + uuid.uuid4().hex
+        body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="language"\r\n\r\n'
+            "es\r\n"
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="recording.wav"\r\n'
+            "Content-Type: audio/wav\r\n\r\n"
+        ).encode("ascii") + wav_bytes + f"\r\n--{boundary}--\r\n".encode("ascii")
+        request = Request(
+            self.base_url + "/v1/audio/transcriptions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with self._opener.open(request, timeout=120.0) as response:
+                data = json.loads(response.read(1_000_000).decode("utf-8"))
+        except HTTPError as error:
+            detail = self._read_error(error)
+            if error.code == 401:
+                raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
+            if error.code == 429:
+                raise GatewayError("El procesador de voz está ocupado. Espera un momento y vuelve a intentarlo.") from None
+            if error.code == 503:
+                raise GatewayError("El reconocimiento de voz no está disponible en la GPU de Debian.") from None
+            raise GatewayError(f"El reconocimiento devolvió HTTP {error.code}. {detail}") from None
+        except (TimeoutError, socket.timeout):
+            raise GatewayError("El reconocimiento de voz agotó el tiempo de espera.") from None
+        except URLError:
+            raise GatewayError("No pude conectar con el servicio de voz de Alice.") from None
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise GatewayError("No pude interpretar la respuesta del reconocimiento de voz.") from None
+        text = data.get("text") if isinstance(data, dict) else None
+        if not isinstance(text, str):
+            raise GatewayError("El servicio de voz devolvió una transcripción con formato inesperado.")
+        return text.strip()
+
+    def stream_speech(self, text: str, stop_event):
+        """Yield Kokoro PCM16LE chunks; closing this generator closes the HTTP stream."""
+        if len(self.api_key) < 32:
+            raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
+        if not text.strip() or len(text) > 4000:
+            raise GatewayError("El texto para sintetizar está vacío o supera los 4.000 caracteres.")
+        payload = json.dumps({"input": text}, ensure_ascii=False).encode("utf-8")
+        request = Request(
+            self.base_url + "/v1/audio/speech",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/octet-stream",
+            },
+            method="POST",
+        )
+        response = None
+        try:
+            try:
+                response = self._opener.open(request, timeout=self.timeout)
+            except HTTPError as error:
+                detail = self._read_error(error)
+                if error.code == 401:
+                    raise GatewayError("Alice rechazó la autenticación. Revisa ALICE_API_KEY.") from None
+                if error.code == 429:
+                    raise GatewayError("La GPU de voz está ocupada. Espera un momento.") from None
+                if error.code == 503:
+                    raise GatewayError("Kokoro no está disponible en la GPU de Debian.") from None
+                raise GatewayError(f"La síntesis devolvió HTTP {error.code}. {detail}") from None
+            if (response.headers.get("X-Audio-Encoding") != "pcm_s16le"
+                    or response.headers.get("X-Audio-Sample-Rate") != "24000"
+                    or response.headers.get("X-Audio-Channels") != "1"):
+                raise GatewayError("Alice devolvió un formato de audio incompatible.")
+            # urllib has no public per-read timeout setter. A short socket timeout
+            # lets the worker observe the stop event between streamed PCM chunks.
+            try:
+                response.fp.raw._sock.settimeout(0.5)
+            except (AttributeError, OSError):
+                pass
+            while not stop_event.is_set():
+                try:
+                    chunk = response.read(8192)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    break
+                yield chunk
+        except (TimeoutError, socket.timeout):
+            if not stop_event.is_set():
+                raise GatewayError("La síntesis de voz agotó el tiempo de espera.") from None
+        except URLError:
+            if not stop_event.is_set():
+                raise GatewayError("Se perdió la conexión con la síntesis de Alice.") from None
+        except OSError:
+            if not stop_event.is_set():
+                raise GatewayError("Se interrumpió la transmisión de audio de Alice.") from None
+        finally:
+            if response is not None:
+                response.close()
+
     @staticmethod
     def _read_error(error: HTTPError) -> str:
         try:
