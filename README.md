@@ -1,6 +1,6 @@
 # Alice
 
-Alice is a local-first personal assistant running on the user's own Debian infrastructure. It uses the existing Open WebUI interface, FastAPI, PydanticAI and local Ollama models.
+Alice is a local-first personal assistant running on the user's own Debian infrastructure. It exposes an OpenAI-compatible FastAPI Gateway backed by PydanticAI and local Ollama models. Open WebUI remains an existing client; a native Windows desktop client (`alice-desktop`) is being adapted from the Bender prototype.
 
 The project favors simple integrations with mature components over custom infrastructure.
 
@@ -8,7 +8,7 @@ The project favors simple integrations with mature components over custom infras
 
 | Concern | Choice |
 |---|---|
-| User interface | Existing Open WebUI |
+| User interface | Existing Open WebUI; planned native `alice-desktop` client |
 | API | FastAPI |
 | Agent/tool integration | PydanticAI |
 | Local inference | Existing Ollama service |
@@ -37,11 +37,11 @@ Memory is integrated directly into Alice through one shared `AsyncMemory` instan
 
 The current model configuration is provisional until the user performs the planned model comparisons on Debian. Do not download, remove or replace models as part of repository work.
 
-## Conversation context — design in progress
+## Conversation context
 
-Alice is intended to own the canonical conversation history and progressive summaries independently of Open WebUI. Open WebUI and the planned `alice-desktop` client will use Alice's existing OpenAI-compatible API. Conversation transcripts and summaries are separate from Mem0 personal memories.
+Alice owns canonical conversation history and progressive summaries independently of Open WebUI. The repository implements transactional PostgreSQL transcript storage, explicit create/continue requests, idempotent turn IDs, summary-aware context assembly, incremental summary jobs, and controlled PostgreSQL FTS retrieval through the existing OpenAI-compatible `POST /v1/chat/completions` endpoint. Conversation transcripts and summaries remain separate from Mem0 personal memories.
 
-The design proposal, including the summary lifecycle, retrieval strategy, compatibility questions and implementation sequence, is documented in [Conversation history and progressive context](docs/conversation-context.md). This is a design document, not an implemented feature.
+The implementation and operating contract are documented in [Conversation history and progressive context](docs/conversation-context.md). Host provisioning, service configuration, and runtime validation remain pending; repository implementation alone does not mean persistent conversations are active on Debian.
 
 ## Core safety principles
 
@@ -58,7 +58,8 @@ The design proposal, including the summary lifecycle, retrieval strategy, compat
 - [Architecture decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)
 - [Alice Core API](docs/alice-core.md)
-- [Conversation context design](docs/conversation-context.md)
+- [Conversation context and API contract](docs/conversation-context.md)
+- [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
 - [Conversation database migrations](migrations/conversations/README.md)
 - [Operations](docs/operations.md)
 - [Production preparation](docs/production-preparation.md)
@@ -79,4 +80,5 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - The dependency lockfile must be regenerated with `uv lock` after dependency changes.
 - Runtime tests, model compatibility comparisons, persistence checks and backup/restore validation remain pending user execution on Debian.
 - The existing systemd deployment has not yet been switched from Cognee to Mem0.
-- Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are design work; they are not implemented in the current API.
+- Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are implemented in the repository; provisioning `alice_conversations`, configuring the service, and runtime validation remain pending.
+- The Bender prototype is preserved under `Bender/`. Its inventory and migration plan for `alice-desktop` are documented; desktop code adaptation has not yet started.
