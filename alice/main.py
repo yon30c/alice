@@ -408,6 +408,90 @@ def encode_sse(payload: dict[str, object] | str) -> str:
     return f"data: {data}\n\n"
 
 
+def _require_conversation_store() -> ConversationStore:
+    if _conversation_store is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Alice conversation persistence is not configured or unavailable.",
+        )
+    return _conversation_store
+
+
+def _persistent_prompt(messages: list[Any]) -> str:
+    """Build a bounded prompt from Alice's stored transcript."""
+    selected: list[str] = []
+    total = 0
+    for message in reversed(messages):
+        line = f"{message.role}: {message.content}"
+        extra = len(line) + (1 if selected else 0)
+        if total + extra > 12000:
+            break
+        selected.append(line)
+        total += extra
+    if not selected:
+        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    return "\n".join(reversed(selected))
+
+
+def _completion_response(
+    *,
+    completion_id: str,
+    created: int,
+    content: str,
+) -> dict[str, object]:
+    return {
+        "id": completion_id,
+        "object": "chat.completion",
+        "created": created,
+        "model": APP_MODEL_ID,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+
+
+def _persistent_error(error: Exception) -> HTTPException:
+    if isinstance(error, ConversationAlreadyExists):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, (IdempotencyConflict, TurnInProgress)):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, ConversationNotFound):
+        return HTTPException(status_code=404, detail=str(error))
+    logger.error("Alice conversation persistence failed (%s).", type(error).__name__)
+    return HTTPException(
+        status_code=503,
+        detail="Alice could not safely access the conversation store.",
+    )
+
+
+async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
+    store = _require_conversation_store()
+    try:
+        return await store.claim_turn(
+            conversation_id=request.conversation_id,
+            request_id=request.request_id,
+            action=request.conversation_action,
+            source="openai-compatible",
+            model=request.model,
+            user_content=request.messages[0].content,
+        )
+    except ConversationStoreError as error:
+        raise _persistent_error(error) from error
+
+
+async def _build_stored_prompt(conversation_id: UUID) -> str:
+    store = _require_conversation_store()
+    messages = await store.recent_messages(
+        conversation_id,
+        limit=CONVERSATION_RECENT_MESSAGES,
+    )
+    return _persistent_prompt(messages)
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Liveness endpoint; does not claim that Ollama is reachable."""
