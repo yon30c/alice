@@ -63,7 +63,11 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Add secure packaging/installation and a Windows launcher.
 - [x] Implement transcript restoration through a paginated GET representation on the existing `/v1/chat/completions` resource; persist the conversation UUID before the first POST.
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
-- [ ] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streaming playback, and cancellation.
+- [x] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
+- [ ] Implement Debian-side faster-whisper lifecycle, upload validation, and bounded STT concurrency.
+- [ ] Implement Kokoro streaming PCM synthesis and bounded TTS concurrency.
+- [ ] Add interruptible streaming chat and speech transport to Alice Desktop.
+- [ ] Adapt Bender microphone capture and playback as client-only components; remove local speech engines.
 - [ ] Integrate remote push-to-talk and voice playback after the Gateway audio contract exists.
 - [ ] Validate transcript pagination, restoration, first-turn recovery and desktop text chat against the provisioned Gateway.
 

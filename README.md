@@ -60,6 +60,7 @@ The implementation and operating contract are documented in [Conversation histor
 - [Alice Core API](docs/alice-core.md)
 - [Conversation context and API contract](docs/conversation-context.md)
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
+- [Gateway audio contract](docs/audio-gateway-contract.md)
 - [Conversation database migrations](migrations/conversations/README.md)
 - [Operations](docs/operations.md)
 - [Production preparation](docs/production-preparation.md)
@@ -81,4 +82,4 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - Runtime tests, model compatibility comparisons, persistence checks and backup/restore validation remain pending user execution on Debian.
 - The existing systemd deployment has not yet been switched from Cognee to Mem0.
 - Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are implemented in the repository; provisioning `alice_conversations`, configuring the service, and runtime validation remain pending.
-- The Bender prototype is preserved under `Bender/`. Its inventory and migration plan for `alice-desktop` are documented; desktop code adaptation has not yet started.
+- The Bender prototype is preserved under `Bender/`. Alice Desktop has an initial Tkinter chat UI, Gateway client, and transcript restoration in the repository; voice endpoints and Windows audio integration remain pending.
