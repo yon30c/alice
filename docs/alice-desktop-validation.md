@@ -64,7 +64,20 @@ La URL y las preferencias se guardan localmente. La API key permanece solo en me
 6. Pulsa **Detener voz** durante la reproducción. El audio debe detenerse sin borrar la respuesta escrita.
 7. Repite una captura breve y comprueba que el micrófono vuelve a estar disponible.
 
-## 6. Interrupción y recuperación
+## 6. Normalización de voz
+
+La síntesis del Gateway aplica `alice/tts_text.py` únicamente a la copia que se envía a Kokoro. El texto original de Alice no se modifica en el transcript ni en la interfaz.
+
+La normalización contempla formato Markdown, enlaces, emojis, números, fechas día/mes/año, horas, monedas (incluidos RD$ y USD), porcentajes, unidades, abreviaturas y siglas configurables. Después divide el texto en fragmentos breves para sintetizarlos en orden.
+
+Validación manual:
+
+1. Solicita una respuesta que incluya una fecha como `05/12/2026`, una hora como `3:30 pm`, un importe `RD$1,500.50` y una medida `8 GB`.
+2. Comprueba que la voz pronuncia esos elementos de forma natural.
+3. Comprueba que el texto visible conserva exactamente el formato original, sin convertirlo a palabras.
+4. Solicita una respuesta larga y verifica que la reproducción mantiene el orden de las frases.
+
+## 7. Interrupción y recuperación
 
 1. Envía una pregunta que genere una respuesta relativamente larga.
 2. Pulsa **Interrumpir** o **Escape** durante la generación.
@@ -72,7 +85,7 @@ La URL y las preferencias se guardan localmente. La API key permanece solo en me
 4. Pulsa **Reintentar**. El cliente debe reutilizar el mismo `request_id` del turno pendiente, sin duplicar el mensaje del usuario.
 5. Durante una reproducción Kokoro, vuelve a probar **Detener voz** y **Escape**. La respuesta textual debe permanecer en el transcript.
 
-## 7. Si algo falla
+## 8. Si algo falla
 
 Anota el paso exacto, el mensaje visible de Alice y si el problema ocurrió en chat, captura, STT o TTS. No compartas la API key ni archivos de audio privados.
 
@@ -99,5 +112,7 @@ No cambies los modelos, los permisos de systemd ni la configuración de GPU como
 - [ ] Push-to-talk captura audio y recibe transcripción en español.
 - [ ] La transcripción requiere confirmación manual antes de enviarse.
 - [ ] La respuesta se reproduce con Kokoro desde Debian.
+- [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
+- [ ] Las respuestas largas se sintetizan en fragmentos ordenados.
 - [ ] Interrumpir chat y audio funciona sin perder el turno o la respuesta ya confirmada.
 - [ ] Reintentar conserva el mismo `request_id`.
