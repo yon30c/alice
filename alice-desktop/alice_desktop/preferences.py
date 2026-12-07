@@ -8,6 +8,8 @@ DEFAULTS = {
     "core_style": "resonancia",
     "topmost": False,
     "voice_enabled": True,
+    "input_device": None,
+    "output_device": None,
     "conversation_id": None,
 }
 VALID_STYLES = {"resonancia", "canalla", "umbral"}
@@ -39,6 +41,10 @@ def load_settings():
     settings["conversation_id"] = _valid_conversation_id(raw.get("conversation_id"))
     if isinstance(raw.get("voice_enabled"), bool):
         settings["voice_enabled"] = raw["voice_enabled"]
+    for key in ("input_device", "output_device"):
+        value = raw.get(key)
+        if value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
+            settings[key] = value
     return settings
 
 
@@ -49,6 +55,8 @@ def save_settings(settings):
         "core_style": settings.get("core_style", DEFAULTS["core_style"]),
         "topmost": bool(settings.get("topmost", False)),
         "voice_enabled": bool(settings.get("voice_enabled", True)),
+        "input_device": settings.get("input_device") if isinstance(settings.get("input_device"), int) and not isinstance(settings.get("input_device"), bool) and settings.get("input_device") >= 0 else None,
+        "output_device": settings.get("output_device") if isinstance(settings.get("output_device"), int) and not isinstance(settings.get("output_device"), bool) and settings.get("output_device") >= 0 else None,
         "conversation_id": _valid_conversation_id(settings.get("conversation_id")),
     }
     if safe["core_style"] not in VALID_STYLES:
