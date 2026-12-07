@@ -62,7 +62,11 @@ async def enqueue_if_needed(
     policy = policy or SummaryPolicy()
     latest = await store.latest_summary(conversation_id)
     covered = latest.covers_through_sequence if latest else 0
-    messages = await store.messages_after(conversation_id, after_sequence=covered)
+    messages = await store.messages_after(
+        conversation_id,
+        after_sequence=covered,
+        limit=500,
+    )
     turns = _complete_turns(messages)
     if not turns:
         return False
@@ -142,6 +146,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             if not isinstance(content, str) or not content.strip():
                 raise RuntimeError("Summary model returned an empty response.")
             await store.complete_summary_job(job, content.strip())
+            await enqueue_if_needed(store, job.conversation_id)
             logger.info(
                 "Alice summary committed for conversation %s through sequence %s.",
                 job.conversation_id,
