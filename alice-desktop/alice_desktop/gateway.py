@@ -392,7 +392,7 @@ class GatewayClient:
                 pass
             while not stop_event.is_set():
                 try:
-                    chunk = response.read(8192)
+                    chunk = response.read1(8192)
                 except socket.timeout:
                     continue
                 if not chunk:
