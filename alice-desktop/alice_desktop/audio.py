@@ -6,6 +6,7 @@ runs in this package. Audio is held in memory and sent to the Gateway.
 from __future__ import annotations
 
 import io
+import re
 import threading
 import time
 import wave
@@ -97,3 +98,29 @@ def play_pcm(chunks, stop_event: threading.Event) -> None:
             raise DesktopAudioError(
                 "No pude reproducir el audio. Comprueba el dispositivo de salida de Windows."
             ) from None
+
+
+def split_speech_text(text: str, limit: int = 3500) -> list[str]:
+    """Split long assistant replies at sentence/paragraph boundaries without dropping text."""
+    remaining = re.sub(r"\\s+", " ", text).strip()
+    parts: list[str] = []
+    while len(remaining) > limit:
+        boundary = max(
+            remaining.rfind(". ", 0, limit),
+            remaining.rfind("? ", 0, limit),
+            remaining.rfind("! ", 0, limit),
+            remaining.rfind("; ", 0, limit),
+            remaining.rfind(", ", 0, limit),
+            remaining.rfind(" ", 0, limit),
+        )
+        if boundary < limit // 2:
+            boundary = limit
+        else:
+            boundary += 1
+        part = remaining[:boundary].strip()
+        if part:
+            parts.append(part)
+        remaining = remaining[boundary:].strip()
+    if remaining:
+        parts.append(remaining)
+    return parts
