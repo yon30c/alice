@@ -69,10 +69,10 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source before deployment.
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian runtime validation remains pending.
 - [x] Implement repository-side lazy Kokoro CUDA lifecycle, configurable Spanish voice, streamed PCM synthesis, and serialized GPU TTS access. Debian runtime validation and voice approval remain pending.
-- [ ] Add interruptible streaming chat and speech transport to Alice Desktop.
-- [ ] Adapt Bender microphone capture and playback as client-only components; remove local speech engines.
-- [ ] Integrate remote push-to-talk and voice playback after the Gateway audio contract exists.
-- [ ] Validate transcript pagination, restoration, first-turn recovery and desktop text chat against the provisioned Gateway.
+- [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
+- [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
+- [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Kokoro playback, with an interruption control.
+- [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Kokoro playback on Windows against the provisioned Gateway.
 
 ## Remaining Alice work
 
