@@ -656,9 +656,40 @@ async def _persistent_completion(
 async def create_chat_completion(
     request: ChatCompletionRequest,
 ) -> dict[str, object] | StreamingResponse:
-    prompt = build_prompt(request)
     completion_id = f"chatcmpl-{uuid4().hex}"
     created = int(time.time())
+
+    if request.is_persistent:
+        claim = await _claim_persistent_turn(request)
+        if claim.is_replay:
+            if request.stream:
+                return _persistent_replay_stream(
+                    completion_id=completion_id,
+                    created=created,
+                    content=claim.replayed_response or "",
+                )
+            return _completion_response(
+                completion_id=completion_id,
+                created=created,
+                content=claim.replayed_response or "",
+            )
+        try:
+            prompt = await _build_stored_prompt(request.conversation_id)
+        except Exception:
+            await _require_conversation_store().fail_turn(
+                claim,
+                error_code="context_build_error",
+            )
+            raise
+        return await _persistent_completion(
+            request=request,
+            claim=claim,
+            prompt=prompt,
+            completion_id=completion_id,
+            created=created,
+        )
+
+    prompt = build_prompt(request)
 
     if request.stream:
         async def stream_response():
