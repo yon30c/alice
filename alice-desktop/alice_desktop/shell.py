@@ -137,7 +137,6 @@ def build_shell(app):
     scroll = ttk.Scrollbar(panel, command=app.transcript.yview)
     app.transcript.configure(yscrollcommand=scroll.set)
     scroll.pack(side="right", fill="y")
-    app.transcript.pack(fill="both", expand=True)
     for role, color in (("ALICE", ACCENT), ("TÚ", VIOLET), ("SISTEMA", "#e8a58a")):
         app.transcript.tag_configure(
             role, foreground=color, font=("Segoe UI", 9, "bold"),
@@ -147,10 +146,11 @@ def build_shell(app):
     app.restore_notice = tk.StringVar(
         value="El historial permanece en Alice y se recupera desde el Gateway al iniciar."
     )
-    tk.Label(
+    app.restore_notice_label = tk.Label(
         panel, textvariable=app.restore_notice, bg=PANEL, fg=MUTED,
         wraplength=360, justify="left", font=("Segoe UI", 8),
-    ).pack(fill="x", pady=(8, 4))
+    )
+    app.restore_notice_label.pack(fill="x", pady=(8, 4))
     composer = tk.Frame(panel, bg=PANEL)
     composer.pack(fill="x", pady=(8, 0))
     app.input = tk.Text(
@@ -162,8 +162,10 @@ def build_shell(app):
     app.input.bind("<Control-Return>", app.send_event)
     actions = tk.Frame(composer, bg=PANEL)
     actions.pack(fill="x")
+    utility_actions = tk.Frame(composer, bg=PANEL)
+    utility_actions.pack(fill="x", pady=(6, 0))
     app.new_chat_button = tk.Button(
-        actions, text="Nueva conversación", command=app.new_chat,
+        utility_actions, text="Nueva conversación", command=app.new_chat,
         bg=PANEL, fg=MUTED, activebackground="#23334a",
         relief="flat", padx=8, pady=7, cursor="hand2",
     )
@@ -185,17 +187,21 @@ def build_shell(app):
         bg="#49303a", fg=TEXT, activebackground="#69414d",
         relief="flat", padx=10, pady=7, state="disabled",
     )
-    app.stop_audio_button.pack(side="right", padx=6)
+    app.stop_audio_button.pack(side="left", padx=6)
     app.mic_button = tk.Button(
         actions, text="◉ Mantener para hablar",
         bg="#25354a", fg=TEXT, activebackground="#334a63",
         relief="flat", padx=10, pady=7, cursor="hand2",
     )
-    app.mic_button.pack(side="right", padx=6)
+    app.mic_button.pack(side="left", padx=6)
     app.mic_button.bind("<ButtonPress-1>", app.ptt_press)
     app.mic_button.bind("<ButtonRelease-1>", app.ptt_release)
 
     app.mic_button.bind("<Leave>", app.ptt_release)
+
+    # Reserve space for fixed controls before the transcript expands. Otherwise,
+    # the disabled panel propagation can push the composer below the window.
+    app.transcript.pack(fill="both", expand=True)
 
     app.tooltips = [
         ToolTip(app.conversations_button, "Mostrar u ocultar el historial de conversaciones."),
