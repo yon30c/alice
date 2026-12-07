@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from alice.conversations import payload_fingerprint
-from alice.main import APP_MODEL_ID, ChatCompletionRequest
+from alice.main import APP_MODEL_ID, ChatCompletionRequest, _persistent_prompt
+from alice.summaries import SummaryPolicy, estimate_tokens
 
 
 class PersistentChatContractTests(unittest.TestCase):
@@ -75,6 +77,38 @@ class PersistentChatContractTests(unittest.TestCase):
             baseline,
             payload_fingerprint(model="another-model", user_content="Hola, Alice."),
         )
+
+
+
+class ProgressiveSummaryTests(unittest.TestCase):
+    def test_summary_policy_requires_recent_window_below_trigger(self) -> None:
+        with self.assertRaises(ValueError):
+            SummaryPolicy(trigger_tokens=5000, recent_tokens=5000)
+
+    def test_byte_token_estimate_is_nonzero_and_deterministic(self) -> None:
+        self.assertEqual(estimate_tokens(""), 0)
+        self.assertEqual(estimate_tokens("Alice"), 2)
+        self.assertEqual(estimate_tokens("Alice"), estimate_tokens("Alice"))
+
+    def test_prompt_keeps_summary_complete_turns_and_current_user_message(self) -> None:
+        messages = [
+            SimpleNamespace(sequence=1, role="user", content="Primera pregunta."),
+            SimpleNamespace(sequence=2, role="assistant", content="Primera respuesta."),
+            SimpleNamespace(sequence=3, role="user", content="Segunda pregunta."),
+            SimpleNamespace(sequence=4, role="assistant", content="Segunda respuesta."),
+            SimpleNamespace(sequence=5, role="user", content="Mensaje actual."),
+        ]
+        prompt = _persistent_prompt(
+            messages,
+            summary_content="Resumen previo confirmado.",
+        )
+
+        self.assertIn("Resumen previo confirmado.", prompt)
+        self.assertIn("Primera pregunta.", prompt)
+        self.assertIn("Primera respuesta.", prompt)
+        self.assertIn("Segunda pregunta.", prompt)
+        self.assertIn("Segunda respuesta.", prompt)
+        self.assertIn("Mensaje actual.", prompt)
 
 
 if __name__ == "__main__":
