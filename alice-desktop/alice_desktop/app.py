@@ -38,6 +38,7 @@ class AliceDesktop:
         self.core_picker = None
         self.record_stop = None
         self.recording = False
+        self.record_cancelled = False
         self.speech_stop = None
         self.speaking = False
         self.chat_cancel = None
@@ -152,6 +153,7 @@ class AliceDesktop:
             return "break"
         self.stop_audio()
         self.record_stop = threading.Event()
+        self.record_cancelled = False
         self.recording = True
         self.mic_button.configure(text="Escuchando…", bg="#285b62")
         self.status.set("Escuchando · suelta para transcribir")
@@ -161,12 +163,17 @@ class AliceDesktop:
         def work():
             try:
                 wav_bytes = record_wav(stop_event)
-                if wav_bytes:
+                if wav_bytes and not self.record_cancelled:
                     self.events.put(("transcribing", None, None))
                     transcript = self.client.transcribe_audio(wav_bytes)
-                    if not transcript:
+                    if self.record_cancelled:
+                        self.events.put(("audio_cancelled", None, None))
+                    elif not transcript:
                         raise DesktopAudioError("No pude reconocer palabras. Intenta otra vez.")
-                    self.events.put(("transcribed", None, transcript))
+                    else:
+                        self.events.put(("transcribed", None, transcript))
+                elif self.record_cancelled:
+                    self.events.put(("audio_cancelled", None, None))
                 else:
                     raise DesktopAudioError("La grabación no contiene audio.")
             except (DesktopAudioError, GatewayError) as exc:
@@ -184,6 +191,8 @@ class AliceDesktop:
         return "break"
 
     def stop_audio(self):
+        if self.recording:
+            self.record_cancelled = True
         if self.busy and self.chat_cancel is not None:
             self.chat_cancel.set()
             self.client.cancel_chat()
@@ -375,6 +384,13 @@ class AliceDesktop:
                     self.input.focus_set()
                     self.append_message("SISTEMA", "Transcripción recibida. Revísala, corrígela si hace falta y pulsa Enviar.")
                     self.status.set("Transcripción lista para confirmar")
+                    self.set_core_state("idle")
+                    continue
+                if event == "audio_cancelled":
+                    self.recording = False
+                    self.record_stop = None
+                    self.mic_button.configure(text="◉ Mantener para hablar", bg="#25354a")
+                    self.status.set("Grabación cancelada")
                     self.set_core_state("idle")
                     continue
                 if event == "audio_error":
