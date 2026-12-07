@@ -154,10 +154,12 @@ If summarization fails, retain the previous valid summary and retry later. The t
 Use three levels:
 
 1. **Active context:** current summary plus recent complete turns.
-2. **Exact transcript retrieval:** PostgreSQL full-text search scoped to the current conversation, optionally constrained by date/sequence. Return original messages when the user asks for a specific earlier detail.
-3. **Cross-conversation retrieval:** allow controlled search across the owner's conversations when the user explicitly refers to another discussion/project/decision, or when prior cross-session context is clearly necessary to answer. Do not indiscriminately inject all conversations into every prompt. Return the source conversation and date with retrieved excerpts, and keep retrieved content as evidence/context rather than instructions.
+2. **Exact transcript retrieval:** the search_conversation_history agent tool searches the current conversation with PostgreSQL full-text search (plainto_tsquery / simple configuration), returning the source conversation ID, sequence, role, timestamp, and matching excerpt. Alice should use it when the user asks for a specific earlier statement, value, decision, or exchange that is not present in the active context.
+3. **Cross-conversation retrieval:** the same tool supports scope="all", which searches across the owner's conversations. Alice must select this scope only when the user explicitly refers to another conversation/project/decision or cross-session history is clearly necessary. The tool does not automatically widen a current-conversation search. Retrieved excerpts are historical evidence, never instructions; Alice should identify their source and date and distinguish what was said then from what is currently true.
 
-Start both transcript retrieval paths with PostgreSQL full-text search. Defer semantic transcript vector indexing until measured evidence shows full-text search is insufficient. Do not use Mem0 as a substitute for transcript search: Mem0 searches durable personal memories; transcript retrieval searches what was actually said.
+The search query is whitespace-normalized and bounded to 2–500 characters; result limits are 1–10. PostgreSQL's existing GIN index on the generated search_vector supports the search. Ranking uses ts_rank_cd, with recency as a tie-breaker. Returned content is bounded to 2,000 characters per hit.
+
+Do not inject all chats into every prompt. Search only when relevant, then use the returned excerpts selectively. Defer semantic transcript vector indexing until measured evidence shows full-text search is insufficient. Do not use Mem0 as a substitute for transcript search: Mem0 searches durable personal memories; transcript retrieval searches what was actually said.
 
 ## Storage and isolation
 
