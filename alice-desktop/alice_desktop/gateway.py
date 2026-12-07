@@ -281,6 +281,8 @@ class GatewayClient:
             return answer
         except GatewayCancelled:
             raise
+        except GatewayError:
+            raise
         except (OSError, UnicodeError, socket.timeout):
             if stop_event.is_set():
                 raise GatewayCancelled("Turno interrumpido. Puedes reintentar el mismo turno.") from None
