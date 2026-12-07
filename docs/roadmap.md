@@ -46,7 +46,6 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Implement same-conversation and controlled cross-conversation transcript search with PostgreSQL FTS and the search_conversation_history agent tool.
 - [ ] Validate FTS ranking, query behavior, least-privilege grants, and retrieval relevance against the deployed PostgreSQL database.
 - [ ] Adapt Open WebUI to the persistent request contract.
-- [ ] Adapt the Bender prototype into `alice-desktop` using the migration plan in [alice-desktop-migration.md](alice-desktop-migration.md).
 - [ ] Validate idempotency, persistence, concurrency, streaming, retrieval and failure recovery on Debian.
 - [ ] Measure MiMo context latency, Ollama cache behavior, VRAM use and future voice coexistence.
 
@@ -55,13 +54,17 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Preserve the original Bender prototype under `Bender/` as the migration reference.
 - [x] Inspect the prototype and classify reusable UI/audio capture modules versus legacy provider, memory, agenda, organizer, and voice components to retire.
 - [x] Document the target Gateway contract, audio architecture, migration boundaries, and known API gaps.
-- [ ] Create the renamed `alice-desktop` application/package and update all visible identity, paths, launchers, and documentation.
-- [ ] Replace local Ollama/OpenAI providers and in-memory conversation state with the persistent Gateway client.
-- [ ] Remove the prototype's independent memory, learning, agenda, notes, and task features.
-- [ ] Preserve and adapt the visual shell, three procedural cores, chat, settings, push-to-talk capture, and interruption controls.
-- [ ] Decide how the desktop restores the visible transcript after restart without creating a parallel conversation API.
+- [x] Create the renamed `alice-desktop` package scaffold and authenticated Gateway HTTP client.
+- [x] Port the dark theme and three procedural particle cores under the Alice package.
+- [x] Add a desktop-only preferences allowlist and live core selector.
+- [x] Add the initial Tkinter chat window, asynchronous Gateway calls, explicit create/continue behavior, and same-request retry handling.
+- [x] Remove legacy local provider, memory, learning, agenda, notes, and task behavior from the new desktop shell.
+- [x] Document transcript restoration, first-turn recovery, and remote audio/cancellation API gaps.
+- [ ] Add secure packaging/installation and a Windows launcher.
+- [ ] Decide and implement transcript restoration without introducing an unrelated parallel conversation API.
 - [ ] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streaming playback, and cancellation.
-- [ ] Integrate and validate text chat before implementing remote voice.
+- [ ] Integrate remote push-to-talk and voice playback after the Gateway audio contract exists.
+- [ ] Validate desktop text chat and failure recovery against the provisioned Gateway.
 
 ## Remaining Alice work
 

@@ -1,15 +1,26 @@
-"""Small local allowlist for desktop presentation preferences only."""
+"""Local desktop preferences: visual choices and the active server conversation ID."""
 import json
+import uuid
 from pathlib import Path
 
 DEFAULTS = {
     "avatar_mode": "abstract",
     "core_style": "resonancia",
     "topmost": False,
+    "conversation_id": None,
 }
 VALID_STYLES = {"resonancia", "canalla", "umbral"}
 SETTINGS_DIR = Path.home() / ".alice-desktop"
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
+
+
+def _valid_conversation_id(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def load_settings():
@@ -24,15 +35,17 @@ def load_settings():
         settings["core_style"] = raw["core_style"]
     if raw.get("topmost") in (True, False):
         settings["topmost"] = raw["topmost"]
+    settings["conversation_id"] = _valid_conversation_id(raw.get("conversation_id"))
     return settings
 
 
 def save_settings(settings):
-    """Persist only visual preferences; never credentials or chat content."""
+    """Persist only visual preferences and a conversation UUID, never chat text or secrets."""
     safe = {
         "avatar_mode": "abstract",
         "core_style": settings.get("core_style", DEFAULTS["core_style"]),
         "topmost": bool(settings.get("topmost", False)),
+        "conversation_id": _valid_conversation_id(settings.get("conversation_id")),
     }
     if safe["core_style"] not in VALID_STYLES:
         raise ValueError("Unknown Alice core style")

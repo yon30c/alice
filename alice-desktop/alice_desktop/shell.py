@@ -1,0 +1,106 @@
+"""Minimal Alice Desktop chat shell; all intelligence remains in the Gateway."""
+import tkinter as tk
+from tkinter import ttk
+
+from .theme import ACCENT, BG, MUTED, PANEL, TEXT, VIOLET
+
+
+def build_shell(app):
+    root = app.root
+    header = tk.Frame(root, bg=BG, padx=22, pady=14)
+    header.pack(fill="x")
+    tk.Label(
+        header, text="A L I C E", bg=BG, fg=TEXT,
+        font=("Segoe UI", 14, "bold"),
+    ).pack(side="left")
+    app.status = tk.StringVar(value="Conectada al Gateway cuando envíes un mensaje")
+    tk.Label(
+        header, textvariable=app.status, bg=BG, fg=MUTED,
+        font=("Segoe UI", 9),
+    ).pack(side="left", padx=22)
+    app.core_button = tk.Button(
+        header, text="Núcleo", command=app.open_core_picker,
+        bg=PANEL, fg=TEXT, activebackground="#23334a",
+        relief="flat", padx=12, pady=7, cursor="hand2",
+    )
+    app.core_button.pack(side="right")
+    app.settings_button = tk.Button(
+        header, text="Ajustes", command=app.open_settings,
+        bg=PANEL, fg=TEXT, activebackground="#23334a",
+        relief="flat", padx=12, pady=7, cursor="hand2",
+    )
+    app.settings_button.pack(side="right", padx=8)
+
+    body = tk.Frame(root, bg=BG)
+    body.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+    stage = tk.Frame(body, bg=BG)
+    stage.pack(side="left", fill="both", expand=True)
+    app.canvas = tk.Canvas(
+        stage, width=360, height=380, bg="#030609", highlightthickness=0,
+    )
+    app.canvas.pack(fill="both", expand=True, pady=(4, 8))
+    app.core_state = tk.StringVar(value="En espera")
+    tk.Label(
+        stage, textvariable=app.core_state, bg=BG, fg=ACCENT,
+        font=("Segoe UI", 10),
+    ).pack(pady=(0, 8))
+
+    panel = tk.Frame(body, bg=PANEL, width=440, padx=14, pady=14)
+    panel.pack(side="right", fill="both", padx=(14, 0))
+    panel.pack_propagate(False)
+    tk.Label(
+        panel, text="CONVERSACIÓN", bg=PANEL, fg=TEXT,
+        font=("Segoe UI", 11, "bold"),
+    ).pack(anchor="w", pady=(0, 8))
+    app.transcript = tk.Text(
+        panel, wrap="word", state="disabled", bg=PANEL, fg=TEXT,
+        relief="flat", padx=5, pady=8, font=("Segoe UI", 10),
+        spacing3=9, cursor="arrow",
+    )
+    scroll = ttk.Scrollbar(panel, command=app.transcript.yview)
+    app.transcript.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    app.transcript.pack(fill="both", expand=True)
+    for role, color in (("ALICE", ACCENT), ("TÚ", VIOLET), ("SISTEMA", "#e8a58a")):
+        app.transcript.tag_configure(
+            role, foreground=color, font=("Segoe UI", 9, "bold"),
+        )
+    app.transcript.tag_configure("body", foreground=TEXT)
+
+    app.restore_notice = tk.StringVar(
+        value="El historial permanece en Alice. La vista de mensajes anteriores "
+              "se restaurará cuando el Gateway exponga su lectura."
+    )
+    tk.Label(
+        panel, textvariable=app.restore_notice, bg=PANEL, fg=MUTED,
+        wraplength=380, justify="left", font=("Segoe UI", 8),
+    ).pack(fill="x", pady=(8, 4))
+    composer = tk.Frame(panel, bg=PANEL)
+    composer.pack(fill="x", pady=(8, 0))
+    app.input = tk.Text(
+        composer, height=4, wrap="word", bg="#142033", fg=TEXT,
+        insertbackground=ACCENT, relief="flat", padx=10, pady=8,
+        font=("Segoe UI", 10), undo=True,
+    )
+    app.input.pack(fill="x", pady=(0, 8))
+    app.input.bind("<Control-Return>", app.send_event)
+    actions = tk.Frame(composer, bg=PANEL)
+    actions.pack(fill="x")
+    app.new_chat_button = tk.Button(
+        actions, text="Nueva conversación", command=app.new_chat,
+        bg=PANEL, fg=MUTED, activebackground="#23334a",
+        relief="flat", padx=8, pady=7,
+    )
+    app.new_chat_button.pack(side="left")
+    app.retry_button = tk.Button(
+        actions, text="Reintentar", command=app.retry,
+        bg="#25354a", fg=TEXT, activebackground="#334a63",
+        relief="flat", padx=10, pady=7, state="disabled",
+    )
+    app.retry_button.pack(side="left", padx=6)
+    app.send_button = tk.Button(
+        actions, text="Enviar  →", command=app.send,
+        bg=ACCENT, fg=BG, activebackground="#7af1f3",
+        relief="flat", padx=14, pady=7,
+    )
+    app.send_button.pack(side="right")

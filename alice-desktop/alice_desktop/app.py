@@ -1,0 +1,265 @@
+"""Alice Desktop entry point: Tk UI plus a thin asynchronous Gateway client."""
+import queue
+import threading
+import time
+import tkinter as tk
+from tkinter import messagebox
+
+from .core_picker import CorePicker
+from .gateway import GatewayClient, GatewayError
+from .preferences import load_settings, save_settings
+from .shell import build_shell
+from .theme import BG, apply_theme
+from .visual import ParticleCore
+
+
+class AliceDesktop:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Alice")
+        self.root.geometry("1120x760")
+        self.root.minsize(900, 620)
+        self.root.configure(bg=BG)
+        apply_theme(root)
+
+        self.settings = load_settings()
+        self.client = GatewayClient()
+        self.conversation_id = self.settings.get("conversation_id")
+        self.conversation_action = "continue" if self.conversation_id else "create"
+        if not self.conversation_id:
+            self.conversation_id = self.client.new_conversation_id()
+        self.pending_turn = None
+        self.busy = False
+        self.closed = False
+        self.events = queue.Queue()
+        self.started = time.monotonic()
+        self.core_picker = None
+
+        build_shell(self)
+        self.root.attributes("-topmost", self.settings.get("topmost", False))
+        self.load_avatar()
+        self.append_message(
+            "SISTEMA",
+            "Alice Desktop está lista. Escribe un mensaje y pulsa Enviar "
+            "(Ctrl+Enter también funciona).",
+        )
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.after(80, self.poll_events)
+        self.root.after(50, self.animate)
+
+    def append_message(self, role, content):
+        self.transcript.configure(state="normal")
+        self.transcript.insert("end", role + "\n", role)
+        self.transcript.insert("end", content.strip() + "\n\n", "body")
+        self.transcript.configure(state="disabled")
+        self.transcript.see("end")
+
+    def load_avatar(self):
+        if hasattr(self, "core"):
+            self.core = None
+        for item in self.canvas.find_all():
+            self.canvas.delete(item)
+        self.core = ParticleCore(
+            self.canvas, self.settings.get("core_style", "resonancia"),
+        )
+
+    def set_core_state(self, state):
+        labels = {
+            "idle": "En espera",
+            "thinking": "Pensando",
+            "listening": "Escuchando",
+            "speaking": "Respondiendo",
+        }
+        self.core_state.set(labels.get(state, "En espera"))
+        self.visual_state = state
+
+    def open_core_picker(self):
+        if self.core_picker is not None and self.core_picker.winfo_exists():
+            self.core_picker.lift()
+            return
+        self.core_picker = CorePicker(self)
+
+    def open_settings(self):
+        window = tk.Toplevel(self.root)
+        window.title("Ajustes de Alice")
+        window.configure(bg=BG)
+        window.resizable(False, False)
+        window.transient(self.root)
+        frame = tk.Frame(window, bg=BG, padx=24, pady=22)
+        frame.pack(fill="both", expand=True)
+        tk.Label(
+            frame, text="Preferencias visuales", bg=BG, fg="#2ce0e9",
+            font=("Segoe UI", 17, "bold"),
+        ).pack(anchor="w", pady=(0, 16))
+        topmost = tk.BooleanVar(value=self.settings.get("topmost", False))
+        tk.Checkbutton(
+            frame, text="Mantener Alice sobre otras ventanas",
+            variable=topmost, bg=BG, fg="#e0eef5", selectcolor="#0d1420",
+            activebackground=BG,
+        ).pack(anchor="w", pady=8)
+
+        def save():
+            updated = dict(self.settings, topmost=topmost.get())
+            try:
+                self.settings = save_settings(updated)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Ajustes", str(exc), parent=window)
+                return
+            self.root.attributes("-topmost", self.settings["topmost"])
+            window.destroy()
+
+        tk.Button(
+            frame, text="Guardar", command=save, bg="#2ce0e9",
+            fg=BG, relief="flat", padx=16, pady=8,
+        ).pack(anchor="e", pady=(18, 0))
+        window.grab_set()
+
+    def send_event(self, event=None):
+        self.send()
+        return "break"
+
+    def send(self):
+        if self.busy:
+            return
+        content = self.input.get("1.0", "end-1c").strip()
+        if not content:
+            return
+        try:
+            self.pending_turn = self.client.prepare_turn(
+                self.conversation_id, self.conversation_action, content,
+            )
+        except GatewayError as exc:
+            self.append_message("SISTEMA", str(exc))
+            return
+        self.input.delete("1.0", "end")
+        self.append_message("TÚ", content)
+        self.submit_pending()
+
+    def retry(self):
+        if self.busy or self.pending_turn is None:
+            return
+        self.submit_pending()
+
+    def submit_pending(self):
+        turn = self.pending_turn
+        if turn is None or self.busy:
+            return
+        self.busy = True
+        self.send_button.configure(state="disabled")
+        self.retry_button.configure(state="disabled")
+        self.new_chat_button.configure(state="disabled")
+        self.status.set("Alice está pensando…")
+        self.set_core_state("thinking")
+
+        def work():
+            try:
+                answer = self.client.complete(turn)
+                self.events.put(("success", turn, answer))
+            except GatewayError as exc:
+                self.events.put(("error", turn, str(exc)))
+            except Exception:
+                self.events.put((
+                    "error", turn,
+                    "Ocurrió un error inesperado en el cliente. El turno queda "
+                    "pendiente y conserva su identificador para reintentar.",
+                ))
+
+        threading.Thread(target=work, name="alice-gateway", daemon=True).start()
+
+    def poll_events(self):
+        if self.closed:
+            return
+        try:
+            while True:
+                event, turn, value = self.events.get_nowait()
+                if self.pending_turn is not turn:
+                    continue
+                self.busy = False
+                if event == "success":
+                    self.append_message("ALICE", value)
+                    self.pending_turn = None
+                    self.conversation_action = "continue"
+                    updated = dict(
+                        self.settings, conversation_id=self.conversation_id,
+                    )
+                    try:
+                        self.settings = save_settings(updated)
+                    except (OSError, ValueError):
+                        self.append_message(
+                            "SISTEMA",
+                            "La respuesta se guardó en Alice, pero no pude "
+                            "guardar localmente el identificador de conversación.",
+                        )
+                    self.status.set("Respuesta recibida")
+                    self.set_core_state("idle")
+                    self.retry_button.configure(state="disabled")
+                else:
+                    self.append_message("SISTEMA", value)
+                    self.status.set("Turno pendiente · puedes reintentar")
+                    self.set_core_state("idle")
+                    self.retry_button.configure(state="normal")
+                self.send_button.configure(state="normal")
+                self.new_chat_button.configure(state="normal")
+        except queue.Empty:
+            pass
+        self.root.after(80, self.poll_events)
+
+    def new_chat(self):
+        if self.busy:
+            return
+        if self.pending_turn is not None:
+            if not messagebox.askyesno(
+                "Turno pendiente",
+                "Hay un turno que no recibió respuesta. Si empiezas otra "
+                "conversación, ya no podrás reintentar ese turno desde esta ventana.",
+                parent=self.root,
+            ):
+                return
+        self.conversation_id = self.client.new_conversation_id()
+        self.conversation_action = "create"
+        self.pending_turn = None
+        self.retry_button.configure(state="disabled")
+        try:
+            self.settings = save_settings(
+                dict(self.settings, conversation_id=None),
+            )
+        except (OSError, ValueError):
+            self.append_message(
+                "SISTEMA",
+                "No pude actualizar la preferencia local. La nueva conversación "
+                "se iniciará en esta sesión, pero no quedará seleccionada al reiniciar.",
+            )
+        self.transcript.configure(state="normal")
+        self.transcript.delete("1.0", "end")
+        self.transcript.configure(state="disabled")
+        self.append_message(
+            "SISTEMA",
+            "Conversación nueva. Alice creará su historial en el Gateway al enviar el primer mensaje.",
+        )
+
+    def animate(self):
+        if self.closed:
+            return
+        state = getattr(self, "visual_state", "idle")
+        self.core.render(time.monotonic() - self.started, state)
+        self.root.after(50, self.animate)
+
+    def close(self):
+        if self.busy and not messagebox.askyesno(
+            "Cerrar Alice",
+            "Hay una solicitud en curso. Al cerrar, no podrás reintentarla desde esta sesión.",
+            parent=self.root,
+        ):
+            return
+        self.closed = True
+        self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    AliceDesktop(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

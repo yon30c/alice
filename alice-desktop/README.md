@@ -1,39 +1,41 @@
 # Alice Desktop
 
-Native Windows desktop client for Alice local-first Gateway.
+Cliente de escritorio Tkinter para Alice. La aplicación conserva la presentación local y delega conversación, contexto, memoria, resúmenes, recuperación e inferencia al Gateway de Alice.
 
-This package is being built by adapting the preserved Tkinter prototype in
-`../Bender/`. The original prototype remains unchanged as a migration
-reference until the replacement is integrated and reviewed.
+## Requisitos
 
-## Responsibilities
+- Python 3.11 o posterior.
+- Windows 11 (objetivo inicial).
+- Gateway de Alice accesible por red.
+- Variables de entorno configuradas:
+  - `ALICE_GATEWAY_URL` (por defecto `http://10.0.0.81:8000`)
+  - `ALICE_API_KEY` (token Bearer; no se guarda en archivos de preferencias).
 
-- Present the Alice desktop UI and procedural avatar.
-- Capture microphone audio and play audio returned by the Gateway.
-- Send one new user message per turn to Alice existing
-  `POST /v1/chat/completions` endpoint.
-- Keep conversation identifiers locally; never own the transcript, memory,
-  summary, personality prompt, tools, or inference.
+## Ejecutar desde el repositorio
 
-## Gateway configuration
+Desde la raíz del repositorio:
 
-Set these environment variables in the Windows user or process environment:
+```powershell
+$env:ALICE_GATEWAY_URL = "http://10.0.0.81:8000"
+$env:ALICE_API_KEY = "<token>"
+py -m alice_desktop.app
+```
 
-- `ALICE_GATEWAY_URL`: Gateway base URL; defaults to
-  `http://10.0.0.81:8000`.
-- `ALICE_API_KEY`: Bearer token configured on the Debian Gateway. It must
-  remain outside the repository and must not be written to desktop settings.
+Añade `alice-desktop` al `PYTHONPATH` o instala el paquete cuando se incorpore el empaquetado.
 
-The first persistent turn uses a new UUID and `conversation_action=create`.
-Subsequent turns use that UUID and `conversation_action=continue`. Every
-logical turn receives a new `request_id`; a retry of the same logical turn
-must reuse the exact same `PendingTurn` so the Gateway can enforce idempotency.
+## Responsabilidades
 
-The current Gateway supports non-streaming persistent text chat. Transcript
-restoration in the visible UI and remote audio transport are not implemented
-yet; see [the migration plan](../docs/alice-desktop-migration.md).
+- UI Tkinter en español y tres núcleos procedurales.
+- Preferencias locales limitadas al aspecto y al UUID de la conversación activa.
+- Un mensaje de usuario por solicitud persistente al endpoint OpenAI-compatible existente.
+- HTTP ejecutado en un worker thread; nunca bloquear el bucle Tk.
+- Reintentos de un turno pendiente reutilizan exactamente el mismo `PendingTurn` y `request_id`.
 
-## Development status
+No se persisten localmente el transcript, las claves, la memoria personal ni los resúmenes. El historial canónico permanece en el Gateway.
 
-Initial Gateway transport module added. The adapted UI, Windows packaging,
-remote STT/TTS, and runtime validation remain pending.
+## Limitaciones conocidas
+
+- El Gateway todavía no ofrece lectura del transcript para reconstruir visualmente los mensajes previos al reiniciar. La aplicación puede continuar el UUID guardado, pero no repuebla el panel con mensajes antiguos.
+- No existe aún un contrato Gateway de audio, streaming de voz o cancelación de generación. Micrófono, faster-whisper remoto y Kokoro no están integrados en esta etapa.
+- Un cierre durante el primer turno, antes de que el cliente confirme la respuesta, puede dejar incierto si el servidor creó la conversación. La recuperación transaccional de ese caso requiere persistir localmente la identidad del turno o un mecanismo de consulta idempotente.
+- El botón de interrupción no se presenta todavía: el endpoint actual no ofrece cancelación remota.
