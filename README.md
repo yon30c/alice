@@ -59,6 +59,7 @@ The implementation and operating contract are documented in [Conversation histor
 - [Roadmap](docs/roadmap.md)
 - [Alice Core API](docs/alice-core.md)
 - [Conversation context and API contract](docs/conversation-context.md)
+- [Database bootstrap and first-run provisioning design](docs/database-bootstrap.md)
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
 - [Gateway audio contract](docs/audio-gateway-contract.md)
 - [Conversation database migrations](migrations/conversations/README.md)
@@ -83,3 +84,4 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - The existing systemd deployment has not yet been switched from Cognee to Mem0.
 - Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are implemented in the repository; provisioning `alice_conversations`, configuring the service, and runtime validation remain pending.
 - The Bender prototype is preserved under `Bender/`. Alice Desktop now includes Tkinter chat/transcript restoration, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Kokoro PCM playback. Windows and Debian runtime validation remain pending.
+- A safe, operator-driven first-run database bootstrap has been accepted as a future design and documented in [database bootstrap](docs/database-bootstrap.md); no bootstrap command or automatic provisioning has been implemented.
