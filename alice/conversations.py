@@ -129,6 +129,37 @@ class ConversationStore:
                     action=action,
                     source=source,
                 )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_requests
+                    SET status = 'failed',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        error_code = 'lease_expired',
+                        updated_at = now()
+                    WHERE conversation_id = %s
+                      AND request_id <> %s
+                      AND status = 'processing'
+                      AND lease_expires_at <= now()
+                    """,
+                    (conversation_id, request_id),
+                )
+                active = await connection.execute(
+                    """
+                    SELECT request_id
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s
+                      AND request_id <> %s
+                      AND status = 'processing'
+                      AND lease_expires_at > now()
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
+                    (conversation_id, request_id),
+                )
+                if await active.fetchone() is not None:
+                    raise TurnInProgress("Another turn is already being processed in this conversation.")
+
                 existing = await self._get_request(
                     connection,
                     conversation_id=conversation_id,
@@ -367,10 +398,14 @@ class ConversationStore:
             cursor = await connection.execute(
                 """
                 SELECT sequence, role, content, created_at
-                FROM alice_chat.messages
-                WHERE conversation_id = %s AND sequence > %s
+                FROM (
+                    SELECT sequence, role, content, created_at
+                    FROM alice_chat.messages
+                    WHERE conversation_id = %s AND sequence > %s
+                    ORDER BY sequence DESC
+                    LIMIT %s
+                ) AS recent
                 ORDER BY sequence ASC
-                LIMIT %s
                 """,
                 (conversation_id, after_sequence, limit),
             )
