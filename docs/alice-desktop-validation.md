@@ -1,6 +1,6 @@
 # Validación manual de Alice Desktop
 
-Estado: el Gateway de voz fue validado en Debian el 7 de diciembre de 2026. La validación de la aplicación Tkinter en Windows todavía está pendiente y debe realizarla el usuario en el PC destino. No se ejecutan pruebas automatizadas durante los cambios del repositorio.
+Estado: la prueba de humo del endpoint STT pasó en Debian el 7 de diciembre de 2026 y el CLI Phonon fue validado independientemente. El endpoint TTS integrado del Gateway y la aplicación Tkinter en Windows todavía requieren validación por el usuario. No se ejecutan pruebas automatizadas durante los cambios del repositorio.
 
 ## 1. Actualizar el cliente en Windows
 
