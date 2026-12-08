@@ -6,7 +6,7 @@ Uso rapido:
 
     texto = prepare_tts_text(respuesta_del_llm)
     for frase in split_sentences(texto):
-        audio = phonon.synthesize(frase)  # Phonon en el Gateway
+        audio = sintetizar(frase)  # motor TTS configurado en el Gateway
 
 Sin dependencias externas (solo libreria estandar).
 
