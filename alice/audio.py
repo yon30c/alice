@@ -225,6 +225,9 @@ async def _synthesize_phonon(text: str, voice: str, request: Request) -> bytes:
     with tempfile.TemporaryDirectory(prefix="alice-phonon-") as temporary_dir:
         output = Path(temporary_dir) / "speech.wav"
         environment = os.environ.copy()
+        phonon_hf_home = os.getenv("ALICE_PHONON_HF_HOME", "").strip()
+        if phonon_hf_home:
+            environment["HF_HOME"] = str(Path(phonon_hf_home).expanduser())
         environment["HF_HUB_OFFLINE"] = "1"
         environment["TRANSFORMERS_OFFLINE"] = "1"
         process = await asyncio.create_subprocess_exec(
