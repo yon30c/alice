@@ -453,6 +453,7 @@ class GatewayClient:
                 response.fp.raw._sock.settimeout(0.5)
             except (AttributeError, OSError):
                 pass
+            received_audio = False
             while not stop_event.is_set():
                 try:
                     chunk = response.read1(8192)
@@ -460,7 +461,10 @@ class GatewayClient:
                     continue
                 if not chunk:
                     break
+                received_audio = True
                 yield chunk
+            if not stop_event.is_set() and not received_audio:
+                raise GatewayError("Phonon no generó audio. Comprueba el servicio de voz en Debian.")
         except (TimeoutError, socket.timeout):
             if not stop_event.is_set():
                 raise GatewayError("La síntesis de voz agotó el tiempo de espera.") from None

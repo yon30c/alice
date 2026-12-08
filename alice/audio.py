@@ -293,26 +293,30 @@ async def synthesize_speech(body: SpeechRequest, request: Request) -> StreamingR
     if not _gpu_gate.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="Alice GPU voice capacity is busy; retry shortly.")
 
-    try:
-        pcm = await _synthesize_phonon(spoken_text, voice, request)
-    except asyncio.CancelledError:
-        _gpu_gate.release()
-        raise
-    except asyncio.TimeoutError as error:
-        _gpu_gate.release()
-        logger.warning("Phonon synthesis timed out.")
-        raise HTTPException(status_code=504, detail="Speech synthesis timed out.") from error
-    except Exception as error:
-        _gpu_gate.release()
-        logger.warning("Phonon synthesis failed (%s).", type(error).__name__)
-        raise _service_unavailable("Speech synthesis is not ready on CUDA.") from error
-
-    # Phonon has finished using CUDA. Do not hold the GPU slot while the
-    # already-generated PCM is transferred to the desktop.
-    _gpu_gate.release()
+    async def stream():
+        gpu_slot_acquired = True
+        try:
+            pcm = await _synthesize_phonon(spoken_text, voice, request)
+            # Phonon has finished using CUDA. Do not hold the GPU slot while
+            # the already-generated PCM is transferred to the desktop.
+            _gpu_gate.release()
+            gpu_slot_acquired = False
+            for chunk in _pcm_chunks(pcm):
+                yield chunk
+        except asyncio.CancelledError:
+            raise
+        except asyncio.TimeoutError:
+            logger.warning("Phonon synthesis timed out.")
+            raise
+        except Exception as error:
+            logger.warning("Phonon synthesis failed (%s).", type(error).__name__)
+            raise
+        finally:
+            if gpu_slot_acquired:
+                _gpu_gate.release()
 
     return StreamingResponse(
-        _pcm_chunks(pcm),
+        stream(),
         media_type="application/octet-stream",
         headers={
             "X-Audio-Encoding": "pcm_s16le",
