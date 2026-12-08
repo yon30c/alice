@@ -35,7 +35,7 @@ Toda la interacción visible con Alice será en español. El prompt interno de A
 
 - El cliente conserva captura de micrófono y reproducción de audio.
 - Se retiran faster-whisper y Piper del PC, junto con `WhisperRecognizer`, `PiperSpeaker`, `RobotEffect`, `prepare_voice.py`, `Preparar voz.cmd`, `requirements-voice.txt`, modelos y copias vendorizadas.
-- La voz se procesará en Debian: faster-whisper para STT y Kokoro como único TTS inicial.
+- La voz se procesa en Debian: faster-whisper para STT y Phonon 0.8.1 con CUDA como motor TTS.
 - El Gateway es el punto de entrada/salida de audio. El cliente implementa `POST /v1/audio/transcriptions`, `POST /v1/audio/speech` y streaming SSE persistente con cancelación por desconexión.
 - El modo de conversación será push-to-talk; no habrá escucha permanente ni palabra de activación.
 
@@ -63,7 +63,7 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 2. El servicio mantiene compatibilidad stateless si no recibe los tres identificadores, pero el nuevo cliente siempre usará el modo persistente.
 3. La integración persistente requiere que `ALICE_CONVERSATIONS_DATABASE_URL`, la base `alice_conversations` y el rol `alice_chat_app` estén provisionados en Debian. El despliegue operativo ya tiene la variable configurada y la migración aplicada; la conexión desde Alice Desktop y la restauración real del transcript deben validarse desde Windows.
 4. El Gateway devuelve la respuesta del turno y permite recuperar el transcript mediante GET paginado en la misma ruta `/v1/chat/completions`. También expone `GET /v1/conversations` para listar conversaciones no vacías con título derivado del primer mensaje, vista previa y fecha de actividad. Alice Desktop restaura el transcript y recupera turnos incompletos con el mismo `request_id`.
-5. El contrato y los endpoints de audio están implementados y pasaron pruebas de humo en Debian: faster-whisper reconoce WAV PCM16 16 kHz y Kokoro devuelve PCM16 24 kHz. La captura y reproducción con `sounddevice` están implementadas en Windows; falta validarlas desde la aplicación de escritorio.
+5. El contrato de audio está implementado. faster-whisper reconoce WAV PCM16 a 16 kHz; el CLI de Phonon se probó independientemente en Debian y genera WAV mono PCM16 a 24 kHz. La validación del endpoint TTS integrado y de la aplicación de escritorio en Windows sigue pendiente.
 
 ## Secuencia de migración
 
@@ -73,8 +73,8 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 4. Retirar del cliente los módulos y pantallas de agenda, notas, pendientes, memoria y aprendizaje.
 5. Conservar y pulir la interfaz, núcleos, chat, ajustes visuales, captura de micrófono y controles de interrupción.
 6. [x] Resolver la recuperación visual del transcript mediante lectura paginada en la ruta de chat existente; persistir el UUID local antes del primer POST.
-7. [x] Definir el contrato de audio de Debian con faster-whisper y Kokoro.
-8. [x] Implementar y validar mediante pruebas de humo los endpoints STT/TTS en Debian. El perfil extendido de latencia, VRAM, concurrencia y cancelación sigue pendiente.
+7. [x] Definir el contrato de audio de Debian con faster-whisper y Phonon.
+8. [x] Implementar los endpoints STT/TTS en el Gateway. La validación del endpoint TTS con Phonon y el perfil de latencia, VRAM, concurrencia y cancelación siguen pendientes en Debian.
 9. Integrar push-to-talk y reproducción remota en Alice Desktop.
 10. Añadir reloj local de Windows y panel lateral plegable alimentado por el índice canónico del Gateway; no se guardan transcripciones ni índices de conversación en el PC.
 11. Completar menú principal, tooltips y selección local de dispositivos de entrada/salida de Windows; el procesamiento STT/TTS continúa en Debian.
