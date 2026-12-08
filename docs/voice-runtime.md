@@ -1,6 +1,6 @@
 # Alice voice runtime
 
-Status: Phonon 0.8.1 CUDA integration and repository-side TTS failure handling are implemented. The user independently built and exercised the existing CLI on Debian, confirmed the five selected voices, and verified that a Python subprocess invocation produces mono PCM16 WAV at 24 kHz. The STT Gateway smoke test passed on Debian. The integrated Phonon TTS endpoint and Alice Desktop validation remain pending; the latest host request failed inside the Phonon subprocess and has not yet been revalidated after the repository fix.
+Status (8 December 2026): Phonon 0.8.1 CUDA synthesis has been validated through the integrated Gateway and Alice Desktop. The authenticated `POST /v1/audio/speech` request returned HTTP 200 with 126,720 bytes of PCM16 audio; the resulting WAV was transferred to Windows and played successfully. Alice Desktop then successfully reproduced an assistant response. The remaining Windows validation items (all approved voices, capture/STT, interruption, recovery, and broader conversation workflows) are still pending.
 
 ## Runtime placement
 
@@ -51,6 +51,14 @@ The Gateway invokes one Phonon CLI subprocess per speech request. Phonon CLI cur
 6. Deletes the temporary WAV after reading it and returns raw PCM16LE in bounded HTTP chunks. The Gateway now completes synthesis before creating the HTTP response, so subprocess failures can return an HTTP error rather than a truncated stream after a premature 200. Nonzero Phonon exits retain a bounded stderr diagnostic in the service log; child environment variables and credentials are not logged. The response includes the expected PCM byte length.
 
 Alice Desktop validates the declared PCM byte length against the bytes actually received and rejects truncated or oversized responses. This preserves the existing desktop PCM contract, but audio playback starts after synthesis has completed; it is not true incremental synthesis. The CLI process loads its model for each request. Measure cold-start and warm-cache latency on Debian before considering a persistent service or a different integration. Keep the implementation simple unless measurements justify added infrastructure.
+
+### Integrated playback validation (8 December 2026)
+
+- The authenticated Gateway TTS endpoint returned HTTP 200 and 126,720 bytes for a Regina voice request in PCM16LE, mono, 24 kHz format.
+- The PCM payload was packaged as WAV, transferred to the Windows PC, and played successfully with the Windows audio playback API. This independently confirmed that the generated audio was valid and audible.
+- Alice Desktop initially displayed its speaking state but produced no audible output. The saved Windows preference selected PortAudio output device `3` (Realtek DirectSound). An isolated `sounddevice.RawOutputStream` tone test succeeded with output device `1` (Realtek MME); setting the local Alice Desktop preference `output_device` to `1` resolved the issue, and the user confirmed that Alice's spoken response was then audible.
+- `output_device` is a machine-local PortAudio device index. The value `1` is specific to the validated Windows device enumeration and must not be treated as a portable default or hard-coded for other computers. If speech is silent, inspect the selected output device before changing the Gateway or Phonon runtime.
+- This validation confirms one selected voice (Regina) through the integrated path; it does not yet certify all five voices or the complete voice workflow.
 
 The shared GPU semaphore serializes STT and TTS jobs. It is a safety guard, not proof that concurrent Ollama + voice workloads fit in 12 GB VRAM.
 
