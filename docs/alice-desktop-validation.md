@@ -1,6 +1,6 @@
 # Validación manual de Alice Desktop
 
-Estado: la prueba de humo del endpoint STT pasó en Debian el 7 de diciembre de 2026 y el CLI Phonon fue validado independientemente. El endpoint TTS integrado del Gateway y la aplicación Tkinter en Windows todavía requieren validación por el usuario. No se ejecutan pruebas automatizadas durante los cambios del repositorio.
+Estado (8 de diciembre de 2026): el endpoint TTS integrado del Gateway devolvió PCM válido y Alice Desktop reprodujo una respuesta audible en Windows. La incidencia se resolvió seleccionando el dispositivo de salida PortAudio correcto en las preferencias locales. La validación completa de STT, interrupción, recuperación, conversaciones y las cinco voces sigue pendiente. No se ejecutan pruebas automatizadas durante los cambios del repositorio.
 
 ## 1. Actualizar el cliente en Windows
 
@@ -60,7 +60,7 @@ La URL y las preferencias se guardan localmente. La API key permanece solo en me
 2. Mantén pulsado **Mantener para hablar** durante una frase de varios segundos.
 3. Suelta el botón. Alice debe mostrar **Reconociendo voz en Debian…** y después colocar la transcripción en el cuadro de escritura.
 4. Revisa y corrige el texto si es necesario. La transcripción no debe enviarse automáticamente.
-5. Pulsa **Enviar**. Alice debe responder por el chat y reproducir la respuesta con Phonon usando la voz seleccionada en Ajustes.
+5. Pulsa **Enviar**. Alice debe responder por el chat y reproducir la respuesta con Phonon usando la voz seleccionada en Ajustes. Esta reproducción integrada quedó confirmada el 8 de diciembre de 2026 con la voz Regina.
 6. Pulsa **Detener voz** durante la reproducción. El audio debe detenerse sin borrar la respuesta escrita.
 7. Repite una captura breve y comprueba que el micrófono vuelve a estar disponible.
 
@@ -89,6 +89,14 @@ Validación manual:
 
 Anota el paso exacto, el mensaje visible de Alice y si el problema ocurrió en chat, captura, STT o TTS. No compartas la API key ni archivos de audio privados.
 
+### Alice muestra «Alice está hablando…» pero no se oye
+
+1. Abre **Ajustes** y revisa el dispositivo de salida seleccionado.
+2. Comprueba que el dispositivo elegido corresponde a la salida física que estás usando y que Windows no está enviando el audio a otro destino.
+3. Si es necesario, selecciona explícitamente otro dispositivo de salida disponible, guarda las preferencias y reinicia Alice Desktop.
+4. Los índices de `sounddevice`/PortAudio dependen del equipo y de sus controladores. En el PC usado para la validación del 8 de diciembre, `1` correspondía a Realtek MME y funcionó; `3` correspondía a Realtek DirectSound y no produjo sonido en Alice. No copies esos índices en otro equipo sin comprobar su enumeración.
+5. Si una prueba aislada de salida de audio funciona pero Alice sigue en silencio, conserva el valor seleccionado y registra el problema antes de cambiar el Gateway o Phonon.
+
 En Debian, consulta los registros recientes:
 
 ```bash
@@ -111,7 +119,7 @@ No cambies los modelos, los permisos de systemd ni la configuración de GPU como
 - [ ] El panel lateral cambia entre conversaciones sin mezclar historiales.
 - [ ] Push-to-talk captura audio y recibe transcripción en español.
 - [ ] La transcripción requiere confirmación manual antes de enviarse.
-- [ ] La respuesta se reproduce con Phonon desde Debian.
+- [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
 - [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
 - [ ] Las respuestas largas se sintetizan en fragmentos ordenados.
 - [ ] Interrumpir chat y audio funciona sin perder el turno o la respuesta ya confirmada.
