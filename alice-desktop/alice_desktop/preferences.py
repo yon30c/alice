@@ -3,11 +3,21 @@ import json
 import uuid
 from pathlib import Path
 
+TTS_VOICES = {
+    "Danae — español mexicano": "evfxKSxpDIhmsNoq",
+    "Regina — español mexicano": "s58clrg2fe0MO7Y-",
+    "Rebeca — español mexicano": "Sx8m6WdXBG06zwZT",
+    "Alba — español de España": "u2UscyAnHilpiwmf",
+    "Alicia — español de España": "4701YgRXjkBcg6sL",
+}
+VALID_TTS_VOICES = frozenset(TTS_VOICES.values())
+
 DEFAULTS = {
     "avatar_mode": "abstract",
     "core_style": "resonancia",
     "topmost": False,
     "voice_enabled": True,
+    "tts_voice": "evfxKSxpDIhmsNoq",
     "input_device": None,
     "output_device": None,
     "conversation_id": None,
@@ -44,6 +54,8 @@ def load_settings():
         settings["gateway_url"] = raw["gateway_url"]
     if isinstance(raw.get("voice_enabled"), bool):
         settings["voice_enabled"] = raw["voice_enabled"]
+    if raw.get("tts_voice") in VALID_TTS_VOICES:
+        settings["tts_voice"] = raw["tts_voice"]
     for key in ("input_device", "output_device"):
         value = raw.get(key)
         if value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
@@ -58,6 +70,7 @@ def save_settings(settings):
         "core_style": settings.get("core_style", DEFAULTS["core_style"]),
         "topmost": bool(settings.get("topmost", False)),
         "voice_enabled": bool(settings.get("voice_enabled", True)),
+        "tts_voice": settings.get("tts_voice", DEFAULTS["tts_voice"]),
         "input_device": settings.get("input_device") if isinstance(settings.get("input_device"), int) and not isinstance(settings.get("input_device"), bool) and settings.get("input_device") >= 0 else None,
         "output_device": settings.get("output_device") if isinstance(settings.get("output_device"), int) and not isinstance(settings.get("output_device"), bool) and settings.get("output_device") >= 0 else None,
         "conversation_id": _valid_conversation_id(settings.get("conversation_id")),
@@ -65,6 +78,8 @@ def save_settings(settings):
     }
     if safe["core_style"] not in VALID_STYLES:
         raise ValueError("Unknown Alice core style")
+    if safe["tts_voice"] not in VALID_TTS_VOICES:
+        raise ValueError("Unknown Alice voice selection")
     SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
     temporary = SETTINGS_PATH.with_suffix(".json.tmp")
     temporary.write_text(

@@ -10,7 +10,7 @@ from tkinter import messagebox, ttk
 from .audio import DesktopAudioError, list_audio_devices, play_pcm, record_wav, split_speech_text
 from .core_picker import CorePicker
 from .gateway import ConversationMissing, GatewayCancelled, GatewayClient, GatewayError, PendingTurn
-from .preferences import load_settings, save_settings
+from .preferences import DEFAULTS, TTS_VOICES, load_settings, save_settings
 from .shell import build_shell
 from .theme import BG, apply_theme
 from .tooltip import ToolTip
@@ -164,6 +164,18 @@ class AliceDesktop:
         )
         voice_control.pack(anchor="w", pady=4)
 
+        tk.Label(frame, text="Voz de Alice", bg=BG, fg="#e0eef5").pack(anchor="w", pady=(8, 0))
+        voice_label_by_id = {voice_id: label for label, voice_id in TTS_VOICES.items()}
+        selected_voice_label = voice_label_by_id.get(
+            self.settings.get("tts_voice"), next(iter(TTS_VOICES))
+        )
+        voice_choice = tk.StringVar(value=selected_voice_label)
+        voice_box = ttk.Combobox(
+            frame, textvariable=voice_choice, values=list(TTS_VOICES),
+            state="readonly", width=48,
+        )
+        voice_box.pack(fill="x", pady=(3, 6))
+
         tk.Label(
             frame, text="Dispositivos de audio", bg=BG, fg="#2ce0e9",
             font=("Segoe UI", 11, "bold"),
@@ -254,6 +266,7 @@ class AliceDesktop:
                     gateway_url=candidate.base_url,
                     topmost=topmost.get(),
                     voice_enabled=voice_enabled.get(),
+                    tts_voice=TTS_VOICES.get(voice_choice.get(), DEFAULTS["tts_voice"]),
                     input_device=resolve_device(input_choice.get()),
                     output_device=resolve_device(output_choice.get()),
                 )
@@ -287,7 +300,8 @@ class AliceDesktop:
             ToolTip(test_button, "Comprueba conectividad, API key y almacenamiento persistente."),
             ToolTip(save_button, "Guarda la URL y preferencias; la API key solo queda en memoria."),
             ToolTip(topmost_control, "Mantiene la ventana de Alice por encima de otras aplicaciones."),
-            ToolTip(voice_control, "Activa o desactiva la lectura de respuestas mediante Kokoro en Debian."),
+            ToolTip(voice_control, "Activa o desactiva la lectura de respuestas mediante Phonon en Debian."),
+            ToolTip(voice_box, "Selecciona la voz de Phonon que Alice utilizará en las respuestas."),
             ToolTip(input_box, "Selecciona el micrófono que Windows usará para pulsar para hablar."),
             ToolTip(output_box, "Selecciona el dispositivo donde se reproducirá la voz de Alice."),
         ]
@@ -459,14 +473,16 @@ class AliceDesktop:
                     for part in split_speech_text(text):
                         if stop_event.is_set():
                             return
-                        yield from self.client.stream_speech(part, stop_event)
+                        yield from self.client.stream_speech(
+                        part, stop_event, voice=self.settings.get("tts_voice"),
+                    )
                 play_pcm(pcm_chunks(), stop_event, device=self.settings.get("output_device"))
                 self.events.put(("speech_stopped" if stop_event.is_set() else "speech_done", None, None))
             except (DesktopAudioError, GatewayError) as exc:
                 self.events.put(("speech_error", None, str(exc)))
             except Exception:
                 self.events.put(("speech_error", None, "No pude reproducir la respuesta de Alice."))
-        threading.Thread(target=work, name="alice-kokoro-playback", daemon=True).start()
+        threading.Thread(target=work, name="alice-phonon-playback", daemon=True).start()
 
     def send_event(self, event=None):
         self.send()

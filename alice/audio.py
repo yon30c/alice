@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 import re
+import tempfile
 import threading
 import wave
 from collections.abc import Iterator
@@ -28,16 +29,31 @@ MAX_UPLOAD_BYTES = int(os.getenv("ALICE_STT_MAX_UPLOAD_BYTES", str(10 * 1024 * 1
 MAX_AUDIO_SECONDS = float(os.getenv("ALICE_STT_MAX_SECONDS", "60"))
 MAX_TTS_CHARACTERS = int(os.getenv("ALICE_TTS_MAX_CHARACTERS", "4000"))
 STT_MODEL_PATH = os.getenv("ALICE_WHISPER_MODEL_PATH", "").strip()
-KOKORO_REPO_ID = os.getenv("ALICE_KOKORO_REPO_ID", "hexgrad/Kokoro-82M")
-KOKORO_DEFAULT_VOICE = os.getenv("ALICE_KOKORO_VOICE", "ef_dora")
+PHONON_BINARY = os.getenv(
+    "ALICE_PHONON_BIN",
+    "/srv/alice/tmp/src/phonon-cuda-compat/target/release/ptts",
+).strip()
+PHONON_MODEL = os.getenv("ALICE_PHONON_MODEL", "hf://gradium/phonon-40m-es").strip()
+PHONON_VOICE_CATALOG = os.getenv(
+    "ALICE_PHONON_VOICE_CATALOG",
+    "hf://gradium/phonon-voices@da6c9ec0d47be8df5c87c730a3aa97187f3229c3",
+).strip()
+PHONON_DEFAULT_VOICE = os.getenv("ALICE_PHONON_DEFAULT_VOICE", "evfxKSxpDIhmsNoq").strip()
+PHONON_TIMEOUT_SECONDS = float(os.getenv("ALICE_PHONON_TIMEOUT_SECONDS", "120"))
+MAX_TTS_OUTPUT_BYTES = int(os.getenv("ALICE_TTS_MAX_OUTPUT_BYTES", str(64 * 1024 * 1024)))
+PHONON_VOICES = {
+    "evfxKSxpDIhmsNoq": "Danae",
+    "s58clrg2fe0MO7Y-": "Regina",
+    "Sx8m6WdXBG06zwZT": "Rebeca",
+    "u2UscyAnHilpiwmf": "Alba",
+    "4701YgRXjkBcg6sL": "Alicia",
+}
 STT_LANGUAGE_DEFAULT = os.getenv("ALICE_STT_LANGUAGE", "es")
 
 _router = APIRouter()
 _model_lock = threading.Lock()
 _gpu_gate = threading.BoundedSemaphore(1)
 _whisper: Any | None = None
-_kokoro: Any | None = None
-_numpy: Any | None = None
 
 
 class SpeechRequest(BaseModel):
@@ -50,15 +66,12 @@ def _service_unavailable(message: str = "Alice voice service is unavailable.") -
 
 
 def _ensure_cuda() -> Any:
-    global _numpy
     try:
         import torch
-        import numpy
     except ImportError as error:
-        raise RuntimeError("The optional GPU voice dependencies are not installed.") from error
+        raise RuntimeError("The optional GPU STT dependencies are not installed.") from error
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable; voice inference requires the GPU.")
-    _numpy = numpy
     return torch
 
 
@@ -85,24 +98,6 @@ def _load_whisper() -> Any:
         )
         logger.info("Alice faster-whisper initialized on CUDA from configured local assets.")
         return _whisper
-
-
-def _load_kokoro() -> Any:
-    global _kokoro
-    if _kokoro is not None:
-        return _kokoro
-    with _model_lock:
-        if _kokoro is not None:
-            return _kokoro
-        _ensure_cuda()
-        # Offline flags are set before importing libraries that may consult HF Hub.
-        os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["TRANSFORMERS_OFFLINE"] = "1"
-        from kokoro import KPipeline
-
-        _kokoro = KPipeline(lang_code="e", repo_id=KOKORO_REPO_ID, device="cuda")
-        logger.info("Alice Kokoro Spanish pipeline initialized on CUDA (voice=%s).", KOKORO_DEFAULT_VOICE)
-        return _kokoro
 
 
 def _decode_wav(payload: bytes) -> tuple[Any, float]:
@@ -168,21 +163,6 @@ def _transcribe(payload: bytes, language: str) -> dict[str, Any]:
     }
 
 
-def _pcm_chunks(chunks: list[str], voice: str) -> Iterator[bytes]:
-    import numpy as np
-
-    pipeline = _load_kokoro()
-    for chunk in chunks:
-        for _, _, audio in pipeline(chunk, voice=voice, speed=1.0):
-            if audio is None:
-                continue
-            if hasattr(audio, "detach"):
-                audio = audio.detach().to("cpu").numpy()
-            samples = np.asarray(audio, dtype=np.float32)
-            pcm = np.clip(samples, -1.0, 1.0)
-            yield (pcm * 32767.0).astype("<i2", copy=False).tobytes()
-
-
 @_router.post("/v1/audio/transcriptions")
 async def transcribe_audio(request: Request) -> dict[str, Any]:
     try:
@@ -219,43 +199,119 @@ async def transcribe_audio(request: Request) -> dict[str, Any]:
         raise _service_unavailable("Speech recognition is not ready on the GPU.") from error
 
 
-@_router.post("/v1/audio/speech")
-async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
-    voice = body.voice or KOKORO_DEFAULT_VOICE
-    if not re.fullmatch(r"[a-z]{2,3}_[a-z0-9_]+", voice):
-        raise HTTPException(status_code=422, detail="Invalid Kokoro voice identifier.")
+async def _stop_phonon_process(
+    process: asyncio.subprocess.Process,
+    communication: asyncio.Task,
+) -> None:
+    if process.returncode is None:
+        process.terminate()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=2.0)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+    if not communication.done():
+        try:
+            await asyncio.wait_for(communication, timeout=2.0)
+        except asyncio.TimeoutError:
+            communication.cancel()
 
-    # Normalize only the TTS copy; the original assistant response stays intact
-    # in the conversation transcript and in the desktop UI.
+
+async def _synthesize_phonon(text: str, voice: str, request: Request) -> bytes:
+    binary = Path(PHONON_BINARY).expanduser()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise RuntimeError("The configured Phonon executable is missing or not executable.")
+
+    with tempfile.TemporaryDirectory(prefix="alice-phonon-") as temporary_dir:
+        output = Path(temporary_dir) / "speech.wav"
+        environment = os.environ.copy()
+        environment["HF_HUB_OFFLINE"] = "1"
+        environment["TRANSFORMERS_OFFLINE"] = "1"
+        process = await asyncio.create_subprocess_exec(
+            str(binary),
+            "--model", PHONON_MODEL,
+            "--voice", voice,
+            "--voice-catalog", PHONON_VOICE_CATALOG,
+            "--lang", "es",
+            "--device", "cuda",
+            "--output", str(output),
+            text,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+            env=environment,
+        )
+        communication = asyncio.create_task(process.communicate())
+        try:
+            async with asyncio.timeout(PHONON_TIMEOUT_SECONDS):
+                while not communication.done():
+                    if await request.is_disconnected():
+                        raise asyncio.CancelledError
+                    try:
+                        await asyncio.wait_for(asyncio.shield(communication), timeout=0.1)
+                    except asyncio.TimeoutError:
+                        pass
+                communication.result()
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            await _stop_phonon_process(process, communication)
+            raise
+
+        if process.returncode != 0:
+            logger.warning("Phonon exited with status %s.", process.returncode)
+            raise RuntimeError("Phonon synthesis failed.")
+        if not output.is_file() or output.stat().st_size > MAX_TTS_OUTPUT_BYTES:
+            raise RuntimeError("Phonon output is missing or exceeds the configured size limit.")
+
+        try:
+            with wave.open(str(output), "rb") as wav:
+                if (wav.getcomptype() != "NONE" or wav.getnchannels() != 1
+                        or wav.getsampwidth() != 2 or wav.getframerate() != 24000):
+                    raise ValueError("Phonon returned an unexpected WAV format.")
+                frames = wav.getnframes()
+                if frames <= 0:
+                    raise ValueError("Phonon returned an empty WAV.")
+                pcm = wav.readframes(frames)
+        except (wave.Error, EOFError) as error:
+            raise ValueError("Phonon returned an invalid WAV file.") from error
+        if not pcm or len(pcm) > MAX_TTS_OUTPUT_BYTES:
+            raise ValueError("Phonon PCM output is empty or too large.")
+        return pcm
+
+
+def _pcm_chunks(payload: bytes) -> Iterator[bytes]:
+    for offset in range(0, len(payload), 8192):
+        yield payload[offset:offset + 8192]
+
+
+@_router.post("/v1/audio/speech")
+async def synthesize_speech(body: SpeechRequest, request: Request) -> StreamingResponse:
+    voice = body.voice or PHONON_DEFAULT_VOICE
+    if voice not in PHONON_VOICES:
+        raise HTTPException(status_code=422, detail="Unknown Alice voice selection.")
     spoken_text = prepare_tts_text(body.input)
     if not spoken_text:
         raise HTTPException(status_code=422, detail="The input contains no speakable text.")
-    chunks = split_sentences(spoken_text)
-    if not chunks:
-        raise HTTPException(status_code=422, detail="The input contains no speakable text.")
-
     if not _gpu_gate.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="Alice GPU voice capacity is busy; retry shortly.")
 
-    def stream() -> Iterator[bytes]:
-        try:
-            yield from _pcm_chunks(chunks, voice)
-        except Exception as error:
-            logger.warning("Alice TTS stream failed (%s).", type(error).__name__)
-            # Propagate so the client sees a broken stream, not a false success.
-            raise
-        finally:
-            _gpu_gate.release()
-
     try:
-        pipeline = await asyncio.to_thread(_load_kokoro)
-        # Resolve the voice pack before response headers are sent; offline mode
-        # makes a missing local pack a clear 503 instead of a broken 200 stream.
-        await asyncio.to_thread(pipeline.load_voice, voice)
+        pcm = await _synthesize_phonon(spoken_text, voice, request)
+    except asyncio.CancelledError:
+        _gpu_gate.release()
+        raise
+    except asyncio.TimeoutError as error:
+        _gpu_gate.release()
+        logger.warning("Phonon synthesis timed out.")
+        raise HTTPException(status_code=504, detail="Speech synthesis timed out.") from error
     except Exception as error:
         _gpu_gate.release()
-        logger.warning("Alice Kokoro or voice-pack initialization failed (%s).", type(error).__name__)
-        raise _service_unavailable("Speech synthesis or its configured voice is not ready locally.") from error
+        logger.warning("Phonon synthesis failed (%s).", type(error).__name__)
+        raise _service_unavailable("Speech synthesis is not ready on CUDA.") from error
+
+    def stream() -> Iterator[bytes]:
+        try:
+            yield from _pcm_chunks(pcm)
+        finally:
+            _gpu_gate.release()
 
     return StreamingResponse(
         stream(),
@@ -271,11 +327,9 @@ async def synthesize_speech(body: SpeechRequest) -> StreamingResponse:
 
 
 def shutdown_audio_runtime() -> None:
-    """Release Python references during application shutdown."""
-    global _whisper, _kokoro, _numpy
+    """Release the lazy STT model reference during application shutdown."""
+    global _whisper
     _whisper = None
-    _kokoro = None
-    _numpy = None
 
 
 router = _router

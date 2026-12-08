@@ -413,13 +413,13 @@ class GatewayClient:
             raise GatewayError("El servicio de voz devolvió una transcripción con formato inesperado.")
         return text.strip()
 
-    def stream_speech(self, text: str, stop_event):
-        """Yield Kokoro PCM16LE chunks; closing this generator closes the HTTP stream."""
+    def stream_speech(self, text: str, stop_event, *, voice: str | None = None):
+        """Yield Phonon PCM16LE chunks; closing this generator closes the HTTP stream."""
         if len(self.api_key) < 32:
             raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
         if not text.strip() or len(text) > 4000:
             raise GatewayError("El texto para sintetizar está vacío o supera los 4.000 caracteres.")
-        payload = json.dumps({"input": text}, ensure_ascii=False).encode("utf-8")
+        payload = json.dumps({"input": text, "voice": voice}, ensure_ascii=False).encode("utf-8")
         request = Request(
             self.base_url + "/v1/audio/speech",
             data=payload,
@@ -441,7 +441,7 @@ class GatewayClient:
                 if error.code == 429:
                     raise GatewayError("La GPU de voz está ocupada. Espera un momento.") from None
                 if error.code == 503:
-                    raise GatewayError("Kokoro no está disponible en la GPU de Debian.") from None
+                    raise GatewayError("Phonon no está disponible en la GPU de Debian.") from None
                 raise GatewayError(f"La síntesis devolvió HTTP {error.code}. {detail}") from None
             if (response.headers.get("X-Audio-Encoding") != "pcm_s16le"
                     or response.headers.get("X-Audio-Sample-Rate") != "24000"
