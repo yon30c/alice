@@ -250,13 +250,23 @@ async def _synthesize_phonon(text: str, voice: str, request: Request) -> bytes:
                         await asyncio.wait_for(asyncio.shield(communication), timeout=0.1)
                     except asyncio.TimeoutError:
                         pass
-                communication.result()
+                _stdout, stderr = communication.result()
         except (asyncio.CancelledError, asyncio.TimeoutError):
             await _stop_phonon_process(process, communication)
             raise
 
         if process.returncode != 0:
-            logger.warning("Phonon exited with status %s.", process.returncode)
+            diagnostic = stderr.decode("utf-8", errors="replace").strip()
+            if diagnostic:
+                # Keep diagnostics bounded; never log the child environment or credentials.
+                diagnostic = re.sub(r"\s+", " ", diagnostic)[-2000:]
+                logger.warning(
+                    "Phonon exited with status %s; stderr: %s",
+                    process.returncode,
+                    diagnostic,
+                )
+            else:
+                logger.warning("Phonon exited with status %s without stderr output.", process.returncode)
             raise RuntimeError("Phonon synthesis failed.")
         if not output.is_file() or output.stat().st_size > MAX_TTS_OUTPUT_BYTES:
             raise RuntimeError("Phonon output is missing or exceeds the configured size limit.")
@@ -293,40 +303,33 @@ async def synthesize_speech(body: SpeechRequest, request: Request) -> StreamingR
     if not _gpu_gate.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="Alice GPU voice capacity is busy; retry shortly.")
 
-    async def stream():
-        gpu_slot_acquired = True
-        try:
-            pcm = await _synthesize_phonon(spoken_text, voice, request)
-            # Phonon has finished using CUDA. Do not hold the GPU slot while
-            # the already-generated PCM is transferred to the desktop.
-            _gpu_gate.release()
-            gpu_slot_acquired = False
-            for chunk in _pcm_chunks(pcm):
-                yield chunk
-        except asyncio.CancelledError:
-            raise
-        except asyncio.TimeoutError:
-            logger.warning("Phonon synthesis timed out.")
-            raise
-        except Exception as error:
-            logger.warning("Phonon synthesis failed (%s).", type(error).__name__)
-            raise
-        finally:
-            if gpu_slot_acquired:
-                _gpu_gate.release()
+    try:
+        # Complete synthesis before returning a response so Phonon failures can
+        # become an HTTP error instead of a truncated stream that already says 200.
+        pcm = await _synthesize_phonon(spoken_text, voice, request)
+    except asyncio.CancelledError:
+        raise
+    except asyncio.TimeoutError:
+        logger.warning("Phonon synthesis timed out.")
+        raise HTTPException(status_code=504, detail="Speech synthesis timed out.") from None
+    except Exception as error:
+        logger.warning("Phonon synthesis failed (%s).", type(error).__name__)
+        raise _service_unavailable("Speech synthesis is not ready on the GPU.") from None
+    finally:
+        _gpu_gate.release()
 
     return StreamingResponse(
-        stream(),
+        _pcm_chunks(pcm),
         media_type="application/octet-stream",
         headers={
             "X-Audio-Encoding": "pcm_s16le",
             "X-Audio-Sample-Rate": "24000",
             "X-Audio-Channels": "1",
+            "X-Audio-Length": str(len(pcm)),
             "Cache-Control": "no-store",
             "X-Accel-Buffering": "no",
         },
     )
-
 
 def shutdown_audio_runtime() -> None:
     """Release the lazy STT model reference during application shutdown."""
