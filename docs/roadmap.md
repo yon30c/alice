@@ -72,8 +72,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Keep the optional GPU voice extra limited to the active faster-whisper and PyTorch runtime dependencies; Phonon is an external CUDA executable. See `docs/voice-runtime.md`.
 - [x] Regenerate `uv.lock` after removing legacy Kokoro/Misaki pins; `uv tree --locked --package alice-assistant` resolves successfully and confirms faster-whisper 1.2.1 plus PyTorch 2.6.0+cu124 (commit `bac135d`).
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
-- [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The CLI was tested independently on Debian; the integrated Gateway TTS endpoint still requires host validation.
-- [x] Capture bounded Phonon stderr diagnostics, finish synthesis before sending HTTP response headers, return explicit synthesis errors, and validate the declared PCM byte count in Alice Desktop. These are repository changes only; the integrated endpoint still requires Debian validation.
+- [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The integrated Gateway TTS endpoint returned HTTP 200 with valid PCM on Debian on 8 December 2026.
+- [x] Capture bounded Phonon stderr diagnostics, finish synthesis before sending HTTP response headers, return explicit synthesis errors, and validate the declared PCM byte count in Alice Desktop.
 - [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Phonon chunks. Windows pronunciation validation remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
@@ -84,7 +84,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Add the desktop main menu and delayed contextual tooltips for navigation, chat, and audio controls.
 - [x] Add Windows microphone/output device selection in preferences; device IDs remain local and STT/TTS inference stays on the Gateway.
 - [x] Add a manual Windows validation runbook covering connection, transcript restore, PTT, STT confirmation, chat, TTS and cancellation. See `docs/alice-desktop-validation.md`.
-- [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Phonon playback on Windows against the provisioned Gateway.
+- [x] Confirm an integrated Phonon response is audible in Alice Desktop on Windows (8 December 2026; Regina voice).
+- [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk/STT, SSE cancellation, speech interruption, recovery, and all five voice choices on Windows against the provisioned Gateway.
 
 ## Remaining Alice work
 
@@ -106,6 +107,7 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [x] Add a strict allowlist for Danae, Regina, Rebeca, Alba, and Alicia.
 - [x] Add persistent Alice Desktop voice selection; changes apply to the next speech request without restarting Alice.
 - [ ] Configure the private Debian service environment and verify executable, model/catalog cache, temporary-file access, and NVIDIA device permissions.
-- [ ] Validate Gateway synthesis and cancellation on Debian; measure per-process model startup and total latency.
-- [ ] Validate all five voice choices and persistence on Windows.
+- [x] Validate one authenticated Gateway synthesis request and PCM response on Debian (8 December 2026).
+- [ ] Validate synthesis cancellation on Debian; measure per-process model startup and total latency.
+- [ ] Validate all five voice choices and persistence on Windows; Regina has been confirmed in an integrated audible response.
 - [x] Remove unused Kokoro/Misaki pins from `pyproject.toml`.
