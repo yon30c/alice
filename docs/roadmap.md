@@ -73,6 +73,7 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Regenerate `uv.lock` after removing legacy Kokoro/Misaki pins; `uv tree --locked --package alice-assistant` resolves successfully and confirms faster-whisper 1.2.1 plus PyTorch 2.6.0+cu124 (commit `bac135d`).
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
 - [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The CLI was tested independently on Debian; the integrated Gateway TTS endpoint still requires host validation.
+- [x] Capture bounded Phonon stderr diagnostics, finish synthesis before sending HTTP response headers, return explicit synthesis errors, and validate the declared PCM byte count in Alice Desktop. These are repository changes only; the integrated endpoint still requires Debian validation.
 - [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Phonon chunks. Windows pronunciation validation remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
