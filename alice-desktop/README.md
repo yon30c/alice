@@ -9,7 +9,7 @@ Cliente de escritorio Tkinter para Alice. La interfaz y la captura/reproducción
 - Tema oscuro, selector de núcleos animados, menú principal y tooltips contextuales.
 - Reloj local, panel de conversaciones plegable y navegación por el índice canónico del Gateway.
 - Contrato de voz definido en [Gateway audio contract](../docs/audio-gateway-contract.md).
-- Captura push-to-talk a 16 kHz PCM16, STT remoto, confirmación/edición de transcripción y reproducción Kokoro PCM 24 kHz.
+- Captura push-to-talk a 16 kHz PCM16, STT remoto, confirmación/edición de transcripción y reproducción Phonon PCM 24 kHz.
 - Botón Interrumpir y Escape interrumpen la generación o reproducción. La voz se puede desactivar desde Ajustes.
 - Ajustes permiten elegir micrófono y salida de audio de Windows, además de mantener la ventana encima de otras.
 - La captura y reproducción usan `sounddevice`; no se ejecuta Whisper ni Piper en Windows.
@@ -53,7 +53,7 @@ Uso:
 2. Suelta el botón para enviar la grabación WAV mono PCM16 a 16 kHz al Gateway.
 3. Revisa o corrige el texto reconocido en el cuadro de escritura.
 4. Pulsa **Enviar** para crear el turno persistente normal.
-5. Si está activada la lectura en voz alta, Alice reproduce la respuesta mediante PCM recibido desde Kokoro en Debian.
+5. Si está activada la lectura en voz alta, Alice reproduce la respuesta mediante PCM recibido desde Phonon en Debian.
 6. **Detener voz** o **Escape** interrumpe la reproducción sin borrar la respuesta textual.
 
 La grabación se mantiene en memoria durante el envío y no se guarda en preferencias ni en el historial local. Windows necesita un dispositivo de entrada compatible con 16 kHz mono PCM16 y un dispositivo de salida. Los dispositivos disponibles se pueden seleccionar en Ajustes; si se elige Predeterminado, se usa el dispositivo predeterminado de Windows. El reconocimiento y la síntesis ocurren exclusivamente en el Gateway; Piper y Whisper locales no se utilizan.
