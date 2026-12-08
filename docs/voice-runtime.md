@@ -1,6 +1,6 @@
 # Alice voice runtime
 
-Status: repository integration for Phonon 0.8.1 CUDA is implemented. The user independently built and exercised the existing CLI on Debian, confirmed the five selected voices, and verified that a Python subprocess invocation produces mono PCM16 WAV at 24 kHz. The STT Gateway smoke test passed on Debian; the integrated Phonon TTS endpoint and Alice Desktop validation remain pending.
+Status: Phonon 0.8.1 CUDA integration and repository-side TTS failure handling are implemented. The user independently built and exercised the existing CLI on Debian, confirmed the five selected voices, and verified that a Python subprocess invocation produces mono PCM16 WAV at 24 kHz. The STT Gateway smoke test passed on Debian. The integrated Phonon TTS endpoint and Alice Desktop validation remain pending; the latest host request failed inside the Phonon subprocess and has not yet been revalidated after the repository fix.
 
 ## Runtime placement
 
@@ -48,9 +48,9 @@ The Gateway invokes one Phonon CLI subprocess per speech request. Phonon CLI cur
 3. Writes output into a private temporary directory.
 4. Terminates the subprocess if the HTTP client disconnects during synthesis or the configured timeout expires.
 5. Validates the WAV as uncompressed mono PCM16 at 24 kHz.
-6. Deletes the temporary WAV after reading it and returns raw PCM16LE in bounded HTTP chunks.
+6. Deletes the temporary WAV after reading it and returns raw PCM16LE in bounded HTTP chunks. The Gateway now completes synthesis before creating the HTTP response, so subprocess failures can return an HTTP error rather than a truncated stream after a premature 200. Nonzero Phonon exits retain a bounded stderr diagnostic in the service log; child environment variables and credentials are not logged. The response includes the expected PCM byte length.
 
-This preserves the existing desktop PCM contract, but audio playback starts after synthesis has completed; it is not true incremental synthesis. The CLI process loads its model for each request. Measure cold-start and warm-cache latency on Debian before considering a persistent service or a different integration. Keep the implementation simple unless measurements justify added infrastructure.
+Alice Desktop validates the declared PCM byte length against the bytes actually received and rejects truncated or oversized responses. This preserves the existing desktop PCM contract, but audio playback starts after synthesis has completed; it is not true incremental synthesis. The CLI process loads its model for each request. Measure cold-start and warm-cache latency on Debian before considering a persistent service or a different integration. Keep the implementation simple unless measurements justify added infrastructure.
 
 The shared GPU semaphore serializes STT and TTS jobs. It is a safety guard, not proof that concurrent Ollama + voice workloads fit in 12 GB VRAM.
 
