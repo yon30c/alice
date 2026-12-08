@@ -60,13 +60,13 @@ La URL y las preferencias se guardan localmente. La API key permanece solo en me
 2. Mantén pulsado **Mantener para hablar** durante una frase de varios segundos.
 3. Suelta el botón. Alice debe mostrar **Reconociendo voz en Debian…** y después colocar la transcripción en el cuadro de escritura.
 4. Revisa y corrige el texto si es necesario. La transcripción no debe enviarse automáticamente.
-5. Pulsa **Enviar**. Alice debe responder por el chat y reproducir la respuesta con Kokoro.
+5. Pulsa **Enviar**. Alice debe responder por el chat y reproducir la respuesta con Phonon usando la voz seleccionada en Ajustes.
 6. Pulsa **Detener voz** durante la reproducción. El audio debe detenerse sin borrar la respuesta escrita.
 7. Repite una captura breve y comprueba que el micrófono vuelve a estar disponible.
 
 ## 6. Normalización de voz
 
-La síntesis del Gateway aplica `alice/tts_text.py` únicamente a la copia que se envía a Kokoro. El texto original de Alice no se modifica en el transcript ni en la interfaz.
+La síntesis del Gateway aplica `alice/tts_text.py` únicamente a la copia que se envía a Phonon. El texto original de Alice no se modifica en el transcript ni en la interfaz.
 
 La normalización contempla formato Markdown, enlaces, emojis, números, fechas día/mes/año, horas, monedas (incluidos RD$ y USD), porcentajes, unidades, abreviaturas y siglas configurables. Después divide el texto en fragmentos breves para sintetizarlos en orden.
 
@@ -83,7 +83,7 @@ Validación manual:
 2. Pulsa **Interrumpir** o **Escape** durante la generación.
 3. Comprueba que se detiene el flujo y aparece la opción **Reintentar**.
 4. Pulsa **Reintentar**. El cliente debe reutilizar el mismo `request_id` del turno pendiente, sin duplicar el mensaje del usuario.
-5. Durante una reproducción Kokoro, vuelve a probar **Detener voz** y **Escape**. La respuesta textual debe permanecer en el transcript.
+5. Durante una reproducción Phonon, vuelve a probar **Detener voz** y **Escape**. La respuesta textual debe permanecer en el transcript.
 
 ## 8. Si algo falla
 
@@ -111,7 +111,7 @@ No cambies los modelos, los permisos de systemd ni la configuración de GPU como
 - [ ] El panel lateral cambia entre conversaciones sin mezclar historiales.
 - [ ] Push-to-talk captura audio y recibe transcripción en español.
 - [ ] La transcripción requiere confirmación manual antes de enviarse.
-- [ ] La respuesta se reproduce con Kokoro desde Debian.
+- [ ] La respuesta se reproduce con Phonon desde Debian.
 - [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
 - [ ] Las respuestas largas se sintetizan en fragmentos ordenados.
 - [ ] Interrumpir chat y audio funciona sin perder el turno o la respuesta ya confirmada.
