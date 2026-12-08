@@ -70,9 +70,9 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Define the Gateway audio contract for remote faster-whisper STT, Phonon TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
 - [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Phonon; CPU fallback is not permitted.
 - [x] Keep the optional GPU voice extra limited to the active faster-whisper and PyTorch runtime dependencies; Phonon is an external CUDA executable. See `docs/voice-runtime.md`.
-- [ ] Regenerate and review `uv.lock` after removing the legacy Kokoro/Misaki pins; preserve the PyTorch CUDA 12.4 source and verify the lock on Debian.
+- [x] Regenerate `uv.lock` after removing legacy Kokoro/Misaki pins; `uv tree --locked --package alice-assistant` resolves successfully and confirms faster-whisper 1.2.1 plus PyTorch 2.6.0+cu124 (commit `bac135d`).
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
-- [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The CLI was tested independently on Debian; the replacement Gateway endpoint still requires host validation.
+- [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The CLI was tested independently on Debian; the integrated Gateway TTS endpoint still requires host validation.
 - [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Phonon chunks. Windows pronunciation validation remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
@@ -108,4 +108,3 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Validate Gateway synthesis and cancellation on Debian; measure per-process model startup and total latency.
 - [ ] Validate all five voice choices and persistence on Windows.
 - [x] Remove unused Kokoro/Misaki pins from `pyproject.toml`.
-- [ ] Regenerate and review `uv.lock` on Debian after the dependency cleanup.
