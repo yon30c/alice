@@ -69,8 +69,8 @@ Repository implementation is in place. Server validation and deployment status m
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
 - [x] Define the Gateway audio contract for remote faster-whisper STT, Phonon TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
 - [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Phonon; CPU fallback is not permitted.
-- [x] Resolve the former Kokoro/Misaki Python 3.13 metadata issue and add the optional GPU voice extra. The pins are now legacy and await lockfile cleanup. See `docs/voice-runtime.md`.
-- [x] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source; synchronize the dedicated Debian voice environment.
+- [x] Keep the optional GPU voice extra limited to the active faster-whisper and PyTorch runtime dependencies; Phonon is an external CUDA executable. See `docs/voice-runtime.md`.
+- [ ] Regenerate and review `uv.lock` after removing the legacy Kokoro/Misaki pins; preserve the PyTorch CUDA 12.4 source and verify the lock on Debian.
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
 - [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The CLI was tested independently on Debian; the replacement Gateway endpoint still requires host validation.
 - [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Phonon chunks. Windows pronunciation validation remains pending.
@@ -107,4 +107,5 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Configure the private Debian service environment and verify executable, model/catalog cache, temporary-file access, and NVIDIA device permissions.
 - [ ] Validate Gateway synthesis and cancellation on Debian; measure per-process model startup and total latency.
 - [ ] Validate all five voice choices and persistence on Windows.
-- [ ] Remove unused Kokoro/Misaki pins from `pyproject.toml` and regenerate `uv.lock` on Debian.
+- [x] Remove unused Kokoro/Misaki pins from `pyproject.toml`.
+- [ ] Regenerate and review `uv.lock` on Debian after the dependency cleanup.
