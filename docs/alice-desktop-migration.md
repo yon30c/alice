@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación, configuración de URL/API key dentro de la aplicación y prueba explícita de conexión implementados en el repositorio. El lanzador abre directamente sin pedir credenciales. El Gateway STT/TTS pasó pruebas de humo en Debian el 7 de diciembre de 2026; la validación integral del cliente en Windows sigue pendiente. Consulta la [guía de validación manual](alice-desktop-validation.md).
+Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación, configuración de URL/API key dentro de la aplicación y prueba explícita de conexión implementados en el repositorio. El lanzador abre directamente sin pedir credenciales. La prueba de humo STT pasó en Debian el 7 de diciembre de 2026 y el CLI Phonon se validó independientemente; el endpoint TTS integrado del Gateway aún requiere validación. La validación integral del cliente en Windows sigue pendiente. Consulta la [guía de validación manual](alice-desktop-validation.md).
 
 ## Objetivo
 
@@ -63,7 +63,7 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 2. El servicio mantiene compatibilidad stateless si no recibe los tres identificadores, pero el nuevo cliente siempre usará el modo persistente.
 3. La integración persistente requiere que `ALICE_CONVERSATIONS_DATABASE_URL`, la base `alice_conversations` y el rol `alice_chat_app` estén provisionados en Debian. El despliegue operativo ya tiene la variable configurada y la migración aplicada; la conexión desde Alice Desktop y la restauración real del transcript deben validarse desde Windows.
 4. El Gateway devuelve la respuesta del turno y permite recuperar el transcript mediante GET paginado en la misma ruta `/v1/chat/completions`. También expone `GET /v1/conversations` para listar conversaciones no vacías con título derivado del primer mensaje, vista previa y fecha de actividad. Alice Desktop restaura el transcript y recupera turnos incompletos con el mismo `request_id`.
-5. El contrato de audio está implementado. faster-whisper reconoce WAV PCM16 a 16 kHz; el CLI de Phonon se probó independientemente en Debian y genera WAV mono PCM16 a 24 kHz. La validación del endpoint TTS integrado y de la aplicación de escritorio en Windows sigue pendiente.
+5. El contrato de audio está implementado. faster-whisper reconoce WAV PCM16 a 16 kHz y su prueba de humo en Debian pasó; el CLI de Phonon se probó independientemente y genera WAV mono PCM16 a 24 kHz. La validación del endpoint TTS integrado y de la aplicación de escritorio en Windows sigue pendiente.
 
 ## Secuencia de migración
 
