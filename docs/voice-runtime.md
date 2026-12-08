@@ -1,6 +1,6 @@
 # Alice voice runtime
 
-Status: repository integration for Phonon 0.8.1 CUDA is implemented. The user independently built and exercised the existing CLI on Debian, confirmed the five selected voices, and verified that a Python subprocess invocation produces mono PCM16 WAV at 24 kHz. Gateway deployment and Alice Desktop validation remain pending.
+Status: repository integration for Phonon 0.8.1 CUDA is implemented. The user independently built and exercised the existing CLI on Debian, confirmed the five selected voices, and verified that a Python subprocess invocation produces mono PCM16 WAV at 24 kHz. The STT Gateway smoke test passed on Debian; the integrated Phonon TTS endpoint and Alice Desktop validation remain pending.
 
 ## Runtime placement
 
@@ -73,7 +73,7 @@ The shared GPU semaphore serializes STT and TTS jobs. It is a safety guard, not 
 - `ALICE_WHISPER_MODEL_PATH`: required local STT model directory.
 - `ALICE_STT_MAX_UPLOAD_BYTES`, `ALICE_STT_MAX_SECONDS`, and `ALICE_STT_LANGUAGE`: existing STT limits and language configuration.
 
-The `voice` dependency extra contains only the active Python runtime dependencies: faster-whisper, python-multipart, and PyTorch from the CUDA 12.4 index. Phonon is an external compiled executable and adds no Python package dependency. The committed `uv.lock` still needs to be regenerated on Debian to remove its legacy Kokoro/Misaki entries while preserving the PyTorch CUDA 12.4 source. Do not run `uv sync --locked` until that lock refresh is complete.
+The `voice` dependency extra contains only the active Python runtime dependencies: faster-whisper 1.2.1, python-multipart, and PyTorch 2.6.0+cu124 from the CUDA 12.4 index. Phonon is an external compiled executable and adds no Python package dependency. The committed `uv.lock` was regenerated with `uv lock` and pushed to `main` in commit `bac135d`; `uv tree --locked --package alice-assistant` resolved successfully, with no legacy Kokoro/Misaki packages in the dependency tree.
 
 ## Validation ownership
 
