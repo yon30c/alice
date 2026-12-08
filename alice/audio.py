@@ -307,14 +307,12 @@ async def synthesize_speech(body: SpeechRequest, request: Request) -> StreamingR
         logger.warning("Phonon synthesis failed (%s).", type(error).__name__)
         raise _service_unavailable("Speech synthesis is not ready on CUDA.") from error
 
-    def stream() -> Iterator[bytes]:
-        try:
-            yield from _pcm_chunks(pcm)
-        finally:
-            _gpu_gate.release()
+    # Phonon has finished using CUDA. Do not hold the GPU slot while the
+    # already-generated PCM is transferred to the desktop.
+    _gpu_gate.release()
 
     return StreamingResponse(
-        stream(),
+        _pcm_chunks(pcm),
         media_type="application/octet-stream",
         headers={
             "X-Audio-Encoding": "pcm_s16le",
