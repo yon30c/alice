@@ -67,23 +67,23 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Consider a signed standalone Windows installer after validating the script-based launcher on the target PC.
 - [x] Implement transcript restoration through a paginated GET representation on the existing `/v1/chat/completions` resource; persist the conversation UUID before the first POST.
 - [x] Include request IDs and request states in transcript pages so the desktop can recover and retry an interrupted turn idempotently.
-- [x] Define the Gateway audio contract for remote faster-whisper STT, Kokoro TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
-- [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Kokoro; CPU fallback is not permitted.
-- [x] Resolve Python 3.13 package metadata compatibility by pinning signed upstream Kokoro and Misaki commits; add an optional GPU voice dependency extra. See `docs/voice-runtime.md`.
+- [x] Define the Gateway audio contract for remote faster-whisper STT, Phonon TTS, streamed PCM playback, and HTTP-disconnect cancellation. See `docs/audio-gateway-contract.md`.
+- [x] Set the initial inference policy to GPU-only for Ollama, faster-whisper, and Phonon; CPU fallback is not permitted.
+- [x] Resolve the former Kokoro/Misaki Python 3.13 metadata issue and add the optional GPU voice extra. The pins are now legacy and await lockfile cleanup. See `docs/voice-runtime.md`.
 - [x] Regenerate and review `uv.lock` for the pinned voice extra and PyTorch CUDA 12.4 source; synchronize the dedicated Debian voice environment.
 - [x] Implement repository-side lazy faster-whisper CUDA lifecycle, local-model validation, WAV upload validation, and serialized GPU STT access. Debian STT API smoke test passed on 7 December 2026.
-- [x] Implement repository-side lazy Kokoro CUDA lifecycle, configurable Spanish voice, streamed PCM synthesis, and serialized GPU TTS access. Debian TTS API smoke test passed on 7 December 2026; final voice-quality approval remains pending.
-- [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Kokoro chunks. Windows pronunciation validation remains pending.
+- [x] Implement the Phonon 0.8.1 CUDA subprocess, PCM16 conversion, approved voice allowlist, and serialized GPU TTS access. The CLI was tested independently on Debian; the replacement Gateway endpoint still requires host validation.
+- [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Phonon chunks. Windows pronunciation validation remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
-- [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Kokoro playback, with an interruption control.
+- [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Phonon playback, with an interruption control.
 - [x] Add authenticated `GET /v1/conversations` backed by the canonical PostgreSQL transcript store; return recent non-empty conversations and short previews.
 - [x] Add a collapsible desktop conversation drawer that loads and switches canonical Gateway conversations without storing transcripts locally.
 - [x] Add a one-second local Windows clock in the desktop header; server timestamps remain timezone-aware UTC values.
 - [x] Add the desktop main menu and delayed contextual tooltips for navigation, chat, and audio controls.
 - [x] Add Windows microphone/output device selection in preferences; device IDs remain local and STT/TTS inference stays on the Gateway.
 - [x] Add a manual Windows validation runbook covering connection, transcript restore, PTT, STT confirmation, chat, TTS and cancellation. See `docs/alice-desktop-validation.md`.
-- [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Kokoro playback on Windows against the provisioned Gateway.
+- [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk, SSE cancellation, and Phonon playback on Windows against the provisioned Gateway.
 
 ## Remaining Alice work
 
@@ -96,3 +96,15 @@ Repository implementation is in place. Server validation and deployment status m
 ## Validation ownership
 
 The user runs tests and host-level validation on Debian. Do not run tests as part of GitHub implementation. Do not claim runtime success from repository changes alone.
+
+
+### Phonon 0.8.1 migration
+
+- [x] Reuse the already-built Phonon CUDA CLI; no Rust/Python bindings or second TTS engine.
+- [x] Replace the Gateway Kokoro runtime with an offline Phonon subprocess while preserving the authenticated PCM16 mono 24 kHz endpoint.
+- [x] Add a strict allowlist for Danae, Regina, Rebeca, Alba, and Alicia.
+- [x] Add persistent Alice Desktop voice selection; changes apply to the next speech request without restarting Alice.
+- [ ] Configure the private Debian service environment and verify executable, model/catalog cache, temporary-file access, and NVIDIA device permissions.
+- [ ] Validate Gateway synthesis and cancellation on Debian; measure per-process model startup and total latency.
+- [ ] Validate all five voice choices and persistence on Windows.
+- [ ] Remove unused Kokoro/Misaki pins from `pyproject.toml` and regenerate `uv.lock` on Debian.

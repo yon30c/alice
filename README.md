@@ -19,6 +19,8 @@ The project favors simple integrations with mature components over custom infras
 | Vector storage | Existing PostgreSQL 17 + pgvector |
 | Mem0 operation history | Local SQLite |
 | Tool authorization | Alice Policy Gateway |
+| Speech recognition | faster-whisper on CUDA through the authenticated Gateway |
+| Speech synthesis | Phonon 0.8.1 CUDA CLI through the authenticated Gateway; five selectable Spanish voices |
 
 Memory is integrated directly into Alice through one shared `AsyncMemory` instance. There is no separate Mem0 server, Memory Gateway, graph database or additional vector database.
 
@@ -83,5 +85,8 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - Runtime tests, model compatibility comparisons, persistence checks and backup/restore validation remain pending user execution on Debian.
 - The existing systemd deployment has not yet been switched from Cognee to Mem0.
 - Canonical conversation storage, progressive summaries, transcript retrieval and stable conversation identifiers are implemented in the repository; provisioning `alice_conversations`, configuring the service, and runtime validation remain pending.
-- The Bender prototype is preserved under `Bender/`. Alice Desktop includes Tkinter chat/transcript restoration, a collapsible conversation drawer backed by authenticated `GET /v1/conversations`, a local Windows clock, a main menu, contextual tooltips, selectable Windows audio devices, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Kokoro PCM playback. Debian STT/TTS endpoint smoke tests passed on 7 December 2026; full Windows client validation and persistent streaming chat validation remain pending. Windows setup and launch scripts are provided in `alice-desktop/`; a standalone `.exe` installer is not included. See the [manual desktop validation guide](docs/alice-desktop-validation.md).
+- The Bender prototype is preserved under `Bender/`. Alice Desktop includes Tkinter chat/transcript restoration, a collapsible conversation drawer backed by authenticated `GET /v1/conversations`, a local Windows clock, a main menu, contextual tooltips, selectable Windows audio devices, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Phonon PCM playback. Debian STT endpoint smoke test passed on 7 December 2026; Phonon Gateway migration validation remains pending; full Windows client validation and persistent streaming chat validation remain pending. Windows setup and launch scripts are provided in `alice-desktop/`; a standalone `.exe` installer is not included. See the [manual desktop validation guide](docs/alice-desktop-validation.md).
 - A safe, operator-driven first-run database bootstrap has been accepted as a future design and documented in [database bootstrap](docs/database-bootstrap.md); no bootstrap command or automatic provisioning has been implemented.
+
+
+Speech synthesis uses the existing Phonon 0.8.1 CUDA executable on Debian. Alice Desktop selects one of five approved Spanish voices (Danae, Regina, Rebeca, Alba, Alicia) through persistent local preferences and sends the selected ID to the authenticated Gateway. STT remains faster-whisper; the desktop does not run inference locally. See [voice runtime](docs/voice-runtime.md).
