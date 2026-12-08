@@ -474,8 +474,10 @@ class AliceDesktop:
                         if stop_event.is_set():
                             return
                         yield from self.client.stream_speech(
-                        part, stop_event, voice=self.settings.get("tts_voice"),
-                    )
+                            part,
+                            stop_event,
+                            voice=self.settings.get("tts_voice"),
+                        )
                 play_pcm(pcm_chunks(), stop_event, device=self.settings.get("output_device"))
                 self.events.put(("speech_stopped" if stop_event.is_set() else "speech_done", None, None))
             except (DesktopAudioError, GatewayError) as exc:
