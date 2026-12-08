@@ -148,7 +148,9 @@ class NextcloudService:
         try:
             from caldav.davclient import get_davclient
         except ImportError as error:
-            raise NextcloudError("The CalDAV dependency is not installed in Alice's environment.") from error
+            raise NextcloudError(
+                "The CalDAV dependency is not installed in Alice's environment."
+            ) from error
         client = get_davclient(
             url=self.config.caldav_url,
             username=self.config.username,

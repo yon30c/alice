@@ -384,7 +384,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         except NextcloudError as error:
             logger.warning("Nextcloud integration is configured but unavailable (%s).", str(error))
         else:
-            logger.info("Nextcloud CalDAV tools initialized (read=%s, write=%s).", _nextcloud_service.config.read_enabled, _nextcloud_service.config.write_enabled)
+            logger.info(
+                "Nextcloud CalDAV tools initialized (read=%s, write=%s).",
+                _nextcloud_service.config.read_enabled,
+                _nextcloud_service.config.write_enabled,
+            )
     _conversation_store = None
     _summary_worker_task = None
     try:
