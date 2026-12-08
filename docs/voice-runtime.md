@@ -25,7 +25,7 @@ Default model:
 Pinned voice catalog:
 `hf://gradium/phonon-voices@da6c9ec0d47be8df5c87c730a3aa97187f3229c3`
 
-The service runs the CLI with explicit `--lang es` and `--device cuda`. It sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` for the child process so a request cannot trigger a model or voice download. The model, catalog, and five selected voice assets must already be cached for the service account.
+The service runs the CLI with explicit `--lang es` and `--device cuda`. It sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` for the child process so a request cannot trigger a model or voice download. The model, catalog, and five selected voice assets must already be cached for the service account. `ALICE_PHONON_HF_HOME` optionally overrides `HF_HOME` for the Phonon child only; when unset, Phonon inherits the service's `HF_HOME`. This allows Phonon to use a dedicated cache without changing the cache used by other Alice components.
 
 ## Approved voices
 
