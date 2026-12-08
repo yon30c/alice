@@ -119,7 +119,7 @@ No cambies los modelos, los permisos de systemd ni la configuración de GPU como
 - [ ] El panel lateral cambia entre conversaciones sin mezclar historiales.
 - [ ] Push-to-talk captura audio y recibe transcripción en español.
 - [ ] La transcripción requiere confirmación manual antes de enviarse.
-- [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
+- [x] Una respuesta de Alice se reproduce con Phonon desde Debian en Windows (Regina; validado el 8 de diciembre de 2026).
 - [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
 - [ ] Las respuestas largas se sintetizan en fragmentos ordenados.
 - [ ] Interrumpir chat y audio funciona sin perder el turno o la respuesta ya confirmada.
