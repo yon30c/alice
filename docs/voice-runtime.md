@@ -73,7 +73,7 @@ The shared GPU semaphore serializes STT and TTS jobs. It is a safety guard, not 
 - `ALICE_WHISPER_MODEL_PATH`: required local STT model directory.
 - `ALICE_STT_MAX_UPLOAD_BYTES`, `ALICE_STT_MAX_SECONDS`, and `ALICE_STT_LANGUAGE`: existing STT limits and language configuration.
 
-The current `voice` dependency extra still contains the former Kokoro pin until the lockfile is regenerated on Debian. Phonon itself is an external compiled executable and adds no Python package dependency. Remove the unused Kokoro/Misaki pins and regenerate `uv.lock` as a separate dependency-maintenance step; do not run `uv sync --locked` against a changed `pyproject.toml` until that lock refresh is committed.
+The `voice` dependency extra contains only the active Python runtime dependencies: faster-whisper, python-multipart, and PyTorch from the CUDA 12.4 index. Phonon is an external compiled executable and adds no Python package dependency. The committed `uv.lock` still needs to be regenerated on Debian to remove its legacy Kokoro/Misaki entries while preserving the PyTorch CUDA 12.4 source. Do not run `uv sync --locked` until that lock refresh is complete.
 
 ## Validation ownership
 
