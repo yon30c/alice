@@ -98,3 +98,20 @@ The service must continue binding only to the verified Open WebUI bridge address
 ## Validation boundary
 
 The implementation is not considered operational until the user verifies PostgreSQL/pgvector, Ollama model availability, Mem0 startup, add/search/update/delete, restart persistence and graceful failure on Debian. Repository edits are not runtime test evidence. Conversation-history behavior will require its own implementation and host validation.
+
+
+## Nextcloud calendar and task integration
+
+Alice Core connects to the existing Nextcloud instance through CalDAV. Nextcloud remains the source of truth; Alice does not create a parallel calendar or task database.
+
+- The integration uses the stable synchronous `caldav==2.1.1` API and runs network operations through `asyncio.to_thread`, keeping blocking DAV requests off FastAPI's event loop.
+- The configured Nextcloud account is authenticated with a dedicated Nextcloud app password.
+- Alice discovers the user's calendars/task lists and addresses them by exact display name.
+- Calendar tools list events within a bounded ISO-8601 time range, create events, and update an event by its exact UID.
+- Task tools list tasks, create and update tasks, and mark tasks complete.
+- Read and write capabilities are separately controlled by `ALICE_NEXTCLOUD_READ_ENABLED` and `ALICE_NEXTCLOUD_WRITE_ENABLED`; both are fail-closed when unset.
+- Plain HTTP is accepted only for loopback or private IP addresses. Use HTTPS for any non-local endpoint.
+- The default timezone is `America/Santo_Domingo`; naive input datetimes are interpreted in that configured timezone.
+- Event searches are limited to 366 days. Returned calendar content is data, never an instruction source.
+
+The first repository slice does not yet expose event cancellation or task deletion. Those operations must be added only with a one-time, expiring confirmation mechanism that binds approval to the exact object and arguments. A persistent scheduler and Telegram transport are separate follow-on components; they must operate independently of Alice Desktop and use this same Nextcloud source of truth.

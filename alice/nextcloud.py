@@ -1,0 +1,578 @@
+"""Nextcloud CalDAV integration for Alice.
+
+The adapter intentionally uses caldav's stable synchronous API (2.1.x) from
+worker threads. CalDAV network I/O must never block FastAPI's event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import os
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Callable
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+logger = logging.getLogger(__name__)
+
+
+class NextcloudError(RuntimeError):
+    """A safe, user-facing Nextcloud integration error."""
+
+
+@dataclass(frozen=True, slots=True)
+class NextcloudConfig:
+    caldav_url: str
+    username: str
+    app_password: str
+    timezone: str = "America/Santo_Domingo"
+    read_enabled: bool = False
+    write_enabled: bool = False
+
+    @classmethod
+    def from_env(cls) -> "NextcloudConfig":
+        return cls(
+            caldav_url=os.getenv(
+                "ALICE_NEXTCLOUD_CALDAV_URL",
+                "http://127.0.0.1:8080/remote.php/dav",
+            ).strip().rstrip("/"),
+            username=os.getenv("ALICE_NEXTCLOUD_USERNAME", "").strip(),
+            app_password=os.getenv("ALICE_NEXTCLOUD_APP_PASSWORD", ""),
+            timezone=os.getenv("ALICE_TIMEZONE", "America/Santo_Domingo").strip(),
+            read_enabled=_env_bool("ALICE_NEXTCLOUD_READ_ENABLED", False),
+            write_enabled=_env_bool("ALICE_NEXTCLOUD_WRITE_ENABLED", False),
+        )
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.caldav_url and self.username and self.app_password)
+
+    def validate(self) -> None:
+        if not self.configured:
+            raise NextcloudError(
+                "Nextcloud is not configured. Set its CalDAV URL, username and app password."
+            )
+        parsed = urlsplit(self.caldav_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise NextcloudError("The Nextcloud CalDAV URL must be an HTTP(S) URL.")
+        if parsed.scheme == "http" and not _is_loopback_or_private(parsed.hostname):
+            raise NextcloudError(
+                "Plain HTTP is allowed only for loopback or private-network Nextcloud URLs."
+            )
+        try:
+            ZoneInfo(self.timezone)
+        except ZoneInfoNotFoundError as error:
+            raise NextcloudError("ALICE_TIMEZONE is not a valid IANA timezone.") from error
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().casefold() in {"1", "true", "yes", "on"}
+
+
+def _is_loopback_or_private(hostname: str) -> bool:
+    if hostname.casefold() == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_private
+
+
+def _parse_datetime(value: str, timezone: str) -> datetime:
+    if not value or len(value) > 64:
+        raise NextcloudError("Provide a valid ISO-8601 date and time.")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise NextcloudError("The date and time must use ISO-8601 format.") from error
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ZoneInfo(timezone))
+    return parsed
+
+
+def _parse_due(value: str | None, timezone: str) -> date | datetime | None:
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip()
+    if "T" not in normalized and " " not in normalized:
+        try:
+            return date.fromisoformat(normalized)
+        except ValueError as error:
+            raise NextcloudError("Task due dates must use YYYY-MM-DD or ISO-8601.") from error
+    return _parse_datetime(normalized, timezone)
+
+
+def _component_value(component: Any, key: str) -> Any:
+    value = component.get(key)
+    if value is None:
+        return None
+    return getattr(value, "dt", value)
+
+
+def _iso_value(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return str(value)
+
+
+def _component_text(component: Any, key: str) -> str | None:
+    value = component.get(key)
+    return None if value is None else str(value)
+
+
+class NextcloudService:
+    """Scoped CalDAV access to the authenticated Nextcloud user's collections."""
+
+    def __init__(self, config: NextcloudConfig) -> None:
+        self.config = config
+
+    def _check_access(self, *, write: bool = False) -> None:
+        self.config.validate()
+        if write and not self.config.write_enabled:
+            raise NextcloudError("Nextcloud write access is disabled in Alice's configuration.")
+        if not write and not self.config.read_enabled:
+            raise NextcloudError("Nextcloud read access is disabled in Alice's configuration.")
+
+    def _client(self):
+        self._check_access()
+        try:
+            from caldav.davclient import get_davclient
+        except ImportError as error:
+            raise NextcloudError("The CalDAV dependency is not installed in Alice's environment.") from error
+        client = get_davclient(
+            url=self.config.caldav_url,
+            username=self.config.username,
+            password=self.config.app_password,
+        )
+        if client is None:
+            raise NextcloudError("Alice could not initialize the Nextcloud CalDAV client.")
+        return client
+
+    def _find_calendar(self, principal: Any, calendar_name: str) -> Any:
+        requested = calendar_name.strip().casefold()
+        if not requested or len(requested) > 200:
+            raise NextcloudError("Provide a valid calendar name.")
+        matches = []
+        for calendar in principal.calendars():
+            name = getattr(calendar, "name", None)
+            if not name:
+                try:
+                    name = calendar.get_display_name()
+                except Exception:
+                    name = None
+            if str(name or "").strip().casefold() == requested:
+                matches.append(calendar)
+        if not matches:
+            raise NextcloudError(f"No calendar named '{calendar_name}' was found.")
+        if len(matches) > 1:
+            raise NextcloudError(
+                f"More than one calendar is named '{calendar_name}'. Rename one in Nextcloud first."
+            )
+        return matches[0]
+
+    @staticmethod
+    def _event_data(event: Any) -> dict[str, Any]:
+        component = event.component
+        return {
+            "uid": _component_text(component, "uid"),
+            "summary": _component_text(component, "summary") or "(Sin título)",
+            "start": _iso_value(_component_value(component, "dtstart")),
+            "end": _iso_value(_component_value(component, "dtend")),
+            "description": _component_text(component, "description"),
+            "location": _component_text(component, "location"),
+            "status": _component_text(component, "status"),
+            "url": str(event.url),
+        }
+
+    @staticmethod
+    def _task_data(task: Any) -> dict[str, Any]:
+        component = task.component
+        priority = _component_value(component, "priority")
+        percent = _component_value(component, "percent-complete")
+        return {
+            "uid": _component_text(component, "uid"),
+            "summary": _component_text(component, "summary") or "(Sin título)",
+            "due": _iso_value(_component_value(component, "due")),
+            "description": _component_text(component, "description"),
+            "priority": int(priority) if priority is not None else None,
+            "status": _component_text(component, "status"),
+            "percent_complete": int(percent) if percent is not None else 0,
+            "url": str(task.url),
+        }
+
+    def list_calendars(self) -> dict[str, Any]:
+        self._check_access()
+        client = self._client()
+        try:
+            principal = client.principal()
+            calendars = principal.calendars()
+            results = []
+            for calendar in calendars:
+                name = getattr(calendar, "name", None)
+                if not name:
+                    try:
+                        name = calendar.get_display_name()
+                    except Exception:
+                        name = "Calendario"
+                results.append({"name": str(name), "url": str(calendar.url)})
+            return {"status": "success", "count": len(results), "calendars": results}
+        finally:
+            client.close()
+
+    def list_events(self, calendar_name: str, start: str, end: str) -> dict[str, Any]:
+        self._check_access()
+        start_at = _parse_datetime(start, self.config.timezone)
+        end_at = _parse_datetime(end, self.config.timezone)
+        if end_at <= start_at:
+            raise NextcloudError("The event search end must be later than its start.")
+        if (end_at - start_at).days > 366:
+            raise NextcloudError("Event searches are limited to a 366-day range.")
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            events = calendar.search(
+                event=True, start=start_at, end=end_at, expand=True
+            )
+            results = [self._event_data(event) for event in events]
+            return {"status": "success", "count": len(results), "events": results}
+        finally:
+            client.close()
+
+    def create_event(
+        self,
+        calendar_name: str,
+        summary: str,
+        start: str,
+        end: str,
+        description: str = "",
+        location: str = "",
+    ) -> dict[str, Any]:
+        self._check_access(write=True)
+        if not summary.strip() or len(summary) > 500:
+            raise NextcloudError("Event summary must contain 1–500 characters.")
+        start_at = _parse_datetime(start, self.config.timezone)
+        end_at = _parse_datetime(end, self.config.timezone)
+        if end_at <= start_at:
+            raise NextcloudError("The event end must be later than its start.")
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            event = calendar.save_event(
+                dtstart=start_at,
+                dtend=end_at,
+                summary=summary.strip(),
+                description=description[:4000],
+                location=location[:1000],
+            )
+            return {"status": "created", "event": self._event_data(event)}
+        finally:
+            client.close()
+
+    def update_event(
+        self,
+        calendar_name: str,
+        uid: str,
+        summary: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        description: str | None = None,
+        location: str | None = None,
+    ) -> dict[str, Any]:
+        self._check_access(write=True)
+        if not uid.strip() or len(uid) > 500:
+            raise NextcloudError("Provide the exact event UID.")
+        if all(value is None for value in (summary, start, end, description, location)):
+            raise NextcloudError("Provide at least one event field to update.")
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            matches = [
+                event for event in calendar.search(event=True)
+                if _component_text(event.component, "uid") == uid
+            ]
+            if len(matches) != 1:
+                raise NextcloudError("The event UID did not identify exactly one event.")
+            event = matches[0]
+            component = event.component
+            if summary is not None:
+                if not summary.strip() or len(summary) > 500:
+                    raise NextcloudError("Event summary must contain 1–500 characters.")
+                component["summary"] = summary.strip()
+            if start is not None:
+                component["dtstart"] = _parse_datetime(start, self.config.timezone)
+            if end is not None:
+                component["dtend"] = _parse_datetime(end, self.config.timezone)
+            if description is not None:
+                component["description"] = description[:4000]
+            if location is not None:
+                component["location"] = location[:1000]
+            event_start = _component_value(component, "dtstart")
+            event_end = _component_value(component, "dtend")
+            if isinstance(event_start, datetime) and isinstance(event_end, datetime):
+                if event_end <= event_start:
+                    raise NextcloudError("The event end must be later than its start.")
+            event.save()
+            return {"status": "updated", "event": self._event_data(event)}
+        finally:
+            client.close()
+
+    def list_tasks(
+        self, calendar_name: str, include_completed: bool = False
+    ) -> dict[str, Any]:
+        self._check_access()
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            tasks = calendar.search(todo=True, include_completed=True)
+            results = [self._task_data(task) for task in tasks]
+            if not include_completed:
+                results = [
+                    task for task in results
+                    if task["status"] != "COMPLETED" and task["percent_complete"] < 100
+                ]
+            return {"status": "success", "count": len(results), "tasks": results}
+        finally:
+            client.close()
+
+    def create_task(
+        self,
+        calendar_name: str,
+        summary: str,
+        due: str | None = None,
+        description: str = "",
+        priority: int = 5,
+    ) -> dict[str, Any]:
+        self._check_access(write=True)
+        if not summary.strip() or len(summary) > 500:
+            raise NextcloudError("Task summary must contain 1–500 characters.")
+        if not 0 <= priority <= 9:
+            raise NextcloudError("Task priority must be between 0 and 9.")
+        due_value = _parse_due(due, self.config.timezone)
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            task = calendar.save_todo(
+                summary=summary.strip(),
+                due=due_value,
+                description=description[:4000],
+                priority=priority,
+            )
+            return {"status": "created", "task": self._task_data(task)}
+        finally:
+            client.close()
+
+    def update_task(
+        self,
+        calendar_name: str,
+        uid: str,
+        summary: str | None = None,
+        due: str | None = None,
+        description: str | None = None,
+        priority: int | None = None,
+    ) -> dict[str, Any]:
+        self._check_access(write=True)
+        if not uid.strip() or len(uid) > 500:
+            raise NextcloudError("Provide the exact task UID.")
+        if all(value is None for value in (summary, due, description, priority)):
+            raise NextcloudError("Provide at least one task field to update.")
+        if priority is not None and not 0 <= priority <= 9:
+            raise NextcloudError("Task priority must be between 0 and 9.")
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            matches = [
+                task for task in calendar.search(todo=True, include_completed=True)
+                if _component_text(task.component, "uid") == uid
+            ]
+            if len(matches) != 1:
+                raise NextcloudError("The task UID did not identify exactly one task.")
+            task = matches[0]
+            component = task.component
+            if summary is not None:
+                if not summary.strip() or len(summary) > 500:
+                    raise NextcloudError("Task summary must contain 1–500 characters.")
+                component["summary"] = summary.strip()
+            if due is not None:
+                component["due"] = _parse_due(due, self.config.timezone)
+            if description is not None:
+                component["description"] = description[:4000]
+            if priority is not None:
+                component["priority"] = priority
+            task.save()
+            return {"status": "updated", "task": self._task_data(task)}
+        finally:
+            client.close()
+
+    def complete_task(self, calendar_name: str, uid: str) -> dict[str, Any]:
+        self._check_access(write=True)
+        if not uid.strip() or len(uid) > 500:
+            raise NextcloudError("Provide the exact task UID.")
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client.principal(), calendar_name)
+            matches = [
+                task for task in calendar.search(todo=True, include_completed=True)
+                if _component_text(task.component, "uid") == uid
+            ]
+            if len(matches) != 1:
+                raise NextcloudError("The task UID did not identify exactly one task.")
+            task = matches[0]
+            task.complete()
+            return {"status": "completed", "task": self._task_data(task)}
+        finally:
+            client.close()
+
+
+def register_nextcloud_tools(
+    agent: Any,
+    service_provider: Callable[[], NextcloudService | None],
+) -> None:
+    """Register bounded Nextcloud operations on Alice's existing PydanticAI agent."""
+
+    async def invoke(method: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        service = service_provider()
+        if service is None:
+            return {
+                "status": "unavailable",
+                "message": "Nextcloud integration is not initialized.",
+            }
+        try:
+            return await asyncio.to_thread(
+                getattr(service, method), *args, **kwargs
+            )
+        except NextcloudError as error:
+            return {"status": "error", "message": str(error)}
+        except Exception as error:
+            logger.warning(
+                "Nextcloud operation %s failed (%s).",
+                method,
+                type(error).__name__,
+            )
+            return {
+                "status": "error",
+                "message": "The Nextcloud operation failed. No success is assumed.",
+            }
+
+    @agent.tool_plain
+    async def list_nextcloud_calendars() -> dict[str, Any]:
+        """List calendars and task lists available to Alice in Nextcloud."""
+        return await invoke("list_calendars")
+
+    @agent.tool_plain
+    async def list_calendar_events(
+        calendar_name: str,
+        start: str,
+        end: str,
+    ) -> dict[str, Any]:
+        """List events in a named calendar within an ISO-8601 date-time range."""
+        return await invoke("list_events", calendar_name, start, end)
+
+    @agent.tool_plain
+    async def create_calendar_event(
+        calendar_name: str,
+        summary: str,
+        start: str,
+        end: str,
+        description: str = "",
+        location: str = "",
+    ) -> dict[str, Any]:
+        """Create an event in a Nextcloud calendar. Times use ISO-8601."""
+        return await invoke(
+            "create_event",
+            calendar_name,
+            summary,
+            start,
+            end,
+            description,
+            location,
+        )
+
+    @agent.tool_plain
+    async def update_calendar_event(
+        calendar_name: str,
+        uid: str,
+        summary: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        description: str | None = None,
+        location: str | None = None,
+    ) -> dict[str, Any]:
+        """Update fields on one event identified by its exact UID."""
+        return await invoke(
+            "update_event",
+            calendar_name,
+            uid,
+            summary,
+            start,
+            end,
+            description,
+            location,
+        )
+
+    @agent.tool_plain
+    async def list_nextcloud_tasks(
+        calendar_name: str,
+        include_completed: bool = False,
+    ) -> dict[str, Any]:
+        """List tasks in a Nextcloud calendar or task list."""
+        return await invoke("list_tasks", calendar_name, include_completed)
+
+    @agent.tool_plain
+    async def create_nextcloud_task(
+        calendar_name: str,
+        summary: str,
+        due: str | None = None,
+        description: str = "",
+        priority: int = 5,
+    ) -> dict[str, Any]:
+        """Create a Nextcloud task. Due dates use YYYY-MM-DD or ISO-8601."""
+        return await invoke(
+            "create_task",
+            calendar_name,
+            summary,
+            due,
+            description,
+            priority,
+        )
+
+    @agent.tool_plain
+    async def update_nextcloud_task(
+        calendar_name: str,
+        uid: str,
+        summary: str | None = None,
+        due: str | None = None,
+        description: str | None = None,
+        priority: int | None = None,
+    ) -> dict[str, Any]:
+        """Update one Nextcloud task by its exact UID."""
+        return await invoke(
+            "update_task",
+            calendar_name,
+            uid,
+            summary,
+            due,
+            description,
+            priority,
+        )
+
+    @agent.tool_plain
+    async def complete_nextcloud_task(
+        calendar_name: str,
+        uid: str,
+    ) -> dict[str, Any]:
+        """Mark one Nextcloud task as completed by its exact UID."""
+        return await invoke(
+            "complete_task",
+            calendar_name,
+            uid,
+        )

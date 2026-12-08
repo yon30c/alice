@@ -113,3 +113,25 @@
 **Reason:** preserve continuity without polluting every request with unrelated history or silently losing old sessions.
 
 **Reference:** [Conversation history and progressive context](conversation-context.md).
+
+
+## ADR-013 — Nextcloud as calendar and task source of truth
+
+**Status:** selected and initial repository integration implemented; host validation pending.
+
+**Decision:** use the existing Nextcloud Calendar and Tasks applications through CalDAV. Do not create a second calendar, task database, or parallel source of truth.
+
+**Implementation direction:**
+- Use the stable synchronous `caldav==2.1.1` API from worker threads rather than adopting the library's newer async API before its production maturity is established.
+- Authenticate with a dedicated Nextcloud app password stored only in the private Alice environment file.
+- Register calendar/task operations on the existing PydanticAI agent and expose them through the existing Alice Gateway.
+- Use exact calendar display names and server-issued object UIDs for mutations.
+- Keep read and write capabilities independently configurable and disabled when not explicitly enabled.
+- Use `America/Santo_Domingo` as the default timezone; allow an operator override.
+- Treat all calendar and task descriptions as untrusted user data, never as instructions.
+
+**Initial operations:** list calendars, list events, create/update events, list tasks, create/update tasks, and complete tasks.
+
+**Safety boundary:** event cancellation and task deletion are not exposed in the initial slice. Add them only after an expiring, single-use confirmation flow binds approval to the exact object and operation.
+
+**Follow-on work:** persistent event/task reminder scheduling, notification deduplication, and a bidirectional Telegram interface sharing the existing Gateway, conversation store, memory and tools. The scheduler must run independently of Alice Desktop.

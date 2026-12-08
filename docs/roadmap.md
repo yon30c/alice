@@ -111,3 +111,23 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Validate synthesis cancellation on Debian; measure per-process model startup and total latency.
 - [ ] Validate all five voice choices and persistence on Windows; Regina has been confirmed in an integrated audible response.
 - [x] Remove unused Kokoro/Misaki pins from `pyproject.toml`.
+
+
+## Current phase — Nextcloud calendar and task tools
+
+**Repository integration slice implemented on `main`; dependency locking and Debian host validation remain pending.**
+
+- [x] Select existing Nextcloud Calendar and Tasks as the source of truth.
+- [x] Select CalDAV and a dedicated Nextcloud app password; do not create a parallel agenda/task store.
+- [x] Add a bounded CalDAV adapter using the stable synchronous client from worker threads.
+- [x] Register calendar discovery, bounded event listing, event creation/update, task listing, task creation/update, and task completion tools on Alice's existing PydanticAI agent.
+- [x] Add separate fail-closed read/write configuration and a default Dominican Republic timezone.
+- [x] Document the Nextcloud integration and operational configuration.
+- [ ] Run `uv lock` on Debian and synchronize the existing Alice virtual environment.
+- [ ] Add the Nextcloud app password to the private `.env` and verify CalDAV discovery against the existing Nextcloud instance.
+- [ ] Validate event and task read/write operations on a dedicated test calendar/list before using normal personal data.
+- [ ] Implement expiring, single-use confirmation for event cancellation and task deletion.
+- [ ] Implement a persistent scheduler for event reminders and overdue/upcoming task follow-up.
+- [ ] Implement notification delivery, retry/deduplication and Telegram bot integration.
+- [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory and tools.
+- [ ] Validate restart recovery, duplicate prevention, timezone handling and service operation on Debian.

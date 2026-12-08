@@ -21,6 +21,7 @@ The project favors simple integrations with mature components over custom infras
 | Tool authorization | Alice Policy Gateway |
 | Speech recognition | faster-whisper on CUDA through the authenticated Gateway |
 | Speech synthesis | Phonon 0.8.1 CUDA CLI through the authenticated Gateway; five selectable Spanish voices |
+| Calendar and tasks | Existing Nextcloud through CalDAV; Alice Core tools for events and VTODO tasks |
 
 Memory is integrated directly into Alice through one shared `AsyncMemory` instance. There is no separate Mem0 server, Memory Gateway, graph database or additional vector database.
 
@@ -64,6 +65,7 @@ The implementation and operating contract are documented in [Conversation histor
 - [Database bootstrap and first-run provisioning design](docs/database-bootstrap.md)
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
 - [Gateway audio contract](docs/audio-gateway-contract.md)
+- [Nextcloud calendar and task integration](docs/nextcloud-calendar-tasks.md)
 - [Conversation database migrations](migrations/conversations/README.md)
 - [Operations](docs/operations.md)
 - [Production preparation](docs/production-preparation.md)
@@ -90,3 +92,6 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 
 
 Speech synthesis uses the existing Phonon 0.8.1 CUDA executable on Debian. Alice Desktop selects one of five approved Spanish voices (Danae, Regina, Rebeca, Alba, Alicia) through persistent local preferences and sends the selected ID to the authenticated Gateway. STT remains faster-whisper; the desktop does not run inference locally. See [voice runtime](docs/voice-runtime.md).
+
+
+Nextcloud calendar/task tools are implemented in Alice Core using the stable CalDAV 2.1.1 client from worker threads. Read/write access is controlled by private environment settings. The persistent reminder scheduler and bidirectional Telegram interface are the next integration stages; destructive event/task operations remain unavailable until explicit confirmation handling is implemented.
