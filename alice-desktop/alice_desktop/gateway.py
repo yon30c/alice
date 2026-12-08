@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+from http.client import IncompleteRead
 import threading
 import uuid
 from dataclasses import dataclass
@@ -447,13 +448,21 @@ class GatewayClient:
                     or response.headers.get("X-Audio-Sample-Rate") != "24000"
                     or response.headers.get("X-Audio-Channels") != "1"):
                 raise GatewayError("Alice devolvió un formato de audio incompatible.")
+            raw_length = response.headers.get("X-Audio-Length")
+            try:
+                expected_bytes = int(raw_length or "")
+            except ValueError:
+                raise GatewayError("Alice no indicó la longitud del audio; la respuesta no es válida.") from None
+            if expected_bytes <= 0 or expected_bytes > 64 * 1024 * 1024 or expected_bytes % 2:
+                raise GatewayError("Alice indicó una longitud de audio no válida.")
+
             # urllib has no public per-read timeout setter. A short socket timeout
             # lets the worker observe the stop event between streamed PCM chunks.
             try:
                 response.fp.raw._sock.settimeout(0.5)
             except (AttributeError, OSError):
                 pass
-            received_audio = False
+            received_bytes = 0
             while not stop_event.is_set():
                 try:
                     chunk = response.read1(8192)
@@ -461,17 +470,22 @@ class GatewayClient:
                     continue
                 if not chunk:
                     break
-                received_audio = True
+                received_bytes += len(chunk)
+                if received_bytes > expected_bytes:
+                    raise GatewayError("Alice transmitió más audio del que había anunciado.")
                 yield chunk
-            if not stop_event.is_set() and not received_audio:
-                raise GatewayError("Phonon no generó audio. Comprueba el servicio de voz en Debian.")
+            if not stop_event.is_set():
+                if received_bytes != expected_bytes:
+                    raise GatewayError("La transmisión de audio terminó incompleta. Vuelve a intentarlo.")
+                if received_bytes % 2:
+                    raise GatewayError("Alice devolvió audio PCM16 truncado.")
         except (TimeoutError, socket.timeout):
             if not stop_event.is_set():
                 raise GatewayError("La síntesis de voz agotó el tiempo de espera.") from None
         except URLError:
             if not stop_event.is_set():
                 raise GatewayError("Se perdió la conexión con la síntesis de Alice.") from None
-        except OSError:
+        except (OSError, IncompleteRead):
             if not stop_event.is_set():
                 raise GatewayError("Se interrumpió la transmisión de audio de Alice.") from None
         finally:
