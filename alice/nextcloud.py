@@ -208,39 +208,48 @@ class NextcloudService:
 
     @staticmethod
     def _event_data(
-        event: Any, *, include_description: bool = True
+        event: Any,
+        *,
+        include_description: bool = True,
+        include_identifiers: bool = True,
     ) -> dict[str, Any]:
         component = event.component
         data = {
-            "uid": _component_text(component, "uid"),
             "summary": _component_text(component, "summary") or "(Sin título)",
             "start": _iso_value(_component_value(component, "dtstart")),
             "end": _iso_value(_component_value(component, "dtend")),
-            "recurrence_id": _iso_value(_component_value(component, "recurrence-id")),
             "location": _component_text(component, "location"),
             "status": _component_text(component, "status"),
-            "url": str(event.url),
         }
+        if include_identifiers:
+            data.update(
+                uid=_component_text(component, "uid"),
+                recurrence_id=_iso_value(_component_value(component, "recurrence-id")),
+                url=str(event.url),
+            )
         if include_description:
             data["description"] = _component_text(component, "description")
         return data
 
     @staticmethod
     def _task_data(
-        task: Any, *, include_description: bool = True
+        task: Any,
+        *,
+        include_description: bool = True,
+        include_identifiers: bool = True,
     ) -> dict[str, Any]:
         component = task.component
         priority = _component_value(component, "priority")
         percent = _component_value(component, "percent-complete")
         data = {
-            "uid": _component_text(component, "uid"),
             "summary": _component_text(component, "summary") or "(Sin título)",
             "due": _iso_value(_component_value(component, "due")),
             "priority": int(priority) if priority is not None else None,
             "status": _component_text(component, "status"),
             "percent_complete": int(percent) if percent is not None else 0,
-            "url": str(task.url),
         }
+        if include_identifiers:
+            data.update(uid=_component_text(component, "uid"), url=str(task.url))
         if include_description:
             data["description"] = _component_text(component, "description")
         return data
@@ -285,6 +294,7 @@ class NextcloudService:
         start: str,
         end: str,
         include_descriptions: bool = True,
+        include_identifiers: bool = True,
     ) -> dict[str, Any]:
         self._check_access()
         start_at = _parse_datetime(start, self.config.timezone)
@@ -300,7 +310,11 @@ class NextcloudService:
                 event=True, start=start_at, end=end_at, expand=True
             )
             results = [
-                self._event_data(event, include_description=include_descriptions)
+                self._event_data(
+                    event,
+                    include_description=include_descriptions,
+                    include_identifiers=include_identifiers,
+                )
                 for event in events
             ]
             return {"status": "success", "count": len(results), "events": results}
@@ -434,6 +448,7 @@ class NextcloudService:
         calendar_name: str,
         include_completed: bool = False,
         include_descriptions: bool = True,
+        include_identifiers: bool = True,
     ) -> dict[str, Any]:
         self._check_access()
         client = self._client()
@@ -441,7 +456,11 @@ class NextcloudService:
             calendar = self._find_calendar(client, calendar_name)
             tasks = calendar.search(todo=True, include_completed=True)
             results = [
-                self._task_data(task, include_description=include_descriptions)
+                self._task_data(
+                    task,
+                    include_description=include_descriptions,
+                    include_identifiers=include_identifiers,
+                )
                 for task in tasks
             ]
             if not include_completed:
@@ -630,17 +649,20 @@ def register_nextcloud_tools(
         start: str,
         end: str,
         include_descriptions: bool = False,
+        include_identifiers: bool = False,
     ) -> dict[str, Any]:
         """List Personal calendar events in an ISO-8601 range.
 
-        Descriptions are omitted by default to keep agenda results compact.
-        Set include_descriptions=true only when the user asks for event details.
+        Descriptions and resource identifiers are omitted by default for compact
+        agenda results. Request identifiers only when an exact UID or reminder
+        resource URL is needed for a calendar action.
         """
         return await invoke(
             "list_events",
             start,
             end,
             include_descriptions,
+            include_identifiers,
             default_calendar=True,
         )
 
@@ -711,16 +733,19 @@ def register_nextcloud_tools(
     async def list_nextcloud_tasks(
         include_completed: bool = False,
         include_descriptions: bool = False,
+        include_identifiers: bool = False,
     ) -> dict[str, Any]:
         """List tasks in the default Personal task list.
 
-        Descriptions are omitted by default; request them only when task details
-        are needed to answer the user.
+        Descriptions and resource identifiers are omitted by default. Request
+        identifiers only when an exact task UID or reminder resource URL is
+        needed for a task action.
         """
         return await invoke(
             "list_tasks",
             include_completed,
             include_descriptions,
+            include_identifiers,
             default_calendar=True,
         )
 
