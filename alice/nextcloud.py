@@ -33,9 +33,9 @@ class NextcloudConfig:
     username: str
     app_password: str
     timezone: str = "America/Santo_Domingo"
-    default_calendar_name: str = "Personal"
     read_enabled: bool = False
     write_enabled: bool = False
+    default_calendar_name: str = "Personal"
 
     @classmethod
     def from_env(cls) -> "NextcloudConfig":
