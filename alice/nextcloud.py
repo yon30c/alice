@@ -233,7 +233,22 @@ class NextcloudService:
             "url": str(task.url),
         }
 
+    def default_calendar_info(self) -> dict[str, Any]:
+        """Resolve the configured collection once and return its stable URL."""
+        self._check_access()
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client, self.config.default_calendar_name)
+            name = getattr(calendar, "name", None) or self.config.default_calendar_name
+            return {
+                "status": "success",
+                "calendar": {"name": str(name), "url": str(calendar.url)},
+            }
+        finally:
+            client.close()
+
     def list_calendars(self) -> dict[str, Any]:
+        """Explicit administrative discovery; not exposed as an agent tool."""
         self._check_access()
         client = self._client()
         try:
