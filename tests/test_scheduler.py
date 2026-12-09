@@ -6,7 +6,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from alice.scheduler import SchedulerStore, _parse_source_datetime
+from alice.scheduler import SchedulerStore, _parse_source_datetime, normalize_collection_url
+
+
+class SchedulerCollectionUrlTests(unittest.TestCase):
+    def test_item_resource_url_normalizes_to_parent_collection(self) -> None:
+        self.assertEqual(
+            normalize_collection_url(
+                "http://127.0.0.1:8080/remote.php/dav/calendars/admin/alice-test/event-uid.ics"
+            ),
+            "http://127.0.0.1:8080/remote.php/dav/calendars/admin/alice-test/",
+        )
+
+    def test_collection_url_remains_canonical(self) -> None:
+        value = "https://cloud.example/dav/calendars/user/test/"
+        self.assertEqual(normalize_collection_url(value), value)
 
 
 class SchedulerDateTests(unittest.TestCase):
@@ -46,6 +60,44 @@ class SchedulerStoreTests(unittest.TestCase):
         self.assertEqual(
             self.store.get_policy(policy.collection_url, "task", "task-uid"),
             policy,
+        )
+
+    def test_policy_given_item_resource_url_is_stored_under_collection(self) -> None:
+        policy = self.store.set_policy(
+            "http://127.0.0.1:8080/remote.php/dav/calendars/admin/alice-test/event-uid.ics",
+            "event",
+            "event-uid",
+            [10],
+        )
+        self.assertEqual(
+            policy.collection_url,
+            "http://127.0.0.1:8080/remote.php/dav/calendars/admin/alice-test/",
+        )
+        self.assertEqual(self.store.policies(), [policy])
+
+    def test_open_migrates_legacy_item_url_policy(self) -> None:
+        self.store.close()
+        import sqlite3
+        connection = sqlite3.connect(self.database)
+        connection.execute(
+            """
+            INSERT INTO reminder_policies
+                (collection_url, item_type, uid, offsets_json, enabled, updated_at)
+            VALUES (?, 'event', ?, '[10]', 1, '2026-12-09T02:47:26+00:00')
+            """,
+            (
+                "http://127.0.0.1:8080/remote.php/dav/calendars/admin/alice-test/event-uid.ics",
+                "event-uid",
+            ),
+        )
+        connection.commit()
+        connection.close()
+        self.store.open()
+        policies = self.store.policies()
+        self.assertEqual(len(policies), 1)
+        self.assertEqual(
+            policies[0].collection_url,
+            "http://127.0.0.1:8080/remote.php/dav/calendars/admin/alice-test/",
         )
 
     def test_empty_offsets_disable_policy(self) -> None:
