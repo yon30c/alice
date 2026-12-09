@@ -855,6 +855,7 @@ async def _compact_stored_summary(
             client.generate(
                 model=SUMMARY_MODEL,
                 prompt=prompt,
+                think=False,
                 options={
                     "temperature": 0,
                     "num_ctx": SUMMARY_CONTEXT_TOKENS,
