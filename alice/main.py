@@ -57,6 +57,7 @@ from alice.summaries import (
     enqueue_if_needed,
     estimate_tokens,
     summary_worker,
+    validated_summary_content,
 )
 from alice.nextcloud import (
     NextcloudConfig,
@@ -877,26 +878,13 @@ async def _compact_stored_summary(
             detail="Alice could not compact the saved conversation summary; retry shortly.",
         ) from error
 
-    content = (
-        response.get("response", "")
-        if isinstance(response, dict)
-        else getattr(response, "response", "")
-    )
-    required_sections = (
-        "1. Objetivos y contexto",
-        "2. Decisiones confirmadas y restricciones",
-        "3. Estado actual",
-        "4. Problemas y soluciones verificadas",
-        "5. Pendientes y próximos pasos",
-        "6. Datos técnicos relevantes",
-    )
-    if not isinstance(content, str) or not content.strip() or any(
-        section not in content for section in required_sections
-    ):
+    try:
+        content = validated_summary_content(response)
+    except RuntimeError as error:
         raise HTTPException(
             status_code=503,
             detail="Alice could not produce a valid compacted summary; retry shortly.",
-        )
+        ) from error
 
     try:
         version = await store.compact_summary_version(summary, content.strip())
