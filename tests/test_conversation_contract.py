@@ -24,6 +24,7 @@ from alice.summaries import (
     SummaryPolicy,
     build_summary_compaction_prompt,
     estimate_tokens,
+    validated_summary_content,
 )
 
 
@@ -123,6 +124,42 @@ class ProgressiveSummaryTests(unittest.TestCase):
         self.assertEqual(estimate_tokens(""), 0)
         self.assertEqual(estimate_tokens("Alice"), 2)
         self.assertEqual(estimate_tokens("Alice"), estimate_tokens("Alice"))
+
+    def test_summary_generation_rejects_output_limit(self) -> None:
+        response = {
+            "response": "1. Objetivos y contexto",
+            "done": True,
+            "done_reason": "length",
+        }
+        with self.assertRaises(RuntimeError):
+            validated_summary_content(response)
+
+    def test_summary_generation_rejects_incomplete_sections(self) -> None:
+        response = {
+            "response": "1. Objetivos y contexto",
+            "done": True,
+            "done_reason": "stop",
+        }
+        with self.assertRaises(RuntimeError):
+            validated_summary_content(response)
+
+    def test_summary_generation_accepts_complete_response(self) -> None:
+        content = "\\n".join(
+            (
+                "1. Objetivos y contexto",
+                "2. Decisiones confirmadas y restricciones",
+                "3. Estado actual",
+                "4. Problemas y soluciones verificadas",
+                "5. Pendientes y próximos pasos",
+                "6. Datos técnicos relevantes",
+            )
+        )
+        self.assertEqual(
+            validated_summary_content(
+                {"response": content, "done": True, "done_reason": "stop"}
+            ),
+            content,
+        )
 
     def test_summary_generation_has_a_bounded_output_budget(self) -> None:
         self.assertEqual(SUMMARY_MAX_TOKENS, 700)
