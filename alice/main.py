@@ -454,7 +454,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             "ALICE_SCHEDULER_DB_PATH", "/srv/alice/scheduler/scheduler.db"
         )
         scheduler_store = SchedulerStore(scheduler_path)
-        await asyncio.to_thread(scheduler_store.open)
+        scheduler_store.open()
     except Exception as error:
         logger.warning(
             "Alice reminder scheduler storage is unavailable (%s); chat will continue.",
@@ -535,7 +535,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await asyncio.gather(_scheduler_worker_task, return_exceptions=True)
             _scheduler_worker_task = None
         if _scheduler_store is not None:
-            await asyncio.to_thread(_scheduler_store.close)
+            _scheduler_store.close()
             _scheduler_store = None
         if _summary_worker_task is not None:
             _summary_worker_task.cancel()
