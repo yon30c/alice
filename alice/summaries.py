@@ -229,6 +229,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                 ollama_client.generate(
                     model=model,
                     prompt=prompt,
+                    think=False,
                     options={
                         "temperature": 0,
                         "num_ctx": SUMMARY_CONTEXT_TOKENS,
