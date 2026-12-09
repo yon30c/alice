@@ -1,10 +1,12 @@
-"""Unit tests for the Telegram transport's pure input/output helpers."""
+"""Unit tests for Telegram transport helpers and voice-message flow."""
 
 from __future__ import annotations
 
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from alice.telegram import (
+    TelegramPoller,
     is_authorized_private_message,
     parse_allowed_user_ids,
     split_telegram_message,
@@ -60,7 +62,7 @@ class TelegramMessageSplittingTests(unittest.TestCase):
         self.assertEqual("".join(chunks), original)
 
     def test_whitespace_at_limit_does_not_overflow_chunk(self) -> None:
-        original = ("x" * 4000) + "\n" + "siguiente"
+        original = ("x" * 4000) + "\\n" + "siguiente"
         chunks = split_telegram_message(original, limit=4000)
 
         self.assertTrue(all(len(chunk) <= 4000 for chunk in chunks))
@@ -71,6 +73,114 @@ class TelegramMessageSplittingTests(unittest.TestCase):
         chunks = split_telegram_message(original, limit=20)
 
         self.assertEqual(chunks, ["x" * 20, "x" * 20, "x" * 20, "x" * 15])
+
+
+class TelegramVoiceFlowTests(unittest.IsolatedAsyncioTestCase):
+    def make_poller(
+        self,
+        *,
+        transcribe_audio: AsyncMock | None = None,
+        synthesize_voice: AsyncMock | None = None,
+    ) -> TelegramPoller:
+        return TelegramPoller(
+            "test-token",
+            frozenset({123456789}),
+            process_message=AsyncMock(return_value="Hola, ¿cómo estás?"),
+            get_offset=AsyncMock(return_value=0),
+            set_offset=AsyncMock(),
+            transcribe_audio=transcribe_audio,
+            synthesize_voice=synthesize_voice,
+        )
+
+    async def test_voice_note_is_transcribed_and_replied_with_text_and_audio(self) -> None:
+        transcribe = AsyncMock(return_value="¿Qué tiempo hará mañana?")
+        synthesize = AsyncMock(return_value=b"OggS-test")
+        poller = self.make_poller(
+            transcribe_audio=transcribe,
+            synthesize_voice=synthesize,
+        )
+        update = {
+            "update_id": 77,
+            "message": {
+                "from": {"id": 123456789},
+                "chat": {"id": 123456789, "type": "private"},
+                "voice": {"file_id": "telegram-file-id", "file_size": 1200, "duration": 4},
+            },
+        }
+        with (
+            patch.object(poller, "_download_file", return_value=b"audio-data"),
+            patch.object(poller, "_send_message", new_callable=AsyncMock) as send_message,
+            patch.object(poller, "_send_voice") as send_voice,
+        ):
+            await poller._handle_update(update)
+
+        transcribe.assert_awaited_once_with(b"audio-data")
+        poller._process_message.assert_awaited_once_with(
+            123456789, 77, "¿Qué tiempo hará mañana?"
+        )
+        synthesize.assert_awaited_once_with("Hola, ¿cómo estás?")
+        send_message.assert_awaited_once_with(123456789, "Hola, ¿cómo estás?")
+        send_voice.assert_called_once_with(123456789, b"OggS-test")
+
+    async def test_oversized_voice_is_rejected_before_download(self) -> None:
+        poller = self.make_poller(transcribe_audio=AsyncMock())
+        update = {
+            "update_id": 78,
+            "message": {
+                "from": {"id": 123456789},
+                "chat": {"id": 123456789, "type": "private"},
+                "voice": {"file_id": "telegram-file-id", "file_size": 11 * 1024 * 1024},
+            },
+        }
+        with (
+            patch.object(poller, "_download_file") as download,
+            patch.object(poller, "_send_message", new_callable=AsyncMock) as send_message,
+        ):
+            await poller._handle_update(update)
+
+        download.assert_not_called()
+        send_message.assert_awaited_once()
+        poller._process_message.assert_not_awaited()
+
+    async def test_unauthorized_voice_is_ignored(self) -> None:
+        poller = self.make_poller(transcribe_audio=AsyncMock())
+        update = {
+            "update_id": 79,
+            "message": {
+                "from": {"id": 987654321},
+                "chat": {"id": 987654321, "type": "private"},
+                "voice": {"file_id": "telegram-file-id"},
+            },
+        }
+        with (
+            patch.object(poller, "_download_file") as download,
+            patch.object(poller, "_send_message", new_callable=AsyncMock) as send_message,
+        ):
+            await poller._handle_update(update)
+
+        download.assert_not_called()
+        send_message.assert_not_awaited()
+        poller._process_message.assert_not_awaited()
+
+    async def test_voice_without_speech_gets_a_friendly_error(self) -> None:
+        transcribe = AsyncMock(side_effect=ValueError("no speech"))
+        poller = self.make_poller(transcribe_audio=transcribe)
+        update = {
+            "update_id": 80,
+            "message": {
+                "from": {"id": 123456789},
+                "chat": {"id": 123456789, "type": "private"},
+                "voice": {"file_id": "telegram-file-id"},
+            },
+        }
+        with (
+            patch.object(poller, "_download_file", return_value=b"audio-data"),
+            patch.object(poller, "_send_message", new_callable=AsyncMock) as send_message,
+        ):
+            await poller._handle_update(update)
+
+        send_message.assert_awaited_once()
+        poller._process_message.assert_not_awaited()
 
 
 if __name__ == "__main__":
