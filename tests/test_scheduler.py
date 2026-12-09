@@ -37,6 +37,14 @@ class SchedulerDateTests(unittest.TestCase):
         )
         self.assertEqual((due.hour, due.minute), (10, 0))
 
+    def test_utc_datetime_at_local_midnight_is_not_treated_as_date_only(self) -> None:
+        due = _parse_source_datetime(
+            "2026-12-11T04:00:00Z", "America/Santo_Domingo", task_due=True
+        )
+        self.assertEqual((due.year, due.month, due.day), (2026, 12, 11))
+        self.assertEqual((due.hour, due.minute), (0, 0))
+        self.assertEqual(due.tzinfo, ZoneInfo("America/Santo_Domingo"))
+
 
 class SchedulerStoreTests(unittest.TestCase):
     def setUp(self) -> None:
