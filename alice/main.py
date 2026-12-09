@@ -236,7 +236,7 @@ MEMORY OPERATIONS AND BOUNDARIES
 register_nextcloud_tools(_agent, _get_nextcloud_service)
 
 
-def _require_memory() -> AsyncMemory:
+def _require_memory() -> AliceAsyncMemory:
     if _memory is None:
         raise RuntimeError("Alice's memory is unavailable.")
     return _memory
