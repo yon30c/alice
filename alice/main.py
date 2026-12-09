@@ -68,6 +68,9 @@ MEMORY_HISTORY_PATH = Path(
     os.getenv("MEM0_HISTORY_DB_PATH", "/srv/alice/mem0/history.db")
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
+AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "8192"))
+if AGENT_MAX_TOKENS < 1024:
+    raise RuntimeError("ALICE_AGENT_MAX_TOKENS must be at least 1024.")
 
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
@@ -144,6 +147,7 @@ class ConversationToolContext:
 _model = OllamaModel(
     AGENT_MODEL,
     provider=OllamaProvider(base_url=f"{OLLAMA_BASE_URL}/v1"),
+    settings={"max_tokens": AGENT_MAX_TOKENS},
 )
 _agent = Agent(
     _model,
