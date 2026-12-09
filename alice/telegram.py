@@ -69,7 +69,7 @@ def split_telegram_message(text: str, limit: int = MAX_OUTBOUND_TEXT) -> list[st
     chunks: list[str] = []
     remaining = text
     while len(remaining) > limit:
-        split_at = remaining.rfind("\\n", 0, limit)
+        split_at = remaining.rfind("\n", 0, limit)
         if split_at <= 0:
             split_at = remaining.rfind(" ", 0, limit)
         if split_at <= 0:
@@ -315,20 +315,20 @@ class TelegramPoller:
         ]
         body = bytearray()
         for name, value in fields:
-            body.extend(f"--{boundary}\\r\\n".encode("ascii"))
+            body.extend(f"--{boundary}\r\n".encode("ascii"))
             body.extend(
-                f'Content-Disposition: form-data; name="{name}"\\r\\n\\r\\n'.encode("ascii")
+                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("ascii")
             )
             body.extend(value)
-            body.extend(b"\\r\\n")
-        body.extend(f"--{boundary}\\r\\n".encode("ascii"))
+            body.extend(b"\r\n")
+        body.extend(f"--{boundary}\r\n".encode("ascii"))
         body.extend(
-            b'Content-Disposition: form-data; name="voice"; filename="alice.ogg"\\r\\n'
+            b'Content-Disposition: form-data; name="voice"; filename="alice.ogg"\r\n'
         )
-        body.extend(b"Content-Type: audio/ogg\\r\\n\\r\\n")
+        body.extend(b"Content-Type: audio/ogg\r\n\r\n")
         body.extend(payload)
-        body.extend(b"\\r\\n")
-        body.extend(f"--{boundary}--\\r\\n".encode("ascii"))
+        body.extend(b"\r\n")
+        body.extend(f"--{boundary}--\r\n".encode("ascii"))
 
         url = f"https://api.telegram.org/bot{self._token}/sendVoice"
         request = urllib.request.Request(
