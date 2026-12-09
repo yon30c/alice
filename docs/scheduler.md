@@ -72,7 +72,7 @@ Use atomic claims and unique occurrence/reminder keys so ordinary polling, retri
 1. Implement the durable SQLite store, reminder-policy operations, reconciliation engine, and worker lifecycle with delivery disabled.
 2. Validate event/task discovery, timezones, recurrence identity, rescheduling, completion/cancellation, and restart recovery on the dedicated Nextcloud test collections.
 3. Add the Telegram outbound delivery adapter and validate retry/deduplication behavior.
-4. Connect Telegram inbound messages to the same Gateway, conversation store, memory, and tools.
+4. Connect Telegram inbound messages to the same Gateway, conversation store, memory, and tools. This inbound transport is now implemented in the repository; host validation remains pending.
 
 Do not enable outbound notifications on production calendars until the isolated test run is complete.
 
