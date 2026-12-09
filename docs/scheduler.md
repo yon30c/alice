@@ -18,7 +18,7 @@ Nextcloud remains the source of truth for event and task content. The scheduler 
 
 ## Runtime
 
-The scheduler is an asyncio background worker started and stopped by the existing FastAPI lifespan. It is not a separate daemon, container, or desktop process. Its polling interval and enablement are configuration values; it must not create a second copy of Alice Core.
+The scheduler is an asyncio background worker started and stopped by the existing FastAPI lifespan. It is not a separate daemon, container, or desktop process. Its polling interval is configured by `ALICE_SCHEDULER_POLL_SECONDS` (default 60 seconds, minimum 15); it must not create a second copy of Alice Core.
 
 The worker periodically:
 1. Discovers the configured Nextcloud calendars and task lists.
@@ -34,11 +34,12 @@ CalDAV calls continue to run in worker threads, as in the existing Nextcloud int
 
 Use a dedicated local SQLite database (initial path: `/srv/alice/scheduler/scheduler.db`) for scheduler-owned state. This reuses the existing single-host deployment and Python standard library without adding another server, database, or service.
 
-The database stores:
+The first implementation stores:
 - Reminder policies keyed by the exact Nextcloud collection and source item identity.
-- Pending/claimed/sent/failed notification records and retry metadata.
+- Planned/obsolete occurrence rows with stable keys, UTC due/reminder times, and minimal source signatures.
 - Stable occurrence keys for recurring event instances and task due reminders.
-- Minimal source metadata needed to detect changes and suppress obsolete deliveries.
+
+Claimed/sent/failed delivery states and retry metadata are reserved for the later transport integration; they are not implemented in this first slice.
 
 It must not copy full event/task descriptions or become a second source of truth. Store UTC timestamps for scheduling and delivery state; interpret user-facing date/time settings in `ALICE_TIMEZONE` (default `America/Santo_Domingo`). Protect the directory and database with owner-only permissions and include them in the host backup plan.
 
@@ -60,7 +61,9 @@ The initial implementation must preserve the existing Nextcloud read/write permi
 
 ## Delivery and duplicate handling
 
-The scheduler writes a durable notification record before delivery. A delivery adapter owns transport-specific sending; Telegram will be the first adapter and will use the same Alice Gateway identity and conversation/tool ecosystem as other clients.
+This is the target contract for the later delivery stage; the current implementation does not send notifications or claim delivery rows.
+
+The scheduler will write a durable notification record before delivery. A delivery adapter owns transport-specific sending; Telegram will be the first adapter and will use the same Alice Gateway identity and conversation/tool ecosystem as other clients.
 
 Use atomic claims and unique occurrence/reminder keys so ordinary polling, retries, and service restarts do not enqueue the same reminder repeatedly. Record successful delivery and retry transient failures with bounded backoff. External messaging APIs may not provide exactly-once delivery; document the remaining crash window rather than promising a guarantee the transport cannot provide.
 
