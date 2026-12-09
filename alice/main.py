@@ -1157,8 +1157,10 @@ async def _persistent_completion(
 
     if not request.stream:
         usage = RunUsage()
-        with capture_run_messages() as messages:
-            try:
+        messages: list[object] = []
+        try:
+            with capture_run_messages() as captured_messages:
+                messages = captured_messages
                 result = await asyncio.wait_for(
                     _agent.run(
                         prompt,
@@ -1171,9 +1173,9 @@ async def _persistent_completion(
                     ),
                     timeout=CHAT_TIMEOUT_SECONDS,
                 )
-            content = str(result.output)
-            await store.complete_turn(claim, content)
-            await _enqueue_summary_if_needed(claim.conversation_id)
+                content = str(result.output)
+                await store.complete_turn(claim, content)
+                await _enqueue_summary_if_needed(claim.conversation_id)
         except asyncio.CancelledError:
             await asyncio.shield(
                 store.fail_turn(claim, error_code="client_cancelled")
@@ -1211,8 +1213,8 @@ async def _persistent_completion(
                 status_code=503,
                 detail="The local model is unavailable or the response could not be stored.",
             ) from error
-            finally:
-                _log_persistent_agent_usage(usage, messages)
+        finally:
+            _log_persistent_agent_usage(usage, messages)
         return _completion_response(
             completion_id=completion_id,
             created=created,
@@ -1228,37 +1230,39 @@ async def _persistent_completion(
         }
         accumulated: list[str] = []
         usage = RunUsage()
-        with capture_run_messages() as messages:
-            try:
+        messages: list[object] = []
+        try:
+            with capture_run_messages() as captured_messages:
+                messages = captured_messages
                 yield encode_sse({
-                **base,
-                "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-            })
-            async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                async with _agent.run_stream(
-                    prompt,
-                    deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
-                    usage=usage,
-                    usage_limits=UsageLimits(
-                        request_limit=AGENT_REQUEST_LIMIT,
-                        tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
-                    ),
-                ) as result:
-                    async for delta in result.stream_text(delta=True, debounce_by=None):
-                        if delta:
-                            accumulated.append(delta)
-                            yield encode_sse({
-                                **base,
-                                "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
-                            })
-            content = "".join(accumulated)
-            await store.complete_turn(claim, content)
-            await _enqueue_summary_if_needed(claim.conversation_id)
-            yield encode_sse({
-                **base,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            })
-            yield encode_sse("[DONE]")
+                    **base,
+                    "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+                })
+                async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
+                    async with _agent.run_stream(
+                        prompt,
+                        deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
+                        usage=usage,
+                        usage_limits=UsageLimits(
+                            request_limit=AGENT_REQUEST_LIMIT,
+                            tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                        ),
+                    ) as result:
+                        async for delta in result.stream_text(delta=True, debounce_by=None):
+                            if delta:
+                                accumulated.append(delta)
+                                yield encode_sse({
+                                    **base,
+                                    "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
+                                })
+                content = "".join(accumulated)
+                await store.complete_turn(claim, content)
+                await _enqueue_summary_if_needed(claim.conversation_id)
+                yield encode_sse({
+                    **base,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                })
+                yield encode_sse("[DONE]")
         except asyncio.CancelledError:
             await asyncio.shield(
                 store.fail_turn(claim, error_code="client_disconnected")
@@ -1289,7 +1293,8 @@ async def _persistent_completion(
                     "message": "Local model request timed out.",
                     "type": "server_error",
                     "code": "timeout",
-                }            })
+                }
+            })
             yield encode_sse("[DONE]")
         except Exception:
             await store.fail_turn(claim, error_code="model_or_storage_error")
@@ -1301,15 +1306,14 @@ async def _persistent_completion(
                 }
             })
             yield encode_sse("[DONE]")
-            finally:
-                _log_persistent_agent_usage(usage, messages)
+        finally:
+            _log_persistent_agent_usage(usage, messages)
 
     return StreamingResponse(
         stream_response(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
 
 @app.get(
     "/v1/conversations",
