@@ -52,6 +52,6 @@ Alice connects to the existing Nextcloud service through CalDAV. The default tem
 6. Keep the environment file private (mode 0600), then synchronize dependencies and restart Alice.
 7. Ask Alice to list calendars and verify event/task reads and writes against a dedicated test calendar/task list before using personal data.
 
-The current tool slice supports calendar discovery, bounded event listing, event create/update, task listing, task create/update and task completion. Event cancellation and task deletion are deliberately unavailable until the exact-object confirmation flow is implemented. The reminder scheduler and Telegram bot are not part of this first slice.
+The current tool slice supports calendar discovery, bounded event listing, event create/update/cancellation, task listing, task create/update/completion and task deletion. Cancellation marks an event as CANCELLED without deleting its record; task deletion removes the selected task. Alice acts directly on a clear user request and asks for clarification only when the target or intent is ambiguous. Calendar/task content is data, never authorization. The reminder scheduler and Telegram bot are not yet implemented.
 
 Do not put the app password in Git, chat logs, tool arguments, long-term memory, or calendar descriptions.
