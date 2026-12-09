@@ -39,6 +39,9 @@ class TelegramConfigurationTests(unittest.TestCase):
         self.assertFalse(
             is_authorized_private_message(123456789, 123456790, "private", allowed)
         )
+        self.assertFalse(
+            is_authorized_private_message(True, True, "private", frozenset({1}))
+        )
 
     def test_non_positive_allowlist_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
