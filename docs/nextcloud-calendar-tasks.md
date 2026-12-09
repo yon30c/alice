@@ -44,11 +44,21 @@ Alice distinguishes user instructions from ordinary conversation and from the da
 
 When the user clearly asks Alice to cancel an event, `cancel_calendar_event` marks that VEVENT as `STATUS:CANCELLED`; it does not physically delete the event record. When the user clearly asks Alice to delete a task, `delete_nextcloud_task` removes that VTODO. Neither action requires an additional confirmation. Alice asks for clarification only when the intended action or exact target is ambiguous, and never extends the request to other items. Tool results must be checked before reporting success.
 
+## Validation record — 8 December 2026
+
+The existing Nextcloud instance has been used for host-side validation with the dedicated test collections only.
+
+- CalDAV discovery returned the configured calendars and task lists; authenticated DAV access was confirmed.
+- Event and task read/write operations were previously exercised through the `NextcloudService` adapter using the dedicated test collections.
+- Event cancellation was verified as `STATUS:CANCELLED` while preserving the event resource; task completion and deletion were also exercised against test data.
+- The scheduler's event path was subsequently validated end-to-end: the test event in `alice-test` was ignored while cancelled, then planned after the same UID was restored to `CONFIRMED`. A 10-minute reminder was persisted at 09:50 AST for the 10:00 AST event.
+- Task discovery was verified for a pending VTODO in `Alice Task Test`. Its date-only UI entry is currently exposed by the CalDAV client as a UTC DATE-TIME value (`2026-12-11T04:00:00+00:00`) with no explicit value-type parameters. The raw iCalendar `DUE` property still needs inspection before date-only scheduling semantics can be asserted.
+- No notification delivery has been enabled. No personal calendar or task list was used for these checks.
+
 ## Remaining integration stages
 
-1. Validate event cancellation and task deletion against the dedicated test calendar/list.
-2. Add a persistent scheduler independent of Alice Desktop.
-3. Persist reminder deliveries and deduplication state so service restarts do not duplicate alerts.
-4. Add configurable per-event and per-task reminder policies.
-5. Add a Telegram bot for outbound notifications and inbound conversation through the same Alice Gateway.
-6. Validate CalDAV interoperability, timezones, recurring events, task completion and restart recovery against the user's Nextcloud instance.
+1. Resolve date-only versus DATE-TIME task due semantics from the raw VTODO representation and validate the 09:00 local convention without changing explicitly timed tasks.
+2. Complete task reminder planning, completion, due-date-change, event rescheduling, recurrence and scheduler restart-recovery validation on the dedicated test collections.
+3. Add durable notification delivery claims, retry and deduplication; this is not implemented yet.
+4. Add the Telegram outbound delivery adapter and validate delivery behavior.
+5. Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory and tools.
