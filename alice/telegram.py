@@ -112,7 +112,7 @@ class TelegramPoller:
             offset = await self._get_offset()
         except Exception as error:
             logger.error(
-                "Telegram polling is disabled because persistent offset storage is unavailable (%s).",
+                "Telegram polling is disabled: offset storage is unavailable (%s).",
                 type(error).__name__,
             )
             return
