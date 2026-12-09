@@ -162,6 +162,21 @@ class TelegramVoiceFlowTests(unittest.IsolatedAsyncioTestCase):
         send_message.assert_not_awaited()
         poller._process_message.assert_not_awaited()
 
+    async def test_tts_failure_keeps_text_reply_and_does_not_repeat_agent_turn(self) -> None:
+        synthesize = AsyncMock(side_effect=RuntimeError("encoder unavailable"))
+        poller = self.make_poller(synthesize_voice=synthesize)
+        with (
+            patch.object(poller, "_send_message", new_callable=AsyncMock) as send_message,
+            patch.object(poller, "_send_voice") as send_voice,
+        ):
+            await poller._process_and_reply(123456789, 81, "Hola")
+
+        poller._process_message.assert_awaited_once_with(123456789, 81, "Hola")
+        self.assertEqual(send_message.await_count, 2)
+        self.assertIn("Hola", send_message.await_args_list[0].args[1])
+        self.assertIn("no pude generar el audio", send_message.await_args_list[1].args[1])
+        send_voice.assert_not_called()
+
     async def test_voice_without_speech_gets_a_friendly_error(self) -> None:
         transcribe = AsyncMock(side_effect=ValueError("no speech"))
         poller = self.make_poller(transcribe_audio=transcribe)
