@@ -77,6 +77,19 @@ Ollama defaults to a 4096-token context on this host's GPU class. The agent uses
 
 Confirm the agent model shows `8192` in the `CONTEXT` column and remains fully on GPU. A larger context consumes more VRAM/RAM; if the model is offloaded to CPU or the host becomes memory constrained, reduce the context (for example to 6144) and set `ALICE_AGENT_MAX_TOKENS` to a compatible value in Alice's private environment. Do not change or recreate model data to apply this setting.
 
+## Telegram private-message transport
+
+The optional Telegram poller runs inside the existing alice.service process. It uses long polling only; do not configure a webhook, open an inbound port, or change the existing service bind address.
+
+1. Keep the BotFather token in /home/greed/alice/.env as ALICE_TELEGRAM_BOT_TOKEN.
+2. Set ALICE_TELEGRAM_ALLOWED_USER_IDS to a comma-separated list of numeric Telegram user IDs. Do not use usernames as an authorization mechanism.
+3. Confirm migration 001 exists in alice_conversations, then apply migration 002 using the instructions in migrations/conversations/README.md.
+4. Keep the .env file owner-only (mode 0600); never print or paste the token.
+5. Deploy the repository update and restart alice.service.
+6. Inspect the journal for "Alice Telegram private-message polling started". Send a short text DM to the bot and confirm it replies. Check GET /v1/conversations to verify the persistent Telegram transcript.
+
+The poller remains disabled without both a token and a non-empty valid allowlist. It accepts only private chats where the sender ID is allowlisted and chat ID equals sender ID. It stores only the next update offset in PostgreSQL; Alice's existing conversation tables own the transcript. See [Telegram integration](telegram.md) for retry and delivery semantics.
+
 ## Service commands
 
 ```bash
