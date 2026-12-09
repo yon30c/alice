@@ -602,15 +602,23 @@ class ConversationStore:
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT sequence, role, content, created_at
+                SELECT message.sequence, message.role, message.content, message.created_at
                 FROM (
-                    SELECT sequence, role, content, created_at
-                    FROM alice_chat.messages
-                    WHERE conversation_id = %s AND sequence > %s
-                    ORDER BY sequence DESC
+                    SELECT message.sequence, message.role, message.content, message.created_at
+                    FROM alice_chat.messages AS message
+                    JOIN alice_chat.conversation_requests AS request
+                      ON request.conversation_id = message.conversation_id
+                     AND request.request_id = message.request_id
+                    WHERE message.conversation_id = %s
+                      AND message.sequence > %s
+                      AND (
+                          request.status = 'completed'
+                          OR (request.status = 'processing' AND message.role = 'user')
+                      )
+                    ORDER BY message.sequence DESC
                     LIMIT %s
-                ) AS recent
-                ORDER BY sequence ASC
+                ) AS message
+                ORDER BY message.sequence ASC
                 """,
                 (conversation_id, after_sequence, limit),
             )
