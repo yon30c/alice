@@ -103,7 +103,7 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 - [x] Confirm an integrated Phonon response is audible in Alice Desktop on Windows (8 December 2026; Regina voice).
 - [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk/STT, SSE cancellation, speech interruption, recovery, and all five voice choices on Windows against the provisioned Gateway.
 
-## Current phase — persistent reminder scheduler
+## Persistent reminder scheduler — implementation and validation
 
 The selected design is documented in [Persistent reminder scheduler](scheduler.md) and ADR-016.
 
