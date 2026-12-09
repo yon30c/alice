@@ -73,6 +73,7 @@ The implementation and operating contract are documented in [Conversation histor
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
 - [Gateway audio contract](docs/audio-gateway-contract.md)
 - [Nextcloud calendar and task integration](docs/nextcloud-calendar-tasks.md)
+- [Agent context diagnostics and optimization](docs/agent-context-diagnostics.md)
 - [Persistent reminder scheduler](docs/scheduler.md)
 - [Private Telegram integration](docs/telegram.md)
 - [Conversation database migrations](migrations/conversations/README.md)
@@ -99,8 +100,6 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 - The Bender prototype is preserved under `Bender/`. Alice Desktop includes Tkinter chat/transcript restoration, a collapsible conversation drawer backed by authenticated `GET /v1/conversations`, a local Windows clock, a main menu, contextual tooltips, selectable Windows audio devices, push-to-talk capture, remote STT confirmation, interruptible SSE chat, and remote Phonon PCM playback. Debian STT endpoint smoke test passed on 7 December 2026. On 8 December 2026, the integrated Phonon TTS endpoint returned valid PCM and an assistant response was confirmed audible in Alice Desktop on Windows after correcting the local PortAudio output-device selection. Full Windows client validation (including STT, interruption/recovery, conversation workflows, and all five voices) and persistent streaming chat validation remain pending. Windows setup and launch scripts are provided in `alice-desktop/`; a standalone `.exe` installer is not included. See the [manual desktop validation guide](docs/alice-desktop-validation.md).
 - A safe, operator-driven first-run database bootstrap has been accepted as a future design and documented in [database bootstrap](docs/database-bootstrap.md); no bootstrap command or automatic provisioning has been implemented.
 
-
 Speech synthesis uses the existing Phonon 0.8.1 CUDA executable on Debian. Alice Desktop selects one of five approved Spanish voices (Danae, Regina, Rebeca, Alba, Alicia) through persistent local preferences and sends the selected ID to the authenticated Gateway. STT remains faster-whisper; the desktop does not run inference locally. See [voice runtime](docs/voice-runtime.md).
-
 
 Nextcloud calendar/task tools are implemented in Alice Core using the stable CalDAV 2.1.1 client from worker threads. Alice can cancel an event by marking it CANCELLED and delete a task when the user clearly requests it; neither action requires a redundant confirmation. Read/write access is controlled by private environment settings. The persistent reminder scheduler is implemented in planning-only mode. The private Telegram transport supports text and voice-note input, local faster-whisper transcription, and text-plus-Phonon audio replies through Alice's persistent agent/conversation path; migration 002 and Debian end-to-end audio validation remain pending. Outbound reminder delivery through Telegram is still a separate future stage.
