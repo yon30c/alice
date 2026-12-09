@@ -1,0 +1,51 @@
+# Telegram integration
+
+## Scope and behavior
+
+Telegram is a transport client for the existing Alice Core agent. It does not create a second agent, memory instance, conversation database, scheduler, or desktop dependency.
+
+The first slice supports private text messages from explicitly allowlisted Telegram user IDs. It uses Telegram Bot API long polling (getUpdates); it does not register a webhook, expose an inbound port, or widen Alice's existing bind address. Group chats, channels, attachments, voice notes, and outbound scheduler notifications are outside this slice.
+
+## Configuration
+
+Keep the BotFather token only in the private /home/greed/alice/.env file:
+
+~~~dotenv
+ALICE_TELEGRAM_BOT_TOKEN=...
+ALICE_TELEGRAM_ALLOWED_USER_IDS=839035037
+~~~
+
+The allowlist accepts comma-separated numeric Telegram user IDs. Usernames are not an authentication mechanism. Alice accepts a message only when the sender ID is allowlisted, the chat is private, and the chat ID equals the sender ID. An absent token or empty allowlist leaves polling disabled.
+
+Never commit, print, paste into chat, or log the bot token. The HTTP client deliberately suppresses exception text because Telegram Bot API URLs contain the token.
+
+## Database migration
+
+Telegram reuses the existing alice_conversations PostgreSQL database and alice_chat_app role. It stores only the next Telegram update offset in alice_chat.telegram_state; the canonical transcript stays in the existing conversations/messages tables.
+
+After confirming migration 001 is already applied, apply migration 002 manually as the PostgreSQL migration owner:
+
+~~~bash
+sudo -u postgres psql \
+  --dbname=alice_conversations \
+  --set=ON_ERROR_STOP=1 \
+  --file=migrations/conversations/002_telegram_state.sql
+~~~
+
+Application startup never runs migrations. Do not apply this migration to alice_memory.
+
+## Conversation identity and retries
+
+A private Telegram chat maps deterministically to one Alice conversation UUID. Each Telegram update maps to a deterministic request UUID. Alice uses the existing persistent chat path, including transcript storage, progressive summaries, Mem0 memory, Nextcloud tools, and the same PydanticAI agent.
+
+The Telegram offset advances only after the update has been handled and its response has been sent. A retry therefore reuses the same request ID and Alice can replay the stored assistant response without invoking the model a second time. Telegram does not offer transactional exactly-once delivery: a process crash after Telegram accepted a reply but before the offset was committed can cause that reply to be sent again. This is at-least-once delivery, not an exactly-once guarantee.
+
+## Limits and operations
+
+- Incoming text is limited to 4000 characters to fit the existing Alice persistent API contract.
+- Outgoing plain-text responses are split into chunks of at most 4000 characters.
+- The poller retries transient transport or inference errors and is cancelled with the FastAPI lifespan.
+- If the conversation database is unavailable or migration 002 is missing, Telegram polling does not start; ordinary Alice API startup behavior is unchanged.
+- The user runs host validation and tests on Debian. Repository changes do not imply the service has been restarted or Telegram has been tested end to end.
+
+After applying the migration and deploying the repository update, restart Alice and inspect journalctl -u alice.service. Then send a short text message to @AlicePersonalAgentBot; confirm Alice replies and that a persistent conversation appears in GET /v1/conversations. Do not send the bot token as a test message.
