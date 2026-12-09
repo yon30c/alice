@@ -118,7 +118,7 @@ The service must continue binding only to the verified Open WebUI bridge address
 
 ## Validation boundary
 
-The implementation is not considered operational until the user verifies PostgreSQL/pgvector, Ollama model availability, Mem0 startup, add/search/update/delete, restart persistence and graceful failure on Debian. Repository edits are not runtime test evidence. Conversation-history behavior will require its own implementation and host validation.
+The implementation is not considered operational until the user verifies PostgreSQL/pgvector, Ollama model availability, Mem0 startup, add/search/update/delete, restart persistence and graceful failure on Debian. Repository edits are not runtime test evidence. Conversation-history and Telegram behavior are implemented in the repository but still require host validation.
 
 
 ## Nextcloud calendar and task integration
