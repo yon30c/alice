@@ -23,6 +23,22 @@ Repository implementation is in place. Server validation and deployment status m
 - [ ] Verify chat remains available when memory initialization fails.
 - [ ] Perform later model comparisons (MiMo, Qwen and Gemma) with real Alice tasks.
 
+## Memory retrieval correction — implemented in repository
+
+The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neutral lexical normalization, reciprocal-rank fusion, and a safe reindex utility. This is repository implementation only; no host data has been changed and no runtime validation is claimed.
+
+- [x] Preserve the existing Mem0/pgvector/SQLite configuration and dependency pin.
+- [x] Prevent automatic spaCy model downloads from terminating Uvicorn.
+- [x] Use one Unicode-aware normalizer for memory writes, updates, queries, and reindexing.
+- [x] Merge semantic and PostgreSQL full-text candidates before ranking.
+- [x] Use reciprocal-rank fusion instead of applying BM25 sigmoid normalization to PostgreSQL `ts_rank_cd`.
+- [x] Add unit coverage for normalization, candidate union, threshold behavior, rank fusion, and expiry filtering.
+- [x] Add a dry-run-first utility to normalize existing lexical payload fields.
+- [ ] Pull the repository update on Debian and run the reindex utility in dry-run mode.
+- [ ] Back up the Mem0 PostgreSQL database and explicitly apply the lexical payload reindex.
+- [ ] Restart Alice and verify memory writes and recall in Spanish and English.
+- [ ] Verify keyword-only and semantic-only recall, restart stability, and graceful behavior without spaCy.
+
 ## Completed repository phase — Alice-owned conversation context
 
 **Transactional storage, explicit persistent API path, incremental summaries, and transcript retrieval are implemented in the repository. Host provisioning, token calibration, and client integration remain pending.**

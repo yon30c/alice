@@ -32,12 +32,17 @@ Alice integrates Mem0 OSS directly through one shared `AsyncMemory` instance cre
 - Mem0 operation/history records: SQLite at `MEM0_HISTORY_DB_PATH`.
 - Fixed identity: `user_id="alice"`.
 - Telemetry: `MEM0_TELEMETRY=false`.
+- Retrieval: pgvector semantic search plus PostgreSQL full-text search, merged with reciprocal-rank fusion.
+- Lexical normalization: Unicode-aware, language-neutral token normalization shared by memory writes, queries, and the reindex utility.
+- spaCy: optional entity extraction only; no automatic model downloads. Missing NLP models must never interrupt chat or memory operations.
 
 The embedding dimension is configured as 768 in both the Ollama embedder and pgvector. These values must remain equal.
 
 The embedding model must already be installed in Ollama. Alice checks its local inventory before constructing Mem0; it does not permit Mem0's embedder to download a missing model automatically.
 
-No separate Mem0 service, Memory Gateway, graph database, entity database, or custom orchestration layer is required. Mem0's OSS vector memory is sufficient for the initial personal-memory implementation.
+No separate Mem0 service, Memory Gateway, graph database, entity database, or additional vector database is required. Alice uses a small adapter around the pinned Mem0 2.2.1 `AsyncMemory` implementation to provide language-neutral lexical indexing and hybrid retrieval; this is not a separate memory service or orchestration layer.
+
+Hybrid retrieval details and the safe reindex procedure are documented in [memory retrieval](memory-retrieval.md).
 
 ### Memory tools
 

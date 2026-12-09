@@ -153,3 +153,25 @@
 - Alice reports real outcomes and never claims success without a confirming tool result.
 
 **Reason:** a capable assistant needs judgment and initiative. Repeated confirmation for an already clear request adds friction without improving understanding; role clarity and trustworthy data boundaries provide a simpler foundation.
+
+
+## ADR-015 — Language-neutral hybrid Mem0 retrieval
+
+**Status:** implemented in the repository; host reindexing and runtime validation pending.
+
+**Decision:** retain Mem0 OSS 2.2.1, Ollama, PostgreSQL + pgvector, and the existing SQLite history store. Use a small Alice-owned `AsyncMemory` subclass for the search path rather than modifying installed `site-packages` or adding another search service.
+
+**Retrieval behavior:**
+- Run pgvector semantic search and PostgreSQL full-text keyword search independently.
+- Merge and deduplicate both candidate sets. A keyword-only match remains eligible even when its semantic score is below the vector threshold.
+- Use reciprocal-rank fusion (RRF) because PostgreSQL `ts_rank_cd` and vector similarity are not scores on a common scale. Do not pass PostgreSQL's 0–1 `ts_rank_cd` values through Mem0's BM25 sigmoid, which expects a different score distribution.
+- Preserve the optional entity boost when Mem0's preinstalled English spaCy model is available; absence of the model is a graceful fallback.
+
+**Language and stability:**
+- Use Unicode-aware, language-neutral token normalization for stored lexical text and queries. Preserve accents and words in Spanish and English; do not depend on English-only lemmatization.
+- Never download spaCy models during runtime. Missing spaCy/model dependencies must not terminate Uvicorn.
+- Keep Mem0's vector embeddings, memory IDs, metadata, PostgreSQL schema, and SQLite history unchanged.
+
+**Migration:** reindex only the existing `text_lemmatized` JSONB payload field from each memory's original `data` text using the same normalizer. The script is dry-run by default, requires an explicit `--apply`, and must be run after a database backup.
+
+**Compatibility constraint:** `pyproject.toml` pins `mem0ai==2.2.1`. Review the adapter against upstream internals before changing that pin.

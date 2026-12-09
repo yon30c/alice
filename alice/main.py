@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
 from alice.audio import router as audio_router, shutdown_audio_runtime
-from mem0 import AsyncMemory
+from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent, RunContext
@@ -68,7 +68,7 @@ MEMORY_HISTORY_PATH = Path(
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 
-_memory: AsyncMemory | None = None
+_memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
@@ -409,7 +409,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             raise RuntimeError(f"Required Ollama embedding model is not installed: {EMBEDDING_MODEL}")
         MEMORY_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         config = _build_memory_config()
-        _memory = await asyncio.to_thread(AsyncMemory.from_config, config)
+        _memory = await asyncio.to_thread(AliceAsyncMemory.from_config, config)
     except Exception as error:
         logger.warning(
             "Alice memory is unavailable at startup (%s); chat will continue.",

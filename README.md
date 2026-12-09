@@ -25,7 +25,7 @@ Alice's autonomy is grounded in her role as a personal assistant: she distinguis
 | Speech synthesis | Phonon 0.8.1 CUDA CLI through the authenticated Gateway; five selectable Spanish voices |
 | Calendar and tasks | Existing Nextcloud through CalDAV; Alice Core tools for events and VTODO tasks |
 
-Memory is integrated directly into Alice through one shared `AsyncMemory` instance. There is no separate Mem0 server, Memory Gateway, graph database or additional vector database.
+Memory is integrated directly into Alice through one shared `AliceAsyncMemory` adapter over Mem0 OSS 2.2.1. The adapter keeps Mem0's add/update lifecycle while providing language-neutral lexical indexing and hybrid semantic/keyword retrieval. There is no separate Mem0 server, Memory Gateway, graph database or additional vector database.
 
 ## Memory design
 
@@ -34,6 +34,9 @@ Memory is integrated directly into Alice through one shared `AsyncMemory` instan
 - EmbeddingGemma 2 produces 768-dimensional vectors; pgvector is configured for the same dimension.
 - PostgreSQL stores vectors; SQLite stores Mem0's own operation/history records.
 - Mem0 telemetry is disabled.
+- Retrieval combines pgvector semantic search and PostgreSQL full-text search with reciprocal-rank fusion; lexical normalization preserves Spanish accents and English terms without an English-only lemmatizer.
+- Alice prevents Mem0 from downloading spaCy models at runtime. Its optional entity extraction gracefully falls back when the English model is absent.
+- Existing lexical payloads are normalized by the explicit, dry-run-first `scripts/reindex_mem0_lexical.py` utility; it does not change vectors, memory IDs, or other metadata.
 - Mem0's SQLite file is not Alice's canonical conversation transcript or conversation-history store. Protect and back it up as private Mem0 data.
 - Alice uses the fixed Mem0 identity `user_id="alice"`.
 - Alice can autonomously add, search, list, update and delete her own memories.
@@ -60,6 +63,7 @@ The implementation and operating contract are documented in [Conversation histor
 ## Repository map
 
 - [Architecture](docs/architecture.md)
+- [Memory retrieval and lexical reindexing](docs/memory-retrieval.md)
 - [Architecture decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)
 - [Alice Core API](docs/alice-core.md)
@@ -83,7 +87,7 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 
 ## Current implementation status
 
-- Direct Mem0 integration is implemented in Alice Core.
+- Direct Mem0 integration and the project-owned hybrid retrieval adapter are implemented in Alice Core; server reindexing and runtime validation remain pending.
 - PostgreSQL connection, database role, pgvector extension and persistent history directory must be configured/verified on the Debian host before memory can initialize.
 - `uv.lock` is synchronized with `pyproject.toml`; legacy Kokoro/Misaki dependencies were removed while retaining faster-whisper 1.2.1 and PyTorch 2.6.0+cu124 (commit `bac135d`).
 - Runtime tests, model compatibility comparisons, persistence checks and backup/restore validation remain pending user execution on Debian.
