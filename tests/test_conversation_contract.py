@@ -144,7 +144,7 @@ class ProgressiveSummaryTests(unittest.TestCase):
             validated_summary_content(response)
 
     def test_summary_generation_accepts_markdown_headings_without_numbering(self) -> None:
-        content = "\\n".join(
+        content = "\n".join(
             (
                 "### Objetivos y contexto",
                 "**Decisiones confirmadas y restricciones**",
@@ -172,7 +172,7 @@ class ProgressiveSummaryTests(unittest.TestCase):
             )
 
     def test_summary_generation_accepts_complete_response(self) -> None:
-        content = "\\n".join(
+        content = "\n".join(
             (
                 "1. Objetivos y contexto",
                 "2. Decisiones confirmadas y restricciones",
