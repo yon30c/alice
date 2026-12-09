@@ -179,22 +179,22 @@
 
 ## ADR-016 — Persistent reminder scheduler
 
-**Status:** selected; implementation pending.
+**Status:** selected; first repository implementation slice in place, host validation pending.
 
 **Decision:** implement the scheduler as a durable background worker inside the existing Alice Core FastAPI lifespan. Use a dedicated local SQLite database at `/srv/alice/scheduler/scheduler.db` for reminder policies and notification-delivery state. Keep Nextcloud as the sole source of truth for events and tasks.
 
 **Behavior and boundaries:**
 - Run independently of Alice Desktop and do not add a separate daemon, container, or database server.
 - Read source items through the existing CalDAV service; never mutate calendar events or tasks as a scheduler side effect.
-- Store per-item reminder policies and durable delivery records locally, keyed by exact collection and item/occurrence identity.
+- Store per-item reminder policies and planned occurrence state locally, keyed by exact collection and item/occurrence identity. Delivery-attempt state will be added with the transport adapter.
 - Do not send reminders unless a policy exists and a delivery transport is enabled.
 - Reconcile rescheduled/cancelled events and completed/deleted tasks before delivery.
-- Use the configured IANA timezone, defaulting to `America/Santo_Domingo`; persist scheduled instants in UTC.
+- Use the configured IANA timezone, defaulting to `America/Santo_Domingo`; persist scheduled instants in UTC. Interpret date-only task due values as 09:00 local time without changing the Nextcloud VTODO.
 - Use atomic claims and unique occurrence keys to prevent duplicate enqueueing across normal polls and restarts. Do not promise exactly-once delivery where the external transport cannot guarantee it.
 - Scheduler initialization or polling failures must not prevent Alice chat from starting.
 
 **Reason:** SQLite is sufficient for this single-host durable state, avoids provisioning another service or mixing scheduler data with Mem0/conversation schemas, and keeps reminder preferences independent of Nextcloud event/task content.
 
-**Rollout:** implement and validate the scheduler with delivery disabled first; then add Telegram outbound notifications and inbound Gateway conversation as separate stages.
+**Rollout:** the repository now includes the SQLite policy/plan store, per-item reminder tools, CalDAV reconciliation worker and FastAPI lifespan integration with delivery disabled. Validate on Debian and isolated Nextcloud test collections before adding Telegram outbound notifications; inbound Gateway conversation remains a separate stage.
 
 **Reference:** [Persistent reminder scheduler](scheduler.md).
