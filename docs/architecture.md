@@ -86,7 +86,7 @@ Telegram is an optional private-message transport running as an asyncio task in 
 
 ## PostgreSQL boundaries
 
-PostgreSQL currently serves Mem0's pgvector storage. Conversation persistence will require a deliberate database/schema and permission decision. Do not place conversation tables inside Mem0-owned tables or assume the existing application role has the necessary grants. Reuse the existing PostgreSQL service; do not deploy a second server without demonstrated need.
+PostgreSQL serves two deliberately isolated databases: alice_memory for Mem0 and alice_conversations for canonical transcripts, summaries, and Telegram polling state. The conversation database uses the separate alice_chat_app role and alice_chat schema. Do not place conversation tables inside Mem0-owned tables or assume the Mem0 role has conversation privileges. Reuse the existing PostgreSQL service; do not deploy a second server.
 
 ## Startup and failure behavior
 
