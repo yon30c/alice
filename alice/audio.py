@@ -100,53 +100,46 @@ def _load_whisper() -> Any:
         return _whisper
 
 
-def _decode_wav(payload: bytes) -> tuple[Any, float]:
+def _decode_audio(payload: bytes) -> tuple[Any, float]:
+    """Decode WAV or compressed Telegram audio into mono float32 at 16 kHz."""
     if not payload or len(payload) > MAX_UPLOAD_BYTES:
         raise ValueError("Audio upload is empty or exceeds the configured size limit.")
-    try:
-        with wave.open(BytesIO(payload), "rb") as wav:
-            if wav.getcomptype() != "NONE" or wav.getsampwidth() != 2:
-                raise ValueError("Only uncompressed PCM16 WAV audio is supported.")
-            channels = wav.getnchannels()
-            rate = wav.getframerate()
-            frames = wav.getnframes()
-            if channels not in (1, 2) or rate < 8000 or rate > 96000:
-                raise ValueError("Unsupported WAV channel count or sample rate.")
-            duration = frames / float(rate)
-            if frames <= 0 or duration > MAX_AUDIO_SECONDS:
-                raise ValueError("Audio duration is empty or exceeds the configured limit.")
-    except (wave.Error, EOFError) as error:
-        raise ValueError("The uploaded file is not a valid PCM16 WAV recording.") from error
-
     try:
         import av
         import numpy as np
 
-        container = av.open(BytesIO(payload), mode="r", format="wav")
+        container = av.open(BytesIO(payload), mode="r")
         stream = next((item for item in container.streams if item.type == "audio"), None)
-        if stream is None or stream.codec_context.name != "pcm_s16le":
-            raise ValueError("Only PCM16 WAV audio is supported.")
+        if stream is None:
+            raise ValueError("The uploaded file contains no audio stream.")
         resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
         samples: list[Any] = []
+        total_samples = 0
         for frame in container.decode(stream):
             for converted in resampler.resample(frame):
-                samples.append(converted.to_ndarray().reshape(-1).astype(np.float32) / 32768.0)
+                chunk = converted.to_ndarray().reshape(-1)
+                total_samples += len(chunk)
+                if total_samples > int(MAX_AUDIO_SECONDS * 16000):
+                    raise ValueError("Audio duration exceeds the configured limit.")
+                samples.append(chunk.astype(np.float32) / 32768.0)
         for converted in resampler.resample(None):
-            samples.append(converted.to_ndarray().reshape(-1).astype(np.float32) / 32768.0)
+            chunk = converted.to_ndarray().reshape(-1)
+            total_samples += len(chunk)
+            if total_samples > int(MAX_AUDIO_SECONDS * 16000):
+                raise ValueError("Audio duration exceeds the configured limit.")
+            samples.append(chunk.astype(np.float32) / 32768.0)
         container.close()
         if not samples:
-            raise ValueError("The WAV recording contains no decodable audio.")
+            raise ValueError("The audio recording contains no decodable samples.")
         audio = np.concatenate(samples)
-        normalized_duration = len(audio) / 16000.0
-        if normalized_duration > MAX_AUDIO_SECONDS:
-            raise ValueError("Audio duration exceeds the configured limit.")
-        return audio, normalized_duration
+        return audio, len(audio) / 16000.0
     except ImportError as error:
         raise RuntimeError("The voice audio decoder dependency is unavailable.") from error
-
+    except av.error.FFmpegError as error:
+        raise ValueError("The uploaded audio could not be decoded.") from error
 
 def _transcribe(payload: bytes, language: str) -> dict[str, Any]:
-    audio, duration = _decode_wav(payload)
+    audio, duration = _decode_audio(payload)
     model = _load_whisper()
     segments, info = model.transcribe(
         audio,
@@ -172,7 +165,7 @@ async def transcribe_audio(request: Request) -> dict[str, Any]:
         async with request.form(max_files=1, max_fields=1, max_part_size=MAX_UPLOAD_BYTES) as form:
             uploaded = form.get("file")
             if uploaded is None or not hasattr(uploaded, "read"):
-                raise HTTPException(status_code=422, detail="A WAV file field is required.")
+                raise HTTPException(status_code=422, detail="An audio file field is required.")
             payload = await uploaded.read(MAX_UPLOAD_BYTES + 1)
             language = str(form.get("language") or STT_LANGUAGE_DEFAULT).strip().lower()
         if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", language):
@@ -217,7 +210,7 @@ async def _stop_phonon_process(
             communication.cancel()
 
 
-async def _synthesize_phonon(text: str, voice: str, request: Request) -> bytes:
+async def _synthesize_phonon(text: str, voice: str, request: Request | None) -> bytes:
     binary = Path(PHONON_BINARY).expanduser()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise RuntimeError("The configured Phonon executable is missing or not executable.")
@@ -247,7 +240,7 @@ async def _synthesize_phonon(text: str, voice: str, request: Request) -> bytes:
         try:
             async with asyncio.timeout(PHONON_TIMEOUT_SECONDS):
                 while not communication.done():
-                    if await request.is_disconnected():
+                    if request is not None and await request.is_disconnected():
                         raise asyncio.CancelledError
                     try:
                         await asyncio.wait_for(asyncio.shield(communication), timeout=0.1)
@@ -333,6 +326,68 @@ async def synthesize_speech(body: SpeechRequest, request: Request) -> StreamingR
             "X-Accel-Buffering": "no",
         },
     )
+
+
+async def transcribe_telegram_audio(payload: bytes) -> str:
+    """Transcribe a bounded Telegram audio payload using the same local GPU STT."""
+    if len(payload) > MAX_UPLOAD_BYTES:
+        raise ValueError("Telegram audio exceeds the configured size limit.")
+    if not _gpu_gate.acquire(blocking=False):
+        raise RuntimeError("Alice GPU voice capacity is busy; retry shortly.")
+    worker = asyncio.create_task(
+        asyncio.to_thread(_transcribe, payload, STT_LANGUAGE_DEFAULT)
+    )
+    try:
+        result = await asyncio.shield(worker)
+        text = result.get("text", "")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("No speech could be recognized in the Telegram audio.")
+        return text.strip()
+    except asyncio.CancelledError:
+        await asyncio.shield(worker)
+        raise
+    finally:
+        _gpu_gate.release()
+
+
+def _encode_ogg_opus(pcm: bytes) -> bytes:
+    """Encode Phonon PCM16 mono 24 kHz output as Telegram-compatible OGG/Opus."""
+    import av
+    import numpy as np
+
+    target = BytesIO()
+    container = av.open(target, mode="w", format="ogg")
+    stream = container.add_stream("libopus", rate=24000)
+    stream.layout = "mono"
+    samples = np.frombuffer(pcm, dtype=np.int16).reshape(1, -1)
+    frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
+    frame.sample_rate = 24000
+    for packet in stream.encode(frame):
+        container.mux(packet)
+    for packet in stream.encode(None):
+        container.mux(packet)
+    container.close()
+    encoded = target.getvalue()
+    if not encoded or len(encoded) > MAX_TTS_OUTPUT_BYTES:
+        raise ValueError("Encoded Telegram voice note is empty or too large.")
+    return encoded
+
+
+async def synthesize_telegram_voice(text: str, voice: str | None = None) -> bytes:
+    """Generate a Telegram-ready voice note using the existing Phonon CUDA runtime."""
+    selected_voice = voice or PHONON_DEFAULT_VOICE
+    if selected_voice not in PHONON_VOICES:
+        raise ValueError("Unknown Alice voice selection.")
+    spoken_text = prepare_tts_text(text)
+    if not spoken_text:
+        raise ValueError("The response contains no speakable text.")
+    if not _gpu_gate.acquire(blocking=False):
+        raise RuntimeError("Alice GPU voice capacity is busy; retry shortly.")
+    try:
+        pcm = await _synthesize_phonon(spoken_text, selected_voice, None)
+        return await asyncio.to_thread(_encode_ogg_opus, pcm)
+    finally:
+        _gpu_gate.release()
 
 def shutdown_audio_runtime() -> None:
     """Release the lazy STT model reference during application shutdown."""
