@@ -63,16 +63,17 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
             cache.clear()
 
         fingerprint: str | None = None
-        if name == "list_calendar_events":
+        if name in {"list_calendar_events", "list_nextcloud_tasks"}:
             fingerprint = _argument_fingerprint(args, kwargs)
-            start = kwargs.get("start", args[0] if len(args) > 0 else None)
-            end = kwargs.get("end", args[1] if len(args) > 1 else None)
-            if entry is not None:
-                entry.update(
-                    argument_fingerprint=fingerprint,
-                    range_start=str(start) if start is not None else None,
-                    range_end=str(end) if end is not None else None,
-                )
+            if name == "list_calendar_events":
+                start = kwargs.get("start", args[0] if len(args) > 0 else None)
+                end = kwargs.get("end", args[1] if len(args) > 1 else None)
+                if entry is not None:
+                    entry.update(
+                        argument_fingerprint=fingerprint,
+                        range_start=str(start) if start is not None else None,
+                        range_end=str(end) if end is not None else None,
+                    )
             previous = cache.get(fingerprint) if cache is not None else None
             if previous is not None:
                 if entry is not None:
@@ -81,18 +82,23 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                         result_count=previous["result_count"],
                         result_bytes=previous["result_bytes"],
                     )
+                tool_label = (
+                    "list_calendar_events"
+                    if name == "list_calendar_events"
+                    else "list_nextcloud_tasks"
+                )
                 return {
                     "status": "already_queried",
                     "message": (
-                        "This exact calendar range was already queried in this turn. "
-                        "Use the previous list_calendar_events result; do not query it again."
+                        f"This exact {tool_label} query was already run in this turn. "
+                        "Use its previous result; do not repeat the read."
                     ),
                 }
 
         started = perf_counter()
         try:
             result = await function(*args, **kwargs)
-            if name == "list_calendar_events" and fingerprint is not None:
+            if name in {"list_calendar_events", "list_nextcloud_tasks"} and fingerprint is not None:
                 result_count = (
                     int(result.get("count", 0))
                     if isinstance(result, dict) and result.get("status") == "success"
