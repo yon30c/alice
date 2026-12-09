@@ -78,7 +78,7 @@ The design is specified in [conversation-context.md](conversation-context.md). I
 - Keep stable personality instructions and selected priority memories as possible prompt-prefix optimizations, not as VRAM-backed durable storage.
 - Never claim cache residency or GPU performance without measurement.
 
-Open design points include explicit create/continue semantics for conversation IDs, Open WebUI's actual request/deduplication behavior, cross-conversation retrieval policy, database isolation/permissions, and inactivity lifecycle.
+Remaining work is primarily client and host validation: inspect Open WebUI's actual request/deduplication behavior before adapting it, calibrate summary thresholds against Ollama measurements, and verify database grants, backup/restore, concurrency, and failure recovery on Debian.
 
 ## Telegram transport
 
