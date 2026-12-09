@@ -20,13 +20,13 @@ Nextcloud remains the source of truth for event and task content. The scheduler 
 
 The scheduler is an asyncio background worker started and stopped by the existing FastAPI lifespan. It is not a separate daemon, container, or desktop process. Its polling interval is configured by `ALICE_SCHEDULER_POLL_SECONDS` (default 60 seconds, minimum 15); it must not create a second copy of Alice Core.
 
-The worker periodically:
-1. Discovers the configured Nextcloud calendars and task lists.
-2. Reads events in a bounded future/past window and outstanding tasks.
-3. Reconciles those source items with locally configured reminder policies.
-4. Calculates due reminder occurrences using the configured IANA timezone.
-5. Persists planned occurrences in SQLite. In this first implementation slice, no delivery adapter is invoked and no notification is sent.
-6. Reconciles changed, cancelled, completed, deleted, or rescheduled source items so obsolete plans are marked accordingly.
+The worker uses the configured default Nextcloud collection (`ALICE_NEXTCLOUD_DEFAULT_CALENDAR`, default `Personal`). It resolves that collection once and reuses its cached URL; it does not enumerate all calendars on every poll.
+
+1. Reads events in a bounded future/past window and outstanding tasks from the default collection.
+2. Reconciles those source items with locally configured reminder policies.
+3. Calculates due reminder occurrences using the configured IANA timezone.
+4. Persists planned occurrences in SQLite. In this first implementation slice, no delivery adapter is invoked and no notification is sent.
+5. Reconciles changed, cancelled, completed, deleted, or rescheduled source items so obsolete plans are marked accordingly.
 
 CalDAV calls continue to run in worker threads, as in the existing Nextcloud integration. A failed poll is logged and retried; it must not terminate chat or discard durable reminder state.
 
