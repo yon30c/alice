@@ -902,7 +902,7 @@ async def _compact_stored_summary(
         version = await store.compact_summary_version(summary, content.strip())
     except ConversationStoreError as error:
         latest = await store.latest_summary(summary.conversation_id)
-        if latest is not None and estimate_tokens(latest.content) <= SUMMARY_MAX_ESTIMATED_TOKENS:
+        if latest is not None and estimate_tokens(latest.content) <= SUMMARY_MAX_TOKENS:
             return latest
         raise HTTPException(
             status_code=503,
@@ -951,7 +951,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             summary_tokens > SUMMARY_MAX_ESTIMATED_TOKENS
             or summary_tokens + current_user_tokens > AGENT_PROMPT_BUDGET_TOKENS - 256
         ):
-            if available_summary_tokens < 256:
+            if available_summary_tokens < (256 * 7 // 5):
                 raise HTTPException(
                     status_code=413,
                     detail="The current message is too large to fit with Alice's saved summary.",
