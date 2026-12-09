@@ -190,6 +190,7 @@ class NextcloudService:
             "summary": _component_text(component, "summary") or "(Sin título)",
             "start": _iso_value(_component_value(component, "dtstart")),
             "end": _iso_value(_component_value(component, "dtend")),
+            "recurrence_id": _iso_value(_component_value(component, "recurrence-id")),
             "description": _component_text(component, "description"),
             "location": _component_text(component, "location"),
             "status": _component_text(component, "status"),
