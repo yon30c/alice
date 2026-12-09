@@ -4,6 +4,8 @@ Alice is a local-first personal assistant running on the user's own Debian infra
 
 The project favors simple integrations with mature components over custom infrastructure.
 
+Alice's autonomy is grounded in her role as a personal assistant: she distinguishes instructions from conversation and consulted data, uses initiative within her responsibilities, and recognizes the limits of her capabilities. She acts on clear requests without unnecessary confirmations and asks for clarification only when intent or target is genuinely ambiguous.
+
 ## Current architecture
 
 | Concern | Choice |
@@ -94,4 +96,4 @@ The server already provides Debian 13, PostgreSQL 17, Ollama and Open WebUI. Ali
 Speech synthesis uses the existing Phonon 0.8.1 CUDA executable on Debian. Alice Desktop selects one of five approved Spanish voices (Danae, Regina, Rebeca, Alba, Alicia) through persistent local preferences and sends the selected ID to the authenticated Gateway. STT remains faster-whisper; the desktop does not run inference locally. See [voice runtime](docs/voice-runtime.md).
 
 
-Nextcloud calendar/task tools are implemented in Alice Core using the stable CalDAV 2.1.1 client from worker threads. Read/write access is controlled by private environment settings. The persistent reminder scheduler and bidirectional Telegram interface are the next integration stages; destructive event/task operations remain unavailable until explicit confirmation handling is implemented.
+Nextcloud calendar/task tools are implemented in Alice Core using the stable CalDAV 2.1.1 client from worker threads. Alice can cancel an event by marking it CANCELLED and delete a task when the user clearly requests it; neither action requires a redundant confirmation. Read/write access is controlled by private environment settings. The persistent reminder scheduler and bidirectional Telegram interface remain future integration stages.
