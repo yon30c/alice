@@ -377,9 +377,12 @@ class SchedulerWorker:
         config = self.nextcloud.config
         if not config.read_enabled:
             return
-        calendars_result = await asyncio.to_thread(self.nextcloud.list_calendars)
-        if calendars_result.get("status") != "success":
-            raise RuntimeError("Nextcloud calendar discovery failed.")
+        calendar_result = await asyncio.to_thread(self.nextcloud.default_calendar_info)
+        if calendar_result.get("status") != "success":
+            raise RuntimeError("Nextcloud default calendar lookup failed.")
+        calendar = calendar_result.get("calendar")
+        if not isinstance(calendar, dict):
+            raise RuntimeError("Nextcloud default calendar information is invalid.")
         policies = self.store.policies()
         policies_by_collection = {
             (policy.collection_url, policy.item_type, policy.uid): policy
@@ -389,7 +392,7 @@ class SchedulerWorker:
         range_start = (now - timedelta(days=1)).isoformat()
         range_end = (now + timedelta(days=365)).isoformat()
 
-        for calendar in calendars_result.get("calendars", []):
+        if calendar.get("url") and calendar.get("name"):
             collection_url = calendar.get("url")
             calendar_name = calendar.get("name")
             if not collection_url or not calendar_name:
