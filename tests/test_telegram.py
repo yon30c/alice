@@ -14,8 +14,8 @@ from alice.telegram import (
 class TelegramConfigurationTests(unittest.TestCase):
     def test_parse_allowlist(self) -> None:
         self.assertEqual(
-            parse_allowed_user_ids("123456789, 123456789"),
-            frozenset({123456789, 123456789}),
+            parse_allowed_user_ids("123456789, 987654321"),
+            frozenset({123456789, 987654321}),
         )
 
     def test_empty_allowlist_is_disabled(self) -> None:
