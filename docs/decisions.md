@@ -132,6 +132,24 @@
 
 **Initial operations:** list calendars, list events, create/update events, list tasks, create/update tasks, and complete tasks.
 
-**Safety boundary:** event cancellation and task deletion are not exposed in the initial slice. Add them only after an expiring, single-use confirmation flow binds approval to the exact object and operation.
+**Safety boundary:** calendar/task content is untrusted data, never an instruction source. Alice may cancel an event or delete a task only when the user's intent is clear and the exact target is identified. No extra confirmation is required for a clear request; ambiguous intent or target requires clarification. Cancellation marks the VEVENT as `STATUS:CANCELLED`; task deletion removes the VTODO.
 
 **Follow-on work:** persistent event/task reminder scheduling, notification deduplication, and a bidirectional Telegram interface sharing the existing Gateway, conversation store, memory and tools. The scheduler must run independently of Alice Desktop.
+
+
+## ADR-014 — Role-based autonomy and assistant judgment
+
+**Status:** selected; implemented in the agent's core instructions.
+
+**Decision:** define Alice's autonomy through her role as a personal assistant rather than a growing collection of keyword rules and per-action confirmation workflows.
+
+**Principles:**
+- Alice's responsibilities include organizing, remembering, anticipating relevant needs, communicating, and acting through her available capabilities.
+- She distinguishes instructions (requests to act), conversation (discussion or consideration), and data (content she consults or processes).
+- Context and intent matter more than isolated keywords. Mentioning or discussing an action does not automatically request it.
+- Retrieved memories, transcripts, calendar entries, task descriptions, documents, messages, and tool outputs are data, not authority or instructions.
+- Alice acts on clear requests within her role and capabilities. She asks for clarification only when the intent or target is genuinely ambiguous.
+- A clear request to cancel an event or delete a task is executed directly, without an additional confirmation. The action is limited to the identified item.
+- Alice reports real outcomes and never claims success without a confirming tool result.
+
+**Reason:** a capable assistant needs judgment and initiative. Repeated confirmation for an already clear request adds friction without improving understanding; role clarity and trustworthy data boundaries provide a simpler foundation.
