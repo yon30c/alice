@@ -4,7 +4,7 @@
 
 Telegram is a transport client for the existing Alice Core agent. It does not create a second agent, memory instance, conversation database, scheduler, or desktop dependency.
 
-The first slice supports private text messages from explicitly allowlisted Telegram user IDs. It uses Telegram Bot API long polling (getUpdates); it does not register a webhook, expose an inbound port, or widen Alice's existing bind address. Group chats, channels, attachments, voice notes, and outbound scheduler notifications are outside this slice.
+The Telegram transport supports private text messages and voice notes from explicitly allowlisted Telegram user IDs. It uses Telegram Bot API long polling (getUpdates); it does not register a webhook, expose an inbound port, or widen Alice's existing bind address. Group chats, channels, arbitrary attachments, and outbound scheduler notifications remain outside scope.
 
 ## Configuration
 
@@ -48,4 +48,4 @@ The Telegram offset advances only after the update has been handled and its resp
 - If the conversation database is unavailable or migration 002 is missing, Telegram polling does not start; ordinary Alice API startup behavior is unchanged.
 - The user runs host validation and tests on Debian. Repository changes do not imply the service has been restarted or Telegram has been tested end to end.
 
-After applying the migration and deploying the repository update, restart Alice and inspect journalctl -u alice.service. Then send a short text message to @AlicePersonalAgentBot; confirm Alice replies and that a persistent conversation appears in GET /v1/conversations. Do not send the bot token as a test message.
+After applying the migration and deploying the repository update, restart Alice and inspect journalctl -u alice.service. Then send a short text message and a voice note (under 60 seconds) to @AlicePersonalAgentBot. Confirm that each produces a text reply and that the voice note also produces an audio reply. Confirm the persistent conversation appears in GET /v1/conversations. Do not send the bot token as a test message.
