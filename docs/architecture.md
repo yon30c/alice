@@ -82,7 +82,7 @@ Remaining work is primarily client and host validation: inspect Open WebUI's act
 
 ## Telegram transport
 
-Telegram is an optional private-message transport running as an asyncio task in the existing FastAPI lifespan. It uses Bot API long polling, a numeric user-ID allowlist, private-chat validation, and a durable update offset in the existing alice_chat schema. It forwards each message through the same persistent Alice agent path; it does not create a second agent, memory instance, or transcript store. It does not expose a webhook or additional inbound port. The first slice is text-only; groups and outbound scheduler notifications are not included. See [Telegram integration](telegram.md).
+Telegram is an optional private-message transport running as an asyncio task in the existing FastAPI lifespan. It uses Bot API long polling, a numeric user-ID allowlist, private-chat validation, and a durable update offset in the existing alice_chat schema. Text and voice-note messages flow through the same persistent Alice agent path; voice notes are decoded and transcribed locally with faster-whisper on CUDA. Replies are delivered as text and, by default, a Phonon OGG/Opus voice note. It does not create a second agent, memory instance, or transcript store, and does not expose a webhook or additional inbound port. Groups and outbound scheduler notifications are not included. See [Telegram integration](telegram.md).
 
 ## PostgreSQL boundaries
 
