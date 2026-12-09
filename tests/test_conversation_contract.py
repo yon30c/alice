@@ -135,6 +135,11 @@ class ProgressiveSummaryTests(unittest.TestCase):
         self.assertIn("1. Objetivos y contexto", prompt)
         self.assertIn("6. Datos técnicos relevantes", prompt)
         self.assertIn("700 tokens", prompt)
+        smaller_prompt = build_summary_compaction_prompt(
+            "Decisión confirmada: usar PostgreSQL.",
+            max_tokens=400,
+        )
+        self.assertIn("400 tokens", smaller_prompt)
 
     def test_persistent_prompt_rejects_variable_context_over_budget(self) -> None:
         messages = [

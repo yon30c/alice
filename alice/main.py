@@ -840,10 +840,15 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
 async def _compact_stored_summary(
     store: ConversationStore,
     summary: SummaryVersion,
+    *,
+    max_tokens: int = SUMMARY_MAX_TOKENS,
 ) -> SummaryVersion:
     """Compact an oversized legacy summary and append an immutable replacement version."""
     try:
-        prompt = build_summary_compaction_prompt(summary.content)
+        prompt = build_summary_compaction_prompt(
+            summary.content,
+            max_tokens=max_tokens,
+        )
         client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
         response = await asyncio.wait_for(
             client.generate(
@@ -852,7 +857,7 @@ async def _compact_stored_summary(
                 options={
                     "temperature": 0,
                     "num_ctx": SUMMARY_CONTEXT_TOKENS,
-                    "num_predict": SUMMARY_MAX_TOKENS,
+                    "num_predict": max_tokens,
                 },
             ),
             timeout=SUMMARY_TIMEOUT_SECONDS,
@@ -932,8 +937,34 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
 
-    if summary is not None and estimate_tokens(summary.content) > SUMMARY_MAX_ESTIMATED_TOKENS:
-        summary = await _compact_stored_summary(store, summary)
+    current_user_tokens = (
+        estimate_tokens(messages[-1].content)
+        if messages and messages[-1].role == "user"
+        else 0
+    )
+    if summary is not None:
+        summary_tokens = estimate_tokens(summary.content)
+        available_summary_tokens = (
+            AGENT_PROMPT_BUDGET_TOKENS - current_user_tokens - 256 - 32
+        )
+        if (
+            summary_tokens > SUMMARY_MAX_ESTIMATED_TOKENS
+            or summary_tokens + current_user_tokens > AGENT_PROMPT_BUDGET_TOKENS - 256
+        ):
+            if available_summary_tokens < 256:
+                raise HTTPException(
+                    status_code=413,
+                    detail="The current message is too large to fit with Alice's saved summary.",
+                )
+            compact_target = min(
+                SUMMARY_MAX_TOKENS,
+                max(256, available_summary_tokens * 5 // 7),
+            )
+            summary = await _compact_stored_summary(
+                store,
+                summary,
+                max_tokens=compact_target,
+            )
 
     summary_content = summary.content if summary else None
     prompt = _persistent_prompt(
