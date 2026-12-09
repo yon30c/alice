@@ -30,8 +30,8 @@ from alice.audio import (
 from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
-from pydantic_ai import Agent, RunContext
-from pydantic_ai.exceptions import OutputTokenLimitExceeded
+from pydantic_ai import Agent, RunContext, UsageLimits
+from pydantic_ai.exceptions import OutputTokenLimitExceeded, UsageLimitExceeded
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
@@ -83,6 +83,8 @@ MEMORY_HISTORY_PATH = Path(
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
+AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
+AGENT_TOOL_CALLS_LIMIT = int(os.getenv("ALICE_AGENT_TOOL_CALLS_LIMIT", "12"))
 AGENT_CONTEXT_TOKENS = int(
     os.getenv("ALICE_AGENT_CONTEXT_TOKENS", os.getenv("OLLAMA_CONTEXT_LENGTH", "8192"))
 )
@@ -100,9 +102,15 @@ AGENT_PROMPT_BUDGET_TOKENS = (
 )
 OUTPUT_TOKEN_LIMIT_MESSAGE = (
     "No pude completar esta respuesta porque el modelo alcanzó su límite de contexto "
-    "o generación. He guardado este aviso en la conversación; puedes intentarlo de "
-    "nuevo con una petición más breve."
+    "o generación. Este intento no se guardó como una respuesta completada; puedes "
+    "intentarlo de nuevo con una petición más breve."
 )
+AGENT_USAGE_LIMIT_MESSAGE = (
+    "Detuve esta ejecución para evitar un ciclo excesivo de llamadas al modelo o herramientas. "
+    "Este intento no se guardó como una respuesta completada; intenta dividir la tarea en pasos."
+)
+if AGENT_REQUEST_LIMIT < 1 or AGENT_TOOL_CALLS_LIMIT < 1:
+    raise RuntimeError("Agent request and tool-call limits must be positive.")
 if AGENT_MAX_TOKENS < 1024:
     raise RuntimeError("ALICE_AGENT_MAX_TOKENS must be at least 1024.")
 if AGENT_CONTEXT_TOKENS < 2048 or AGENT_PROMPT_BUDGET_TOKENS < 256:
@@ -1136,6 +1144,10 @@ async def _persistent_completion(
                 _agent.run(
                     prompt,
                     deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
+                    usage_limits=UsageLimits(
+                        request_limit=AGENT_REQUEST_LIMIT,
+                        tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                    ),
                 ),
                 timeout=CHAT_TIMEOUT_SECONDS,
             )
@@ -1147,24 +1159,15 @@ async def _persistent_completion(
                 store.fail_turn(claim, error_code="client_cancelled")
             )
             raise
-        except OutputTokenLimitExceeded as error:
+        except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
+            usage_limit_hit = isinstance(error, UsageLimitExceeded)
+            error_code = "agent_usage_limit" if usage_limit_hit else "output_token_limit"
+            content = AGENT_USAGE_LIMIT_MESSAGE if usage_limit_hit else OUTPUT_TOKEN_LIMIT_MESSAGE
             logger.warning(
-                "Alice model reached its output/context limit before producing a usable answer (%s).",
+                "Alice persistent agent stopped before completing the turn (%s).",
                 type(error).__name__,
             )
-            content = OUTPUT_TOKEN_LIMIT_MESSAGE
-            try:
-                await store.complete_turn(claim, content)
-                await _enqueue_summary_if_needed(claim.conversation_id)
-            except Exception:
-                await store.fail_turn(
-                    claim,
-                    error_code="output_token_limit_storage_error",
-                )
-                raise HTTPException(
-                    status_code=503,
-                    detail="Alice could not store the model-limit response.",
-                ) from error
+            await store.fail_turn(claim, error_code=error_code)
             return _completion_response(
                 completion_id=completion_id,
                 created=created,
@@ -1211,6 +1214,10 @@ async def _persistent_completion(
                 async with _agent.run_stream(
                     prompt,
                     deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
+                    usage_limits=UsageLimits(
+                        request_limit=AGENT_REQUEST_LIMIT,
+                        tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                    ),
                 ) as result:
                     async for delta in result.stream_text(delta=True, debounce_by=None):
                         if delta:
@@ -1232,47 +1239,21 @@ async def _persistent_completion(
                 store.fail_turn(claim, error_code="client_disconnected")
             )
             raise
-        except OutputTokenLimitExceeded as error:
+        except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
+            usage_limit_hit = isinstance(error, UsageLimitExceeded)
+            error_code = "agent_usage_limit" if usage_limit_hit else "output_token_limit"
+            message = AGENT_USAGE_LIMIT_MESSAGE if usage_limit_hit else OUTPUT_TOKEN_LIMIT_MESSAGE
             logger.warning(
-                "Alice streaming model reached its output/context limit (%s).",
+                "Alice streaming agent stopped before completing the turn (%s).",
                 type(error).__name__,
             )
-            partial_content = "".join(accumulated).strip()
-            content = (
-                f"{partial_content}\n\n{OUTPUT_TOKEN_LIMIT_MESSAGE}"
-                if partial_content
-                else OUTPUT_TOKEN_LIMIT_MESSAGE
-            )
-            try:
-                await store.complete_turn(claim, content)
-                await _enqueue_summary_if_needed(claim.conversation_id)
-            except Exception:
-                await store.fail_turn(
-                    claim,
-                    error_code="output_token_limit_storage_error",
-                )
-                yield encode_sse({
-                    "error": {
-                        "message": "Alice could not store the model-limit response.",
-                        "type": "server_error",
-                        "code": "storage_error",
-                    }
-                })
-                yield encode_sse("[DONE]")
-                return
+            await store.fail_turn(claim, error_code=error_code)
             yield encode_sse({
-                **base,
-                "choices": [
-                    {
-                        "index": 0,
-                        "delta": {"content": OUTPUT_TOKEN_LIMIT_MESSAGE},
-                        "finish_reason": None,
-                    }
-                ],
-            })
-            yield encode_sse({
-                **base,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "error": {
+                    "message": message,
+                    "type": "server_error",
+                    "code": error_code,
+                }
             })
             yield encode_sse("[DONE]")
             return
