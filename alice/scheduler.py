@@ -43,24 +43,19 @@ def _utc_now() -> datetime:
 def _parse_source_datetime(value: str, timezone_name: str, *, task_due: bool = False) -> datetime:
     """Parse CalDAV date/date-time values into an aware local datetime."""
     zone = ZoneInfo(timezone_name)
-    parsed_date: date
+    if "T" not in value and " " not in value:
+        try:
+            parsed_date = date.fromisoformat(value)
+        except ValueError as error:
+            raise ValueError("Unsupported CalDAV date value.") from error
+        return datetime.combine(parsed_date, DEFAULT_TASK_DUE_TIME, tzinfo=zone)
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        parsed = None
-    if parsed is not None:
-        if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=zone)
-        return parsed.astimezone(zone)
-    try:
-        parsed_date = date.fromisoformat(value)
     except ValueError as error:
-        raise ValueError("Unsupported CalDAV date value.") from error
-    return datetime.combine(
-        parsed_date,
-        DEFAULT_TASK_DUE_TIME if task_due else time(9, 0),
-        tzinfo=zone,
-    )
+        raise ValueError("Unsupported CalDAV date-time value.") from error
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=zone)
+    return parsed.astimezone(zone)
 
 
 def _utc_iso(value: datetime) -> str:
