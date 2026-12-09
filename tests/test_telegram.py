@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from alice.telegram import parse_allowed_user_ids, split_telegram_message
+from alice.telegram import (
+    is_authorized_private_message,
+    parse_allowed_user_ids,
+    split_telegram_message,
+)
 
 
 class TelegramConfigurationTests(unittest.TestCase):
@@ -20,6 +24,21 @@ class TelegramConfigurationTests(unittest.TestCase):
     def test_non_numeric_allowlist_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             parse_allowed_user_ids("Yon30c")
+
+    def test_private_chat_requires_allowlisted_sender_and_matching_chat(self) -> None:
+        allowed = frozenset({839035037})
+        self.assertTrue(
+            is_authorized_private_message(839035037, 839035037, "private", allowed)
+        )
+        self.assertFalse(
+            is_authorized_private_message(839035038, 839035038, "private", allowed)
+        )
+        self.assertFalse(
+            is_authorized_private_message(839035037, -100123, "group", allowed)
+        )
+        self.assertFalse(
+            is_authorized_private_message(839035037, 839035038, "private", allowed)
+        )
 
     def test_non_positive_allowlist_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
