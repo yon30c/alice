@@ -56,8 +56,8 @@ def split_telegram_message(text: str, limit: int = MAX_OUTBOUND_TEXT) -> list[st
             split_at = limit
         else:
             split_at += 1
-        chunks.append(remaining[:split_at].rstrip())
-        remaining = remaining[split_at:].lstrip()
+        chunks.append(remaining[:split_at])
+        remaining = remaining[split_at:]
     if remaining:
         chunks.append(remaining)
     return chunks
