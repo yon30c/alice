@@ -175,7 +175,7 @@ Keep summarization model selection independent from the agent and Mem0 model set
 
 - `ALICE_AGENT_MODEL`: conversational agent.
 - `ALICE_SUMMARY_MODEL`: conversation summarization; defaults to the configured agent model and never triggers an automatic model pull.
-- `ALICE_SUMMARY_TRIGGER_TOKENS` / `ALICE_SUMMARY_RECENT_TOKENS`: provisional defaults of 6,000 / 5,000 tokens. The current estimate is heuristic until host measurements are available.
+- `ALICE_SUMMARY_TRIGGER_TOKENS` / `ALICE_SUMMARY_RECENT_TOKENS`: provisional defaults of 5,000 / 3,000 tokens. The current estimate is heuristic until host measurements are available.
 - `ALICE_SUMMARY_POLL_SECONDS` / `ALICE_SUMMARY_TIMEOUT_SECONDS`: background worker polling and generation timeout controls.
 - `ALICE_MEMORY_LLM_MODEL`: Mem0 memory operations.
 
