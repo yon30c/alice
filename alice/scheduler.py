@@ -395,8 +395,6 @@ class SchedulerWorker:
         if calendar.get("url") and calendar.get("name"):
             collection_url = calendar.get("url")
             calendar_name = calendar.get("name")
-            if not collection_url or not calendar_name:
-                continue
             for item_type in ("event", "task"):
                 seen: set[str] = set()
                 try:
