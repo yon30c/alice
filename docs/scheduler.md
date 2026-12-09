@@ -55,6 +55,8 @@ The scheduler store is separate from Mem0's SQLite history and from Alice's Post
 - Cancelled events, completed/deleted tasks, and obsolete occurrences are not eligible for future delivery.
 - When an event or task is rescheduled, pending reminders are recalculated from the latest Nextcloud data.
 - A date-only task due value is interpreted as 09:00 in `ALICE_TIMEZONE` (default `America/Santo_Domingo`). This is a scheduling interpretation only; it never changes the VTODO stored in Nextcloud.
+- Only an actual CalDAV `DATE` value (serialized as `VALUE=DATE` / `YYYY-MM-DD`) receives the 09:00 date-only interpretation. A `DATE-TIME` remains an exact instant, including one that converts to local midnight. Never infer date-only intent from a midnight timestamp alone.
+- If Nextcloud serializes a date-only UI entry as `DATE-TIME` at local midnight, CalDAV no longer carries enough information to distinguish it safely from an explicitly timed midnight task. Preserve the instant unless the user supplies an explicit per-task interpretation; do not silently shift it to 09:00.
 - Date-only all-day event starts are also planned at 09:00 local time until the CalDAV recurrence/all-day behavior is validated on the test collections.
 
 The initial implementation must preserve the existing Nextcloud read/write permission boundary. Configuring a reminder changes Alice's local reminder policy; it does not modify the event or task in Nextcloud.
@@ -110,9 +112,12 @@ The first end-to-end planning checks have been performed against the actual Next
 
 ### Remaining validation
 
-- Inspect the raw VTODO `DUE` property / serialized iCalendar data to determine whether Nextcloud stored DATE or DATE-TIME and why the date-only UI entry is exposed as UTC midnight.
-- Resolve the date-only versus explicit-time distinction without shifting legitimate timed tasks.
-- Configure a 10-minute policy for the pending test task and validate its planned UTC/local times.
+- Raw VTODO inspection completed for the test task: `DUE:20261211T040000Z`, with no `VALUE=DATE` parameter. Its CalDAV component exposes a timezone-aware `datetime`; `DTSTART` is absent. The task's `CREATED`, `LAST-MODIFIED`, and `DTSTAMP` are ordinary UTC timestamps and provide no evidence of the original UI input type.
+- The raw value is DATE-TIME and converts to 00:00 on 11 December in `America/Santo_Domingo`. The source does not prove whether the user selected a date-only UI value or explicitly selected midnight. Keep it at midnight; do not coerce it to 09:00.
+- The adapter already preserves the distinction when CalDAV supplies a true DATE: `_component_value()` returns a Python `date`, and `_iso_value()` serializes it without a time component. The scheduler parser then applies 09:00. No production-code heuristic is warranted for this ambiguous DATE-TIME.
+- Determine whether the Nextcloud UI or server can preserve a true DATE value for date-only task due dates, or provide a reliable explicit per-task interpretation without guessing.
+- Validate the 09:00 behavior with a VTODO that is actually serialized as DATE, and separately validate a timed task including local midnight.
+- Configure a 10-minute policy for the pending test task only after its intended due-time semantics are explicitly established.
 - Validate task completion, due-date changes, event rescheduling/cancellation, recurring event identity, and scheduler restart recovery.
 - Keep delivery disabled until planning and reconciliation behavior is validated.
 
