@@ -965,6 +965,11 @@ async def _persistent_completion(
             content = str(result.output)
             await store.complete_turn(claim, content)
             await _enqueue_summary_if_needed(claim.conversation_id)
+        except asyncio.CancelledError:
+            await asyncio.shield(
+                store.fail_turn(claim, error_code="client_cancelled")
+            )
+            raise
         except TimeoutError as error:
             await store.fail_turn(claim, error_code="timeout")
             raise HTTPException(
