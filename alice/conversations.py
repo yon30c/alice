@@ -70,6 +70,7 @@ class StoredMessage:
 
 @dataclass(frozen=True, slots=True)
 class SummaryVersion:
+    conversation_id: UUID
     version: int
     covers_through_sequence: int
     content: str
@@ -790,6 +791,7 @@ class ConversationStore:
         if row is None:
             return None
         return SummaryVersion(
+            conversation_id=conversation_id,
             version=int(row["version"]),
             covers_through_sequence=int(row["covers_through_sequence"]),
             content=row["content"],

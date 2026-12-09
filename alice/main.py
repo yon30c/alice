@@ -904,6 +904,7 @@ async def _compact_stored_summary(
         ) from error
 
     return SummaryVersion(
+        conversation_id=summary.conversation_id,
         version=version,
         covers_through_sequence=summary.covers_through_sequence,
         content=content.strip(),

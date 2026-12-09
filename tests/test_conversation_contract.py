@@ -6,10 +6,10 @@ import unittest
 from types import SimpleNamespace
 from uuid import uuid4
 
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from alice.conversations import normalize_search_query, payload_fingerprint
-from fastapi import HTTPException
 
 from alice.main import (
     AGENT_PROMPT_BUDGET_TOKENS,
