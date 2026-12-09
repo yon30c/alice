@@ -63,6 +63,10 @@ class NextcloudConfig:
             raise NextcloudError(
                 "Nextcloud is not configured. Set its CalDAV URL, username and app password."
             )
+        if not self.default_calendar_name or len(self.default_calendar_name) > 200:
+            raise NextcloudError(
+                "ALICE_NEXTCLOUD_DEFAULT_CALENDAR must contain 1–200 characters."
+            )
         parsed = urlsplit(self.caldav_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise NextcloudError("The Nextcloud CalDAV URL must be an HTTP(S) URL.")
