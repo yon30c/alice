@@ -85,3 +85,35 @@ The repository now contains the SQLite policy/plan store, date-time normalizatio
 - The worker uses each Nextcloud collection URL as its stable local key and calendar display name only for CalDAV lookup. Reminder configuration normalizes `.ics` item-resource URLs to the parent collection URL, and startup migrates legacy policy rows.
 - Host validation remains pending: inspect the scheduler database, test collection identity, recurring event expansion, timezone conversion, rescheduling and restart recovery.
 - The deployment must remain single-worker until cross-process SQLite scheduling/claim behavior is explicitly validated.
+
+
+## Debian / Nextcloud validation record — 8 December 2026
+
+The first end-to-end planning checks have been performed against the actual Nextcloud instance, using only the dedicated test collections `alice-test` and `Alice Task Test`. No personal calendar or task list was used, and notification delivery remained disabled.
+
+### Event planning verified
+
+- CalDAV discovery succeeded and returned four collections, including the two dedicated test collections.
+- The test event UID is `df683ce0-f35e-11f1-b2f8-402cf4eb4848`, in `alice-test`.
+- Its reminder policy is persisted with a 10-minute offset and the canonical collection URL.
+- The event was initially returned with `STATUS:CANCELLED`; the scheduler correctly produced no plan for it.
+- After the same event was restored to `STATUS:CONFIRMED`, a single `SchedulerWorker.poll_once()` completed successfully and produced one planned reminder.
+- The persisted row was inspected directly: occurrence `2026-12-10T10:00:00`, offset 10 minutes, due `2026-12-10T14:00:00+00:00`, reminder `2026-12-10T13:50:00+00:00`, state `planned`. This is 10 December 2026 at 10:00 and 09:50 respectively in `America/Santo_Domingo`.
+
+### Task discovery verified; due-value interpretation still open
+
+- CalDAV task listing for `Alice Task Test` succeeded and returned the pending test task UID `39a69deb-c28b-42ae-bbc3-6f58adadde03`, summary `Prueba de Alice - Tarea pendiente`, status `NEEDS-ACTION`, and percent complete 0.
+- The adapter returned its due value as `2026-12-11T04:00:00+00:00`.
+- Inspecting the CalDAV library object showed a `vDDDTypes` value of `2026-12-11 04:00:00+00:00` with empty parameters (`Parameters({})`). It therefore appears as a DATE-TIME value at the library boundary, not an unambiguous date-only value.
+- The intended scheduler convention for date-only tasks remains 09:00 local time, but this task's raw CalDAV representation must be understood before applying that convention. Do not infer date-only semantics merely from a local-midnight or UTC timestamp.
+- No reminder policy has yet been configured for this task, and no task reminder has yet been planned.
+
+### Remaining validation
+
+- Inspect the raw VTODO `DUE` property / serialized iCalendar data to determine whether Nextcloud stored DATE or DATE-TIME and why the date-only UI entry is exposed as UTC midnight.
+- Resolve the date-only versus explicit-time distinction without shifting legitimate timed tasks.
+- Configure a 10-minute policy for the pending test task and validate its planned UTC/local times.
+- Validate task completion, due-date changes, event rescheduling/cancellation, recurring event identity, and scheduler restart recovery.
+- Keep delivery disabled until planning and reconciliation behavior is validated.
+
+These are host validation results, not claims that the repository test suite was run. The user runs tests on Debian; no tests were run through GitHub.
