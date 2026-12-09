@@ -1141,7 +1141,7 @@ def _log_persistent_agent_usage(usage: RunUsage, messages: list[object]) -> None
         for message in messages
         if isinstance(message, ModelResponse)
     ]
-    logger.info(
+    logger.warning(
         "Alice persistent agent usage: input_tokens=%d output_tokens=%d "
         "requests=%d tool_calls=%d max_request_input_tokens=%d",
         usage.input_tokens,
