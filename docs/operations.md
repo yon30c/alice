@@ -47,7 +47,7 @@ Alice connects to the existing Nextcloud service through CalDAV. The default tem
 1. In Nextcloud, create a dedicated app password for Alice; do not use the account's primary password.
 2. Set `ALICE_NEXTCLOUD_USERNAME` and `ALICE_NEXTCLOUD_APP_PASSWORD` in `/home/greed/alice/.env`.
 3. Verify `ALICE_NEXTCLOUD_CALDAV_URL` points to the DAV endpoint. Prefer HTTPS; plain HTTP is accepted only for loopback/private IP addresses.
-4. Set `ALICE_NEXTCLOUD_READ_ENABLED=true` and `ALICE_NEXTCLOUD_WRITE_ENABLED=true` to grant the approved read/write capabilities.
+4. Set `ALICE_NEXTCLOUD_READ_ENABLED=true` and `ALICE_NEXTCLOUD_WRITE_ENABLED=true` to grant the approved read/write capabilities, including event cancellation and task deletion.
 5. Set `ALICE_TIMEZONE=America/Santo_Domingo` unless the user's calendar timezone should differ.
 6. Keep the environment file private (mode 0600), then synchronize dependencies and restart Alice.
 7. Ask Alice to list calendars and verify event/task reads and writes against a dedicated test calendar/task list before using personal data.
