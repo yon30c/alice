@@ -26,10 +26,10 @@ Alice uses the configured `Personal` collection for both events and VTODO tasks.
 
 | Tool | Operation |
 |---|---|
-| `list_calendar_events` | List events within an ISO-8601 time range; descriptions omitted by default, with `include_descriptions=true` for explicit detail requests |
+| `list_calendar_events` | List events within an ISO-8601 time range; descriptions and resource identifiers omitted by default; use `include_descriptions=true` for requested details and `include_identifiers=true` when an exact UID or resource URL is needed |
 | `create_calendar_event` | Create an event |
 | `update_calendar_event` | Update one event by exact UID |
-| `list_nextcloud_tasks` | List tasks, optionally including completed tasks; descriptions omitted by default, with `include_descriptions=true` for explicit detail requests |
+| `list_nextcloud_tasks` | List tasks, optionally including completed tasks; descriptions and resource identifiers omitted by default; use `include_descriptions=true` for requested details and `include_identifiers=true` when an exact UID or resource URL is needed |
 | `create_nextcloud_task` | Create a task |
 | `update_nextcloud_task` | Update one task by exact UID |
 | `complete_nextcloud_task` | Mark one task complete |
@@ -38,7 +38,7 @@ Alice uses the configured `Personal` collection for both events and VTODO tasks.
 | `cancel_nextcloud_task` | Mark one task as cancelled (preserves its record) |
 | `delete_nextcloud_task` | Permanently delete one task by exact UID |
 
-Event and task list results retain their server-issued UIDs and resource URLs, but omit potentially long descriptions by default to reduce model context. Descriptions remain stored in Nextcloud and are available on demand by setting `include_descriptions=true` when the user asks for those details.
+Event and task list results omit server-issued UIDs, resource URLs, and potentially long descriptions by default to reduce model context. Summaries still include titles, dates, status, and locations where applicable. When an operation needs an exact UID or reminder resource URL, Alice can request `include_identifiers=true`; descriptions remain available on demand through `include_descriptions=true`.
 
 Event search is bounded to 366 days. Mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates are optional; when present they accept `YYYY-MM-DD` or ISO-8601 datetime values. Alice must not invent a due date for an undated task.
 
