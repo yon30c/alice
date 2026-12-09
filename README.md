@@ -73,6 +73,7 @@ The implementation and operating contract are documented in [Conversation histor
 - [Gateway audio contract](docs/audio-gateway-contract.md)
 - [Nextcloud calendar and task integration](docs/nextcloud-calendar-tasks.md)
 - [Persistent reminder scheduler](docs/scheduler.md)
+- [Private Telegram integration](docs/telegram.md)
 - [Conversation database migrations](migrations/conversations/README.md)
 - [Operations](docs/operations.md)
 - [Production preparation](docs/production-preparation.md)
