@@ -65,9 +65,9 @@ def split_telegram_message(text: str, limit: int = MAX_OUTBOUND_TEXT) -> list[st
     chunks: list[str] = []
     remaining = text
     while len(remaining) > limit:
-        split_at = remaining.rfind("\n", 0, limit + 1)
+        split_at = remaining.rfind("\n", 0, limit)
         if split_at <= 0:
-            split_at = remaining.rfind(" ", 0, limit + 1)
+            split_at = remaining.rfind(" ", 0, limit)
         if split_at <= 0:
             split_at = limit
         else:
