@@ -50,9 +50,9 @@ The utility reads only `public.alice_memories` and updates only `payload.text_le
 
 ## Ollama context and agent output budget
 
-Alice's PydanticAI agent sets an explicit output budget with `ALICE_AGENT_MAX_TOKENS` (default: 8192). This controls generated tokens; it does not increase Ollama's input/context window.
+Alice's PydanticAI agent sets an explicit output budget with `ALICE_AGENT_MAX_TOKENS` (default: 4096). This controls generated tokens; it does not increase Ollama's input/context window. Keep output tokens separate from the context length so the prompt, system instructions, tools, and generated answer all fit within the model's context.
 
-Ollama defaults to a 4096-token context on this host's GPU class. The agent uses Ollama's OpenAI-compatible `/v1/chat/completions` endpoint, which does not expose Ollama's `num_ctx` option per request. Configure the Ollama service itself to use an 8192-token default context:
+The agent uses Ollama's OpenAI-compatible `/v1/chat/completions` endpoint, which does not expose Ollama's `num_ctx` option per request. Configure the Ollama service itself to use a 16384-token default context:
 
 1. Create a systemd override:
    ```bash
@@ -61,7 +61,7 @@ Ollama defaults to a 4096-token context on this host's GPU class. The agent uses
 2. Add:
    ```ini
    [Service]
-   Environment="OLLAMA_CONTEXT_LENGTH=8192"
+   Environment="OLLAMA_CONTEXT_LENGTH=16384"
    ```
    If the override already has a `[Service]` section, add only the `Environment` line there.
 3. Apply the change:
@@ -75,7 +75,7 @@ Ollama defaults to a 4096-token context on this host's GPU class. The agent uses
    ollama ps
    ```
 
-Confirm the agent model shows `8192` in the `CONTEXT` column and remains fully on GPU. A larger context consumes more VRAM/RAM; if the model is offloaded to CPU or the host becomes memory constrained, reduce the context (for example to 6144) and set `ALICE_AGENT_MAX_TOKENS` to a compatible value in Alice's private environment. Do not change or recreate model data to apply this setting.
+Confirm the agent model shows `16384` in the `CONTEXT` column and remains fully on GPU. A larger context consumes more VRAM/RAM; if the model is offloaded to CPU or the host becomes memory constrained, reduce the context (for example to 12288 or 8192) and keep `ALICE_AGENT_MAX_TOKENS` at 4096 or another value that leaves adequate room for the prompt. Do not change or recreate model data to apply this setting.
 
 ## Telegram private-message transport
 
