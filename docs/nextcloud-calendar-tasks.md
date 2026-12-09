@@ -38,7 +38,9 @@ Alice uses the configured `Personal` collection for both events and VTODO tasks.
 | `cancel_nextcloud_task` | Mark one task as cancelled (preserves its record) |
 | `delete_nextcloud_task` | Permanently delete one task by exact UID |
 
-Event and task list results retain their server-issued UIDs and resource URLs, but omit potentially long descriptions by default to reduce model context. Descriptions remain stored in Nextcloud and are available on demand by setting `include_descriptions=true` when the user asks for those details.\n\nEvent search is bounded to 366 days. Mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates are optional; when present they accept `YYYY-MM-DD` or ISO-8601 datetime values. Alice must not invent a due date for an undated task.
+Event and task list results retain their server-issued UIDs and resource URLs, but omit potentially long descriptions by default to reduce model context. Descriptions remain stored in Nextcloud and are available on demand by setting `include_descriptions=true` when the user asks for those details.
+
+Event search is bounded to 366 days. Mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates are optional; when present they accept `YYYY-MM-DD` or ISO-8601 datetime values. Alice must not invent a due date for an undated task.
 
 ## Safety
 
