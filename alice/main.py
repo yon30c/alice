@@ -30,7 +30,14 @@ from alice.audio import (
 from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
-from pydantic_ai import Agent, ModelResponse, RunContext, RunUsage, UsageLimits, capture_run_messages
+from pydantic_ai import (
+    Agent,
+    ModelResponse,
+    RunContext,
+    RunUsage,
+    UsageLimits,
+    capture_run_messages,
+)
 from pydantic_ai.exceptions import OutputTokenLimitExceeded, UsageLimitExceeded
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
@@ -1314,6 +1321,7 @@ async def _persistent_completion(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
 
 @app.get(
     "/v1/conversations",
