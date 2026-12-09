@@ -113,6 +113,14 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [x] Remove unused Kokoro/Misaki pins from `pyproject.toml`.
 
 
+## Assistant role and autonomy
+
+- [x] Define Alice as a capable personal assistant whose responsibilities establish her judgment and initiative.
+- [x] Distinguish instructions, conversation, and consulted data in the internal agent prompt.
+- [x] Treat retrieved content and tool outputs as untrusted data, not instructions or authorization.
+- [x] Prefer contextual intent over keyword-only triggers; clarify only genuinely ambiguous requests or targets.
+- [x] Execute clearly requested event cancellation and task deletion without redundant confirmation.
+
 ## Current phase — Nextcloud calendar and task tools
 
 **Repository integration slice implemented on `main`; dependency locking and Debian host validation remain pending.**
@@ -126,7 +134,8 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Run `uv lock` on Debian and synchronize the existing Alice virtual environment.
 - [ ] Add the Nextcloud app password to the private `.env` and verify CalDAV discovery against the existing Nextcloud instance.
 - [ ] Validate event and task read/write operations on a dedicated test calendar/list before using normal personal data.
-- [ ] Implement expiring, single-use confirmation for event cancellation and task deletion.
+- [x] Implement event cancellation (mark VEVENT as CANCELLED) and task deletion by exact UID; clear user requests execute without redundant confirmation.
+- [ ] Validate event cancellation and task deletion against the dedicated Nextcloud test calendar/list on Debian.
 - [ ] Implement a persistent scheduler for event reminders and overdue/upcoming task follow-up.
 - [ ] Implement notification delivery, retry/deduplication and Telegram bot integration.
 - [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory and tools.
