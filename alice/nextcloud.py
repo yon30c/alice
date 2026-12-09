@@ -710,9 +710,19 @@ def register_nextcloud_tools(
     @track_tool
     async def list_nextcloud_tasks(
         include_completed: bool = False,
+        include_descriptions: bool = False,
     ) -> dict[str, Any]:
-        """List tasks in the default Personal calendar/task list."""
-        return await invoke("list_tasks", include_completed, default_calendar=True)
+        """List tasks in the default Personal task list.
+
+        Descriptions are omitted by default; request them only when task details
+        are needed to answer the user.
+        """
+        return await invoke(
+            "list_tasks",
+            include_completed,
+            include_descriptions,
+            default_calendar=True,
+        )
 
     @agent.tool_plain
     @track_tool
