@@ -112,7 +112,10 @@ The selected design is documented in [Persistent reminder scheduler](scheduler.m
 - [x] Select a dedicated local SQLite store for per-item reminder policies and durable notification state; do not add a database server.
 - [x] Define timezone, reconciliation, cancellation/completion, recurrence, and duplicate-delivery boundaries.
 - [x] Implement the SQLite scheduler store, per-item policy tools, reconciliation engine, and in-process worker with delivery disabled (repository implementation; host validation pending).
-- [ ] Validate isolated event/task reminder planning, 09:00 date-only task deadlines, timezone handling, recurring events, rescheduling, completion/cancellation, and restart recovery on Debian.
+- [x] Validate event discovery and one event reminder end-to-end against the dedicated Nextcloud test collection on Debian (8 December 2026): a cancelled event was excluded; after restoring the same UID to CONFIRMED, the scheduler persisted one 10-minute reminder with the expected UTC timestamps (09:50 AST for a 10:00 AST event).
+- [x] Validate discovery/read of a pending VTODO in the dedicated `Alice Task Test` collection (UID `39a69deb-c28b-42ae-bbc3-6f58adadde03`, status `NEEDS-ACTION`).
+- [ ] Resolve the CalDAV `DUE` DATE versus DATE-TIME representation: the test task entered with a date-only UI value is currently exposed by the client as `2026-12-11T04:00:00+00:00` with no value-type parameters. Do not apply the 09:00 date-only convention until the raw iCalendar property is inspected and semantics are clear.
+- [ ] Validate task reminder planning, task completion, due-date changes, event rescheduling/cancellation, recurring events, and restart recovery on Debian.
 - [ ] Add Telegram outbound delivery with retry and deduplication.
 - [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory, and tools.
 
