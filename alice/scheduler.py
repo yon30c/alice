@@ -85,7 +85,7 @@ class SchedulerStore:
     def open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.path.parent, 0o700)
-        connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 10000")
@@ -158,18 +158,19 @@ class SchedulerStore:
             raise ValueError("Reminder offsets must be integers between 0 and 525600 minutes.")
         now = _utc_iso(_utc_now())
         enabled = bool(offsets)
-        self._db().execute(
-            """
-            INSERT INTO reminder_policies
-                (collection_url, item_type, uid, offsets_json, enabled, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(collection_url, item_type, uid) DO UPDATE SET
-                offsets_json=excluded.offsets_json,
-                enabled=excluded.enabled,
-                updated_at=excluded.updated_at
-            """,
-            (collection_url, item_type, uid, json.dumps(offsets), int(enabled), now),
-        )
+        with self._db():
+            self._db().execute(
+                """
+                INSERT INTO reminder_policies
+                    (collection_url, item_type, uid, offsets_json, enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(collection_url, item_type, uid) DO UPDATE SET
+                    offsets_json=excluded.offsets_json,
+                    enabled=excluded.enabled,
+                    updated_at=excluded.updated_at
+                """,
+                (collection_url, item_type, uid, json.dumps(offsets), int(enabled), now),
+            )
         return ReminderPolicy(collection_url, item_type, uid, offsets, enabled)
 
     def get_policy(
