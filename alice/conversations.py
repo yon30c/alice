@@ -1248,7 +1248,6 @@ class ConversationStore:
                     WHERE conversation_id = %s
                     ORDER BY version DESC
                     LIMIT 1
-                    FOR UPDATE
                     """,
                     (summary.conversation_id,),
                 )
