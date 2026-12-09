@@ -175,3 +175,26 @@
 **Migration:** reindex only the existing `text_lemmatized` JSONB payload field from each memory's original `data` text using the same normalizer. The script is dry-run by default, requires an explicit `--apply`, and must be run after a database backup.
 
 **Compatibility constraint:** `pyproject.toml` pins `mem0ai==2.2.1`. Review the adapter against upstream internals before changing that pin.
+
+
+## ADR-016 — Persistent reminder scheduler
+
+**Status:** selected; implementation pending.
+
+**Decision:** implement the scheduler as a durable background worker inside the existing Alice Core FastAPI lifespan. Use a dedicated local SQLite database at `/srv/alice/scheduler/scheduler.db` for reminder policies and notification-delivery state. Keep Nextcloud as the sole source of truth for events and tasks.
+
+**Behavior and boundaries:**
+- Run independently of Alice Desktop and do not add a separate daemon, container, or database server.
+- Read source items through the existing CalDAV service; never mutate calendar events or tasks as a scheduler side effect.
+- Store per-item reminder policies and durable delivery records locally, keyed by exact collection and item/occurrence identity.
+- Do not send reminders unless a policy exists and a delivery transport is enabled.
+- Reconcile rescheduled/cancelled events and completed/deleted tasks before delivery.
+- Use the configured IANA timezone, defaulting to `America/Santo_Domingo`; persist scheduled instants in UTC.
+- Use atomic claims and unique occurrence keys to prevent duplicate enqueueing across normal polls and restarts. Do not promise exactly-once delivery where the external transport cannot guarantee it.
+- Scheduler initialization or polling failures must not prevent Alice chat from starting.
+
+**Reason:** SQLite is sufficient for this single-host durable state, avoids provisioning another service or mixing scheduler data with Mem0/conversation schemas, and keeps reminder preferences independent of Nextcloud event/task content.
+
+**Rollout:** implement and validate the scheduler with delivery disabled first; then add Telegram outbound notifications and inbound Gateway conversation as separate stages.
+
+**Reference:** [Persistent reminder scheduler](scheduler.md).
