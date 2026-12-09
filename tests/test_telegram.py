@@ -62,7 +62,7 @@ class TelegramMessageSplittingTests(unittest.TestCase):
         self.assertEqual("".join(chunks), original)
 
     def test_whitespace_at_limit_does_not_overflow_chunk(self) -> None:
-        original = ("x" * 4000) + "\\n" + "siguiente"
+        original = ("x" * 4000) + "\n" + "siguiente"
         chunks = split_telegram_message(original, limit=4000)
 
         self.assertTrue(all(len(chunk) <= 4000 for chunk in chunks))
