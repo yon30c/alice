@@ -63,9 +63,9 @@ The local SQLite file is Mem0's own operation/history store. It is not the canon
 
 ## Conversation history and progressive context
 
-**Status: design proposal; not implemented in the current API.**
+**Status: implemented in Alice Core; host and client validation remain in progress.**
 
-Alice is intended to own canonical conversation transcripts and progressive summaries independently of Open WebUI. The existing authenticated `POST /v1/chat/completions` endpoint remains the intended client API for both Open WebUI and the planned `alice-desktop` client.
+Alice owns canonical conversation transcripts and progressive summaries independently of Open WebUI. The existing authenticated `POST /v1/chat/completions` endpoint remains the intended client API for both Open WebUI and the planned `alice-desktop` client.
 
 The design is specified in [conversation-context.md](conversation-context.md). Its main principles are:
 
