@@ -34,9 +34,9 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 - [x] Use reciprocal-rank fusion instead of applying BM25 sigmoid normalization to PostgreSQL `ts_rank_cd`.
 - [x] Add unit coverage for normalization, candidate union, threshold behavior, rank fusion, and expiry filtering.
 - [x] Add a dry-run-first utility to normalize existing lexical payload fields.
-- [ ] Pull the repository update on Debian and run the reindex utility in dry-run mode.
-- [ ] Back up the Mem0 PostgreSQL database and explicitly apply the lexical payload reindex.
-- [ ] Restart Alice and verify memory writes and recall in Spanish and English.
+- [x] Pull the repository update on Debian and run the reindex utility in dry-run mode.
+- [x] Back up the Mem0 PostgreSQL database and explicitly apply the lexical payload reindex.
+- [x] Restart Alice and verify memory recall in Spanish (8 December 2026); broader write and bilingual retrieval checks remain pending.
 - [ ] Verify keyword-only and semantic-only recall, restart stability, and graceful behavior without spaCy.
 
 ## Completed repository phase — Alice-owned conversation context
@@ -67,7 +67,7 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 - [ ] Validate idempotency, persistence, concurrency, streaming, retrieval and failure recovery on Debian.
 - [ ] Measure MiMo context latency, Ollama cache behavior, VRAM use and future voice coexistence.
 
-## Current phase — Alice Desktop adaptation
+## Alice Desktop adaptation — implementation complete; validation pending
 
 - [x] Preserve the original Bender prototype under `Bender/` as the migration reference.
 - [x] Inspect the prototype and classify reusable UI/audio capture modules versus legacy provider, memory, agenda, organizer, and voice components to retire.
@@ -102,6 +102,19 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 - [x] Add a manual Windows validation runbook covering connection, transcript restore, PTT, STT confirmation, chat, TTS and cancellation. See `docs/alice-desktop-validation.md`.
 - [x] Confirm an integrated Phonon response is audible in Alice Desktop on Windows (8 December 2026; Regina voice).
 - [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk/STT, SSE cancellation, speech interruption, recovery, and all five voice choices on Windows against the provisioned Gateway.
+
+## Current phase — persistent reminder scheduler
+
+The selected design is documented in [Persistent reminder scheduler](scheduler.md) and ADR-016.
+
+- [x] Keep Nextcloud Calendar and Tasks as the only source of truth.
+- [x] Select an in-process background worker managed by the existing Alice Core lifespan, independent of Alice Desktop.
+- [x] Select a dedicated local SQLite store for per-item reminder policies and durable notification state; do not add a database server.
+- [x] Define timezone, reconciliation, cancellation/completion, recurrence, and duplicate-delivery boundaries.
+- [ ] Implement the scheduler store, policy operations, reconciliation engine, and worker with delivery disabled.
+- [ ] Validate isolated event/task reminders, timezone handling, recurring events, rescheduling, completion/cancellation, and restart recovery.
+- [ ] Add Telegram outbound delivery with retry and deduplication.
+- [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory, and tools.
 
 ## Remaining Alice work
 
