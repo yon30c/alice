@@ -12,7 +12,7 @@ Keep the BotFather token only in the private /home/greed/alice/.env file:
 
 ~~~dotenv
 ALICE_TELEGRAM_BOT_TOKEN=...
-ALICE_TELEGRAM_ALLOWED_USER_IDS=839035037
+ALICE_TELEGRAM_ALLOWED_USER_IDS=123456789
 ~~~
 
 The allowlist accepts comma-separated numeric Telegram user IDs. Usernames are not an authentication mechanism. Alice accepts a message only when the sender ID is allowlisted, the chat is private, and the chat ID equals the sender ID. An absent token or empty allowlist leaves polling disabled.
