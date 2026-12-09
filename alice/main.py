@@ -47,6 +47,7 @@ from alice.conversations import (
 )
 from alice.summaries import (
     SUMMARY_CONTEXT_TOKENS,
+    SUMMARY_MAX_ESTIMATED_TOKENS,
     SUMMARY_MAX_TOKENS,
     SUMMARY_RECENT_TOKENS,
     SUMMARY_TIMEOUT_SECONDS,
@@ -896,7 +897,7 @@ async def _compact_stored_summary(
         version = await store.compact_summary_version(summary, content.strip())
     except ConversationStoreError as error:
         latest = await store.latest_summary(summary.conversation_id)
-        if latest is not None and estimate_tokens(latest.content) <= SUMMARY_MAX_TOKENS:
+        if latest is not None and estimate_tokens(latest.content) <= SUMMARY_MAX_ESTIMATED_TOKENS:
             return latest
         raise HTTPException(
             status_code=503,
@@ -931,7 +932,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
 
-    if summary is not None and estimate_tokens(summary.content) > SUMMARY_MAX_TOKENS:
+    if summary is not None and estimate_tokens(summary.content) > SUMMARY_MAX_ESTIMATED_TOKENS:
         summary = await _compact_stored_summary(store, summary)
 
     summary_content = summary.content if summary else None

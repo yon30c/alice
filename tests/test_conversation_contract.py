@@ -20,6 +20,7 @@ from alice.main import (
 )
 from alice.summaries import (
     DEFAULT_SUMMARY_POLICY,
+    SUMMARY_MAX_ESTIMATED_TOKENS,
     SUMMARY_MAX_TOKENS,
     SummaryPolicy,
     build_summary_compaction_prompt,
@@ -126,6 +127,9 @@ class ProgressiveSummaryTests(unittest.TestCase):
 
     def test_summary_generation_has_a_bounded_output_budget(self) -> None:
         self.assertEqual(SUMMARY_MAX_TOKENS, 700)
+
+    def test_summary_uses_a_separate_byte_estimate_compaction_threshold(self) -> None:
+        self.assertEqual(SUMMARY_MAX_ESTIMATED_TOKENS, 980)
 
     def test_summary_compaction_prompt_preserves_structured_sections(self) -> None:
         prompt = build_summary_compaction_prompt("Decisión confirmada: usar PostgreSQL.")

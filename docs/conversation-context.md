@@ -184,7 +184,7 @@ Keep summarization model selection independent from the agent and Mem0 model set
 - Alice calculates the variable prompt budget as context minus generated-token allowance, fixed-prompt reserve, and safety margin. With the defaults above, the variable prompt budget is 1,536 tokens. Adjust the reserve only after comparing against Ollama prompt-evaluation metrics; the estimate is deliberately conservative and does not inspect PydanticAI's final tool-schema serialization.
 - ALICE_SUMMARY_MODEL: conversation summarization; defaults to the configured agent model and never triggers an automatic model pull.
 - ALICE_SUMMARY_CONTEXT_TOKENS defaults to OLLAMA_CONTEXT_LENGTH or 8,192; it sets the Ollama context used by summary generation.
-- ALICE_SUMMARY_MAX_TOKENS defaults to 700 generated tokens per cumulative summary version.
+- ALICE_SUMMARY_MAX_TOKENS defaults to 700 generated tokens per cumulative summary version. Because Alice's UTF-8 estimate is not the model tokenizer, legacy-summary compaction uses a separate ALICE_SUMMARY_MAX_ESTIMATED_TOKENS threshold (default 980 estimated tokens).
 - ALICE_SUMMARY_MAX_INPUT_TOKENS defaults to 6,500 estimated input tokens; summary jobs exceeding this budget fail safely and retain the previous valid summary.
 - ALICE_SUMMARY_TRIGGER_TOKENS / ALICE_SUMMARY_RECENT_TOKENS default to 2,500 / 1,000 tokens. The first value triggers progressive summarization; the second is the default recent-window target. The active prompt budget can force earlier compaction with a smaller window.
 - ALICE_SUMMARY_POLL_SECONDS / ALICE_SUMMARY_TIMEOUT_SECONDS control background worker polling and generation timeouts.
