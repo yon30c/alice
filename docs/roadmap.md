@@ -111,8 +111,8 @@ The selected design is documented in [Persistent reminder scheduler](scheduler.m
 - [x] Select an in-process background worker managed by the existing Alice Core lifespan, independent of Alice Desktop.
 - [x] Select a dedicated local SQLite store for per-item reminder policies and durable notification state; do not add a database server.
 - [x] Define timezone, reconciliation, cancellation/completion, recurrence, and duplicate-delivery boundaries.
-- [ ] Implement the scheduler store, policy operations, reconciliation engine, and worker with delivery disabled.
-- [ ] Validate isolated event/task reminders, timezone handling, recurring events, rescheduling, completion/cancellation, and restart recovery.
+- [x] Implement the SQLite scheduler store, per-item policy tools, reconciliation engine, and in-process worker with delivery disabled (repository implementation; host validation pending).
+- [ ] Validate isolated event/task reminder planning, 09:00 date-only task deadlines, timezone handling, recurring events, rescheduling, completion/cancellation, and restart recovery on Debian.
 - [ ] Add Telegram outbound delivery with retry and deduplication.
 - [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory, and tools.
 
