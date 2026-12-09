@@ -381,6 +381,8 @@ async def synthesize_telegram_voice(text: str, voice: str | None = None) -> byte
     spoken_text = prepare_tts_text(text)
     if not spoken_text:
         raise ValueError("The response contains no speakable text.")
+    if len(spoken_text) > MAX_TTS_CHARACTERS:
+        raise ValueError("The response exceeds the configured Telegram speech length limit.")
     if not _gpu_gate.acquire(blocking=False):
         raise RuntimeError("Alice GPU voice capacity is busy; retry shortly.")
     try:
