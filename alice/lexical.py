@@ -12,7 +12,7 @@ _RRF_K = 60
 _ENTITY_BOOST_FACTOR = 0.2
 
 
-def normalize_lexical_text(text: str) -> str:
+def normalize_lexical_text(text: str | None) -> str:
     """Normalize words without assuming English morphology.
 
     Accents and non-Latin letters are preserved. The same function is used

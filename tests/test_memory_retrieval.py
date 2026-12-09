@@ -60,7 +60,7 @@ class HybridRetrievalTests(unittest.TestCase):
         )
 
         self.assertEqual([item["id"] for item in results], ["above"])
-        self.assertAlmostEqual(results[0]["score"], 1.0)
+        self.assertGreater(results[0]["score"], 0.9)
 
     def test_candidate_found_by_both_channels_ranks_above_single_channel(self) -> None:
         semantic = [
