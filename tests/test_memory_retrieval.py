@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from alice.lexical import fuse_ranked_results, normalize_lexical_text
+from alice.memory import _extract_entities_if_available
 
 
 class LexicalNormalizationTests(unittest.TestCase):
@@ -19,6 +21,22 @@ class LexicalNormalizationTests(unittest.TestCase):
     def test_empty_and_non_text_values_are_safe(self) -> None:
         self.assertEqual(normalize_lexical_text(""), "")
         self.assertEqual(normalize_lexical_text(None), "")
+
+
+class EntityExtractionFallbackTests(unittest.TestCase):
+    def test_missing_spacy_does_not_break_memory_retrieval(self) -> None:
+        with patch(
+            "alice.memory.mem0_main.extract_entities",
+            side_effect=RuntimeError("optional spaCy model unavailable"),
+        ):
+            self.assertEqual(_extract_entities_if_available("consulta de prueba"), [])
+
+    def test_available_entity_extraction_is_preserved(self) -> None:
+        with patch(
+            "alice.memory.mem0_main.extract_entities",
+            return_value=["Alice"],
+        ):
+            self.assertEqual(_extract_entities_if_available("Alice"), ["Alice"])
 
 
 class HybridRetrievalTests(unittest.TestCase):
