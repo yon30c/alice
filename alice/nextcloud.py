@@ -207,35 +207,43 @@ class NextcloudService:
             return calendar
 
     @staticmethod
-    def _event_data(event: Any) -> dict[str, Any]:
+    def _event_data(
+        event: Any, *, include_description: bool = True
+    ) -> dict[str, Any]:
         component = event.component
-        return {
+        data = {
             "uid": _component_text(component, "uid"),
             "summary": _component_text(component, "summary") or "(Sin título)",
             "start": _iso_value(_component_value(component, "dtstart")),
             "end": _iso_value(_component_value(component, "dtend")),
             "recurrence_id": _iso_value(_component_value(component, "recurrence-id")),
-            "description": _component_text(component, "description"),
             "location": _component_text(component, "location"),
             "status": _component_text(component, "status"),
             "url": str(event.url),
         }
+        if include_description:
+            data["description"] = _component_text(component, "description")
+        return data
 
     @staticmethod
-    def _task_data(task: Any) -> dict[str, Any]:
+    def _task_data(
+        task: Any, *, include_description: bool = True
+    ) -> dict[str, Any]:
         component = task.component
         priority = _component_value(component, "priority")
         percent = _component_value(component, "percent-complete")
-        return {
+        data = {
             "uid": _component_text(component, "uid"),
             "summary": _component_text(component, "summary") or "(Sin título)",
             "due": _iso_value(_component_value(component, "due")),
-            "description": _component_text(component, "description"),
             "priority": int(priority) if priority is not None else None,
             "status": _component_text(component, "status"),
             "percent_complete": int(percent) if percent is not None else 0,
             "url": str(task.url),
         }
+        if include_description:
+            data["description"] = _component_text(component, "description")
+        return data
 
     def default_calendar_info(self) -> dict[str, Any]:
         """Resolve the configured collection once and return its stable URL."""
@@ -271,7 +279,13 @@ class NextcloudService:
         finally:
             client.close()
 
-    def list_events(self, calendar_name: str, start: str, end: str) -> dict[str, Any]:
+    def list_events(
+        self,
+        calendar_name: str,
+        start: str,
+        end: str,
+        include_descriptions: bool = True,
+    ) -> dict[str, Any]:
         self._check_access()
         start_at = _parse_datetime(start, self.config.timezone)
         end_at = _parse_datetime(end, self.config.timezone)
@@ -285,7 +299,10 @@ class NextcloudService:
             events = calendar.search(
                 event=True, start=start_at, end=end_at, expand=True
             )
-            results = [self._event_data(event) for event in events]
+            results = [
+                self._event_data(event, include_description=include_descriptions)
+                for event in events
+            ]
             return {"status": "success", "count": len(results), "events": results}
         finally:
             client.close()
@@ -413,14 +430,20 @@ class NextcloudService:
             client.close()
 
     def list_tasks(
-        self, calendar_name: str, include_completed: bool = False
+        self,
+        calendar_name: str,
+        include_completed: bool = False,
+        include_descriptions: bool = True,
     ) -> dict[str, Any]:
         self._check_access()
         client = self._client()
         try:
             calendar = self._find_calendar(client, calendar_name)
             tasks = calendar.search(todo=True, include_completed=True)
-            results = [self._task_data(task) for task in tasks]
+            results = [
+                self._task_data(task, include_description=include_descriptions)
+                for task in tasks
+            ]
             if not include_completed:
                 results = [
                     task for task in results
@@ -606,9 +629,20 @@ def register_nextcloud_tools(
     async def list_calendar_events(
         start: str,
         end: str,
+        include_descriptions: bool = False,
     ) -> dict[str, Any]:
-        """List events in the default Personal calendar within an ISO-8601 date-time range."""
-        return await invoke("list_events", start, end, default_calendar=True)
+        """List Personal calendar events in an ISO-8601 range.
+
+        Descriptions are omitted by default to keep agenda results compact.
+        Set include_descriptions=true only when the user asks for event details.
+        """
+        return await invoke(
+            "list_events",
+            start,
+            end,
+            include_descriptions,
+            default_calendar=True,
+        )
 
     @agent.tool_plain
     @track_tool
