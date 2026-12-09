@@ -35,7 +35,7 @@ CalDAV calls continue to run in worker threads, as in the existing Nextcloud int
 Use a dedicated local SQLite database (initial path: `/srv/alice/scheduler/scheduler.db`) for scheduler-owned state. This reuses the existing single-host deployment and Python standard library without adding another server, database, or service.
 
 The first implementation stores:
-- Reminder policies keyed by the exact Nextcloud collection and source item identity.
+- Reminder policies keyed by the canonical Nextcloud collection URL and source item identity. CalDAV resource URLs ending in `.ics` are normalized to their parent collection before persistence, including migration of legacy policies.
 - Planned/obsolete occurrence rows with stable keys, UTC due/reminder times, and minimal source signatures.
 - Stable occurrence keys for recurring event instances and task due reminders.
 
@@ -82,6 +82,6 @@ The repository now contains the SQLite policy/plan store, date-time normalizatio
 
 - Date-only task due values use 09:00 in the configured timezone.
 - Expanded event data now carries the CalDAV recurrence ID when supplied by the server.
-- The worker uses each Nextcloud collection URL as its stable local key and calendar display name only for CalDAV lookup.
+- The worker uses each Nextcloud collection URL as its stable local key and calendar display name only for CalDAV lookup. Reminder configuration normalizes `.ics` item-resource URLs to the parent collection URL, and startup migrates legacy policy rows.
 - Host validation remains pending: inspect the scheduler database, test collection identity, recurring event expansion, timezone conversion, rescheduling and restart recovery.
 - The deployment must remain single-worker until cross-process SQLite scheduling/claim behavior is explicitly validated.
