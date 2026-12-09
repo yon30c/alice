@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,26 @@ class ReminderPolicy:
     uid: str
     offsets_minutes: tuple[int, ...]
     enabled: bool = True
+
+
+def normalize_collection_url(value: str) -> str:
+    """Normalize a CalDAV collection or resource URL to its collection URL.
+
+    CalDAV item hrefs commonly end in a .ics resource filename; scheduler
+    policies must instead use the parent collection URL returned by discovery.
+    """
+    if not value or len(value) > 2048:
+        raise ValueError("A valid Nextcloud collection URL is required.")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("A valid Nextcloud collection URL is required.")
+    path = parsed.path
+    final_segment = path.rstrip("/").rsplit("/", 1)[-1]
+    if final_segment.casefold().endswith(".ics"):
+        path = path.rstrip("/").rsplit("/", 1)[0] + "/"
+    elif not path.endswith("/"):
+        path += "/"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
 
 
 def _utc_now() -> datetime:
@@ -121,6 +142,40 @@ class SchedulerStore:
                 ON planned_reminders(collection_url, item_type, uid, state);
             """
         )
+        # Repair policies written by earlier versions with an individual .ics
+        # resource URL instead of the parent calendar collection URL.
+        legacy_rows = connection.execute(
+            """
+            SELECT collection_url, item_type, uid, offsets_json, enabled, updated_at
+            FROM reminder_policies
+            """
+        ).fetchall()
+        with connection:
+            for row in legacy_rows:
+                canonical_url = normalize_collection_url(row["collection_url"])
+                if canonical_url != row["collection_url"]:
+                    connection.execute(
+                        """
+                        INSERT INTO reminder_policies
+                            (collection_url, item_type, uid, offsets_json, enabled, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(collection_url, item_type, uid) DO UPDATE SET
+                            offsets_json=excluded.offsets_json,
+                            enabled=excluded.enabled,
+                            updated_at=excluded.updated_at
+                        """,
+                        (
+                            canonical_url, row["item_type"], row["uid"],
+                            row["offsets_json"], row["enabled"], row["updated_at"],
+                        ),
+                    )
+                    connection.execute(
+                        """
+                        DELETE FROM reminder_policies
+                        WHERE collection_url=? AND item_type=? AND uid=?
+                        """,
+                        (row["collection_url"], row["item_type"], row["uid"]),
+                    )
         os.chmod(self.path, 0o600)
         self._connection = connection
 
@@ -143,8 +198,7 @@ class SchedulerStore:
     ) -> ReminderPolicy:
         if item_type not in {"event", "task"}:
             raise ValueError("item_type must be 'event' or 'task'.")
-        if not collection_url or len(collection_url) > 2048:
-            raise ValueError("A valid Nextcloud collection URL is required.")
+        collection_url = normalize_collection_url(collection_url)
         if not uid or len(uid) > 500:
             raise ValueError("A valid Nextcloud item UID is required.")
         offsets = tuple(sorted(set(offsets_minutes)))
