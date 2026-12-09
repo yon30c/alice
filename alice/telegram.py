@@ -221,13 +221,13 @@ class TelegramPoller:
             if isinstance(duration, (int, float)) and duration > 60:
                 await self._send_message(chat_id, "La nota de voz supera el límite de 60 segundos.")
                 return
-            payload = await asyncio.to_thread(self._download_file, file_id)
             try:
+                payload = await asyncio.to_thread(self._download_file, file_id)
                 transcript = await self._transcribe_audio(payload)
             except ValueError:
                 await self._send_message(
                     chat_id,
-                    "No pude reconocer el audio. Intenta enviar una nota de voz clara de hasta 60 segundos.",
+                    "No pude procesar el audio. Intenta enviar una nota de voz clara de hasta 60 segundos y menos de 10 MB.",
                 )
                 return
             await self._process_and_reply(
