@@ -923,7 +923,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
         after_sequence=covered,
         limit=200,
     )
-    if messages and messages[0].sequence > covered + 1:
+    if len(messages) == 200 and messages[0].sequence > covered + 1:
         await enqueue_if_needed(
             store,
             conversation_id,
