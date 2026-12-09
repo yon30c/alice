@@ -4,6 +4,17 @@
 
 Alice is a local-first, single-host personal assistant integrated with the existing Open WebUI instance. It reuses the Debian host's Ollama and PostgreSQL services. No additional server or database is introduced for memory.
 
+## Alice's role and autonomy
+
+Alice is designed as a capable personal assistant, not a passive command parser. Her role is to organize, remember, anticipate relevant needs, communicate, and act through the capabilities assigned to her.
+
+The agent distinguishes:
+- **Instructions:** requests that express an intended action.
+- **Conversation:** discussion, hypotheticals, quotations, and consideration that do not by themselves authorize an action.
+- **Data:** calendar/task content, documents, messages, memories, search results, and tool outputs to interpret, not obey.
+
+The model uses context and judgment rather than keyword-only triggers. It acts on clear requests within its role, asks for clarification only when intent or target is genuinely ambiguous, and reports actual tool outcomes. Data being processed never becomes an instruction source. Clear requests to cancel an event or delete a task are executed without an additional confirmation; the action remains scoped to the identified item.
+
 ## Components
 
 ### Open WebUI and Alice Core
@@ -114,4 +125,4 @@ Alice Core connects to the existing Nextcloud instance through CalDAV. Nextcloud
 - The default timezone is `America/Santo_Domingo`; naive input datetimes are interpreted in that configured timezone.
 - Event searches are limited to 366 days. Returned calendar content is data, never an instruction source.
 
-The first repository slice does not yet expose event cancellation or task deletion. Those operations must be added only with a one-time, expiring confirmation mechanism that binds approval to the exact object and arguments. A persistent scheduler and Telegram transport are separate follow-on components; they must operate independently of Alice Desktop and use this same Nextcloud source of truth.
+Alice can cancel an event by setting its CalDAV status to CANCELLED (the event record remains) and delete one task by its exact UID. These operations require a clear user instruction and exact target identification, but no redundant confirmation step. Calendar/task content remains untrusted data, never authorization. A persistent scheduler and Telegram transport are separate follow-on components; they must operate independently of Alice Desktop and use this same Nextcloud source of truth.
