@@ -143,6 +143,34 @@ class ProgressiveSummaryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             validated_summary_content(response)
 
+    def test_summary_generation_accepts_markdown_headings_without_numbering(self) -> None:
+        content = "\\n".join(
+            (
+                "### Objetivos y contexto",
+                "**Decisiones confirmadas y restricciones**",
+                "## Estado actual",
+                "### Problemas y soluciones verificadas",
+                "**Pendientes y próximos pasos**",
+                "## Datos técnicos relevantes",
+            )
+        )
+        self.assertEqual(
+            validated_summary_content(
+                {"response": content, "done": True, "done_reason": "stop"}
+            ),
+            content,
+        )
+
+    def test_summary_generation_rejects_section_names_only_in_body_text(self) -> None:
+        content = (
+            "Este resumen menciona Objetivos y contexto y Estado actual, "
+            "pero no presenta las seis secciones como encabezados."
+        )
+        with self.assertRaises(RuntimeError):
+            validated_summary_content(
+                {"response": content, "done": True, "done_reason": "stop"}
+            )
+
     def test_summary_generation_accepts_complete_response(self) -> None:
         content = "\\n".join(
             (
