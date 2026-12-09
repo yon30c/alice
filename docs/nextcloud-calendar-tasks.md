@@ -14,7 +14,7 @@ Configure these variables in the private Alice environment file:
 - `ALICE_NEXTCLOUD_USERNAME`: Nextcloud username.
 - `ALICE_NEXTCLOUD_APP_PASSWORD`: dedicated Nextcloud app password.
 - `ALICE_NEXTCLOUD_READ_ENABLED`: enables read tools.
-- `ALICE_NEXTCLOUD_WRITE_ENABLED`: enables create/update/complete tools.
+- `ALICE_NEXTCLOUD_WRITE_ENABLED`: enables create/update/complete/cancel/delete tools.
 - `ALICE_TIMEZONE`: IANA timezone, default `America/Santo_Domingo`.
 
 Never commit the app password. Use HTTPS except for loopback or private-network endpoints.
