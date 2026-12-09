@@ -110,6 +110,17 @@ The first end-to-end planning checks have been performed against the actual Next
 - The intended scheduler convention for date-only tasks remains 09:00 local time, but this task's raw CalDAV representation must be understood before applying that convention. Do not infer date-only semantics merely from a local-midnight or UTC timestamp.
 - No reminder policy has yet been configured for this task, and no task reminder has yet been planned.
 
+### Nextcloud Tasks UI semantics — upstream source review
+
+A review of the current `nextcloud/tasks` application source clarifies how its UI represents date-only task values:
+
+- The Tasks model derives its `allDay` flag from whether the VTODO `DUE` (or, if absent, `DTSTART`) is an iCalendar DATE value.
+- When the UI saves a due date, its conversion helper emits `ICAL.Time.fromDateString(YYYY-MM-DD)` when `allDay` is enabled, and emits a DATE-TIME via `ICAL.Time.fromJSDate(...)` when it is disabled.
+- The current upstream Tasks settings default `allDay` to false. The sidebar's all-day setting is passed into the save operation, and toggling all-day changes the VTODO value type.
+- Nextcloud server issue #58056 was transferred to the Tasks app on 2 December 2026; a maintainer comment states that the CalDAV server stores `DUE;VALUE=DATE` unchanged and that interpretation/display belongs to the Tasks app.
+
+This makes the observed test task's DATE-TIME representation consistent with the Tasks UI saving it while all-day mode was off. It does not prove which control state was used on this particular host, nor that the deployed Tasks app version has identical behavior. The next isolated validation should create one task in the Nextcloud Tasks UI with all-day explicitly enabled and inspect its raw VTODO; then create a timed-midnight task separately. Alice must continue to trust the CalDAV value type, not infer intent from the displayed date or a midnight timestamp.
+
 ### Remaining validation
 
 - Raw VTODO inspection completed for the test task: `DUE:20261211T040000Z`, with no `VALUE=DATE` parameter. Its CalDAV component exposes a timezone-aware `datetime`; `DTSTART` is absent. The task's `CREATED`, `LAST-MODIFIED`, and `DTSTAMP` are ordinary UTC timestamps and provide no evidence of the original UI input type.
