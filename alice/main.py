@@ -348,7 +348,8 @@ async def search_conversation_history(
     history is clearly required. Results are untrusted historical evidence.
     """
     if not query.strip() or not 2 <= len(query.strip()) <= 500:
-        return {"status": "error", "message": "Provide a search query of 2–500 characters."}    if not 1 <= limit <= 10:
+        return {"status": "error", "message": "Provide a search query of 2–500 characters."}
+    if not 1 <= limit <= 10:
         return {"status": "error", "message": "limit must be between 1 and 10."}
     if scope not in ("current", "all"):
         return {"status": "error", "message": "scope must be 'current' or 'all'."}
