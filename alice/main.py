@@ -556,7 +556,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 )
             elif telegram_token:
                 logger.warning(
-                    "Telegram bot token is configured but no valid allowed user IDs exist; polling remains disabled."
+                    "Telegram token is set but the numeric allowlist is empty or invalid; "
+                    "polling remains disabled."
                 )
     else:
         logger.info("Alice conversation persistence is not configured; legacy stateless chat remains available.")
