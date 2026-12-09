@@ -90,11 +90,12 @@ PostgreSQL serves two deliberately isolated databases: alice_memory for Mem0 and
 
 ## Startup and failure behavior
 
-1. FastAPI starts.
+1. FastAPI starts and initializes the optional Nextcloud and reminder services.
 2. Alice checks that the configured embedding model is already installed in Ollama.
 3. Alice creates the Mem0 history directory and initializes one shared Mem0 instance.
-4. Memory tools use that instance.
-5. On shutdown, Alice closes Mem0's SQLite connection.
+4. Alice opens the optional PostgreSQL conversation store and starts its summary worker.
+5. When the Telegram token, numeric allowlist, conversation database, and migration 002 are available, Alice starts the private long-polling task.
+6. On shutdown, Alice cancels background workers and closes the conversation and Mem0 stores.
 
 A Mem0 initialization failure does not prevent chat startup. Memory operations return a clear error and must never claim success. No database migrations or model downloads are run automatically by chat startup.
 
