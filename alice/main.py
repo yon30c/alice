@@ -75,7 +75,7 @@ MEMORY_HISTORY_PATH = Path(
     os.getenv("MEM0_HISTORY_DB_PATH", "/srv/alice/mem0/history.db")
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
-AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "4096"))
+AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 if AGENT_MAX_TOKENS < 1024:
     raise RuntimeError("ALICE_AGENT_MAX_TOKENS must be at least 1024.")
 
