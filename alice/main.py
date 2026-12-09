@@ -21,7 +21,7 @@ os.environ["MEM0_TELEMETRY"] = "false"
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
-from alice.audio import router as audio_router, shutdown_audio_runtime
+from alice.audio import (router as audio_router, shutdown_audio_runtime, synthesize_telegram_voice, transcribe_telegram_audio)
 from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
@@ -549,6 +549,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     process_message=_process_telegram_message,
                     get_offset=store.get_telegram_offset,
                     set_offset=store.set_telegram_offset,
+                    transcribe_audio=transcribe_telegram_audio,
+                    synthesize_voice=synthesize_telegram_voice,
                 )
                 _telegram_worker_task = asyncio.create_task(
                     poller.run(),
