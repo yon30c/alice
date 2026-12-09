@@ -117,7 +117,9 @@ The selected design is documented in [Persistent reminder scheduler](scheduler.m
 - [ ] Resolve the CalDAV `DUE` DATE versus DATE-TIME representation: the test task entered with a date-only UI value is currently exposed by the client as `2026-12-11T04:00:00+00:00` with no value-type parameters. Do not apply the 09:00 date-only convention until the raw iCalendar property is inspected and semantics are clear.
 - [ ] Validate task reminder planning, task completion, due-date changes, event rescheduling/cancellation, recurring events, and restart recovery on Debian.
 - [ ] Add Telegram outbound delivery with retry and deduplication.
-- [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory, and tools.
+- [x] Implement private Telegram inbound long polling with numeric user-ID allowlisting, persistent update offsets, deterministic per-chat conversation IDs, and per-update idempotency keys through the existing Alice agent path (repository implementation; host validation pending).
+- [ ] Apply migration 002 and validate Telegram message/reply, restart recovery, authorization rejection, and persistent transcript on Debian.
+- [ ] Add Telegram outbound delivery with durable retry and deduplication for scheduler reminders.
 
 ## Remaining Alice work
 
