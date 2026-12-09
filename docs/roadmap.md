@@ -176,7 +176,7 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Validate event and task read/write operations on a dedicated test calendar/list before using normal personal data.
 - [x] Implement event cancellation (mark VEVENT as CANCELLED) and task deletion by exact UID; clear user requests execute without redundant confirmation.
 - [ ] Validate event cancellation and task deletion against the dedicated Nextcloud test calendar/list on Debian.
-- [ ] Implement a persistent scheduler for event reminders and overdue/upcoming task follow-up.
+- [x] Implement the persistent scheduler and per-item reminder policies (delivery remains disabled).
 - [ ] Implement outbound Telegram delivery for scheduler notifications with durable retry and deduplication.
-- [ ] Connect Telegram inbound messages to the same Alice Gateway, conversation store, memory and tools.
+- [x] Implement Telegram inbound messages through the same Alice Gateway, conversation store, memory and tools (repository implementation; host validation pending).
 - [ ] Validate restart recovery, duplicate prevention, timezone handling and service operation on Debian.
