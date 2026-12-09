@@ -30,7 +30,7 @@ from alice.audio import (
 from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
-from pydantic_ai import Agent, RunContext, UsageLimits
+from pydantic_ai import Agent, ModelResponse, RunContext, RunUsage, UsageLimits, capture_run_messages
 from pydantic_ai.exceptions import OutputTokenLimitExceeded, UsageLimitExceeded
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
@@ -1128,6 +1128,23 @@ def _persistent_replay_stream(
     )
 
 
+def _log_persistent_agent_usage(usage: RunUsage, messages: list[object]) -> None:
+    request_input_tokens = [
+        message.usage.input_tokens
+        for message in messages
+        if isinstance(message, ModelResponse)
+    ]
+    logger.info(
+        "Alice persistent agent usage: input_tokens=%d output_tokens=%d "
+        "requests=%d tool_calls=%d max_request_input_tokens=%d",
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.requests,
+        usage.tool_calls,
+        max(request_input_tokens, default=0),
+    )
+
+
 async def _persistent_completion(
     *,
     request: ChatCompletionRequest,
@@ -1139,18 +1156,21 @@ async def _persistent_completion(
     store = _require_conversation_store()
 
     if not request.stream:
-        try:
-            result = await asyncio.wait_for(
-                _agent.run(
-                    prompt,
-                    deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
-                    usage_limits=UsageLimits(
-                        request_limit=AGENT_REQUEST_LIMIT,
-                        tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+        usage = RunUsage()
+        with capture_run_messages() as messages:
+            try:
+                result = await asyncio.wait_for(
+                    _agent.run(
+                        prompt,
+                        deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
+                        usage=usage,
+                        usage_limits=UsageLimits(
+                            request_limit=AGENT_REQUEST_LIMIT,
+                            tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                        ),
                     ),
-                ),
-                timeout=CHAT_TIMEOUT_SECONDS,
-            )
+                    timeout=CHAT_TIMEOUT_SECONDS,
+                )
             content = str(result.output)
             await store.complete_turn(claim, content)
             await _enqueue_summary_if_needed(claim.conversation_id)
@@ -1191,6 +1211,8 @@ async def _persistent_completion(
                 status_code=503,
                 detail="The local model is unavailable or the response could not be stored.",
             ) from error
+            finally:
+                _log_persistent_agent_usage(usage, messages)
         return _completion_response(
             completion_id=completion_id,
             created=created,
@@ -1205,8 +1227,10 @@ async def _persistent_completion(
             "model": APP_MODEL_ID,
         }
         accumulated: list[str] = []
-        try:
-            yield encode_sse({
+        usage = RunUsage()
+        with capture_run_messages() as messages:
+            try:
+                yield encode_sse({
                 **base,
                 "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
             })
@@ -1214,6 +1238,7 @@ async def _persistent_completion(
                 async with _agent.run_stream(
                     prompt,
                     deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
+                    usage=usage,
                     usage_limits=UsageLimits(
                         request_limit=AGENT_REQUEST_LIMIT,
                         tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
@@ -1276,6 +1301,8 @@ async def _persistent_completion(
                 }
             })
             yield encode_sse("[DONE]")
+            finally:
+                _log_persistent_agent_usage(usage, messages)
 
     return StreamingResponse(
         stream_response(),
