@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextvars import ContextVar
 from functools import wraps
 from time import perf_counter
-from typing import Any, Callable
+from typing import Any
 
 _tool_trace: ContextVar[list[dict[str, Any]] | None] = ContextVar(
     "alice_tool_trace",
