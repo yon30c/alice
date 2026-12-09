@@ -63,7 +63,7 @@ The initial implementation must preserve the existing Nextcloud read/write permi
 
 This is the target contract for the later delivery stage; the current implementation does not send notifications or claim delivery rows.
 
-The scheduler will write a durable notification record before delivery. A delivery adapter owns transport-specific sending; Telegram will be the first adapter and will use the same Alice Gateway identity and conversation/tool ecosystem as other clients.
+The scheduler will write a durable notification record before delivery. A delivery adapter owns transport-specific sending; Telegram is the planned first outbound adapter and will use the same Alice Gateway identity and conversation/tool ecosystem as other clients. The current Telegram implementation is inbound-only and does not send scheduler notifications.
 
 Use atomic claims and unique occurrence/reminder keys so ordinary polling, retries, and service restarts do not enqueue the same reminder repeatedly. Record successful delivery and retry transient failures with bounded backoff. External messaging APIs may not provide exactly-once delivery; document the remaining crash window rather than promising a guarantee the transport cannot provide.
 
