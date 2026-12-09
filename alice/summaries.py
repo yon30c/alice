@@ -116,6 +116,41 @@ async def enqueue_if_needed(
     )
 
 
+def validated_summary_content(response: Any) -> str:
+    """Reject incomplete Ollama generations before they become durable summaries."""
+    content = (
+        response.get("response", "")
+        if isinstance(response, dict)
+        else getattr(response, "response", "")
+    )
+    done = (
+        response.get("done")
+        if isinstance(response, dict)
+        else getattr(response, "done", None)
+    )
+    done_reason = (
+        response.get("done_reason")
+        if isinstance(response, dict)
+        else getattr(response, "done_reason", None)
+    )
+    if done is False or done_reason == "length":
+        raise RuntimeError("Summary generation reached its output limit.")
+
+    required_sections = (
+        "1. Objetivos y contexto",
+        "2. Decisiones confirmadas y restricciones",
+        "3. Estado actual",
+        "4. Problemas y soluciones verificadas",
+        "5. Pendientes y próximos pasos",
+        "6. Datos técnicos relevantes",
+    )
+    if not isinstance(content, str) or not content.strip() or any(
+        section not in content for section in required_sections
+    ):
+        raise RuntimeError("Summary model returned an incomplete summary.")
+    return content.strip()
+
+
 def build_summary_prompt(job: SummaryJobClaim) -> str:
     previous = job.base_summary or "(No previous summary.)"
     transcript = "\n".join(
@@ -202,20 +237,8 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                 ),
                 timeout=SUMMARY_TIMEOUT_SECONDS,
             )
-            content = response.get("response", "") if isinstance(response, dict) else getattr(response, "response", "")
-            if not isinstance(content, str) or not content.strip():
-                raise RuntimeError("Summary model returned an empty response.")
-            required_sections = (
-                "1. Objetivos y contexto",
-                "2. Decisiones confirmadas y restricciones",
-                "3. Estado actual",
-                "4. Problemas y soluciones verificadas",
-                "5. Pendientes y próximos pasos",
-                "6. Datos técnicos relevantes",
-            )
-            if any(section not in content for section in required_sections):
-                raise RuntimeError("Summary model returned an incomplete section structure.")
-            await store.complete_summary_job(job, content.strip())
+            content = validated_summary_content(response)
+            await store.complete_summary_job(job, content)
             logger.info(
                 "Alice summary committed for conversation %s through sequence %s.",
                 job.conversation_id,
