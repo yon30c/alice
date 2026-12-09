@@ -430,6 +430,61 @@ class ConversationStore:
                     ),
                 )
 
+    async def ensure_conversation(
+        self,
+        conversation_id: UUID,
+        *,
+        source: str,
+    ) -> None:
+        """Create a persistent conversation identity if it does not exist."""
+        if not 1 <= len(source) <= 64:
+            raise ValueError("Conversation source must contain 1–64 characters.")
+        async with self._pool.connection() as connection:
+            await connection.execute(
+                """
+                INSERT INTO alice_chat.conversations (id, source)
+                VALUES (%s, %s)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (conversation_id, source),
+            )
+
+    async def get_telegram_offset(self) -> int:
+        """Read the durable next-update offset for the Telegram poller."""
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT next_update_offset
+                FROM alice_chat.telegram_state
+                WHERE singleton = 1
+                """
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            raise ConversationStoreError("Telegram polling state is not initialized.")
+        return int(row["next_update_offset"])
+
+    async def set_telegram_offset(self, next_update_offset: int) -> None:
+        """Advance Telegram's durable offset monotonically."""
+        if next_update_offset < 0:
+            raise ValueError("Telegram update offset cannot be negative.")
+        async with self._pool.connection() as connection:
+            await connection.execute(
+                """
+                INSERT INTO alice_chat.telegram_state (
+                    singleton, next_update_offset
+                )
+                VALUES (1, %s)
+                ON CONFLICT (singleton) DO UPDATE
+                SET next_update_offset = GREATEST(
+                        alice_chat.telegram_state.next_update_offset,
+                        EXCLUDED.next_update_offset
+                    ),
+                    updated_at = now()
+                """,
+                (next_update_offset,),
+            )
+
     async def list_conversations(self, *, limit: int = 100) -> list[dict[str, object]]:
         """Return recent non-empty conversations with a short transcript preview."""
         if not 1 <= limit <= 200:
