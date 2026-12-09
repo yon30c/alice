@@ -74,6 +74,7 @@ from alice.nextcloud import (
 )
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
+from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 
 logger = logging.getLogger(__name__)
 
@@ -301,6 +302,7 @@ register_nextcloud_tools(_agent, _get_nextcloud_service)
 
 
 @_agent.tool_plain
+@track_tool
 async def configure_reminder(
     item_url: str,
     item_type: Literal["event", "task"],
@@ -325,6 +327,7 @@ async def configure_reminder(
 
 
 @_agent.tool_plain
+@track_tool
 async def disable_reminder(
     item_url: str,
     item_type: Literal["event", "task"],
@@ -355,6 +358,7 @@ def _memory_error(operation: str, error: Exception) -> dict[str, str]:
 
 
 @_agent.tool_plain
+@track_tool
 async def remember_memory(text: str) -> dict[str, Any]:
     """Store useful long-term information in Alice's private memory."""
     if not text.strip() or len(text) > 10000:
@@ -369,6 +373,7 @@ async def remember_memory(text: str) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+@track_tool
 async def recall_memory(query: str, top_k: int = 5) -> dict[str, Any]:
     """Search Alice's private memories for information relevant to a query."""
     if not query.strip() or not 1 <= top_k <= 20:
@@ -383,6 +388,7 @@ async def recall_memory(query: str, top_k: int = 5) -> dict[str, Any]:
 
 
 @_agent.tool
+@track_tool
 async def search_conversation_history(
     ctx: RunContext[ConversationToolContext],
     query: str,
@@ -442,6 +448,7 @@ async def search_conversation_history(
 
 
 @_agent.tool_plain
+@track_tool
 async def list_memories(limit: int = 100) -> dict[str, Any]:
     """List Alice's stored memories and their IDs."""
     if not 1 <= limit <= 500:
@@ -456,6 +463,7 @@ async def list_memories(limit: int = 100) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+@track_tool
 async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
     """Replace the content of one existing Alice memory by its exact ID."""
     if not memory_id.strip() or not text.strip() or len(text) > 10000:
@@ -468,6 +476,7 @@ async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+@track_tool
 async def forget_memory(memory_id: str) -> dict[str, Any]:
     """Delete one Alice memory by its exact ID."""
     if not memory_id.strip():
@@ -480,6 +489,7 @@ async def forget_memory(memory_id: str) -> dict[str, Any]:
 
 
 @_agent.tool_plain
+@track_tool
 async def clear_memory() -> dict[str, Any]:
     """Delete all long-term memories belonging to Alice."""
     try:
@@ -1135,20 +1145,27 @@ def _persistent_replay_stream(
     )
 
 
-def _log_persistent_agent_usage(usage: RunUsage, messages: list[object]) -> None:
+def _log_persistent_agent_usage(
+    usage: RunUsage,
+    messages: list[object],
+    tool_trace: list[dict[str, Any]],
+    request_id: UUID | None,
+) -> None:
     request_input_tokens = [
         message.usage.input_tokens
         for message in messages
         if isinstance(message, ModelResponse)
     ]
     logger.warning(
-        "Alice persistent agent usage: input_tokens=%d output_tokens=%d "
-        "requests=%d tool_calls=%d max_request_input_tokens=%d",
+        "Alice persistent agent usage: request_id=%s input_tokens=%d output_tokens=%d "
+        "requests=%d tool_calls=%d max_request_input_tokens=%d tools=%s",
+        str(request_id) if request_id is not None else "-",
         usage.input_tokens,
         usage.output_tokens,
         usage.requests,
         usage.tool_calls,
         max(request_input_tokens, default=0),
+        json.dumps(tool_trace, ensure_ascii=False, separators=(",", ":")),
     )
 
 
@@ -1165,6 +1182,7 @@ async def _persistent_completion(
     if not request.stream:
         usage = RunUsage()
         messages: list[object] = []
+        tool_trace, trace_token = start_tool_trace()
         try:
             with capture_run_messages() as captured_messages:
                 messages = captured_messages
@@ -1221,7 +1239,10 @@ async def _persistent_completion(
                 detail="The local model is unavailable or the response could not be stored.",
             ) from error
         finally:
-            _log_persistent_agent_usage(usage, messages)
+            stop_tool_trace(trace_token)
+            _log_persistent_agent_usage(
+                usage, messages, tool_trace, request.request_id
+            )
         return _completion_response(
             completion_id=completion_id,
             created=created,
@@ -1238,6 +1259,7 @@ async def _persistent_completion(
         accumulated: list[str] = []
         usage = RunUsage()
         messages: list[object] = []
+        tool_trace, trace_token = start_tool_trace()
         try:
             with capture_run_messages() as captured_messages:
                 messages = captured_messages
@@ -1314,7 +1336,10 @@ async def _persistent_completion(
             })
             yield encode_sse("[DONE]")
         finally:
-            _log_persistent_agent_usage(usage, messages)
+            stop_tool_trace(trace_token)
+            _log_persistent_agent_usage(
+                usage, messages, tool_trace, request.request_id
+            )
 
     return StreamingResponse(
         stream_response(),
