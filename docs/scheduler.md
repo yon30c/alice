@@ -25,8 +25,8 @@ The worker periodically:
 2. Reads events in a bounded future/past window and outstanding tasks.
 3. Reconciles those source items with locally configured reminder policies.
 4. Calculates due reminder occurrences using the configured IANA timezone.
-5. Persists due notifications before handing them to a delivery adapter.
-6. Reconciles changed, cancelled, completed, deleted, or rescheduled source items so obsolete reminders are not delivered.
+5. Persists planned occurrences in SQLite. In this first implementation slice, no delivery adapter is invoked and no notification is sent.
+6. Reconciles changed, cancelled, completed, deleted, or rescheduled source items so obsolete plans are marked accordingly.
 
 CalDAV calls continue to run in worker threads, as in the existing Nextcloud integration. A failed poll is logged and retried; it must not terminate chat or discard durable reminder state.
 
@@ -53,7 +53,8 @@ The scheduler store is separate from Mem0's SQLite history and from Alice's Post
 - Task reminders use the task's due value and stop when the task is completed or deleted.
 - Cancelled events, completed/deleted tasks, and obsolete occurrences are not eligible for future delivery.
 - When an event or task is rescheduled, pending reminders are recalculated from the latest Nextcloud data.
-- Date-only task due values need an explicit, documented local reminder time; do not silently treat midnight as the user's intended deadline.
+- A date-only task due value is interpreted as 09:00 in `ALICE_TIMEZONE` (default `America/Santo_Domingo`). This is a scheduling interpretation only; it never changes the VTODO stored in Nextcloud.
+- Date-only all-day event starts are also planned at 09:00 local time until the CalDAV recurrence/all-day behavior is validated on the test collections.
 
 The initial implementation must preserve the existing Nextcloud read/write permission boundary. Configuring a reminder changes Alice's local reminder policy; it does not modify the event or task in Nextcloud.
 
@@ -72,9 +73,12 @@ Use atomic claims and unique occurrence/reminder keys so ordinary polling, retri
 
 Do not enable outbound notifications on production calendars until the isolated test run is complete.
 
-## Open validation points
+## Initial implementation status
 
-- Confirm how the installed Nextcloud/CalDAV server exposes expanded recurring events and recurrence IDs.
-- Establish the default reminder time for date-only VTODO due dates.
-- Verify collection identity stability across calendar renames.
-- Verify single-process and multi-worker behavior before supporting multiple Alice Core workers.
+The repository now contains the SQLite policy/plan store, date-time normalization, a polling worker integrated into the existing FastAPI lifespan, and agent tools to configure or disable a policy for an exact Nextcloud item. Outbound delivery is intentionally absent.
+
+- Date-only task due values use 09:00 in the configured timezone.
+- Expanded event data now carries the CalDAV recurrence ID when supplied by the server.
+- The worker uses each Nextcloud collection URL as its stable local key and calendar display name only for CalDAV lookup.
+- Host validation remains pending: inspect the scheduler database, test collection identity, recurring event expansion, timezone conversion, rescheduling and restart recovery.
+- The deployment must remain single-worker until cross-process SQLite scheduling/claim behavior is explicitly validated.
