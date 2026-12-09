@@ -10,7 +10,6 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from alice.conversations import normalize_search_query, payload_fingerprint
-
 from alice.main import (
     AGENT_PROMPT_BUDGET_TOKENS,
     APP_MODEL_ID,

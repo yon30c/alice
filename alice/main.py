@@ -1217,7 +1217,12 @@ async def _persistent_completion(
                 "Alice streaming model reached its output/context limit (%s).",
                 type(error).__name__,
             )
-            content = OUTPUT_TOKEN_LIMIT_MESSAGE
+            partial_content = "".join(accumulated).strip()
+            content = (
+                f"{partial_content}\n\n{OUTPUT_TOKEN_LIMIT_MESSAGE}"
+                if partial_content
+                else OUTPUT_TOKEN_LIMIT_MESSAGE
+            )
             try:
                 await store.complete_turn(claim, content)
                 await _enqueue_summary_if_needed(claim.conversation_id)
@@ -1237,7 +1242,13 @@ async def _persistent_completion(
                 return
             yield encode_sse({
                 **base,
-                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"content": OUTPUT_TOKEN_LIMIT_MESSAGE},
+                        "finish_reason": None,
+                    }
+                ],
             })
             yield encode_sse({
                 **base,
