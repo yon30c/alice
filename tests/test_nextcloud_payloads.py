@@ -8,7 +8,7 @@ from alice.nextcloud import NextcloudService
 
 
 class NextcloudCompactPayloadTests(unittest.TestCase):
-    def test_event_listing_can_omit_description_without_losing_identity_fields(self) -> None:
+    def test_event_listing_omits_descriptions_and_identifiers_by_default(self) -> None:
         component = {
             "uid": "event-123",
             "summary": "Reunión",
@@ -21,17 +21,24 @@ class NextcloudCompactPayloadTests(unittest.TestCase):
         }
         event = SimpleNamespace(component=component, url="https://nextcloud.test/event-123")
 
-        compact = NextcloudService._event_data(event, include_description=False)
-        detailed = NextcloudService._event_data(event, include_description=True)
+        compact = NextcloudService._event_data(
+            event, include_description=False, include_identifiers=False
+        )
+        detailed = NextcloudService._event_data(
+            event, include_description=True, include_identifiers=True
+        )
 
         self.assertNotIn("description", compact)
-        self.assertEqual(compact["uid"], "event-123")
+        self.assertNotIn("uid", compact)
+        self.assertNotIn("url", compact)
+        self.assertNotIn("recurrence_id", compact)
         self.assertEqual(compact["summary"], "Reunión")
         self.assertEqual(compact["location"], "Oficina")
-        self.assertEqual(compact["url"], "https://nextcloud.test/event-123")
+        self.assertEqual(detailed["uid"], "event-123")
+        self.assertEqual(detailed["url"], "https://nextcloud.test/event-123")
         self.assertEqual(detailed["description"], "Información extensa del evento")
 
-    def test_task_listing_can_omit_description_without_losing_task_fields(self) -> None:
+    def test_task_listing_omits_descriptions_and_identifiers_by_default(self) -> None:
         component = {
             "uid": "task-456",
             "summary": "Preparar informe",
@@ -43,15 +50,21 @@ class NextcloudCompactPayloadTests(unittest.TestCase):
         }
         task = SimpleNamespace(component=component, url="https://nextcloud.test/task-456")
 
-        compact = NextcloudService._task_data(task, include_description=False)
-        detailed = NextcloudService._task_data(task, include_description=True)
+        compact = NextcloudService._task_data(
+            task, include_description=False, include_identifiers=False
+        )
+        detailed = NextcloudService._task_data(
+            task, include_description=True, include_identifiers=True
+        )
 
         self.assertNotIn("description", compact)
-        self.assertEqual(compact["uid"], "task-456")
+        self.assertNotIn("uid", compact)
+        self.assertNotIn("url", compact)
         self.assertEqual(compact["summary"], "Preparar informe")
         self.assertEqual(compact["priority"], 3)
         self.assertEqual(compact["percent_complete"], 25)
-        self.assertEqual(compact["url"], "https://nextcloud.test/task-456")
+        self.assertEqual(detailed["uid"], "task-456")
+        self.assertEqual(detailed["url"], "https://nextcloud.test/task-456")
         self.assertEqual(detailed["description"], "Pasos detallados para completar la tarea")
 
 
