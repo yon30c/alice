@@ -154,9 +154,9 @@ def validated_summary_content(response: Any) -> str:
     headings: set[str] = set()
     for line in content.splitlines():
         heading = line.strip()
-        heading = re.sub(r"^#{1,6}\\s*", "", heading)
-        heading = re.sub(r"^\\s*\\d+\\s*[.)]\\s*", "", heading)
-        heading = re.sub(r"[*\\x60_~]", "", heading).strip()
+        heading = re.sub(r"^#{1,6}\s*", "", heading)
+        heading = re.sub(r"^\s*\d+\s*[.)]\s*", "", heading)
+        heading = re.sub(r"[*\x60_~]", "", heading).strip()
         heading = re.sub(r"\s+", " ", heading).rstrip(":：").strip().casefold()
         if heading:
             headings.add(heading)
