@@ -26,10 +26,10 @@ Alice uses the configured `Personal` collection for both events and VTODO tasks.
 
 | Tool | Operation |
 |---|---|
-| `list_calendar_events` | List events within an ISO-8601 time range |
+| `list_calendar_events` | List events within an ISO-8601 time range; descriptions omitted by default, with `include_descriptions=true` for explicit detail requests |
 | `create_calendar_event` | Create an event |
 | `update_calendar_event` | Update one event by exact UID |
-| `list_nextcloud_tasks` | List tasks, optionally including completed tasks |
+| `list_nextcloud_tasks` | List tasks, optionally including completed tasks; descriptions omitted by default, with `include_descriptions=true` for explicit detail requests |
 | `create_nextcloud_task` | Create a task |
 | `update_nextcloud_task` | Update one task by exact UID |
 | `complete_nextcloud_task` | Mark one task complete |
@@ -38,7 +38,7 @@ Alice uses the configured `Personal` collection for both events and VTODO tasks.
 | `cancel_nextcloud_task` | Mark one task as cancelled (preserves its record) |
 | `delete_nextcloud_task` | Permanently delete one task by exact UID |
 
-Event search is bounded to 366 days. Mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates are optional; when present they accept `YYYY-MM-DD` or ISO-8601 datetime values. Alice must not invent a due date for an undated task.
+Event and task list results retain their server-issued UIDs and resource URLs, but omit potentially long descriptions by default to reduce model context. Descriptions remain stored in Nextcloud and are available on demand by setting `include_descriptions=true` when the user asks for those details.\n\nEvent search is bounded to 366 days. Mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates are optional; when present they accept `YYYY-MM-DD` or ISO-8601 datetime values. Alice must not invent a due date for an undated task.
 
 ## Safety
 
