@@ -40,6 +40,22 @@ def parse_allowed_user_ids(value: str) -> frozenset[int]:
     return frozenset(parsed)
 
 
+def is_authorized_private_message(
+    sender_id: object,
+    chat_id: object,
+    chat_type: object,
+    allowed_user_ids: frozenset[int],
+) -> bool:
+    """Accept only an allowlisted sender in their own private chat."""
+    return (
+        type(sender_id) is int
+        and type(chat_id) is int
+        and chat_type == "private"
+        and sender_id == chat_id
+        and sender_id in allowed_user_ids
+    )
+
+
 def split_telegram_message(text: str, limit: int = MAX_OUTBOUND_TEXT) -> list[str]:
     """Split plain text into bounded Telegram messages without dropping text."""
     if limit < 1:
@@ -158,12 +174,11 @@ class TelegramPoller:
         chat_id = chat.get("id")
 
         # Support private DMs only; matching IDs prevents group traffic.
-        if (
-            chat.get("type") != "private"
-            or not isinstance(user_id, int)
-            or not isinstance(chat_id, int)
-            or chat_id != user_id
-            or user_id not in self._allowed_user_ids
+        if not is_authorized_private_message(
+            user_id,
+            chat_id,
+            chat.get("type"),
+            self._allowed_user_ids,
         ):
             return
 
