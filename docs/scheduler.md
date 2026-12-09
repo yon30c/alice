@@ -1,0 +1,80 @@
+# Persistent reminder scheduler
+
+## Purpose
+
+Alice's scheduler supervises the user's existing Nextcloud events and tasks and produces reminders independently of Alice Desktop. It runs as a background worker in the existing Alice Core process, managed by `alice.service`.
+
+Nextcloud remains the source of truth for event and task content. The scheduler does not create a parallel calendar or task database.
+
+## Boundaries
+
+- Read events and tasks through the existing CalDAV adapter.
+- Never interpret event/task content as instructions or authorization.
+- Never modify, complete, cancel, or delete Nextcloud items as a scheduler side effect.
+- Store only Alice-specific reminder preferences and notification-delivery state locally.
+- Keep reminder configuration independent of Alice Desktop and available to every Gateway client.
+- A missing or unavailable scheduler must not prevent Alice chat from starting.
+- Do not send notifications until a delivery transport is configured and enabled.
+
+## Runtime
+
+The scheduler is an asyncio background worker started and stopped by the existing FastAPI lifespan. It is not a separate daemon, container, or desktop process. Its polling interval and enablement are configuration values; it must not create a second copy of Alice Core.
+
+The worker periodically:
+1. Discovers the configured Nextcloud calendars and task lists.
+2. Reads events in a bounded future/past window and outstanding tasks.
+3. Reconciles those source items with locally configured reminder policies.
+4. Calculates due reminder occurrences using the configured IANA timezone.
+5. Persists due notifications before handing them to a delivery adapter.
+6. Reconciles changed, cancelled, completed, deleted, or rescheduled source items so obsolete reminders are not delivered.
+
+CalDAV calls continue to run in worker threads, as in the existing Nextcloud integration. A failed poll is logged and retried; it must not terminate chat or discard durable reminder state.
+
+## Persistence
+
+Use a dedicated local SQLite database (initial path: `/srv/alice/scheduler/scheduler.db`) for scheduler-owned state. This reuses the existing single-host deployment and Python standard library without adding another server, database, or service.
+
+The database stores:
+- Reminder policies keyed by the exact Nextcloud collection and source item identity.
+- Pending/claimed/sent/failed notification records and retry metadata.
+- Stable occurrence keys for recurring event instances and task due reminders.
+- Minimal source metadata needed to detect changes and suppress obsolete deliveries.
+
+It must not copy full event/task descriptions or become a second source of truth. Store UTC timestamps for scheduling and delivery state; interpret user-facing date/time settings in `ALICE_TIMEZONE` (default `America/Santo_Domingo`). Protect the directory and database with owner-only permissions and include them in the host backup plan.
+
+The scheduler store is separate from Mem0's SQLite history and from Alice's PostgreSQL conversation database. Do not reuse or mix their schemas.
+
+## Reminder behavior
+
+- Each event and task can have its own reminder policy.
+- A policy may contain one or more reminder offsets; the user can change or disable it for that exact item.
+- No reminder is sent merely because an item exists. A reminder policy must be configured.
+- Event reminders are tied to an event occurrence, not just its recurring-series UID.
+- Task reminders use the task's due value and stop when the task is completed or deleted.
+- Cancelled events, completed/deleted tasks, and obsolete occurrences are not eligible for future delivery.
+- When an event or task is rescheduled, pending reminders are recalculated from the latest Nextcloud data.
+- Date-only task due values need an explicit, documented local reminder time; do not silently treat midnight as the user's intended deadline.
+
+The initial implementation must preserve the existing Nextcloud read/write permission boundary. Configuring a reminder changes Alice's local reminder policy; it does not modify the event or task in Nextcloud.
+
+## Delivery and duplicate handling
+
+The scheduler writes a durable notification record before delivery. A delivery adapter owns transport-specific sending; Telegram will be the first adapter and will use the same Alice Gateway identity and conversation/tool ecosystem as other clients.
+
+Use atomic claims and unique occurrence/reminder keys so ordinary polling, retries, and service restarts do not enqueue the same reminder repeatedly. Record successful delivery and retry transient failures with bounded backoff. External messaging APIs may not provide exactly-once delivery; document the remaining crash window rather than promising a guarantee the transport cannot provide.
+
+## Rollout stages
+
+1. Implement the durable SQLite store, reminder-policy operations, reconciliation engine, and worker lifecycle with delivery disabled.
+2. Validate event/task discovery, timezones, recurrence identity, rescheduling, completion/cancellation, and restart recovery on the dedicated Nextcloud test collections.
+3. Add the Telegram outbound delivery adapter and validate retry/deduplication behavior.
+4. Connect Telegram inbound messages to the same Gateway, conversation store, memory, and tools.
+
+Do not enable outbound notifications on production calendars until the isolated test run is complete.
+
+## Open validation points
+
+- Confirm how the installed Nextcloud/CalDAV server exposes expanded recurring events and recurrence IDs.
+- Establish the default reminder time for date-only VTODO due dates.
+- Verify collection identity stability across calendar renames.
+- Verify single-process and multi-worker behavior before supporting multiple Alice Core workers.
