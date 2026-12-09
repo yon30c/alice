@@ -40,6 +40,19 @@ The migration creates schema `alice_chat`, tables, constraints, and indexes. The
 
 The application role is not granted superuser, role creation, database creation, schema ownership, or DELETE privileges.
 
+## Apply migration 002 — Telegram polling state
+
+After migration 001 is already applied, add the Telegram offset table manually:
+
+```bash
+sudo -u postgres psql \
+  --dbname=alice_conversations \
+  --set=ON_ERROR_STOP=1 \
+  --file=migrations/conversations/002_telegram_state.sql
+```
+
+Migration 002 creates only `alice_chat.telegram_state`, a singleton row holding the next Telegram update offset. It grants the application role SELECT, INSERT, and UPDATE on that table. It does not store the bot token, Telegram messages, or a second conversation transcript. Do not apply it to `alice_memory`.
+
 ## Initial schema
 
 Migration 001 creates:
