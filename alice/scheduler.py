@@ -48,7 +48,8 @@ def _parse_source_datetime(value: str, timezone_name: str, *, task_due: bool = F
             parsed_date = date.fromisoformat(value)
         except ValueError as error:
             raise ValueError("Unsupported CalDAV date value.") from error
-        return datetime.combine(parsed_date, DEFAULT_TASK_DUE_TIME, tzinfo=zone)
+        local_due_time = DEFAULT_TASK_DUE_TIME if task_due else time(9, 0)
+        return datetime.combine(parsed_date, local_due_time, tzinfo=zone)
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as error:
