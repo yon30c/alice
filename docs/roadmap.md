@@ -116,10 +116,16 @@ The selected design is documented in [Persistent reminder scheduler](scheduler.m
 - [x] Validate discovery/read of a pending VTODO in the dedicated `Alice Task Test` collection (UID `39a69deb-c28b-42ae-bbc3-6f58adadde03`, status `NEEDS-ACTION`).
 - [ ] Resolve the CalDAV `DUE` DATE versus DATE-TIME representation: the test task entered with a date-only UI value is currently exposed by the client as `2026-12-11T04:00:00+00:00` with no value-type parameters. Do not apply the 09:00 date-only convention until the raw iCalendar property is inspected and semantics are clear.
 - [ ] Validate task reminder planning, task completion, due-date changes, event rescheduling/cancellation, recurring events, and restart recovery on Debian.
-- [ ] Add Telegram outbound delivery with retry and deduplication.
-- [x] Implement private Telegram inbound long polling with numeric user-ID allowlisting, persistent update offsets, deterministic per-chat conversation IDs, and per-update idempotency keys through the existing Alice agent path (repository implementation; host validation pending).
-- [ ] Apply migration 002 and validate Telegram message/reply, restart recovery, authorization rejection, and persistent transcript on Debian.
 - [ ] Add Telegram outbound delivery with durable retry and deduplication for scheduler reminders.
+
+## Current phase — Telegram inbound integration
+
+- [x] Create the BotFather bot and configure its token in the private Debian environment (host configuration completed by the user; token is not stored in the repository).
+- [x] Configure a numeric Telegram user-ID allowlist in the private Debian environment.
+- [x] Implement private long polling, private-chat authorization, persistent update offsets, deterministic per-chat conversation IDs, and per-update idempotency through the existing Alice agent path.
+- [ ] Apply migration 002 to alice_conversations and verify the alice_chat_app grants.
+- [ ] Deploy on Debian and validate replies, transcript persistence, unauthorized-user rejection, and restart recovery.
+- [ ] Add Telegram outbound delivery for scheduler reminders with durable retry and deduplication.
 
 ## Remaining Alice work
 
