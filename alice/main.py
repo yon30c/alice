@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 # Mem0 reads this at import time. Alice always disables SDK telemetry.
 os.environ["MEM0_TELEMETRY"] = "false"
@@ -53,6 +53,7 @@ from alice.nextcloud import (
     register_nextcloud_tools,
 )
 from alice.scheduler import SchedulerStore, SchedulerWorker
+from alice.telegram import TelegramPoller, parse_allowed_user_ids
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,7 @@ CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 _nextcloud_service: NextcloudService | None = None
 _scheduler_store: SchedulerStore | None = None
 _scheduler_worker_task: asyncio.Task[None] | None = None
+_telegram_worker_task: asyncio.Task[None] | None = None
 
 
 def _get_nextcloud_service() -> NextcloudService | None:
@@ -437,7 +439,7 @@ async def clear_memory() -> dict[str, Any]:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
     global _memory, _conversation_store, _summary_worker_task, _nextcloud_service
-    global _scheduler_store, _scheduler_worker_task
+    global _scheduler_store, _scheduler_worker_task, _telegram_worker_task
     _memory = None
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
     if _nextcloud_service.config.read_enabled or _nextcloud_service.config.write_enabled:
@@ -453,6 +455,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             )
     _scheduler_store = None
     _scheduler_worker_task = None
+    _telegram_worker_task = None
     try:
         scheduler_path = os.getenv(
             "ALICE_SCHEDULER_DB_PATH", "/srv/alice/scheduler/scheduler.db"
@@ -528,12 +531,43 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 "(summary model: %s).",
                 SUMMARY_MODEL,
             )
+            telegram_token = os.getenv("ALICE_TELEGRAM_BOT_TOKEN", "").strip()
+            try:
+                allowed_user_ids = parse_allowed_user_ids(
+                    os.getenv("ALICE_TELEGRAM_ALLOWED_USER_IDS", "")
+                )
+            except ValueError as error:
+                allowed_user_ids = frozenset()
+                logger.error(
+                    "Telegram polling is disabled because the user allowlist is invalid (%s).",
+                    type(error).__name__,
+                )
+            if telegram_token and allowed_user_ids:
+                poller = TelegramPoller(
+                    telegram_token,
+                    allowed_user_ids,
+                    process_message=_process_telegram_message,
+                    get_offset=store.get_telegram_offset,
+                    set_offset=store.set_telegram_offset,
+                )
+                _telegram_worker_task = asyncio.create_task(
+                    poller.run(),
+                    name="alice-telegram-poller",
+                )
+            elif telegram_token:
+                logger.warning(
+                    "Telegram bot token is configured but no valid allowed user IDs exist; polling remains disabled."
+                )
     else:
         logger.info("Alice conversation persistence is not configured; legacy stateless chat remains available.")
 
     try:
         yield
     finally:
+        if _telegram_worker_task is not None:
+            _telegram_worker_task.cancel()
+            await asyncio.gather(_telegram_worker_task, return_exceptions=True)
+            _telegram_worker_task = None
         if _scheduler_worker_task is not None:
             _scheduler_worker_task.cancel()
             await asyncio.gather(_scheduler_worker_task, return_exceptions=True)
@@ -821,6 +855,36 @@ async def _enqueue_summary_if_needed(conversation_id: UUID) -> None:
             "Could not enqueue a conversation summary (%s); transcript remains intact.",
             type(error).__name__,
         )
+
+
+async def _process_telegram_message(
+    chat_id: int,
+    update_id: int,
+    text: str,
+) -> str:
+    """Run a Telegram message through Alice's canonical persistent agent path."""
+    store = _require_conversation_store()
+    conversation_id = uuid5(NAMESPACE_URL, f"alice-telegram-chat:{chat_id}")
+    request_id = uuid5(NAMESPACE_URL, f"alice-telegram-update:{chat_id}:{update_id}")
+    await store.ensure_conversation(conversation_id, source="telegram")
+    request = ChatCompletionRequest(
+        model=APP_MODEL_ID,
+        messages=[ChatMessage(role="user", content=text)],
+        stream=False,
+        conversation_id=conversation_id,
+        conversation_action="continue",
+        request_id=request_id,
+    )
+    response = await create_chat_completion(request)
+    if not isinstance(response, dict):
+        raise RuntimeError("Alice returned an unexpected Telegram response type.")
+    try:
+        content = response["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as error:
+        raise RuntimeError("Alice returned an invalid Telegram response.") from error
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("Alice returned an empty Telegram response.")
+    return content
 
 
 @app.get("/health")
