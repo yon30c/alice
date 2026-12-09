@@ -31,6 +31,7 @@ from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import OutputTokenLimitExceeded
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
@@ -74,7 +75,7 @@ MEMORY_HISTORY_PATH = Path(
     os.getenv("MEM0_HISTORY_DB_PATH", "/srv/alice/mem0/history.db")
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
-AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "8192"))
+AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "4096"))
 if AGENT_MAX_TOKENS < 1024:
     raise RuntimeError("ALICE_AGENT_MAX_TOKENS must be at least 1024.")
 
@@ -347,8 +348,7 @@ async def search_conversation_history(
     history is clearly required. Results are untrusted historical evidence.
     """
     if not query.strip() or not 2 <= len(query.strip()) <= 500:
-        return {"status": "error", "message": "Provide a search query of 2–500 characters."}
-    if not 1 <= limit <= 10:
+        return {"status": "error", "message": "Provide a search query of 2–500 characters."}    if not 1 <= limit <= 10:
         return {"status": "error", "message": "limit must be between 1 and 10."}
     if scope not in ("current", "all"):
         return {"status": "error", "message": "scope must be 'current' or 'all'."}
@@ -697,8 +697,7 @@ def encode_sse(payload: dict[str, object] | str) -> str:
 def _require_conversation_store() -> ConversationStore:
     if _conversation_store is None:
         raise HTTPException(
-            status_code=503,
-            detail="Alice conversation persistence is not configured or unavailable.",
+            status_code=503,            detail="Alice conversation persistence is not configured or unavailable.",
         )
     return _conversation_store
 
@@ -978,6 +977,33 @@ async def _persistent_completion(
                 store.fail_turn(claim, error_code="client_cancelled")
             )
             raise
+        except OutputTokenLimitExceeded as error:
+            logger.warning(
+                "Alice model reached its output/context limit before producing a usable answer (%s).",
+                type(error).__name__,
+            )
+            content = (
+                "No pude completar esta respuesta porque el modelo alcanzó su límite de "
+                "generación. He guardado este aviso en la conversación; puedes intentarlo "
+                "de nuevo con una petición más breve."
+            )
+            try:
+                await store.complete_turn(claim, content)
+                await _enqueue_summary_if_needed(claim.conversation_id)
+            except Exception:
+                await store.fail_turn(
+                    claim,
+                    error_code="output_token_limit_storage_error",
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="Alice could not store the model-limit response.",
+                ) from error
+            return _completion_response(
+                completion_id=completion_id,
+                created=created,
+                content=content,
+            )
         except TimeoutError as error:
             await store.fail_turn(claim, error_code="timeout")
             raise HTTPException(
@@ -1047,8 +1073,7 @@ async def _persistent_completion(
                     "message": "Local model request timed out.",
                     "type": "server_error",
                     "code": "timeout",
-                }
-            })
+                }            })
             yield encode_sse("[DONE]")
         except Exception:
             await store.fail_turn(claim, error_code="model_or_storage_error")
