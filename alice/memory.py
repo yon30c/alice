@@ -36,8 +36,7 @@ def _require_preinstalled_spacy_model() -> None:
 
 
 # Mem0's default loader downloads en_core_web_sm and can call sys.exit() when
-# no package installer is present. Fail closed into Mem0's existing no-model
-# fallback instead of allowing a memory operation to terminate Uvicorn.
+# no package installer is present. Fail closed into Mem0's no-model path.
 spacy_models._ensure_model_available = _require_preinstalled_spacy_model
 
 # Mem0 imports this function into mem0.memory.main, where add/update/search
@@ -45,6 +44,18 @@ spacy_models._ensure_model_available = _require_preinstalled_spacy_model
 # normalization used by PostgreSQL FTS and the one-time reindex utility.
 mem0_lemmatization.lemmatize_for_bm25 = normalize_lexical_text
 mem0_main.lemmatize_for_bm25 = normalize_lexical_text
+
+
+def _extract_entities_if_available(query: str) -> list[str]:
+    """Entity boosts are optional; missing spaCy must not break memory retrieval."""
+    try:
+        return mem0_main.extract_entities(query) or []
+    except Exception as error:
+        logger.info(
+            "Mem0 entity extraction unavailable; continuing without entity boosts (%s).",
+            type(error).__name__,
+        )
+        return []
 
 
 class AliceAsyncMemory(Mem0AsyncMemory):
@@ -100,7 +111,7 @@ class AliceAsyncMemory(Mem0AsyncMemory):
             _keyword_search(),
         )
 
-        query_entities = await asyncio.to_thread(mem0_main.extract_entities, query)
+        query_entities = await asyncio.to_thread(_extract_entities_if_available, query)
         entity_boosts: dict[str, float] = {}
         if query_entities:
             entity_boosts = await self._compute_entity_boosts_async(query_entities, filters)
