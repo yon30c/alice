@@ -403,7 +403,8 @@ class NextcloudService:
             if not include_completed:
                 results = [
                     task for task in results
-                    if task["status"] != "COMPLETED" and task["percent_complete"] < 100
+                    if task["status"] not in {"COMPLETED", "CANCELLED"}
+                    and task["percent_complete"] < 100
                 ]
             return {"status": "success", "count": len(results), "tasks": results}
         finally:
@@ -475,6 +476,29 @@ class NextcloudService:
                 component["priority"] = priority
             task.save()
             return {"status": "updated", "task": self._task_data(task)}
+        finally:
+            client.close()
+
+    def cancel_task(self, calendar_name: str, uid: str) -> dict[str, Any]:
+        """Mark exactly one VTODO task as cancelled without deleting its record."""
+        self._check_access(write=True)
+        if not uid.strip() or len(uid) > 500:
+            raise NextcloudError("Provide the exact task UID.")
+        client = self._client()
+        try:
+            calendar = self._find_calendar(client, calendar_name)
+            matches = [
+                task for task in calendar.search(todo=True, include_completed=True)
+                if _component_text(task.component, "uid") == uid
+            ]
+            if len(matches) != 1:
+                raise NextcloudError("The task UID did not identify exactly one task.")
+            task = matches[0]
+            if _component_text(task.component, "status") == "CANCELLED":
+                return {"status": "already_cancelled", "task": self._task_data(task)}
+            task.component["status"] = "CANCELLED"
+            task.save()
+            return {"status": "cancelled", "task": self._task_data(task)}
         finally:
             client.close()
 
@@ -662,6 +686,12 @@ def register_nextcloud_tools(
             priority,
             default_calendar=True,
         )
+
+    @agent.tool_plain
+    @track_tool
+    async def cancel_nextcloud_task(uid: str) -> dict[str, Any]:
+        """Cancel one task by exact UID, preserving it with STATUS:CANCELLED."""
+        return await invoke("cancel_task", uid, default_calendar=True)
 
     @agent.tool_plain
     @track_tool
