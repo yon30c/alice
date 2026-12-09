@@ -14,8 +14,8 @@ from alice.telegram import (
 class TelegramConfigurationTests(unittest.TestCase):
     def test_parse_allowlist(self) -> None:
         self.assertEqual(
-            parse_allowed_user_ids("839035037, 123456789"),
-            frozenset({839035037, 123456789}),
+            parse_allowed_user_ids("123456789, 123456789"),
+            frozenset({123456789, 123456789}),
         )
 
     def test_empty_allowlist_is_disabled(self) -> None:
@@ -26,18 +26,18 @@ class TelegramConfigurationTests(unittest.TestCase):
             parse_allowed_user_ids("Yon30c")
 
     def test_private_chat_requires_allowlisted_sender_and_matching_chat(self) -> None:
-        allowed = frozenset({839035037})
+        allowed = frozenset({123456789})
         self.assertTrue(
-            is_authorized_private_message(839035037, 839035037, "private", allowed)
+            is_authorized_private_message(123456789, 123456789, "private", allowed)
         )
         self.assertFalse(
-            is_authorized_private_message(839035038, 839035038, "private", allowed)
+            is_authorized_private_message(123456790, 123456790, "private", allowed)
         )
         self.assertFalse(
-            is_authorized_private_message(839035037, -100123, "group", allowed)
+            is_authorized_private_message(123456789, -100123, "group", allowed)
         )
         self.assertFalse(
-            is_authorized_private_message(839035037, 839035038, "private", allowed)
+            is_authorized_private_message(123456789, 123456790, "private", allowed)
         )
 
     def test_non_positive_allowlist_is_rejected(self) -> None:
