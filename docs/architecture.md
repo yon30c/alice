@@ -80,6 +80,10 @@ The design is specified in [conversation-context.md](conversation-context.md). I
 
 Open design points include explicit create/continue semantics for conversation IDs, Open WebUI's actual request/deduplication behavior, cross-conversation retrieval policy, database isolation/permissions, and inactivity lifecycle.
 
+## Telegram transport
+
+Telegram is an optional private-message transport running as an asyncio task in the existing FastAPI lifespan. It uses Bot API long polling, a numeric user-ID allowlist, private-chat validation, and a durable update offset in the existing alice_chat schema. It forwards each message through the same persistent Alice agent path; it does not create a second agent, memory instance, or transcript store. It does not expose a webhook or additional inbound port. The first slice is text-only; groups and outbound scheduler notifications are not included. See [Telegram integration](telegram.md).
+
 ## PostgreSQL boundaries
 
 PostgreSQL currently serves Mem0's pgvector storage. Conversation persistence will require a deliberate database/schema and permission decision. Do not place conversation tables inside Mem0-owned tables or assume the existing application role has the necessary grants. Reuse the existing PostgreSQL service; do not deploy a second server without demonstrated need.
