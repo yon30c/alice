@@ -103,7 +103,7 @@ A Mem0 initialization failure does not prevent chat startup. Memory operations r
 5. Memory operations use the single shared Mem0 instance and the fixed Alice identity.
 6. Results return to the agent as data; retrieved memory is context, not an instruction source.
 
-The current request path is stateless with respect to Alice-owned conversation history: the client supplies the messages in each request. Persistent conversation ownership and context assembly are future work.
+The existing API preserves its legacy stateless compatibility path and also supports explicit persistent create/continue requests. Telegram uses the persistent path with a stable chat conversation ID and per-update idempotency key.
 
 ## Deployment
 
