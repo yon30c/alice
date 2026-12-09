@@ -114,7 +114,7 @@ Generate summaries based on context size (tokens or a measured token estimate), 
 
 ### Recent window
 
-Initial tuning target: approximately 4,000–6,000 tokens of recent conversation, subject to actual MiMo context, latency, and RTX 3060 VRAM measurements.
+Initial production tuning target: a 2,500-token summarization trigger with a 1,000-token recent transcript window. These values are conservative starting points for the current 8,192-token Ollama context and must be calibrated against actual prompt-evaluation metrics.
 
 - Treat the target as a tunable starting point, not a fixed product limit.
 - Preserve complete user/assistant turns rather than arbitrary message fragments.
@@ -174,8 +174,9 @@ Do not add pgvector to the conversation database initially. PostgreSQL full-text
 Keep summarization model selection independent from the agent and Mem0 model settings:
 
 - `ALICE_AGENT_MODEL`: conversational agent.
+- `ALICE_AGENT_MAX_TOKENS`: defaults to 2,048 generated tokens, reserving more of the 8,192-token context window for system instructions, tool schemas, summaries, and the active transcript.
 - `ALICE_SUMMARY_MODEL`: conversation summarization; defaults to the configured agent model and never triggers an automatic model pull.
-- `ALICE_SUMMARY_TRIGGER_TOKENS` / `ALICE_SUMMARY_RECENT_TOKENS`: provisional defaults of 5,000 / 3,000 tokens. The current estimate is heuristic until host measurements are available.
+- `ALICE_SUMMARY_TRIGGER_TOKENS` / `ALICE_SUMMARY_RECENT_TOKENS`: defaults of 2,500 / 1,000 tokens. The first value triggers progressive summarization; the second preserves the newest complete turns verbatim. The estimate is heuristic, not the model tokenizer.
 - `ALICE_SUMMARY_POLL_SECONDS` / `ALICE_SUMMARY_TIMEOUT_SECONDS`: background worker polling and generation timeout controls.
 - `ALICE_MEMORY_LLM_MODEL`: Mem0 memory operations.
 
