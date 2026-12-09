@@ -35,7 +35,7 @@ class TelegramMessageSplittingTests(unittest.TestCase):
         chunks = split_telegram_message(original, limit=32)
 
         self.assertTrue(all(len(chunk) <= 32 for chunk in chunks))
-        self.assertEqual(" ".join(chunks), original)
+        self.assertEqual("".join(chunks), original)
 
     def test_long_unbroken_text_is_split(self) -> None:
         original = "x" * 75
