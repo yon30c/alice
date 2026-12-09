@@ -904,6 +904,10 @@ async def _persistent_completion(
                 detail="Local model request timed out.",
             ) from error
         except Exception as error:
+            logger.exception(
+                "Alice persistent chat completion failed (%s).",
+                type(error).__name__,
+            )
             await store.fail_turn(claim, error_code="model_or_storage_error")
             if isinstance(error, ConversationStoreError):
                 raise _persistent_error(error) from error
@@ -1073,7 +1077,11 @@ async def create_chat_completion(
             )
         try:
             prompt = await _build_stored_prompt(request.conversation_id)
-        except Exception:
+        except Exception as error:
+            logger.exception(
+                "Alice persistent prompt construction failed (%s).",
+                type(error).__name__,
+            )
             await _require_conversation_store().fail_turn(
                 claim,
                 error_code="context_build_error",
@@ -1183,6 +1191,10 @@ async def create_chat_completion(
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Local model request timed out.") from exc
     except Exception as exc:
+        logger.exception(
+            "Alice non-persistent chat completion failed (%s).",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
             detail="The local model is unavailable or returned an error.",
