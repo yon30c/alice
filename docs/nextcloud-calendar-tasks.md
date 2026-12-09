@@ -15,15 +15,17 @@ Configure these variables in the private Alice environment file:
 - `ALICE_NEXTCLOUD_APP_PASSWORD`: dedicated Nextcloud app password.
 - `ALICE_NEXTCLOUD_READ_ENABLED`: enables read tools.
 - `ALICE_NEXTCLOUD_WRITE_ENABLED`: enables create/update/complete/cancel/delete tools.
+- `ALICE_NEXTCLOUD_DEFAULT_CALENDAR`: default calendar and task list, default `Personal`.
 - `ALICE_TIMEZONE`: IANA timezone, default `America/Santo_Domingo`.
 
 Never commit the app password. Use HTTPS except for loopback or private-network endpoints.
 
 ## Current agent tools
 
+Alice uses the configured `Personal` collection for both events and VTODO tasks. The calendar-discovery tool is not exposed to the agent, and calendar names are not part of the tool schemas. The collection URL is resolved once on the first operation and cached for the lifetime of the service; subsequent operations address that URL directly instead of enumerating calendars again. Set `ALICE_NEXTCLOUD_DEFAULT_CALENDAR` to change the default.
+
 | Tool | Operation |
 |---|---|
-| `list_nextcloud_calendars` | Discover calendars and task lists |
 | `list_calendar_events` | List events within an ISO-8601 time range |
 | `create_calendar_event` | Create an event |
 | `update_calendar_event` | Update one event by exact UID |
@@ -34,7 +36,7 @@ Never commit the app password. Use HTTPS except for loopback or private-network 
 | `cancel_calendar_event` | Mark one event as cancelled (preserves its record) |
 | `delete_nextcloud_task` | Delete one task by exact UID |
 
-Event search is bounded to 366 days. Calendar names are matched exactly (case-insensitively) and mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates accept `YYYY-MM-DD` or ISO-8601 datetime values.
+Event search is bounded to 366 days. Mutations require the exact server-issued UID. Naive event datetimes are interpreted in the configured timezone. Task due dates are optional; when present they accept `YYYY-MM-DD` or ISO-8601 datetime values. Alice must not invent a due date for an undated task.
 
 ## Safety
 
@@ -54,6 +56,7 @@ The existing Nextcloud instance has been used for host-side validation with the 
 - The scheduler's event path was subsequently validated end-to-end: the test event in `alice-test` was ignored while cancelled, then planned after the same UID was restored to `CONFIRMED`. A 10-minute reminder was persisted at 09:50 AST for the 10:00 AST event.
 - Task discovery was verified for a pending VTODO in `Alice Task Test`. Its date-only UI entry is currently exposed by the CalDAV client as a UTC DATE-TIME value (`2026-12-11T04:00:00+00:00`) with no explicit value-type parameters. The raw iCalendar `DUE` property still needs inspection before date-only scheduling semantics can be asserted.
 - No notification delivery has been enabled. No personal calendar or task list was used for these checks.
+- The default `Personal` collection has not yet been validated for VTODO support; verify task read/write behavior on the host before relying on it for personal tasks.
 
 ## Remaining integration stages
 
