@@ -2,14 +2,14 @@
 
 ## Status
 
-**Transactional storage and the persistent API path drafted; progressive summaries, client adaptation, and runtime validation remain pending.**
+**Transactional storage, persistent API, progressive summaries, and transcript retrieval are implemented in the repository.**
 
-`alice/conversations.py` provides the bounded async PostgreSQL pool and transactional turn repository. `alice/main.py` now accepts the explicit persistent request contract on the existing endpoint, builds prompts from Alice's stored transcript, persists completed responses, and replays completed request IDs. Legacy requests without persistent metadata retain the previous stateless path. This implementation has not been run against the target database; the migration remains unapplied.
+`alice/conversations.py` provides the bounded async PostgreSQL pool and transactional turn repository. `alice/main.py` accepts the explicit persistent request contract on the existing endpoint, builds prompts from Alice's stored transcript, persists completed responses, and replays completed request IDs. Legacy requests without persistent metadata retain the previous stateless path. The conversation database and migration have been deployed on Debian; persistent client behavior, Open WebUI adaptation, concurrency, and recovery validation remain pending.
 
 ## Ownership and boundaries
 
 - Alice owns the canonical conversation history. A user interface is a client, not the source of truth.
-- Open WebUI and the planned `alice-desktop` client must use Alice's existing authenticated OpenAI-compatible API: `POST /v1/chat/completions`.
+- Open WebUI and `alice-desktop` use Alice's existing authenticated OpenAI-compatible API: `POST /v1/chat/completions`. Telegram inbound messages use the same persistent agent path internally.
 - Conversation history, summaries, and message metadata are separate from Mem0 personal memory.
 - Mem0 remains responsible for durable personal memories. It is not the canonical transcript store.
 - Original messages are retained; summaries are derived, versioned context artifacts and never replace transcripts.
@@ -17,7 +17,7 @@
 
 ## Persistent conversation API contract
 
-Keep the existing `POST /v1/chat/completions` endpoint. Add explicit fields for persistent mode while preserving legacy stateless requests.
+Keep the existing `POST /v1/chat/completions` endpoint. It supports explicit fields for persistent mode while preserving legacy stateless requests.
 
 ### Request fields
 
@@ -54,7 +54,7 @@ The initial repository layer is in `alice/conversations.py`.
 - The persistent prompt combines the latest summary, every unsummarized complete turn in the bounded active window, and the current pending user message. It refuses to silently skip older transcript rows when the window is truncated or compaction is required.
 - Summary jobs are created after completed turns when the unsummarized transcript exceeds the configured threshold. Jobs summarize only complete older turns and preserve a recent window; successful summaries chain the next bounded batch when needed.
 - The initial token estimate is a conservative UTF-8-byte heuristic, not an exact tokenizer count. It must be calibrated against Ollama prompt-evaluation metrics on the Debian host before tuning the thresholds.
-- PostgreSQL full-text retrieval remains planned and is not implemented yet.
+- PostgreSQL full-text retrieval is implemented through the `search_conversation_history` agent tool. It uses the existing GIN-indexed search vector, `plainto_tsquery` with the `simple` configuration, `ts_rank_cd` ranking, and a recency tie-breaker. Current-conversation searches exclude the active user turn; cross-conversation searches exclude the active conversation.
 
 ### Idempotency and retries
 
