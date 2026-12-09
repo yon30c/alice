@@ -48,8 +48,10 @@ def is_authorized_private_message(
 ) -> bool:
     """Accept only an allowlisted sender in their own private chat."""
     return (
-        type(sender_id) is int
-        and type(chat_id) is int
+        isinstance(sender_id, int)
+        and not isinstance(sender_id, bool)
+        and isinstance(chat_id, int)
+        and not isinstance(chat_id, bool)
         and chat_type == "private"
         and sender_id == chat_id
         and sender_id in allowed_user_ids
