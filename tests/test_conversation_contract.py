@@ -22,6 +22,7 @@ from alice.summaries import (
     DEFAULT_SUMMARY_POLICY,
     SUMMARY_MAX_TOKENS,
     SummaryPolicy,
+    build_summary_compaction_prompt,
     estimate_tokens,
 )
 
@@ -125,6 +126,12 @@ class ProgressiveSummaryTests(unittest.TestCase):
 
     def test_summary_generation_has_a_bounded_output_budget(self) -> None:
         self.assertEqual(SUMMARY_MAX_TOKENS, 700)
+
+    def test_summary_compaction_prompt_preserves_structured_sections(self) -> None:
+        prompt = build_summary_compaction_prompt("Decisión confirmada: usar PostgreSQL.")
+        self.assertIn("1. Objetivos y contexto", prompt)
+        self.assertIn("6. Datos técnicos relevantes", prompt)
+        self.assertIn("700 tokens", prompt)
 
     def test_persistent_prompt_rejects_variable_context_over_budget(self) -> None:
         messages = [

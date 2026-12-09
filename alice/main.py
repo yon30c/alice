@@ -41,13 +41,18 @@ from alice.conversations import (
     ConversationStore,
     ConversationStoreError,
     IdempotencyConflict,
+    SummaryVersion,
     TurnClaim,
     TurnInProgress,
 )
 from alice.summaries import (
+    SUMMARY_CONTEXT_TOKENS,
+    SUMMARY_MAX_TOKENS,
     SUMMARY_RECENT_TOKENS,
+    SUMMARY_TIMEOUT_SECONDS,
     SUMMARY_TRIGGER_TOKENS,
     SummaryPolicy,
+    build_summary_compaction_prompt,
     enqueue_if_needed,
     estimate_tokens,
     summary_worker,
@@ -831,6 +836,80 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
         raise _persistent_error(error) from error
 
 
+async def _compact_stored_summary(
+    store: ConversationStore,
+    summary: SummaryVersion,
+) -> SummaryVersion:
+    """Compact an oversized legacy summary and append an immutable replacement version."""
+    try:
+        prompt = build_summary_compaction_prompt(summary.content)
+        client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
+        response = await asyncio.wait_for(
+            client.generate(
+                model=SUMMARY_MODEL,
+                prompt=prompt,
+                options={
+                    "temperature": 0,
+                    "num_ctx": SUMMARY_CONTEXT_TOKENS,
+                    "num_predict": SUMMARY_MAX_TOKENS,
+                },
+            ),
+            timeout=SUMMARY_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Alice's saved summary is being compacted; retry this turn shortly.",
+        ) from error
+    except Exception as error:
+        logger.warning(
+            "Alice could not prepare summary compaction (%s).",
+            type(error).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Alice could not compact the saved conversation summary; retry shortly.",
+        ) from error
+
+    content = (
+        response.get("response", "")
+        if isinstance(response, dict)
+        else getattr(response, "response", "")
+    )
+    required_sections = (
+        "1. Objetivos y contexto",
+        "2. Decisiones confirmadas y restricciones",
+        "3. Estado actual",
+        "4. Problemas y soluciones verificadas",
+        "5. Pendientes y próximos pasos",
+        "6. Datos técnicos relevantes",
+    )
+    if not isinstance(content, str) or not content.strip() or any(
+        section not in content for section in required_sections
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Alice could not produce a valid compacted summary; retry shortly.",
+        )
+
+    try:
+        version = await store.compact_summary_version(summary, content.strip())
+    except ConversationStoreError as error:
+        latest = await store.latest_summary(summary.conversation_id)
+        if latest is not None and estimate_tokens(latest.content) <= SUMMARY_MAX_TOKENS:
+            return latest
+        raise HTTPException(
+            status_code=503,
+            detail="The saved summary changed during compaction; retry this turn shortly.",
+        ) from error
+
+    return SummaryVersion(
+        version=version,
+        covers_through_sequence=summary.covers_through_sequence,
+        content=content.strip(),
+    )
+
+
 async def _build_stored_prompt(conversation_id: UUID) -> str:
     store = _require_conversation_store()
     summary = await store.latest_summary(conversation_id)
@@ -850,6 +929,9 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             status_code=503,
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
+
+    if summary is not None and estimate_tokens(summary.content) > SUMMARY_MAX_TOKENS:
+        summary = await _compact_stored_summary(store, summary)
 
     summary_content = summary.content if summary else None
     prompt = _persistent_prompt(

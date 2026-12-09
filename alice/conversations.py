@@ -1217,6 +1217,69 @@ class ConversationStore:
                     raise TurnLeaseLost("The summary lease changed during completion.")
                 return new_version
 
+    async def compact_summary_version(
+        self,
+        summary: SummaryVersion,
+        content: str,
+    ) -> int:
+        """Append a compacted version without changing transcript coverage."""
+        if not content.strip():
+            raise ValueError("Compacted summary content must not be empty.")
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                conversation_cursor = await connection.execute(
+                    """
+                    SELECT id
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (summary.conversation_id,),
+                )
+                if await conversation_cursor.fetchone() is None:
+                    raise ConversationNotFound(str(summary.conversation_id))
+
+                latest_cursor = await connection.execute(
+                    """
+                    SELECT version, covers_through_sequence
+                    FROM alice_chat.conversation_summaries
+                    WHERE conversation_id = %s
+                    ORDER BY version DESC
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
+                    (summary.conversation_id,),
+                )
+                latest = await latest_cursor.fetchone()
+                if (
+                    latest is None
+                    or int(latest["version"]) != summary.version
+                    or int(latest["covers_through_sequence"])
+                    != summary.covers_through_sequence
+                ):
+                    raise ConversationStoreError(
+                        "Summary changed while its compacted version was being generated."
+                    )
+
+                new_version = summary.version + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.conversation_summaries (
+                        conversation_id, version, covers_through_sequence,
+                        previous_version, content
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        summary.conversation_id,
+                        new_version,
+                        summary.covers_through_sequence,
+                        summary.version,
+                        content.strip(),
+                    ),
+                )
+                return new_version
+
     async def fail_summary_job(self, claim: SummaryJobClaim, *, error_code: str) -> None:
         """Release a failed summary attempt for a later retry; preserve old versions."""
         safe_error_code = error_code[:64] or "summary_error"
