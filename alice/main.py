@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "gemma4:e2b-it-q4_K_M")
+AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "mimo-v2.6:latest")
 SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", AGENT_MODEL)
 MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "mimo-v2.6:latest")
 EMBEDDING_MODEL = os.getenv("ALICE_EMBEDDING_MODEL", "embeddinggemma-2:740m-q8_0")
@@ -76,8 +76,34 @@ MEMORY_HISTORY_PATH = Path(
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
+AGENT_CONTEXT_TOKENS = int(
+    os.getenv("ALICE_AGENT_CONTEXT_TOKENS", os.getenv("OLLAMA_CONTEXT_LENGTH", "8192"))
+)
+AGENT_FIXED_PROMPT_RESERVE_TOKENS = int(
+    os.getenv("ALICE_AGENT_FIXED_PROMPT_RESERVE_TOKENS", "4096")
+)
+AGENT_CONTEXT_SAFETY_TOKENS = int(
+    os.getenv("ALICE_AGENT_CONTEXT_SAFETY_TOKENS", "512")
+)
+AGENT_PROMPT_BUDGET_TOKENS = (
+    AGENT_CONTEXT_TOKENS
+    - AGENT_MAX_TOKENS
+    - AGENT_FIXED_PROMPT_RESERVE_TOKENS
+    - AGENT_CONTEXT_SAFETY_TOKENS
+)
+OUTPUT_TOKEN_LIMIT_MESSAGE = (
+    "No pude completar esta respuesta porque el modelo alcanzó su límite de contexto "
+    "o generación. He guardado este aviso en la conversación; puedes intentarlo de "
+    "nuevo con una petición más breve."
+)
 if AGENT_MAX_TOKENS < 1024:
     raise RuntimeError("ALICE_AGENT_MAX_TOKENS must be at least 1024.")
+if AGENT_CONTEXT_TOKENS < 2048 or AGENT_PROMPT_BUDGET_TOKENS < 256:
+    raise RuntimeError(
+        "The configured agent context leaves less than 256 tokens for the request prompt; "
+        "adjust ALICE_AGENT_CONTEXT_TOKENS, ALICE_AGENT_MAX_TOKENS, or the reserved budgets."
+    )
+
 
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
@@ -672,7 +698,7 @@ class ChatCompletionRequest(BaseModel):
 
 
 def build_prompt(request: ChatCompletionRequest) -> str:
-    """Validate the conversation shape and return the bounded plain-text prompt."""
+    """Validate the conversation shape and enforce the reserved prompt budget."""
     if request.model != APP_MODEL_ID:
         raise HTTPException(status_code=404, detail="Unknown Alice model.")
     if request.messages[-1].role != "user":
@@ -684,8 +710,11 @@ def build_prompt(request: ChatCompletionRequest) -> str:
     prompt = "\n".join(
         f"{message.role}: {message.content}" for message in request.messages
     )
-    if len(prompt) > 12000:
-        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+        raise HTTPException(
+            status_code=413,
+            detail="Conversation context exceeds Alice's reserved prompt budget.",
+        )
     return prompt
 
 
@@ -707,8 +736,9 @@ def _persistent_prompt(
     messages: list[Any],
     *,
     summary_content: str | None = None,
+    max_tokens: int | None = AGENT_PROMPT_BUDGET_TOKENS,
 ) -> str:
-    """Build context without dropping any unsummarized transcript messages."""
+    """Build the variable prompt and enforce its share of the full context budget."""
     sections: list[str] = []
     if summary_content:
         sections.append(
@@ -725,9 +755,7 @@ def _persistent_prompt(
                 status_code=503,
                 detail="Alice found an incomplete transcript range; retry this turn shortly.",
             )
-        transcript.append(
-            f"user: {user.content}\nassistant: {assistant.content}"
-        )
+        transcript.append(f"user: {user.content}\nassistant: {assistant.content}")
         index += 2
 
     if index < len(messages):
@@ -745,8 +773,11 @@ def _persistent_prompt(
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
 
     prompt = "\n\n".join(sections)
-    if len(prompt) > 48000:
-        raise HTTPException(status_code=413, detail="Conversation context is too large.")
+    if max_tokens is not None and estimate_tokens(prompt) > max_tokens:
+        raise HTTPException(
+            status_code=413,
+            detail="Conversation context exceeds Alice's reserved prompt budget.",
+        )
     return prompt
 
 
@@ -820,32 +851,66 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
 
+    summary_content = summary.content if summary else None
+    prompt = _persistent_prompt(
+        messages,
+        summary_content=summary_content,
+        max_tokens=None,
+    )
+    if estimate_tokens(prompt) <= AGENT_PROMPT_BUDGET_TOKENS:
+        return prompt
+
+    summary_tokens = estimate_tokens(summary_content or "")
     current_user_tokens = (
         estimate_tokens(messages[-1].content)
         if messages and messages[-1].role == "user"
         else 0
     )
-    effective_trigger = max(256, SUMMARY_TRIGGER_TOKENS - current_user_tokens)
-    effective_recent = max(128, min(SUMMARY_RECENT_TOKENS, effective_trigger - 1))
-    full_transcript = "\n".join(
-        f"{message.role}: {message.content}" for message in messages
+    available_history_tokens = (
+        AGENT_PROMPT_BUDGET_TOKENS
+        - summary_tokens
+        - current_user_tokens
+        - 32
     )
-    if estimate_tokens(full_transcript) > SUMMARY_TRIGGER_TOKENS:
-        await enqueue_if_needed(
-            store,
-            conversation_id,
-            policy=SummaryPolicy(
-                trigger_tokens=effective_trigger,
-                recent_tokens=effective_recent,
+    if available_history_tokens < 256:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                "The current message and saved summary exceed Alice's active context budget. "
+                "Shorten the current message or compact the conversation summary."
             ),
         )
+
+    trigger_tokens = max(
+        256,
+        min(SUMMARY_TRIGGER_TOKENS, available_history_tokens),
+    )
+    recent_tokens = max(
+        128,
+        min(SUMMARY_RECENT_TOKENS, trigger_tokens // 2),
+    )
+    if recent_tokens >= trigger_tokens:
+        recent_tokens = trigger_tokens - 1
+
+    queued = await enqueue_if_needed(
+        store,
+        conversation_id,
+        policy=SummaryPolicy(
+            trigger_tokens=trigger_tokens,
+            recent_tokens=recent_tokens,
+        ),
+    )
+    if queued:
         raise HTTPException(
             status_code=503,
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
-    return _persistent_prompt(
-        messages,
-        summary_content=summary.content if summary else None,
+    raise HTTPException(
+        status_code=413,
+        detail=(
+            "The current conversation exceeds Alice's active context budget and has no "
+            "complete older turns available for compaction."
+        ),
     )
 
 
@@ -983,11 +1048,7 @@ async def _persistent_completion(
                 "Alice model reached its output/context limit before producing a usable answer (%s).",
                 type(error).__name__,
             )
-            content = (
-                "No pude completar esta respuesta porque el modelo alcanzó su límite de "
-                "generación. He guardado este aviso en la conversación; puedes intentarlo "
-                "de nuevo con una petición más breve."
-            )
+            content = OUTPUT_TOKEN_LIMIT_MESSAGE
             try:
                 await store.complete_turn(claim, content)
                 await _enqueue_summary_if_needed(claim.conversation_id)
@@ -1067,6 +1128,39 @@ async def _persistent_completion(
                 store.fail_turn(claim, error_code="client_disconnected")
             )
             raise
+        except OutputTokenLimitExceeded as error:
+            logger.warning(
+                "Alice streaming model reached its output/context limit (%s).",
+                type(error).__name__,
+            )
+            content = OUTPUT_TOKEN_LIMIT_MESSAGE
+            try:
+                await store.complete_turn(claim, content)
+                await _enqueue_summary_if_needed(claim.conversation_id)
+            except Exception:
+                await store.fail_turn(
+                    claim,
+                    error_code="output_token_limit_storage_error",
+                )
+                yield encode_sse({
+                    "error": {
+                        "message": "Alice could not store the model-limit response.",
+                        "type": "server_error",
+                        "code": "storage_error",
+                    }
+                })
+                yield encode_sse("[DONE]")
+                return
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+            })
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            })
+            yield encode_sse("[DONE]")
+            return
         except TimeoutError:
             await store.fail_turn(claim, error_code="timeout")
             yield encode_sse({
@@ -1259,6 +1353,31 @@ async def create_chat_completion(
                         ],
                     }
                 )
+            except OutputTokenLimitExceeded as error:
+                logger.warning(
+                    "Alice stateless streaming model reached its output/context limit (%s).",
+                    type(error).__name__,
+                )
+                yield encode_sse(
+                    {
+                        **base_chunk,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": OUTPUT_TOKEN_LIMIT_MESSAGE},
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                )
+                yield encode_sse(
+                    {
+                        **base_chunk,
+                        "choices": [
+                            {"index": 0, "delta": {}, "finish_reason": "stop"}
+                        ],
+                    }
+                )
             except TimeoutError:
                 yield encode_sse(
                     {
@@ -1297,6 +1416,16 @@ async def create_chat_completion(
         )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Local model request timed out.") from exc
+    except OutputTokenLimitExceeded as exc:
+        logger.warning(
+            "Alice stateless model reached its output/context limit (%s).",
+            type(exc).__name__,
+        )
+        return _completion_response(
+            completion_id=completion_id,
+            created=created,
+            content=OUTPUT_TOKEN_LIMIT_MESSAGE,
+        )
     except Exception as exc:
         logger.exception(
             "Alice non-persistent chat completion failed (%s).",

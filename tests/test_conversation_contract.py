@@ -9,8 +9,21 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from alice.conversations import normalize_search_query, payload_fingerprint
-from alice.main import APP_MODEL_ID, ChatCompletionRequest, _persistent_prompt
-from alice.summaries import DEFAULT_SUMMARY_POLICY, SummaryPolicy, estimate_tokens
+from fastapi import HTTPException
+
+from alice.main import (
+    AGENT_PROMPT_BUDGET_TOKENS,
+    APP_MODEL_ID,
+    ChatCompletionRequest,
+    _persistent_prompt,
+    build_prompt,
+)
+from alice.summaries import (
+    DEFAULT_SUMMARY_POLICY,
+    SUMMARY_MAX_TOKENS,
+    SummaryPolicy,
+    estimate_tokens,
+)
 
 
 class PersistentChatContractTests(unittest.TestCase):
@@ -109,6 +122,32 @@ class ProgressiveSummaryTests(unittest.TestCase):
         self.assertEqual(estimate_tokens(""), 0)
         self.assertEqual(estimate_tokens("Alice"), 2)
         self.assertEqual(estimate_tokens("Alice"), estimate_tokens("Alice"))
+
+    def test_summary_generation_has_a_bounded_output_budget(self) -> None:
+        self.assertEqual(SUMMARY_MAX_TOKENS, 700)
+
+    def test_persistent_prompt_rejects_variable_context_over_budget(self) -> None:
+        messages = [
+            SimpleNamespace(
+                sequence=1,
+                role="user",
+                content="x" * (AGENT_PROMPT_BUDGET_TOKENS * 4),
+            )
+        ]
+        with self.assertRaises(HTTPException) as raised:
+            _persistent_prompt(messages)
+        self.assertEqual(raised.exception.status_code, 413)
+
+    def test_stateless_prompt_rejects_variable_context_over_budget(self) -> None:
+        request = ChatCompletionRequest(
+            messages=[
+                {"role": "user" if index == 19 else "assistant", "content": "x" * 4000}
+                for index in range(20)
+            ]
+        )
+        with self.assertRaises(HTTPException) as raised:
+            build_prompt(request)
+        self.assertEqual(raised.exception.status_code, 413)
 
     def test_prompt_keeps_summary_complete_turns_and_current_user_message(self) -> None:
         messages = [

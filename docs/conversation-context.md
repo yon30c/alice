@@ -54,6 +54,8 @@ The initial repository layer is in `alice/conversations.py`.
 - The persistent prompt combines the latest summary, every unsummarized complete turn in the bounded active window, and the current pending user message. It refuses to silently skip older transcript rows when the window is truncated or compaction is required.
 - Summary jobs are created after completed turns when the unsummarized transcript exceeds the configured threshold. Jobs summarize only complete older turns and preserve a recent window; successful summaries chain the next bounded batch when needed.
 - The initial token estimate is a conservative UTF-8-byte heuristic, not an exact tokenizer count. It must be calibrated against Ollama prompt-evaluation metrics on the Debian host before tuning the thresholds.
+- The agent context assembler enforces a variable-prompt budget after reserving capacity for the fixed system instructions, registered tool schemas, generated output, and a safety margin. This is a conservative reservation, not an exact count of PydanticAI's final serialized request.
+- Persistent and stateless prompts use the same variable-prompt limit. Persistent conversations first enqueue compaction of complete older turns; they never silently truncate transcript content. If only an oversized current message or an oversized existing summary remains, the request fails explicitly rather than discarding history.
 - PostgreSQL full-text retrieval is implemented through the `search_conversation_history` agent tool. It uses the existing GIN-indexed search vector, `plainto_tsquery` with the `simple` configuration, `ts_rank_cd` ranking, and a recency tie-breaker. Current-conversation searches exclude the active user turn; cross-conversation searches exclude the active conversation.
 
 ### Idempotency and retries
@@ -114,7 +116,7 @@ Generate summaries based on context size (tokens or a measured token estimate), 
 
 ### Recent window
 
-Initial production tuning target: a 2,500-token summarization trigger with a 1,000-token recent transcript window. These values are conservative starting points for the current 8,192-token Ollama context and must be calibrated against actual prompt-evaluation metrics.
+Initial progressive-summary policy: a 2,500-token trigger with a 1,000-token recent transcript window. These are queue defaults, not a guarantee that the whole active prompt fits. Before each inference, Alice measures the summary plus transcript against the smaller variable-prompt budget; when needed, it queues compaction using a dynamically reduced recent window. The canonical transcript remains untouched.
 
 - Treat the target as a tunable starting point, not a fixed product limit.
 - Preserve complete user/assistant turns rather than arbitrary message fragments.
@@ -173,12 +175,19 @@ Do not add pgvector to the conversation database initially. PostgreSQL full-text
 
 Keep summarization model selection independent from the agent and Mem0 model settings:
 
-- `ALICE_AGENT_MODEL`: conversational agent.
-- `ALICE_AGENT_MAX_TOKENS`: defaults to 2,048 generated tokens, reserving more of the 8,192-token context window for system instructions, tool schemas, summaries, and the active transcript.
-- `ALICE_SUMMARY_MODEL`: conversation summarization; defaults to the configured agent model and never triggers an automatic model pull.
-- `ALICE_SUMMARY_TRIGGER_TOKENS` / `ALICE_SUMMARY_RECENT_TOKENS`: defaults of 2,500 / 1,000 tokens. The first value triggers progressive summarization; the second preserves the newest complete turns verbatim. The estimate is heuristic, not the model tokenizer.
-- `ALICE_SUMMARY_POLL_SECONDS` / `ALICE_SUMMARY_TIMEOUT_SECONDS`: background worker polling and generation timeout controls.
-- `ALICE_MEMORY_LLM_MODEL`: Mem0 memory operations.
+- ALICE_AGENT_MODEL defaults to mimo-v2.6:latest; it remains configurable so the local conversational model can be changed without code changes.
+- ALICE_AGENT_MAX_TOKENS defaults to 2,048 generated tokens.
+- ALICE_AGENT_CONTEXT_TOKENS defaults to OLLAMA_CONTEXT_LENGTH, or 8,192 when unset. Keep this synchronized with the actual Ollama context configured by the service.
+- ALICE_AGENT_FIXED_PROMPT_RESERVE_TOKENS defaults to 4,096 for system instructions and registered tool schemas.
+- ALICE_AGENT_CONTEXT_SAFETY_TOKENS defaults to 512 for estimation and serialization overhead.
+- Alice calculates the variable prompt budget as context minus generated-token allowance, fixed-prompt reserve, and safety margin. With the defaults above, the variable prompt budget is 1,536 tokens. Adjust the reserve only after comparing against Ollama prompt-evaluation metrics; the estimate is deliberately conservative and does not inspect PydanticAI's final tool-schema serialization.
+- ALICE_SUMMARY_MODEL: conversation summarization; defaults to the configured agent model and never triggers an automatic model pull.
+- ALICE_SUMMARY_CONTEXT_TOKENS defaults to OLLAMA_CONTEXT_LENGTH or 8,192; it sets the Ollama context used by summary generation.
+- ALICE_SUMMARY_MAX_TOKENS defaults to 700 generated tokens per cumulative summary version.
+- ALICE_SUMMARY_MAX_INPUT_TOKENS defaults to 6,500 estimated input tokens; summary jobs exceeding this budget fail safely and retain the previous valid summary.
+- ALICE_SUMMARY_TRIGGER_TOKENS / ALICE_SUMMARY_RECENT_TOKENS default to 2,500 / 1,000 tokens. The first value triggers progressive summarization; the second is the default recent-window target. The active prompt budget can force earlier compaction with a smaller window.
+- ALICE_SUMMARY_POLL_SECONDS / ALICE_SUMMARY_TIMEOUT_SECONDS control background worker polling and generation timeouts.
+- ALICE_MEMORY_LLM_MODEL controls Mem0 memory operations.
 
 Initially, the summary model may reuse the configured local Ollama model. Do not download or replace models as part of this design. Measure prompt caching, KV-cache reuse, VRAM residency, latency, and interaction with voice workloads before making GPU-residency claims or setting a fixed VRAM budget.
 
