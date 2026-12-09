@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from alice.conversations import normalize_search_query, payload_fingerprint
 from alice.main import APP_MODEL_ID, ChatCompletionRequest, _persistent_prompt
-from alice.summaries import SummaryPolicy, estimate_tokens
+from alice.summaries import DEFAULT_SUMMARY_POLICY, SummaryPolicy, estimate_tokens
 
 
 class PersistentChatContractTests(unittest.TestCase):
@@ -97,6 +97,10 @@ class TranscriptSearchInputTests(unittest.TestCase):
 
 
 class ProgressiveSummaryTests(unittest.TestCase):
+    def test_default_context_budget_uses_compact_recent_window(self) -> None:
+        self.assertEqual(DEFAULT_SUMMARY_POLICY.trigger_tokens, 2500)
+        self.assertEqual(DEFAULT_SUMMARY_POLICY.recent_tokens, 1000)
+
     def test_summary_policy_requires_recent_window_below_trigger(self) -> None:
         with self.assertRaises(ValueError):
             SummaryPolicy(trigger_tokens=5000, recent_tokens=5000)
