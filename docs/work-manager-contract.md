@@ -821,3 +821,26 @@ No se añade un campo de estado redundante a la tabla del trabajo. Esta reutiliz
 La migración deberá adaptar la restricción actual que exige lease para `processing` y ausencia de lease para estados no activos, de modo que `waiting` también exija ausencia de lease. Los detalles de restricciones e índices SQL se definirán en el diseño de migración.
 
 Este es el modelo inicial deliberadamente pequeño. No se añaden estados intermedios, subestados ni mecanismos avanzados de recuperación salvo que una necesidad real lo justifique.
+
+## 34. Persistencia mínima del estado de trabajo
+
+Se aprueba añadir una única tabla `conversation_work`, relacionada 1:1 con `conversation_requests`, para conservar el estado mínimo que Alice necesita entre generaciones.
+
+La tabla contendrá conceptualmente:
+
+- `conversation_id` y `request_id`: identidad y relación con la solicitud original.
+- `objective`: objetivo original del trabajo.
+- `work_state` (`JSONB`): restricciones relevantes, progreso confirmado, resultados obtenidos y siguiente paso pendiente.
+- `updated_at`: momento de la última actualización.
+
+Se prefiere un único campo `JSONB` para el estado evolutivo del trabajo, evitando añadir columnas y migraciones por cada pequeño ajuste de progreso. Su estructura inicial se mantendrá pequeña y explícita; no se almacenarán transcripciones duplicadas ni razonamientos internos extensos.
+
+La relación de aclaraciones se representará mediante una referencia opcional `resumes_request_id` en `conversation_requests`, que apunta a la solicitud original cuyo trabajo se reanuda. La referencia deberá respetar la misma conversación y las reglas de validación del estado `waiting`.
+
+Los nombres y tipos SQL definitivos, claves foráneas, restricciones e índices se concretarán al revisar el esquema completo de migraciones antes de implementar.
+
+### Criterio para comenzar el desarrollo
+
+El desarrollo comenzará cuando estén cerradas las decisiones mínimas necesarias para implementar el flujo de extremo a extremo. No se ampliará el diseño por anticipar necesidades futuras. Una vez cubierto el alcance inicial acordado, se pasará a implementación y las mejoras adicionales se incorporarán cuando el uso real de Alice las justifique.
+
+Hasta ese momento, no se modificará código ni se ejecutarán migraciones, pruebas o despliegues.
