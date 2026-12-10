@@ -864,3 +864,17 @@ Una salida truncada o una generación que alcance un límite sin producir un res
 
 Las solicitudes normales conservan el flujo actual y no pasan por Work Manager innecesariamente. Se mantienen los valores actuales de configuración como punto de partida, sin introducir nuevos mecanismos de límites globales.
 
+## 36. Entrega de avances según la interfaz
+
+Se aprueba mantener una única persistencia canónica de mensajes y adaptar la entrega a cada interfaz, sin crear un sistema paralelo de notificaciones.
+
+- Alice Desktop muestra los mensajes `assistant_progress` y `assistant_final` desde el historial canónico paginado existente.
+- Telegram no recibe avances intermedios ni notificaciones espontáneas del progreso; recibe únicamente el resultado final.
+- Los avances y el resultado final se guardan en PostgreSQL antes de intentar mostrarlos o entregarlos.
+- Telegram puede consultar el estado de un trabajo existente, incluso si fue iniciado desde Desktop. La consulta debe identificar y reutilizar el mismo trabajo, sin duplicarlo.
+- No se añade en esta versión una cola de entrega, sincronización en tiempo real ni un mecanismo sofisticado de reintentos. Se reutilizan la consulta del historial y el estado persistido existentes.
+
+### Principio de simplicidad
+
+Cuando una decisión de diseño pueda aumentar innecesariamente la complejidad o alejarse del objetivo inicial, debe señalarse antes de adoptarla. Se priorizará siempre la solución más sencilla que permita completar el flujo funcional. Los refinamientos, automatizaciones y mecanismos avanzados se añadirán después, cuando una limitación real lo justifique.
+
