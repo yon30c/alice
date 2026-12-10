@@ -1184,14 +1184,14 @@ class ConversationStore:
 
                 boundary_cursor = await connection.execute(
                     """
-                    SELECT role
+                    SELECT role, message_type
                     FROM alice_chat.messages
                     WHERE conversation_id = %s AND sequence = %s
                     """,
                     (conversation_id, through_sequence),
                 )
                 boundary = await boundary_cursor.fetchone()
-                if boundary is None or boundary["role"] != "assistant":
+                if boundary is None or boundary["message_type"] != "assistant_final":
                     raise ConversationStoreError(
                         "A summary range must end at a persisted assistant message."
                     )
@@ -1372,12 +1372,23 @@ class ConversationStore:
                     FROM alice_chat.messages
                     WHERE conversation_id = %s
                       AND sequence BETWEEN %s AND %s
+                      AND message_type <> 'assistant_progress'
                     ORDER BY sequence ASC
                     """,
                     (conversation_id, job["from_sequence"], job["through_sequence"]),
                 )
                 rows = await messages_cursor.fetchall()
-                expected_count = int(job["through_sequence"]) - int(job["from_sequence"]) + 1
+                expected_cursor = await connection.execute(
+                    """
+                    SELECT count(*) AS message_count
+                    FROM alice_chat.messages
+                    WHERE conversation_id = %s
+                      AND sequence BETWEEN %s AND %s
+                      AND message_type <> 'assistant_progress'
+                    """,
+                    (conversation_id, job["from_sequence"], job["through_sequence"]),
+                )
+                expected_count = int((await expected_cursor.fetchone())["message_count"])
                 if (
                     len(rows) != expected_count
                     or not rows
