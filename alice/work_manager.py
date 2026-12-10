@@ -14,7 +14,7 @@ class WorkGenerationResult(BaseModel):
 
     decision: Literal["continue", "ask_user", "complete", "fail"]
     progress: str | None = Field(default=None, max_length=2000)
-    result: str | None = Field(default=None, max_length=8000)
+    result: str | None = Field(default=None, max_length=2000)
     next_step: str | None = Field(default=None, max_length=2000)
     question: str | None = Field(default=None, max_length=2000)
     final_answer: str | None = Field(default=None, max_length=12000)
