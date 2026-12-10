@@ -1348,6 +1348,33 @@ async def _run_work_manager(
     decision = initial
 
     while True:
+        if decision.decision == "continue":
+            previous_work = await store.get_work(
+                claim.conversation_id,
+                claim.request_id,
+            )
+            previous_state = (
+                previous_work["work_state"]
+                if previous_work is not None
+                and isinstance(previous_work["work_state"], dict)
+                else {}
+            )
+            if (
+                decision.next_step == previous_state.get("next_step")
+                and not decision.progress
+                and not decision.result
+            ):
+                failure_message = (
+                    "Detuve el trabajo porque la última generación no produjo "
+                    "progreso ni un resultado nuevo. Puedes pedirme que lo reorganice."
+                )
+                await store.fail_work(
+                    claim,
+                    error_code="work_no_progress",
+                    failure_message=failure_message,
+                )
+                return failure_message
+
         await store.save_work_checkpoint(
             claim,
             progress=decision.progress,
