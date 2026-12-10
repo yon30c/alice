@@ -826,6 +826,20 @@ class ConversationStore:
                 )
                 if request.rowcount != 1:
                     raise TurnLeaseLost("The work request lease is no longer owned.")
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_work
+                    SET work_state = jsonb_set(
+                            work_state,
+                            '{pending_question}',
+                            to_jsonb(%s::text),
+                            true
+                        ),
+                        updated_at = now()
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (question.strip(), claim.conversation_id, claim.request_id),
+                )
                 next_sequence = int(current["last_sequence"]) + 1
                 await connection.execute(
                     """
@@ -853,30 +867,75 @@ class ConversationStore:
                 )
                 return next_sequence
 
-    async def fail_work(self, claim: TurnClaim, *, error_code: str) -> None:
-        """Stop a work request permanently while preserving its confirmed checkpoints."""
+    async def fail_work(
+        self,
+        claim: TurnClaim,
+        *,
+        error_code: str,
+        failure_message: str | None = None,
+    ) -> None:
+        """Stop a work request while preserving its checkpoints and visible blocker."""
         if claim.lease_token is None:
             return
         safe_error_code = error_code[:64] or "work_failed"
         async with self._pool.connection() as connection:
-            cursor = await connection.execute(
-                """
-                UPDATE alice_chat.conversation_requests
-                SET status = 'failed',
-                    lease_token = NULL,
-                    lease_expires_at = NULL,
-                    error_code = %s,
-                    updated_at = now()
-                WHERE conversation_id = %s
-                  AND request_id = %s
-                  AND status = 'processing'
-                  AND lease_token = %s
-                  AND lease_expires_at > now()
-                """,
-                (safe_error_code, claim.conversation_id, claim.request_id, claim.lease_token),
-            )
-            if cursor.rowcount != 1:
-                raise TurnLeaseLost("The work request lease is no longer owned.")
+            async with connection.transaction():
+                conversation = await connection.execute(
+                    """
+                    SELECT last_sequence
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id,),
+                )
+                current = await conversation.fetchone()
+                if current is None:
+                    raise ConversationNotFound(str(claim.conversation_id))
+                cursor = await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_requests
+                    SET status = 'failed',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        error_code = %s,
+                        updated_at = now()
+                    WHERE conversation_id = %s
+                      AND request_id = %s
+                      AND status = 'processing'
+                      AND lease_token = %s
+                      AND lease_expires_at > now()
+                    """,
+                    (safe_error_code, claim.conversation_id, claim.request_id, claim.lease_token),
+                )
+                if cursor.rowcount != 1:
+                    raise TurnLeaseLost("The work request lease is no longer owned.")
+                if failure_message and failure_message.strip():
+                    next_sequence = int(current["last_sequence"]) + 1
+                    await connection.execute(
+                        """
+                        INSERT INTO alice_chat.messages (
+                            id, conversation_id, request_id, sequence,
+                            role, message_type, content
+                        )
+                        VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
+                        """,
+                        (
+                            uuid4(),
+                            claim.conversation_id,
+                            claim.request_id,
+                            next_sequence,
+                            failure_message.strip(),
+                        ),
+                    )
+                    await connection.execute(
+                        """
+                        UPDATE alice_chat.conversations
+                        SET last_sequence = %s, updated_at = now()
+                        WHERE id = %s
+                        """,
+                        (next_sequence, claim.conversation_id),
+                    )
 
     async def fail_turn(self, claim: TurnClaim, *, error_code: str) -> None:
         """Mark a failed attempt retryable without removing its user message."""
