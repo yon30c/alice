@@ -97,6 +97,7 @@ MEMORY_HISTORY_PATH = Path(
     os.getenv("MEM0_HISTORY_DB_PATH", "/srv/alice/mem0/history.db")
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
+WORK_LEASE_SECONDS = max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
 AGENT_TOOL_CALLS_LIMIT = int(os.getenv("ALICE_AGENT_TOOL_CALLS_LIMIT", "12"))
@@ -890,7 +891,7 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
             source="openai-compatible",
             model=request.model,
             user_content=request.messages[0].content,
-            lease_seconds=max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60)),
+            lease_seconds=WORK_LEASE_SECONDS,
         )
     except ConversationStoreError as error:
         raise _persistent_error(error) from error
@@ -1379,7 +1380,7 @@ async def _run_work_manager(
         work = await store.get_work(claim.conversation_id, claim.request_id)
         if work is None:
             raise ConversationStoreError("The persisted work state could not be read.")
-        await store.renew_work_lease(claim)
+        await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
         next_prompt = _work_generation_prompt(
             str(work["objective"]),
             work["work_state"] if isinstance(work["work_state"], dict) else {},
@@ -1424,14 +1425,20 @@ async def _persistent_completion(
             is_clarification = claim.resumes_request_id is not None
             resumed_claim = claim
             if is_clarification:
-                resumed_claim = await store.resume_waiting_work(claim)
+                resumed_claim = await store.resume_waiting_work(
+                    claim,
+                    lease_seconds=WORK_LEASE_SECONDS,
+                )
                 claim = resumed_claim
             existing_work = await store.get_work(
                 resumed_claim.conversation_id,
                 resumed_claim.request_id,
             )
             if existing_work is not None:
-                await store.renew_work_lease(resumed_claim)
+                await store.renew_work_lease(
+                    resumed_claim,
+                    lease_seconds=WORK_LEASE_SECONDS,
+                )
                 continuation_prompt = _work_generation_prompt(
                     str(existing_work["objective"]),
                     existing_work["work_state"]
