@@ -1761,6 +1761,7 @@ async def read_chat_transcript(
                 "created_at": message.created_at.isoformat(),
                 "request_id": str(message.request_id) if message.request_id else None,
                 "request_status": message.request_status,
+                "request_lease_active": message.request_lease_active,
             }
             for message in messages
         ],
