@@ -51,6 +51,7 @@ class TurnClaim:
     request_id: UUID
     lease_token: UUID | None
     user_sequence: int
+    resumes_request_id: UUID | None = None
     replayed_response: str | None = None
 
     @property
@@ -216,6 +217,7 @@ class ConversationStore:
                             request_id=request_id,
                             lease_token=None,
                             user_sequence=user_sequence,
+                            resumes_request_id=existing.get("resumes_request_id"),
                             replayed_response=row["content"],
                         )
                     if existing["status"] == "processing" and existing["lease_active"]:
@@ -277,18 +279,37 @@ class ConversationStore:
                         request_id=request_id,
                         lease_token=lease_token,
                         user_sequence=user_sequence,
+                        resumes_request_id=existing.get("resumes_request_id"),
                     )
+
+                waiting_cursor = await connection.execute(
+                    """
+                    SELECT request.request_id
+                    FROM alice_chat.conversation_requests AS request
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = request.conversation_id
+                     AND work.request_id = request.request_id
+                    WHERE request.conversation_id = %s
+                      AND request.status = 'waiting'
+                    ORDER BY request.updated_at DESC
+                    LIMIT 1
+                    FOR UPDATE OF request
+                    """,
+                    (conversation_id,),
+                )
+                waiting_row = await waiting_cursor.fetchone()
+                resumes_request_id = waiting_row["request_id"] if waiting_row else None
 
                 next_sequence = int(conversation["last_sequence"]) + 1
                 await connection.execute(
                     """
                     INSERT INTO alice_chat.conversation_requests (
                         conversation_id, request_id, payload_sha256, status,
-                        attempt_count, lease_token, lease_expires_at
+                        attempt_count, lease_token, lease_expires_at, resumes_request_id
                     )
                     VALUES (
                         %s, %s, %s, 'processing', 1, %s,
-                        now() + (%s * interval '1 second')
+                        now() + (%s * interval '1 second'), %s
                     )
                     """,
                     (
@@ -297,6 +318,7 @@ class ConversationStore:
                         fingerprint,
                         lease_token,
                         lease_seconds,
+                        resumes_request_id,
                     ),
                 )
                 await connection.execute(
@@ -321,6 +343,159 @@ class ConversationStore:
                     request_id=request_id,
                     lease_token=lease_token,
                     user_sequence=next_sequence,
+                    resumes_request_id=resumes_request_id,
+                )
+
+    async def resume_waiting_work(
+        self,
+        clarification_claim: TurnClaim,
+        *,
+        lease_seconds: int = 300,
+    ) -> TurnClaim:
+        """Accept a new user clarification and reacquire the original work lease."""
+        if (
+            clarification_claim.lease_token is None
+            or clarification_claim.resumes_request_id is None
+            or not 30 <= lease_seconds <= 3600
+        ):
+            raise ValueError("A live clarification claim linked to waiting work is required.")
+        new_lease = uuid4()
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                conversation = await connection.execute(
+                    """
+                    SELECT last_sequence
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (clarification_claim.conversation_id,),
+                )
+                current = await conversation.fetchone()
+                if current is None:
+                    raise ConversationNotFound(str(clarification_claim.conversation_id))
+                clarification = await connection.execute(
+                    """
+                    SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (clarification_claim.conversation_id, clarification_claim.request_id),
+                )
+                clarification_row = await clarification.fetchone()
+                if (
+                    clarification_row is None
+                    or clarification_row["status"] != "processing"
+                    or clarification_row["lease_token"] != clarification_claim.lease_token
+                    or not clarification_row["lease_active"]
+                ):
+                    raise TurnLeaseLost("The clarification request lease is no longer owned.")
+                original = await connection.execute(
+                    """
+                    SELECT status
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (
+                        clarification_claim.conversation_id,
+                        clarification_claim.resumes_request_id,
+                    ),
+                )
+                original_row = await original.fetchone()
+                if original_row is None or original_row["status"] != "waiting":
+                    raise ConversationStoreError("The referenced work is no longer waiting.")
+                work = await connection.execute(
+                    """
+                    SELECT 1
+                    FROM alice_chat.conversation_work
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (
+                        clarification_claim.conversation_id,
+                        clarification_claim.resumes_request_id,
+                    ),
+                )
+                if await work.fetchone() is None:
+                    raise ConversationStoreError("The referenced work state is unavailable.")
+                clarification_user = await connection.execute(
+                    """
+                    SELECT sequence
+                    FROM alice_chat.messages
+                    WHERE conversation_id = %s
+                      AND request_id = %s
+                      AND message_type = 'user'
+                    """,
+                    (clarification_claim.conversation_id, clarification_claim.request_id),
+                )
+                user_row = await clarification_user.fetchone()
+                if user_row is None:
+                    raise ConversationStoreError("The clarification has no user message.")
+                next_sequence = int(current["last_sequence"]) + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.messages (
+                        id, conversation_id, request_id, sequence,
+                        role, message_type, content
+                    )
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_final', %s)
+                    """,
+                    (
+                        uuid4(),
+                        clarification_claim.conversation_id,
+                        clarification_claim.request_id,
+                        next_sequence,
+                        "Aclaración recibida. Retomo el trabajo.",
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_requests
+                    SET status = 'completed',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        error_code = NULL,
+                        completed_at = now(),
+                        updated_at = now()
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (clarification_claim.conversation_id, clarification_claim.request_id),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_requests
+                    SET status = 'processing',
+                        attempt_count = attempt_count + 1,
+                        lease_token = %s,
+                        lease_expires_at = now() + (%s * interval '1 second'),
+                        error_code = NULL,
+                        completed_at = NULL,
+                        updated_at = now()
+                    WHERE conversation_id = %s
+                      AND request_id = %s
+                      AND status = 'waiting'
+                    """,
+                    (
+                        new_lease,
+                        lease_seconds,
+                        clarification_claim.conversation_id,
+                        clarification_claim.resumes_request_id,
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversations
+                    SET last_sequence = %s, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (next_sequence, clarification_claim.conversation_id),
+                )
+                return TurnClaim(
+                    conversation_id=clarification_claim.conversation_id,
+                    request_id=clarification_claim.resumes_request_id,
+                    lease_token=new_lease,
+                    user_sequence=int(user_row["sequence"]),
                 )
 
     async def complete_turn(self, claim: TurnClaim, assistant_content: str) -> int:
@@ -988,7 +1163,8 @@ class ConversationStore:
     ) -> dict[str, object] | None:
         cursor = await connection.execute(
             """
-            SELECT payload_sha256, status, (lease_expires_at > now()) AS lease_active
+            SELECT payload_sha256, status, resumes_request_id,
+                   (lease_expires_at > now()) AS lease_active
             FROM alice_chat.conversation_requests
             WHERE conversation_id = %s AND request_id = %s
             FOR UPDATE
