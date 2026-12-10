@@ -1434,17 +1434,21 @@ async def _run_work_manager(
     *,
     request: ChatCompletionRequest,
     claim: TurnClaim,
+    initial: WorkGenerationResult | None = None,
+    create_work: bool = True,
 ) -> str:
-    """Persist the work before running its first independent generation."""
+    """Drive independent generations, creating a work row only for new work."""
     store = _require_conversation_store()
     objective = request.messages[0].content.strip()
-    await store.create_work(claim, objective=objective)
-    initial = await _run_agent_generation(
-        _work_generation_prompt(objective, {}),
-        claim,
-        output_type=WorkGenerationResult,
-        request_id=request.request_id,
-    )
+    if create_work:
+        await store.create_work(claim, objective=objective)
+    if initial is None:
+        initial = await _run_agent_generation(
+            _work_generation_prompt(objective, {}),
+            claim,
+            output_type=WorkGenerationResult,
+            request_id=request.request_id,
+        )
     if not isinstance(initial, WorkGenerationResult):
         raise ConversationStoreError("The agent returned an invalid initial work decision.")
     decision = initial
@@ -1604,6 +1608,7 @@ async def _persistent_completion(
                     request=request,
                     claim=resumed_claim,
                     initial=resumed_result,
+                    create_work=False,
                 )
             else:
                 routing = await _route_persistent_turn(
