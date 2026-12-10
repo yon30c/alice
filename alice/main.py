@@ -1118,7 +1118,7 @@ async def _process_telegram_message(
             elif item["lease_active"]:
                 status_label = "en curso"
             else:
-                status_label = "interrumpido; requiere reintento"
+                status_label = "interrumpido; requiere recuperación"
             source_label = "Telegram" if item["source"] == "telegram" else "otra interfaz"
             lines.append(
                 f"• {item['objective']} — {status_label} (origen: {source_label})."
