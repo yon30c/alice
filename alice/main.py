@@ -1386,44 +1386,75 @@ async def _persistent_completion(
         tool_trace, trace_token = start_tool_trace()
         termination_reason = "completed"
         try:
-            with capture_run_messages() as captured_messages:
-                messages = captured_messages
-                result = await asyncio.wait_for(
-                    _agent.run(
-                        f"{WORK_ROUTING_INSTRUCTIONS}\n\n{agent_prompt}",
-                        deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
-                        usage=usage,
-                        usage_limits=UsageLimits(
-                            request_limit=AGENT_REQUEST_LIMIT,
-                            tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
-                        ),
-                        output_type=AgentTurnResult,
-                    ),
-                    timeout=CHAT_TIMEOUT_SECONDS,
+            if claim.resumes_request_id is not None:
+                resumed_claim = await store.resume_waiting_work(claim)
+                work = await store.get_work(
+                    resumed_claim.conversation_id,
+                    resumed_claim.request_id,
                 )
-                if _last_model_finish_reason(messages) == "length":
-                    termination_reason = "model_finish_reason_length"
-                    await store.fail_turn(claim, error_code="output_token_limit")
-                    return _completion_response(
-                        completion_id=completion_id,
-                        created=created,
-                        content=OUTPUT_TOKEN_LIMIT_MESSAGE,
+                if work is None:
+                    raise ConversationStoreError("The waiting work state could not be recovered.")
+                await store.renew_work_lease(resumed_claim)
+                clarification_prompt = (
+                    _work_generation_prompt(
+                        str(work["objective"]),
+                        work["work_state"] if isinstance(work["work_state"], dict) else {},
                     )
-                turn = result.output
-                if not isinstance(turn, AgentTurnResult):
-                    raise ConversationStoreError("The agent returned an invalid turn decision.")
-                if turn.mode == "normal":
-                    content = turn.normal_answer or ""
-                    await store.complete_turn(claim, content)
-                    await _enqueue_summary_if_needed(claim.conversation_id)
-                else:
-                    if turn.work is None:
-                        raise ConversationStoreError("The agent omitted its work decision.")
-                    content = await _run_work_manager(
-                        request=request,
-                        claim=claim,
-                        initial=turn.work,
+                    + "\n\nUSER CLARIFICATION:\n"
+                    + request.messages[0].content
+                )
+                resumed_result = await _run_agent_generation(
+                    clarification_prompt,
+                    resumed_claim,
+                    output_type=WorkGenerationResult,
+                    request_id=request.request_id,
+                )
+                if not isinstance(resumed_result, WorkGenerationResult):
+                    raise ConversationStoreError("The agent returned an invalid clarification decision.")
+                content = await _run_work_manager(
+                    request=request,
+                    claim=resumed_claim,
+                    initial=resumed_result,
+                )
+            else:
+                with capture_run_messages() as captured_messages:
+                    messages = captured_messages
+                    result = await asyncio.wait_for(
+                        _agent.run(
+                            f"{WORK_ROUTING_INSTRUCTIONS}\n\n{agent_prompt}",
+                            deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
+                            usage=usage,
+                            usage_limits=UsageLimits(
+                                request_limit=AGENT_REQUEST_LIMIT,
+                                tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                            ),
+                            output_type=AgentTurnResult,
+                        ),
+                        timeout=CHAT_TIMEOUT_SECONDS,
                     )
+                    if _last_model_finish_reason(messages) == "length":
+                        termination_reason = "model_finish_reason_length"
+                        await store.fail_turn(claim, error_code="output_token_limit")
+                        return _completion_response(
+                            completion_id=completion_id,
+                            created=created,
+                            content=OUTPUT_TOKEN_LIMIT_MESSAGE,
+                        )
+                    turn = result.output
+                    if not isinstance(turn, AgentTurnResult):
+                        raise ConversationStoreError("The agent returned an invalid turn decision.")
+                    if turn.mode == "normal":
+                        content = turn.normal_answer or ""
+                        await store.complete_turn(claim, content)
+                        await _enqueue_summary_if_needed(claim.conversation_id)
+                    else:
+                        if turn.work is None:
+                            raise ConversationStoreError("The agent omitted its work decision.")
+                        content = await _run_work_manager(
+                            request=request,
+                            claim=claim,
+                            initial=turn.work,
+                        )
         except asyncio.CancelledError:
             await asyncio.shield(
                 store.fail_turn(claim, error_code="client_cancelled")
