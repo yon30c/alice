@@ -579,3 +579,19 @@ El contenido debe ser suficiente, claro y acotado para reconstruir el estado ope
 El estado se actualizará al cerrar cada generación y deberá persistirse antes de iniciar la siguiente. Solo se incorporará como progreso confirmado una salida completa y estructurada de forma que permita identificar con seguridad qué se consiguió. Una salida truncada o ambigua no debe sobrescribir el último estado confirmado.
 
 Esta definición establece el contrato lógico mínimo, no obliga a crear una tabla o estructura de base de datos nueva para cada dato. La implementación reutilizará el mecanismo de persistencia existente que resulte adecuado y evitará introducir complejidad de esquema sin necesidad demostrada.
+
+
+## 24. Selección autónoma entre ejecución normal y Work Manager
+
+Alice decide internamente cómo ejecutar cada solicitud. El usuario expresa el objetivo, pero no necesita conocer ni seleccionar los mecanismos internos de ejecución.
+
+- **Ejecución normal:** Alice resuelve directamente las solicitudes que razonablemente puede completar en una generación.
+- **Work Manager:** Alice puede iniciar autónomamente un trabajo por etapas cuando determine que la solicitud requiere varias generaciones, que existe un riesgo significativo de agotar el presupuesto de una generación o que necesita conservar resultados para continuar de forma fiable.
+
+La decisión corresponde al modelo según la naturaleza y evolución de la tarea; no se basa en un umbral rígido de longitud del mensaje ni exige que el usuario solicite expresamente el Work Manager.
+
+La elección inicial no es irreversible. Si Alice comienza en ejecución normal y descubre que el trabajo es mayor de lo previsto, puede transferirlo al Work Manager, conservando el objetivo, las restricciones, el contexto pertinente y los resultados útiles ya obtenidos. Del mismo modo, una tarea inicialmente encaminada al Work Manager puede completarse en una sola etapa si los resultados demuestran que ya no hace falta continuar.
+
+El Work Manager no debe intervenir en conversaciones o solicitudes que puedan resolverse razonablemente mediante la ejecución normal. Su uso debe responder a una necesidad real de dividir el trabajo y conservar el progreso, no convertirse en un paso obligatorio para cada interacción.
+
+Esta decisión forma parte de la autonomía operativa de Alice: no necesita pedir permiso al usuario para elegir entre sus propios mecanismos de ejecución. Esa autonomía permanece sujeta a los permisos, límites de recursos, políticas y requisitos de confirmación aplicables a las acciones concretas. La selección del mecanismo de ejecución no concede autoridad adicional ni permite eludir dichos controles.
