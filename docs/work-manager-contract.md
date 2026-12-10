@@ -894,3 +894,17 @@ Se aprueba el siguiente ciclo sencillo para Work Manager:
 
 No se introducen planes rígidos, cantidades predeterminadas de etapas, estados adicionales ni mecanismos avanzados de recuperación. El modelo decide cómo continuar; Work Manager aplica los límites, conserva el estado y controla la persistencia.
 
+## 37. Ciclo mínimo de ejecución, continuación y finalización
+
+Se aprueba el siguiente ciclo funcional, dirigido por el agente y coordinado por Work Manager:
+
+1. Alice recibe la solicitud y decide autónomamente si puede resolverla en una ejecución normal o si necesita Work Manager.
+2. Si utiliza Work Manager, ejecuta una generación independiente con los límites configurados para cada generación.
+3. Al cerrar una etapa coherente, persiste el resultado válido y el progreso confirmado en `conversation_work`. Solo comunica avances cuando haya información concreta y útil.
+4. A partir del estado persistido, Alice decide si el objetivo está cumplido, si necesita una aclaración o si debe continuar con otra generación. No se exige un plan rígido ni un número predeterminado de etapas.
+5. Antes de finalizar, contrasta el objetivo, los requisitos y las restricciones con los resultados obtenidos. Solo si hay evidencia suficiente guarda el mensaje `assistant_final` y completa la solicitud.
+6. Si una generación queda incompleta o encuentra un obstáculo, Alice reorganiza o divide el trabajo y prueba alternativas razonables. No trata una salida truncada como resultado válido ni repite indefinidamente el mismo intento sin cambios.
+7. Si necesita información del usuario, pone el trabajo en `waiting` y libera el lease. Si una parte no puede continuar por falta de autorización, acceso o una limitación real, explica qué lo impide y qué permitiría desbloquearla. Si el trabajo no puede continuar, lo marca como `failed`; las partes independientes que todavía puedan resolverse no deben abandonarse innecesariamente.
+
+No se añaden estados adicionales, planes rígidos, gestores secundarios ni mecanismos avanzados de recuperación en esta versión. Se prioriza el ciclo mínimo que permita dividir una tarea entre generaciones, conservar el progreso, comunicar avances en Desktop y entregar el resultado final por la interfaz correspondiente.
+
