@@ -664,6 +664,7 @@ La revisión del flujo de persistencia e interfaces produjo estos ajustes:
 - La respuesta persistente comunica a Desktop el estado canónico final (`completed`, `waiting` o `failed`). Si un trabajo termina en `failed`, Desktop conserva el identificador original y permite reintentarlo desde el checkpoint confirmado; si queda en `waiting`, habilita el envío de la aclaración.
 - Desktop conserva también la identidad de la tarea original mientras espera una aclaración. Si la reanudación posterior falla, el botón de reintento vuelve a enviar la solicitud original (con el mismo `request_id` y contenido), no la solicitud de aclaración ya completada; así el Gateway continúa desde el checkpoint que ya incluye esa aclaración.
 - El historial paginado expone si el lease de cada solicitud `processing` sigue activo. Al restaurar Desktop, un turno que continúa ejecutándose en el Gateway no se presenta como reintentable; la interfaz bloquea un segundo envío y pide volver a seleccionar la conversación para actualizar el estado. Si el lease expiró, el turno puede ofrecerse para reintento desde su solicitud original.
+- Los comandos `/status`, `/trabajos` y `/estado` de Telegram muestran trabajos de todas las conversaciones, con origen y lease activo/vencido. Son consultas informativas: no trasladan una tarea ni aceptan aclaraciones para una conversación que pertenece a otra interfaz.
 
 ### Limitaciones conocidas que siguen fuera del alcance actual
 
