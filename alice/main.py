@@ -1121,6 +1121,23 @@ async def _process_telegram_message(
     conversation_id = uuid5(NAMESPACE_URL, f"alice-telegram-chat:{chat_id}")
     request_id = uuid5(NAMESPACE_URL, f"alice-telegram-update:{chat_id}:{update_id}")
     await store.ensure_conversation(conversation_id, source="telegram")
+    try:
+        existing_status = await store.get_request_status(conversation_id, request_id)
+    except ConversationStoreError:
+        existing_status = None
+    if existing_status == "waiting":
+        existing_work = await store.get_work(conversation_id, request_id)
+        work_state = (
+            existing_work["work_state"]
+            if existing_work is not None and isinstance(existing_work["work_state"], dict)
+            else {}
+        )
+        pending_question = work_state.get("pending_question")
+        if isinstance(pending_question, str) and pending_question.strip():
+            return pending_question
+        raise ConversationStoreError(
+            "A waiting Telegram work request has no persisted clarification question."
+        )
     request = ChatCompletionRequest(
         model=APP_MODEL_ID,
         messages=[ChatMessage(role="user", content=text)],
