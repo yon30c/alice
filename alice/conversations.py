@@ -1416,12 +1416,17 @@ class ConversationStore:
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT sequence, role, message_type, content, created_at, request_id
-                FROM alice_chat.messages
-                WHERE conversation_id = %s
-                  AND sequence > %s
-                  AND message_type <> 'assistant_progress'
-                ORDER BY sequence ASC
+                SELECT message.sequence, message.role, message.message_type,
+                       message.content, message.created_at, message.request_id
+                FROM alice_chat.messages AS message
+                JOIN alice_chat.conversation_requests AS request
+                  ON request.conversation_id = message.conversation_id
+                 AND request.request_id = message.request_id
+                WHERE message.conversation_id = %s
+                  AND message.sequence > %s
+                  AND message.message_type <> 'assistant_progress'
+                  AND request.status = 'completed'
+                ORDER BY message.sequence ASC
                 LIMIT %s
                 """,
                 (conversation_id, after_sequence, limit),
@@ -1665,12 +1670,17 @@ class ConversationStore:
 
                 messages_cursor = await connection.execute(
                     """
-                    SELECT sequence, request_id, role, message_type, content, created_at
-                    FROM alice_chat.messages
-                    WHERE conversation_id = %s
-                      AND sequence BETWEEN %s AND %s
-                      AND message_type <> 'assistant_progress'
-                    ORDER BY sequence ASC
+                    SELECT message.sequence, message.request_id, message.role,
+                           message.message_type, message.content, message.created_at
+                    FROM alice_chat.messages AS message
+                    JOIN alice_chat.conversation_requests AS request
+                      ON request.conversation_id = message.conversation_id
+                     AND request.request_id = message.request_id
+                    WHERE message.conversation_id = %s
+                      AND message.sequence BETWEEN %s AND %s
+                      AND message.message_type <> 'assistant_progress'
+                      AND request.status = 'completed'
+                    ORDER BY message.sequence ASC
                     """,
                     (conversation_id, job["from_sequence"], job["through_sequence"]),
                 )
@@ -1678,10 +1688,14 @@ class ConversationStore:
                 expected_cursor = await connection.execute(
                     """
                     SELECT count(*) AS message_count
-                    FROM alice_chat.messages
-                    WHERE conversation_id = %s
-                      AND sequence BETWEEN %s AND %s
-                      AND message_type <> 'assistant_progress'
+                    FROM alice_chat.messages AS message
+                    JOIN alice_chat.conversation_requests AS request
+                      ON request.conversation_id = message.conversation_id
+                     AND request.request_id = message.request_id
+                    WHERE message.conversation_id = %s
+                      AND message.sequence BETWEEN %s AND %s
+                      AND message.message_type <> 'assistant_progress'
+                      AND request.status = 'completed'
                     """,
                     (conversation_id, job["from_sequence"], job["through_sequence"]),
                 )
