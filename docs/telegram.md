@@ -38,7 +38,9 @@ Application startup never runs migrations. Do not apply this migration to alice_
 
 A private Telegram chat maps deterministically to one Alice conversation UUID. Each Telegram update maps to a deterministic request UUID. Alice uses the existing persistent chat path, including transcript storage, progressive summaries, Mem0 memory, Nextcloud tools, and the same PydanticAI agent.
 
-The Telegram offset advances only after the update has been handled and its response has been sent. A retry therefore reuses the same request ID and Alice can replay the stored assistant response without invoking the model a second time. Telegram does not offer transactional exactly-once delivery: a process crash after Telegram accepted a reply but before the offset was committed can cause that reply to be sent again. This is at-least-once delivery, not an exactly-once guarantee.
+The poller handles one update at a time and does not acknowledge it by advancing the offset until processing and delivery have succeeded and the new offset has been persisted. This deliberately keeps the implementation small and prevents a process restart from silently discarding an update whose background task was only scheduled. While a message is being processed, Telegram polling pauses and later updates wait at Telegram; `/status` is subject to the same ordering and cannot interrupt a long-running turn.
+
+Each Telegram update maps to a deterministic request ID. If processing fails or the process stops before the offset is committed, Telegram can deliver the update again and Alice reuses that request ID. Completed turns replay their stored final response; a Work Manager request already in `waiting` replays its persisted clarification question. Active leases are allowed to expire before a retry can claim the same request. A crash after Telegram accepted a reply but before the offset was committed can still cause that reply to be sent again. Delivery is at least once, not exactly once.
 
 ## Limits and operations
 
