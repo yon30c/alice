@@ -851,8 +851,9 @@ def _completion_response(
     completion_id: str,
     created: int,
     content: str,
+    request_status: str | None = None,
 ) -> dict[str, object]:
-    return {
+    response: dict[str, object] = {
         "id": completion_id,
         "object": "chat.completion",
         "created": created,
@@ -865,6 +866,9 @@ def _completion_response(
             }
         ],
     }
+    if request_status is not None:
+        response["alice_request_status"] = request_status
+    return response
 
 
 def _persistent_error(error: Exception) -> HTTPException:
@@ -1544,6 +1548,7 @@ async def _persistent_completion(
                             completion_id=completion_id,
                             created=created,
                             content=OUTPUT_TOKEN_LIMIT_MESSAGE,
+                            request_status="failed",
                         )
                     turn = result.output
                     if not isinstance(turn, AgentTurnResult):
@@ -1579,6 +1584,7 @@ async def _persistent_completion(
                 completion_id=completion_id,
                 created=created,
                 content=content,
+                request_status="failed",
             )
         except HTTPException:
             await store.fail_turn(claim, error_code="work_context_error")
@@ -1608,10 +1614,15 @@ async def _persistent_completion(
             _log_persistent_agent_usage(
                 usage, messages, tool_trace, request.request_id, termination_reason
             )
+        request_status = await store.get_request_status(
+            claim.conversation_id,
+            claim.request_id,
+        )
         return _completion_response(
             completion_id=completion_id,
             created=created,
             content=content,
+            request_status=request_status,
         )
 
     async def stream_response():
@@ -1636,8 +1647,10 @@ async def _persistent_completion(
             if not isinstance(response, dict):
                 raise RuntimeError("Persistent non-stream completion returned an invalid response.")
             content = response["choices"][0]["message"]["content"]
+            request_status = response.get("alice_request_status", "completed")
             yield encode_sse({
                 **base,
+                "alice_request_status": request_status,
                 "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
             })
             yield encode_sse({
