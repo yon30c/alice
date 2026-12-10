@@ -803,26 +803,33 @@ def _persistent_prompt(
             + summary_content
         )
 
-    transcript: list[str] = []
-    index = 0
-    while index + 1 < len(messages):
-        user, assistant = messages[index], messages[index + 1]
-        if user.role != "user" or assistant.role != "assistant":
-            raise HTTPException(
-                status_code=503,
-                detail="Alice found an incomplete transcript range; retry this turn shortly.",
-            )
-        transcript.append(f"user: {user.content}\nassistant: {assistant.content}")
-        index += 2
+    grouped: dict[UUID | None, dict[str, object]] = {}
+    for message in messages:
+        key = message.request_id
+        entry = grouped.setdefault(
+            key,
+            {"sequence": message.sequence, "user": None, "assistant": None},
+        )
+        if message.role == "user":
+            entry["user"] = message.content
+        else:
+            entry["assistant"] = message.content
 
-    if index < len(messages):
-        pending = messages[index]
-        if pending.role != "user":
+    transcript: list[str] = []
+    for entry in sorted(grouped.values(), key=lambda item: int(item["sequence"])):
+        user_content = entry["user"]
+        assistant_content = entry["assistant"]
+        if not isinstance(user_content, str):
             raise HTTPException(
                 status_code=503,
-                detail="Alice found an incomplete transcript range; retry this turn shortly.",
+                detail="Alice found a transcript message without its request; retry shortly.",
             )
-        transcript.append(f"current user: {pending.content}")
+        if isinstance(assistant_content, str):
+            transcript.append(
+                f"user: {user_content}\nassistant: {assistant_content}"
+            )
+        else:
+            transcript.append(f"current user: {user_content}")
 
     if transcript:
         sections.append("CONVERSATION TRANSCRIPT:\n" + "\n".join(transcript))
