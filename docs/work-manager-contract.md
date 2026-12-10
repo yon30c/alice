@@ -561,3 +561,21 @@ El Work Manager controla el presupuesto por generación y la persistencia; el mo
 
 Alice puede comunicar un avance cuando exista un resultado parcial concreto y útil. No es necesario enviar un mensaje después de cada etapa. Cada avance debe indicar claramente que el trabajo continúa y no sustituye la respuesta final.
 
+## 23. Estado mínimo persistido entre generaciones
+
+La primera versión conservará únicamente la información necesaria para que una nueva generación pueda continuar el trabajo sin depender del contexto volátil ni de la memoria implícita del modelo.
+
+Por cada trabajo se conservarán, como mínimo, estos datos:
+
+- **Objetivo original:** la solicitud que Alice debe cumplir, sin perder su intención ni sus restricciones relevantes.
+- **Estado actual:** si el trabajo está en curso, esperando una aclaración o impedimento, o completado.
+- **Progreso confirmado:** una descripción compacta de lo que ya se consiguió.
+- **Resultados:** los resultados concretos obtenidos en las etapas anteriores que sigan siendo necesarios para completar o justificar el trabajo.
+- **Pendiente:** lo que todavía falta resolver, cuando exista.
+- **Siguiente paso:** la acción o dirección prevista para continuar; el modelo podrá revisarla al recibir el estado actualizado.
+
+El contenido debe ser suficiente, claro y acotado para reconstruir el estado operativo del trabajo. No se guardarán razonamientos internos extensos, cadenas de pensamiento ni transcripciones completas de cada generación como sustituto del progreso y los resultados.
+
+El estado se actualizará al cerrar cada generación y deberá persistirse antes de iniciar la siguiente. Solo se incorporará como progreso confirmado una salida completa y estructurada de forma que permita identificar con seguridad qué se consiguió. Una salida truncada o ambigua no debe sobrescribir el último estado confirmado.
+
+Esta definición establece el contrato lógico mínimo, no obliga a crear una tabla o estructura de base de datos nueva para cada dato. La implementación reutilizará el mecanismo de persistencia existente que resulte adecuado y evitará introducir complejidad de esquema sin necesidad demostrada.
