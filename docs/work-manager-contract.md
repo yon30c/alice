@@ -797,3 +797,27 @@ Si la aclaración no puede validarse o asociarse al trabajo esperado, la nueva s
 La confirmación de recepción/incorporación de la aclaración y la respuesta final del trabajo son mensajes distintos y no deben confundirse. La solicitud nueva es responsable de confirmar la aclaración; la solicitud original sigue siendo responsable del resultado final del trabajo.
 
 La coordinación transaccional exacta entre guardar la aclaración, completar la solicitud nueva y dejar preparado el trabajo original para reanudación se definirá durante el diseño de persistencia, antes de implementar.
+
+## 33. Estados mínimos del ciclo de vida
+
+Se aprueba reutilizar los estados de `conversation_requests` para representar también el ciclo de vida del trabajo, evitando duplicar un estado equivalente en la tabla de trabajo.
+
+El conjunto mínimo será:
+
+- `processing`: Alice está ejecutando el trabajo. La solicitud mantiene un lease vigente.
+- `waiting`: el trabajo está pausado a la espera de una aclaración del usuario. El lease se libera.
+- `completed`: el trabajo terminó y su respuesta final quedó persistida.
+- `failed`: el trabajo no puede continuar y se ha detenido como fallo.
+
+Transiciones previstas:
+
+- `processing → waiting`: Alice necesita una aclaración; libera el lease.
+- `waiting → processing`: se incorpora una aclaración válida y el trabajo adquiere un lease nuevo.
+- `processing → completed`: la respuesta final se persiste y la solicitud se completa de forma atómica.
+- `processing → failed`: el trabajo se detiene porque no puede continuar.
+
+No se añade un campo de estado redundante a la tabla del trabajo. Esta reutilización mantiene una sola fuente de verdad para el estado operativo. La solicitud nueva que contiene una aclaración tiene su propio ciclo de vida: pasa a `completed` cuando la aclaración queda aceptada y persistida, mientras la solicitud original vuelve a `processing`.
+
+La migración deberá adaptar la restricción actual que exige lease para `processing` y ausencia de lease para estados no activos, de modo que `waiting` también exija ausencia de lease. Los detalles de restricciones e índices SQL se definirán en el diseño de migración.
+
+Este es el modelo inicial deliberadamente pequeño. No se añaden estados intermedios, subestados ni mecanismos avanzados de recuperación salvo que una necesidad real lo justifique.
