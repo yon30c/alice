@@ -1098,6 +1098,20 @@ async def _process_telegram_message(
 ) -> str:
     """Run a Telegram message through Alice's canonical persistent agent path."""
     store = _require_conversation_store()
+    if text.strip().casefold() in {"/status", "/trabajos", "/estado"}:
+        works = await store.list_active_work()
+        if not works:
+            return "No hay trabajos activos ni esperando una aclaración."
+        lines = ["Estos son los trabajos que Alice tiene en curso:"]
+        for item in works:
+            state = item["work_state"] if isinstance(item["work_state"], dict) else {}
+            progress = state.get("progress", [])
+            latest = progress[-1] if isinstance(progress, list) and progress else None
+            status_label = "esperando tu aclaración" if item["status"] == "waiting" else "en curso"
+            lines.append(f"• {item['objective']} — {status_label}.")
+            if isinstance(latest, str) and latest.strip():
+                lines.append(f"  Último avance: {latest[:500]}")
+        return "\n".join(lines)
     conversation_id = uuid5(NAMESPACE_URL, f"alice-telegram-chat:{chat_id}")
     request_id = uuid5(NAMESPACE_URL, f"alice-telegram-update:{chat_id}:{update_id}")
     await store.ensure_conversation(conversation_id, source="telegram")
