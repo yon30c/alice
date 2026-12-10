@@ -115,7 +115,7 @@ class TelegramPoller:
         self._set_offset = set_offset
         self._transcribe_audio = transcribe_audio
         self._synthesize_voice = synthesize_voice
- 
+
     async def run(self) -> None:
         """Run until cancelled; transient failures are retried with a short delay."""
         try:
@@ -160,8 +160,9 @@ class TelegramPoller:
                         )
                         await asyncio.sleep(5)
                         break
-                    offset = update_id + 1
-                    await self._set_offset(offset)
+                    next_offset = update_id + 1
+                    await self._set_offset(next_offset)
+                    offset = next_offset
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -242,7 +243,6 @@ class TelegramPoller:
             "Puedo recibir texto y notas de voz. Envíame un mensaje escrito o una nota de voz.",
         )
 
-    async def _process_and_reply(self, chat_id: int, update_id: int, text: str) -> None:
     async def _process_and_reply(self, chat_id: int, update_id: int, text: str) -> None:
         response = await self._process_message(chat_id, update_id, text)
         for chunk in split_telegram_message(response):
