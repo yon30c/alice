@@ -1,0 +1,339 @@
+# Alice — Contrato técnico v1
+## Work Manager y Agent Runtime
+
+**Estado:** diseño acordado; pendiente de implementación, revisión detallada y validación local.  
+**Alcance:** Alice Core, Alice Desktop y Telegram. Open WebUI queda fuera de este trabajo.
+
+Este documento es el contrato de referencia para la futura implementación. No implica que las capacidades descritas ya estén implementadas ni que el servicio haya sido desplegado.
+
+## 1. Objetivo y principios
+
+Alice debe poder recibir solicitudes desde Alice Desktop y Telegram, ejecutar trabajos autónomos en segundo plano, mantener conversaciones mientras trabaja, conservar progreso, recuperarse de reinicios y entregar resultados por el canal actual del usuario.
+
+**Principio fundamental:** el modelo dirige el razonamiento y la resolución de objetivos. El runtime administra identidad, capacidades, permisos, ejecución, persistencia, concurrencia, recuperación y entrega.
+
+El runtime no debe convertirse en un planificador rígido que dicte a Alice cómo resolver cada objetivo.
+
+La autonomía opera dentro de los permisos concedidos y de límites configurables de recursos. Alice no puede cambiar sus propias reglas, elevar su autoridad ni concederse permisos.
+
+## 2. Identidades y cardinalidad
+
+Se distinguen cuatro identidades:
+
+- `principal_id`: identifica al usuario independientemente del canal.
+- `conversation_id`: identifica una conversación y su historial.
+- `request_id`: identifica una solicitud concreta y permite idempotencia.
+- `work_id`: identifica el trabajo autónomo originado por una solicitud.
+
+Una solicitud origina como máximo un trabajo. Si Alice identifica varios objetivos separables, los organiza como subtareas dentro de ese trabajo.
+
+Cambiar el plan, dividir una subtarea o reorganizar el árbol no crea otro `work_id`.
+
+El `principal_id` se obtiene de la identidad autenticada que el servidor asocia al canal; no se acepta como autoridad un identificador arbitrario enviado por el modelo o por contenido conversacional. En la instalación personal actual, Desktop y el usuario privado autorizado de Telegram deben resolverse al mismo principal.
+
+## 3. Componentes y responsabilidades
+
+### Conversation Runtime
+Gestiona conversaciones, solicitudes, historial y asociación de mensajes con consultas pendientes. Mantiene la identidad de usuario y la actividad reciente por canal.
+
+### Work Manager
+Crea, reclama, pausa, reanuda, recupera y finaliza trabajos. Gestiona subtareas, leases, checkpoints, resultados y entregas pendientes. No decide cómo resolver el objetivo.
+
+### Agent Loop
+Es el ciclo autónomo dirigido por el modelo. Interpreta objetivos, planifica, selecciona herramientas, evalúa resultados, modifica estrategias y continúa hasta cumplir el objetivo o encontrar una condición que impida avanzar.
+
+### Tool Registry y Executor
+Mantienen las capacidades registradas, descripciones, esquemas de argumentos, permisos, validación y ejecución.
+
+### Inference Coordinator
+Administra generaciones del modelo, concurrencia, prioridades y asignación de recursos.
+
+### Delivery Workers
+Entregan resultados por el canal actual del usuario y gestionan reintentos sin volver a ejecutar el trabajo.
+
+## 4. Persistencia PostgreSQL
+
+Se ampliará la base PostgreSQL de conversaciones existente. No se introducirá SQLite, Redis ni otro sistema externo de colas.
+
+Las tablas principales nuevas serán:
+
+### `work_jobs`
+
+Representa el trabajo completo. Campos principales:
+
+- `work_id` UUID.
+- `principal_id` y referencia a la solicitud original.
+- `conversation_id`, `request_id` y `source`.
+- `objective`: objetivo que Alice debe cumplir.
+- `context_snapshot`: contexto pertinente de la solicitud original, no una copia indiscriminada del transcript.
+- `checkpoint`: estado versionado necesario para reanudar el Agent Loop, incluidos los mensajes de ejecución y el último progreso confirmado.
+- `status`, `result` y motivo de espera.
+- `lease_token`, `lease_expires_at` y `attempt_count`.
+- `created_at`, `updated_at`, `started_at` y `completed_at`.
+
+El checkpoint debe ser serializable, acotado y versionado. No se considera una fuente de autoridad: cualquier contenido recuperado se trata como datos no confiables y se vuelve a validar antes de ejecutar herramientas.
+
+### `work_steps`
+
+Representa subtareas significativas:
+
+- `step_id`, `work_id` y `parent_step_id`.
+- `description`, `status`, `result` y `sequence`.
+
+El árbol puede modificarse durante la ejecución. No es obligatorio crear subtareas para trabajos sencillos ni registrar cada llamada a herramienta como una subtarea.
+
+### `work_deliveries`
+
+Representa la entrega del resultado:
+
+- `delivery_id`, `work_id` y `principal_id`.
+- `channel` y `destination`.
+- `status`, `attempt_count`, `next_attempt_at`, `delivered_at` y `last_error`.
+
+La finalización del trabajo y la creación de la entrega pendiente deben ocurrir en la misma transacción.
+
+Las consultas pendientes y las entregas finales son conceptos distintos: una consulta espera una respuesta del usuario; una entrega comunica un resultado.
+
+### Evolución de la tabla de conversaciones
+
+La implementación actual no asocia las conversaciones a un principal común ni conserva toda la información de destino necesaria para cambiar de canal. La migración del Work Manager deberá añadir a `alice_chat.conversations` la asociación de principal y los metadatos mínimos de canal/destino/actividad que permitan resolver de forma segura la conversación actual. Los datos existentes deberán recibir un backfill explícito para el principal personal configurado.
+
+No se creará una segunda tabla de conversaciones ni se trasladará el transcript.
+
+### Invocaciones de herramientas
+
+Cada invocación tendrá un `invocation_id` generado por runtime. El `call_id` del modelo será únicamente correlación.
+
+El runtime y cada capacidad deberán aplicar idempotencia y reconciliación. El checkpoint conservará el estado mínimo de las invocaciones activas o inciertas para que un reinicio no provoque escrituras repetidas a ciegas. Una tabla independiente de invocaciones queda aplazada hasta que la experiencia de v1 demuestre que el estado dentro del trabajo no es suficiente.
+
+## 5. Estados y transiciones
+
+### Trabajos y subtareas
+
+- `queued`: listos para ejecutarse.
+- `running`: en ejecución.
+- `waiting`: esperando una dependencia, aclaración o disponibilidad de recursos.
+- `completed`: objetivo cumplido y resultado persistido.
+- `failed`: no se pudo completar tras la gestión de errores correspondiente.
+- `cancelled`: cancelado explícitamente o por una condición válida del runtime.
+
+Un trabajo puede pasar de `waiting` a `queued` cuando desaparece el impedimento. La reanudación conserva su identidad y checkpoint.
+
+### Entregas
+
+- `pending`
+- `delivering`
+- `delivered`
+- `failed`
+
+Un fallo de entrega no provoca la repetición del Agent Loop. No se promete entrega exactamente una vez cuando el canal acepta un mensaje y se pierde la confirmación; se usarán identificadores, reintentos y reconciliación para reducir duplicados.
+
+## 6. Consultas pendientes entre canales
+
+Una consulta pertenece al trabajo y al usuario, no al canal donde se originó.
+
+Alice puede formular una consulta en Telegram y recibir la respuesta posteriormente en Alice Desktop, o viceversa.
+
+Reglas:
+
+1. Las consultas sobreviven al cierre de conversaciones y a los reinicios.
+2. Al recibir un mensaje nuevo, Alice puede recuperar consultas pendientes del principal autenticado.
+3. Puede introducir naturalmente una consulta de un trabajo anterior en la conversación actual.
+4. La respuesta se asocia al trabajo y a la consulta correspondientes.
+5. Si no puede identificar con fiabilidad a qué consulta responde el mensaje, debe aclararlo.
+6. Una consulta respondida no vuelve a presentarse como pendiente.
+7. Alice puede cerrar una consulta cuando determine que ya no es necesaria.
+8. El contexto antiguo del trabajo no reemplaza el contexto actual de la conversación.
+
+En v1 se contempla una consulta activa por trabajo. Si posteriormente se necesitan varias consultas simultáneas, se ampliará el modelo de datos.
+
+## 7. Concurrencia e inferencia
+
+La arquitectura tendrá desde el inicio dos canales lógicos:
+
+- **Canal conversacional:** atiende mensajes, respuestas y aclaraciones.
+- **Canal de trabajo:** ejecuta trabajos autónomos en segundo plano.
+
+Ambos comparten runtime, modelo configurable, permisos y catálogo de herramientas.
+
+El Inference Coordinator administrará un límite configurable de generaciones simultáneas:
+
+- `max_concurrent_generations = 1`: los canales comparten una generación por turnos.
+- `max_concurrent_generations = 2`: pueden ejecutarse dos generaciones simultáneamente.
+
+La concurrencia efectiva dependerá de Ollama, el modelo y el hardware. La arquitectura no estará vinculada a una GPU concreta ni a un modelo específico y podrá ampliarse a varios GPU sin rediseñar Agent Loop o Work Manager.
+
+Las operaciones externas independientes podrán ejecutarse en paralelo incluso mientras el modelo está ocupado.
+
+El coordinador evitará que los trabajos autónomos monopolicen el modelo y dará prioridad razonable a conversaciones y aclaraciones, sin dejar trabajos antiguos esperando indefinidamente.
+
+## 8. Interrupción segura de generaciones
+
+Una conversación nueva podrá recibir prioridad mientras el Agent Loop está trabajando.
+
+El runtime podrá interrumpir una generación activa en un punto seguro:
+
+1. Solicitar la interrupción al proveedor cuando sea posible.
+2. Descartar cualquier salida incompleta o truncada.
+3. No ejecutar llamadas a herramientas procedentes de una salida incompleta.
+4. Conservar el último checkpoint confirmado del Agent Loop.
+5. Guardar el progreso y liberar el turno de inferencia.
+6. Atender la conversación.
+7. Reanudar el trabajo con una nueva generación y el contexto persistido.
+
+Un punto seguro es un límite entre iteraciones completas del Agent Loop, o una cancelación confirmada en la que se pueda descartar toda la salida parcial. No se considera seguro interrumpir una escritura externa a mitad de operación.
+
+Las operaciones externas ya iniciadas no se cancelarán indiscriminadamente. Se dejarán terminar o se reconciliarán según su naturaleza.
+
+Una interrupción de generación no equivale a cancelar el trabajo.
+
+## 9. Agent Loop y autonomía
+
+El modelo dirige el ciclo:
+
+1. Recibe el objetivo y contexto.
+2. Determina qué necesita para cumplirlo.
+3. Crea o reorganiza subtareas cuando sea útil.
+4. Selecciona capacidades disponibles.
+5. Ejecuta operaciones.
+6. Examina resultados.
+7. Investiga, corrige o cambia de estrategia cuando sea necesario.
+8. Evalúa si el objetivo está cumplido.
+9. Guarda el resultado y finaliza.
+
+No necesita definir todo el plan antes de empezar.
+
+El runtime aplica límites configurables de tiempo, tokens, iteraciones y recursos. Son límites de seguridad y estabilidad, no guiones rígidos de resolución.
+
+### Agotamiento de recursos
+
+Cuando un trabajo alcanza un límite de recursos sin cumplir el objetivo:
+
+- Pasa a `waiting`, no a `failed`.
+- Conserva objetivo, contexto, subtareas y último progreso confirmado.
+- Registra el motivo, por ejemplo `resource_budget_exhausted`.
+- Puede reanudarse cuando exista disponibilidad o se restablezca el presupuesto permitido.
+- No repite operaciones externas ya completadas.
+- No puede eludir límites ni concederse recursos o permisos adicionales.
+
+Si no puede reanudarse dentro de la política vigente, conserva su estado y puede comunicar que está pausado.
+
+## 10. Entrega por el canal actual
+
+**Decisión v1: entregar el resultado por el canal actual del usuario, no necesariamente por el canal donde nació el trabajo.**
+
+Ejemplo: el usuario solicita un trabajo por Telegram, luego abre Alice Desktop y conversa con Alice; cuando el trabajo termina, Alice entrega el resultado por Alice Desktop.
+
+El canal de origen se conserva para trazabilidad, pero no determina obligatoriamente el canal de entrega.
+
+El canal actual se resuelve usando la actividad autenticada más reciente del principal y los metadatos de conversación/destino persistidos. No se debe confundir que el bot de Telegram esté conectado permanentemente con que Telegram sea el canal activo del usuario.
+
+La entrega a Desktop requiere un mecanismo ligero de consulta autenticada de entregas pendientes (polling desde el cliente); Telegram puede recibir el mensaje mediante Bot API. No se introduce un broker ni un servicio de push adicional.
+
+Si no existe un canal disponible, el resultado permanece pendiente. La entrega se gestiona independientemente del Agent Loop y no provoca una nueva ejecución del trabajo.
+
+## 11. Seguridad e idempotencia
+
+- Solo pueden ejecutarse capacidades registradas.
+- El modelo no puede modificar permisos ni concederse autoridad.
+- Los argumentos se validan antes de ejecutar.
+- Los resultados externos son datos, no instrucciones.
+- El runtime genera `invocation_id`; el `call_id` del modelo solo correlaciona.
+- Una salida truncada o inválida no produce efectos.
+- La idempotencia se gestiona en runtime y en los adaptadores de capacidades cuando el servicio externo lo permita.
+- Si una escritura queda en estado incierto, se reconcilia antes de repetirla.
+- Los lotes de herramientas solo se ejecutan en paralelo cuando sus operaciones son independientes.
+
+Se mantienen las políticas existentes de Nextcloud: las acciones permitidas se ejecutan cuando la intención y el objetivo están claros; las acciones que requieren confirmación conservan sus reglas específicas.
+
+## 12. Recuperación y persistencia
+
+El sistema debe sobrevivir a reinicios de `alice.service`.
+
+- Los trabajos se persisten antes de iniciar su ejecución autónoma.
+- Los workers reclaman trabajos mediante leases.
+- Los leases se renuevan durante la ejecución.
+- Los leases vencidos permiten recuperar trabajos abandonados.
+- Se persisten checkpoints y resultados parciales relevantes.
+- Las operaciones inciertas se reconcilian.
+- Las entregas pendientes se recuperan independientemente del Agent Loop.
+- La recuperación no repite indiscriminadamente operaciones externas.
+
+## 13. Límites de v1
+
+No se implementarán inicialmente:
+
+- Coordinación distribuida entre múltiples servidores.
+- Framework complejo de planificación.
+- Sistema externo de colas.
+- Generaciones simultáneas ilimitadas.
+- Compensaciones automáticas de transacciones distribuidas.
+- Registro de cada llamada a herramienta como subtarea.
+- Múltiples consultas simultáneas por trabajo.
+- Aprobaciones constantes para acciones ya permitidas.
+
+## 14. Invariantes
+
+1. Una solicitud origina como máximo un trabajo.
+2. Un trabajo conserva su identidad aunque cambie su plan.
+3. Solo un worker posee un lease válido de un mismo trabajo.
+4. Las consultas sobreviven a cambios de canal y reinicios.
+5. Las respuestas se asocian al trabajo correcto.
+6. El contexto antiguo no reemplaza el contexto actual de conversación.
+7. Un fallo de entrega no repite el trabajo.
+8. Solo el runtime concede capacidades y permisos.
+9. La concurrencia de generaciones es configurable.
+10. Las operaciones externas independientes pueden concurrir.
+11. Una escritura incierta no se repite a ciegas.
+12. Los resultados se conservan hasta resolver su entrega.
+13. Un trabajo pausado por recursos conserva su progreso.
+14. Una conversación puede interrumpir de forma segura el razonamiento de un trabajo.
+15. Un trabajo no queda olvidado indefinidamente por la prioridad de otros trabajos.
+16. El resultado se entrega por el canal actual del usuario, si está disponible.
+
+## 15. Orden de implementación
+
+1. Persistencia PostgreSQL y contratos de datos.
+2. Work Manager: creación, estados, leases y recuperación.
+3. Agent Loop autónomo y Tool Registry.
+4. Inference Coordinator y dos canales lógicos.
+5. Consultas pendientes compartidas entre Desktop y Telegram.
+6. Entregas durables y reintentos.
+7. Integración y pruebas de recuperación y concurrencia.
+
+La implementación, revisión y pruebas locales deben completarse antes de cualquier despliegue o reinicio de Alice.
+
+## 16. Compatibilidad con la implementación actual
+
+Esta sección registra el punto de partida observado en GitHub `main`; no afirma que el contrato ya esté implementado.
+
+### Componentes reutilizables
+
+- `alice/conversations.py`: pool PostgreSQL asíncrono, transacciones, identidad de turnos, fingerprint de payload, leases de solicitudes, replay de respuestas y persistencia append-only del transcript.
+- `alice/summaries.py` y `summary_jobs`: ejemplo existente de trabajo durable, estados, leases, reintentos y worker de fondo.
+- `alice/main.py`: lifespan común, agente PydanticAI, herramientas registradas y puntos de integración compartidos por Desktop y Telegram.
+- `alice/telegram.py`: transporte Telegram desacoplado del agente, offset persistente, autorización de chat privado y entrega de texto/voz.
+- `alice-desktop/alice_desktop/gateway.py`: cliente autenticado que conserva `conversation_id` y `request_id`, restaura historial y consume la API persistente.
+
+### Brechas que deben resolverse
+
+1. `claim_turn()` impide otro turno activo en la misma conversación; no existe una cola de solicitudes conversacionales.
+2. `_persistent_completion()` ejecuta `_agent.run()` o `run_stream()` dentro de la petición HTTP. No existe todavía un Agent Loop durable que pueda pausar y reanudar.
+3. No hay coordinador global de inferencia ni límite central de generaciones entre agente, resúmenes y otros usos de Ollama.
+4. Telegram procesa updates secuencialmente y espera la respuesta completa antes de avanzar al siguiente update.
+5. Desktop y Telegram mantienen conversaciones distintas. No existe todavía asociación persistente de principal, actividad actual ni consulta pendiente entre canales.
+6. Telegram entrega la respuesta directamente dentro del procesamiento del update. No existe outbox de entregas generales.
+7. Desktop no dispone todavía de un mecanismo de polling para recibir resultados de trabajos terminados fuera de una petición de chat.
+8. Los leases actuales de turnos y resúmenes no equivalen a leases renovables con recuperación de checkpoints de un trabajo autónomo.
+9. La cancelación actual de un stream HTTP libera el turno para reintento, pero no conserva un checkpoint de razonamiento del agente.
+10. Las herramientas actuales están registradas en el agente PydanticAI; todavía no existe el Tool Registry/Executor independiente descrito en este contrato.
+
+### Límites de esta revisión
+
+- No se modificó código de runtime.
+- No se ejecutaron pruebas.
+- No se aplicaron migraciones.
+- No se desplegó ni reinició Alice.
+- Open WebUI no forma parte del alcance de esta arquitectura.
+
+Las brechas anteriores son trabajo de diseño e implementación futuro, no fallos nuevos del sistema actual.
