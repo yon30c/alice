@@ -123,7 +123,34 @@ Cada invocación tendrá un `invocation_id` generado por runtime. El `call_id` d
 
 El runtime y cada capacidad deberán aplicar idempotencia y reconciliación. El checkpoint conservará el estado mínimo de las invocaciones activas o inciertas para que un reinicio no provoque escrituras repetidas a ciegas. Una tabla independiente de invocaciones queda aplazada hasta que la experiencia de v1 demuestre que el estado dentro del trabajo no es suficiente.
 
-## 6. Estados y transiciones
+## 6. Memoria compartida y continuidad
+
+La memoria pertenece a la única Alice y al principal autenticado, no a una interfaz ni a una conversación aislada. Todas las interfaces autorizadas deben poder consultar el contexto pertinente, respetando identidad, permisos y aislamiento.
+
+La arquitectura de memoria acordada es local y utiliza **Mem0 + PostgreSQL + pgvector**. Cognee, LadybugDB y LanceDB no forman parte de esta arquitectura. No se enviarán recuerdos ni datos personales a servicios externos y la telemetría externa de Mem0 debe permanecer desactivada.
+
+Se distinguen responsabilidades que no deben confundirse:
+
+### Historial de conversaciones
+
+Conserva los mensajes y su secuencia como registro de lo que Alice y el usuario hablaron. Las conversaciones pueden mantener historiales e identificadores separados por organización, pero pertenecen al mismo principal y a la misma Alice. El historial no se convierte automáticamente, mensaje por mensaje, en memoria de largo plazo.
+
+### Memoria de largo plazo
+
+Mem0 se utiliza como motor de extracción, consolidación, búsqueda, actualización y eliminación de recuerdos. MiMo participa en la extracción y consolidación; EmbeddingGemma genera embeddings; PostgreSQL persiste los recuerdos y pgvector permite su recuperación semántica.
+
+La memoria debe conservar información útil y reutilizable de las interacciones, no cada frase casual. El Memory Gateway de Alice mantiene el control de identidad, aislamiento, validación, permisos y límites; los identificadores y filtros de búsqueda los impone el backend, nunca el modelo ni el contenido recuperado.
+
+Los secretos de autenticación, contraseñas y claves API no deben guardarse como recuerdos.
+
+### Estado de trabajos y compromisos
+
+El objetivo, el progreso, las subtareas, los checkpoints, las consultas pendientes y los resultados de trabajos autónomos pertenecen al Work Manager y se persisten en PostgreSQL. No deben depender de que el transcript siga cargado en el contexto del modelo ni confundirse con recuerdos personales de largo plazo.
+
+### Construcción del contexto
+
+Al responder o reanudar un trabajo, Alice recupera el historial, los recuerdos y el estado de trabajo que sean pertinentes para esa tarea. No necesita insertar indiscriminadamente todo el historial o toda la memoria en cada generación. La selección de contexto no debe hacer que Alice pierda la continuidad de conversaciones o trabajos anteriores.
+## 8. Estados y transiciones
 
 ### Trabajos y subtareas
 
@@ -145,7 +172,7 @@ Un trabajo puede pasar de `waiting` a `queued` cuando desaparece el impedimento.
 
 Un fallo de entrega no provoca la repetición del Agent Loop. No se promete entrega exactamente una vez cuando el canal acepta un mensaje y se pierde la confirmación; se usarán identificadores, reintentos y reconciliación para reducir duplicados.
 
-## 7. Consultas pendientes entre canales
+## 8. Consultas pendientes entre canales
 
 Una consulta pertenece al trabajo y al usuario, no al canal donde se originó.
 
@@ -164,7 +191,7 @@ Reglas:
 
 En v1 se contempla una consulta activa por trabajo. Si posteriormente se necesitan varias consultas simultáneas, se ampliará el modelo de datos.
 
-## 8. Concurrencia e inferencia
+## 9. Concurrencia e inferencia
 
 La arquitectura tendrá desde el inicio dos canales lógicos:
 
@@ -188,7 +215,7 @@ Todas las generaciones que utilicen el endpoint/modelos locales administrados po
 
 El coordinador evitará que los trabajos autónomos monopolicen el modelo y dará prioridad razonable a conversaciones y aclaraciones, sin dejar trabajos antiguos esperando indefinidamente.
 
-## 9. Interrupción segura de generaciones
+## 10. Interrupción segura de generaciones
 
 Una conversación nueva podrá recibir prioridad mientras el Agent Loop está trabajando.
 
@@ -208,7 +235,7 @@ Las operaciones externas ya iniciadas no se cancelarán indiscriminadamente. Se 
 
 Una interrupción de generación no equivale a cancelar el trabajo.
 
-## 10. Agent Loop y autonomía
+## 11. Agent Loop y autonomía
 
 El modelo dirige el ciclo:
 
@@ -239,7 +266,7 @@ Cuando un trabajo alcanza un límite de recursos sin cumplir el objetivo:
 
 Si no puede reanudarse dentro de la política vigente, conserva su estado y puede comunicar que está pausado.
 
-## 11. Entrega por el canal actual
+## 12. Entrega por el canal actual
 
 **Decisión v1: entregar el resultado por el canal actual del usuario, no necesariamente por el canal donde nació el trabajo.**
 
@@ -253,7 +280,7 @@ La entrega a Desktop requiere un mecanismo ligero de consulta autenticada de ent
 
 Si no existe un canal disponible, el resultado permanece pendiente. La entrega se gestiona independientemente del Agent Loop y no provoca una nueva ejecución del trabajo.
 
-## 12. Seguridad e idempotencia
+## 13. Seguridad e idempotencia
 
 - Solo pueden ejecutarse capacidades registradas.
 - El modelo no puede modificar permisos ni concederse autoridad.
@@ -267,7 +294,7 @@ Si no existe un canal disponible, el resultado permanece pendiente. La entrega s
 
 Se mantienen las políticas existentes de Nextcloud: las acciones permitidas se ejecutan cuando la intención y el objetivo están claros; las acciones que requieren confirmación conservan sus reglas específicas.
 
-## 13. Recuperación y persistencia
+## 14. Recuperación y persistencia
 
 El sistema debe sobrevivir a reinicios de `alice.service`.
 
@@ -280,7 +307,7 @@ El sistema debe sobrevivir a reinicios de `alice.service`.
 - Las entregas pendientes se recuperan independientemente del Agent Loop.
 - La recuperación no repite indiscriminadamente operaciones externas.
 
-## 14. Límites de v1
+## 15. Límites de v1
 
 No se implementarán inicialmente:
 
@@ -293,7 +320,7 @@ No se implementarán inicialmente:
 - Múltiples consultas simultáneas por trabajo.
 - Aprobaciones constantes para acciones ya permitidas.
 
-## 15. Invariantes
+## 16. Invariantes
 
 1. Una solicitud origina como máximo un trabajo.
 2. Un trabajo conserva su identidad aunque cambie su plan.
@@ -313,7 +340,7 @@ No se implementarán inicialmente:
 16. El resultado se entrega por la interfaz actual del usuario, si está disponible.
 17. Todas las interfaces autorizadas se comunican con la misma Alice y comparten su identidad, memoria y continuidad de trabajo.
 
-## 16. Orden de implementación
+## 17. Orden de implementación
 
 1. Persistencia PostgreSQL y contratos de datos.
 2. Work Manager: creación, estados, leases y recuperación.
@@ -325,7 +352,7 @@ No se implementarán inicialmente:
 
 La implementación, revisión y pruebas locales deben completarse antes de cualquier despliegue o reinicio de Alice.
 
-## 17. Compatibilidad con la implementación actual
+## 18. Compatibilidad con la implementación actual
 
 Esta sección registra el punto de partida observado en GitHub `main`; no afirma que el contrato ya esté implementado.
 
