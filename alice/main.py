@@ -890,6 +890,7 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
             source="openai-compatible",
             model=request.model,
             user_content=request.messages[0].content,
+            lease_seconds=max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60)),
         )
     except ConversationStoreError as error:
         raise _persistent_error(error) from error
