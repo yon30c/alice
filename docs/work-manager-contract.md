@@ -150,7 +150,7 @@ El objetivo, el progreso, las subtareas, los checkpoints, las consultas pendient
 ### Construcción del contexto
 
 Al responder o reanudar un trabajo, Alice recupera el historial, los recuerdos y el estado de trabajo que sean pertinentes para esa tarea. No necesita insertar indiscriminadamente todo el historial o toda la memoria en cada generación. La selección de contexto no debe hacer que Alice pierda la continuidad de conversaciones o trabajos anteriores.
-## 8. Estados y transiciones
+## 7. Estados y transiciones
 
 ### Trabajos y subtareas
 
