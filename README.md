@@ -69,6 +69,7 @@ The implementation and operating contract are documented in [Conversation histor
 - [Roadmap](docs/roadmap.md)
 - [Alice Core API](docs/alice-core.md)
 - [Conversation context and API contract](docs/conversation-context.md)
+- [Work Manager and Agent Runtime v1 contract](docs/work-manager-contract.md)
 - [Database bootstrap and first-run provisioning design](docs/database-bootstrap.md)
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
 - [Gateway audio contract](docs/audio-gateway-contract.md)
