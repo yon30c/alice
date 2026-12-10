@@ -23,7 +23,7 @@ Las conversaciones pueden conservar identificadores e historiales separados por 
 
 El estado específico de una plataforma se limita a autenticación, transporte, presentación, identificadores de conversación y destino de entrega. Esos metadatos indican cómo comunicarse con el usuario, nunca qué Alice está hablando con él.
 
-## 3. Objetivo y principios
+## 2. Objetivo y principios
 
 Alice debe poder recibir solicitudes desde cualquier interfaz autorizada, ejecutar trabajos autónomos en segundo plano, mantener conversaciones mientras trabaja, conservar progreso, recuperarse de reinicios y entregar resultados por el canal actual del usuario. Cuando una solicitud requiera trabajo autónomo, Alice debe persistir el trabajo antes de confirmar que lo ha aceptado y responder con una confirmación breve sin esperar a que termine. La restricción única de `work_jobs` sobre la solicitud de origen evita crear trabajos duplicados en reintentos.
 
