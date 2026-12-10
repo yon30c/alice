@@ -97,6 +97,11 @@ MEMORY_HISTORY_PATH = Path(
     os.getenv("MEM0_HISTORY_DB_PATH", "/srv/alice/mem0/history.db")
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
+if not 0 < CHAT_TIMEOUT_SECONDS <= 3540:
+    raise RuntimeError(
+        "ALICE_CHAT_TIMEOUT_SECONDS must be greater than 0 and at most 3540 "
+        "so persistent request leases retain at least 60 seconds beyond a generation."
+    )
 WORK_LEASE_SECONDS = max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
