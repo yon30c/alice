@@ -1250,9 +1250,9 @@ class AliceDesktop(QMainWindow):
         def work() -> None:
             try:
                 messages = self.client.get_transcript(conversation_id)
-                self.events.put(("progress_refresh", None, messages))
+                self.events.put(("progress_refresh", conversation_id, messages))
             except GatewayError:
-                self.events.put(("progress_refresh", None, []))
+                self.events.put(("progress_refresh", conversation_id, []))
 
         threading.Thread(
             target=work,
@@ -1854,6 +1854,8 @@ class AliceDesktop(QMainWindow):
                     continue
                 if event == "progress_refresh":
                     self.progress_refresh_in_flight = False
+                    if not self.busy or turn != self.conversation_id:
+                        continue
                     for message in value:
                         sequence = message.get("sequence")
                         if (
