@@ -497,8 +497,7 @@ async def list_memories(limit: int = 100) -> dict[str, Any]:
 @track_tool
 async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
     """Replace the content of one existing Alice memory by its exact ID."""
-    if not memory_id.strip() or not text.strip() or len(text) > 10000:
-        return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
+    if not memory_id.strip() or not text.strip() or len(text) > 10000:        return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
     try:
         result = await _require_memory().update(memory_id.strip(), text=text.strip())
         return {"status": "success", **result}
@@ -997,8 +996,7 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
     current_user_tokens = (
         estimate_tokens(messages[-1].content)
         if messages and messages[-1].role == "user"
-        else 0
-    )
+        else 0    )
     if summary is not None:
         summary_tokens = estimate_tokens(summary.content)
         available_summary_tokens = (
@@ -1323,6 +1321,7 @@ async def _route_persistent_turn(
                     {"role": "user", "content": prompt},
                 ],
                 format=WorkRoutingDecision.model_json_schema(),
+                think=False,
                 options={
                     "temperature": 0,
                     "num_ctx": AGENT_CONTEXT_TOKENS,
@@ -1497,8 +1496,7 @@ async def _run_work_manager(
                 previous_work["work_state"]
                 if previous_work is not None
                 and isinstance(previous_work["work_state"], dict)
-                else {}
-            )
+                else {}            )
             previous_progress = previous_state.get("progress", [])
             previous_results = previous_state.get("results", [])
             last_progress = (
@@ -1997,8 +1995,7 @@ async def create_chat_completion(
                     {
                         "error": {
                             "message": "Local model request timed out.",
-                            "type": "server_error",
-                            "code": "timeout",
+                            "type": "server_error",                            "code": "timeout",
                         }
                     }
                 )
