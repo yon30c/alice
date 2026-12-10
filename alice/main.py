@@ -1113,10 +1113,21 @@ async def _process_telegram_message(
             state = item["work_state"] if isinstance(item["work_state"], dict) else {}
             progress = state.get("progress", [])
             latest = progress[-1] if isinstance(progress, list) and progress else None
-            status_label = "esperando tu aclaración" if item["status"] == "waiting" else "en curso"
-            lines.append(f"• {item['objective']} — {status_label}.")
+            if item["status"] == "waiting":
+                status_label = "esperando tu aclaración"
+            elif item["lease_active"]:
+                status_label = "en curso"
+            else:
+                status_label = "interrumpido; requiere reintento"
+            source_label = "Telegram" if item["source"] == "telegram" else "otra interfaz"
+            lines.append(
+                f"• {item['objective']} — {status_label} (origen: {source_label})."
+            )
             if isinstance(latest, str) and latest.strip():
                 lines.append(f"  Último avance: {latest[:500]}")
+        lines.append(
+            "Las aclaraciones deben enviarse en la conversación original donde comenzó cada trabajo."
+        )
         return "\n".join(lines)
     conversation_id = uuid5(NAMESPACE_URL, f"alice-telegram-chat:{chat_id}")
     request_id = uuid5(NAMESPACE_URL, f"alice-telegram-update:{chat_id}:{update_id}")
