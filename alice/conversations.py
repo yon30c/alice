@@ -66,6 +66,7 @@ class StoredMessage:
     created_at: datetime
     request_id: UUID | None = None
     request_status: str | None = None
+    message_type: Literal["user", "assistant_progress", "assistant_final"] = "user"
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +195,7 @@ class ConversationStore:
                             FROM alice_chat.messages
                             WHERE conversation_id = %s
                               AND request_id = %s
-                              AND role = 'assistant'
+                              AND message_type = 'assistant_final'
                             """,
                             (conversation_id, request_id),
                         )
@@ -297,9 +298,9 @@ class ConversationStore:
                 await connection.execute(
                     """
                     INSERT INTO alice_chat.messages (
-                        id, conversation_id, request_id, sequence, role, content
+                        id, conversation_id, request_id, sequence, role, message_type, content
                     )
-                    VALUES (%s, %s, %s, %s, 'user', %s)
+                    VALUES (%s, %s, %s, %s, 'user', 'user', %s)
                     """,
                     (uuid4(), conversation_id, request_id, next_sequence, user_content),
                 )
@@ -363,9 +364,9 @@ class ConversationStore:
                 await connection.execute(
                     """
                     INSERT INTO alice_chat.messages (
-                        id, conversation_id, request_id, sequence, role, content
+                        id, conversation_id, request_id, sequence, role, message_type, content
                     )
-                    VALUES (%s, %s, %s, %s, 'assistant', %s)
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_final', %s)
                     """,
                     (
                         uuid4(),
@@ -559,7 +560,7 @@ class ConversationStore:
                 raise ConversationNotFound(str(conversation_id))
             cursor = await connection.execute(
                 """
-                SELECT m.sequence, m.role, m.content, m.created_at,
+                SELECT m.sequence, m.role, m.message_type, m.content, m.created_at,
                        m.request_id, r.status AS request_status
                 FROM alice_chat.messages AS m
                 LEFT JOIN alice_chat.conversation_requests AS r
@@ -583,6 +584,7 @@ class ConversationStore:
                     created_at=row["created_at"],
                     request_id=row["request_id"],
                     request_status=row["request_status"],
+                    message_type=row["message_type"],
                 )
                 for row in page
             ],
@@ -611,6 +613,7 @@ class ConversationStore:
                      AND request.request_id = message.request_id
                     WHERE message.conversation_id = %s
                       AND message.sequence > %s
+                      AND message.message_type <> 'assistant_progress'
                       AND (
                           request.status = 'completed'
                           OR (request.status = 'processing' AND message.role = 'user')
@@ -761,6 +764,7 @@ class ConversationStore:
                   AND (%s::uuid IS NULL OR m.conversation_id = %s::uuid)
                   AND (%s::bigint IS NULL OR m.sequence < %s::bigint)
                   AND (%s::uuid IS NULL OR m.conversation_id <> %s::uuid)
+                  AND m.message_type <> 'assistant_progress'
                 ORDER BY rank DESC, m.created_at DESC, m.sequence DESC
                 LIMIT %s
                 """,
@@ -820,7 +824,9 @@ class ConversationStore:
                 """
                 SELECT sequence, role, content, created_at
                 FROM alice_chat.messages
-                WHERE conversation_id = %s AND sequence > %s
+                WHERE conversation_id = %s
+                  AND sequence > %s
+                  AND message_type <> 'assistant_progress'
                 ORDER BY sequence ASC
                 LIMIT %s
                 """,
