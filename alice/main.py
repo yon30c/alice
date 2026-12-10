@@ -1314,35 +1314,69 @@ async def _route_persistent_turn(
 ) -> WorkRoutingDecision:
     """Make a bounded routing decision without exposing the agent's tools."""
     client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
-    response = await asyncio.wait_for(
-        client.chat(
-            model=AGENT_MODEL,
-            messages=[
-                {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
-                {"role": "user", "content": prompt},
-            ],
-            format=WorkRoutingDecision.model_json_schema(),
-            options={
-                "temperature": 0,
-                "num_ctx": AGENT_CONTEXT_TOKENS,
-                "num_predict": 128,
-            },
-        ),
-        timeout=CHAT_TIMEOUT_SECONDS,
-    )
+    try:
+        response = await asyncio.wait_for(
+            client.chat(
+                model=AGENT_MODEL,
+                messages=[
+                    {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
+                    {"role": "user", "content": prompt},
+                ],
+                format=WorkRoutingDecision.model_json_schema(),
+                options={
+                    "temperature": 0,
+                    "num_ctx": AGENT_CONTEXT_TOKENS,
+                    "num_predict": 128,
+                },
+            ),
+            timeout=CHAT_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.exception(
+            "Alice request routing call failed: request_id=%s",
+            str(request_id) if request_id is not None else "-",
+        )
+        raise
+
     content = response.message.content
+    prompt_tokens = getattr(response, "prompt_eval_count", 0)
+    output_tokens = getattr(response, "eval_count", 0)
+    finish_reason = getattr(response, "done_reason", None)
+    logger.info(
+        "Alice request routing response: request_id=%s prompt_tokens=%s "
+        "output_tokens=%s finish_reason=%s content_type=%s content_chars=%s",
+        str(request_id) if request_id is not None else "-",
+        prompt_tokens,
+        output_tokens,
+        finish_reason or "unknown",
+        type(content).__name__,
+        len(content) if isinstance(content, str) else 0,
+    )
+
     if not isinstance(content, str) or not content.strip():
+        logger.warning(
+            "Alice request routing returned empty content: request_id=%s",
+            str(request_id) if request_id is not None else "-",
+        )
         raise WorkGenerationIncomplete("The routing step returned no structured decision.")
     try:
         decision = WorkRoutingDecision.model_validate_json(content)
     except Exception as error:
+        logger.warning(
+            "Alice request routing returned invalid structured output: "
+            "request_id=%s error_type=%s error=%s",
+            str(request_id) if request_id is not None else "-",
+            type(error).__name__,
+            str(error),
+        )
         raise WorkGenerationIncomplete("The routing step returned an invalid decision.") from error
+
     logger.info(
         "Alice request routing: request_id=%s mode=%s prompt_tokens=%s output_tokens=%s",
         str(request_id) if request_id is not None else "-",
         decision.mode,
-        getattr(response, "prompt_eval_count", 0),
-        getattr(response, "eval_count", 0),
+        prompt_tokens,
+        output_tokens,
     )
     return decision
 
