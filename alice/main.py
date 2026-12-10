@@ -78,7 +78,7 @@ from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.work_manager import (
-    AgentTurnResult,
+    WorkRoutingDecision,
     WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
 )
@@ -1307,13 +1307,53 @@ class WorkGenerationIncomplete(RuntimeError):
     """A generation ended without a complete, valid structured result."""
 
 
-async def _run_work_generation(
+async def _route_persistent_turn(
+    prompt: str,
+    *,
+    request_id: UUID | None,
+) -> WorkRoutingDecision:
+    """Make a bounded routing decision without exposing the agent's tools."""
+    client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
+    response = await asyncio.wait_for(
+        client.chat(
+            model=AGENT_MODEL,
+            messages=[
+                {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
+                {"role": "user", "content": prompt},
+            ],
+            format=WorkRoutingDecision.model_json_schema(),
+            options={
+                "temperature": 0,
+                "num_ctx": AGENT_CONTEXT_TOKENS,
+                "num_predict": 128,
+            },
+        ),
+        timeout=CHAT_TIMEOUT_SECONDS,
+    )
+    content = response.message.content
+    if not isinstance(content, str) or not content.strip():
+        raise WorkGenerationIncomplete("The routing step returned no structured decision.")
+    try:
+        decision = WorkRoutingDecision.model_validate_json(content)
+    except Exception as error:
+        raise WorkGenerationIncomplete("The routing step returned an invalid decision.") from error
+    logger.info(
+        "Alice request routing: request_id=%s mode=%s prompt_tokens=%s output_tokens=%s",
+        str(request_id) if request_id is not None else "-",
+        decision.mode,
+        getattr(response, "prompt_eval_count", 0),
+        getattr(response, "eval_count", 0),
+    )
+    return decision
+
+
+async def _run_agent_generation(
     prompt: str,
     claim: TurnClaim,
     *,
-    output_type: type[AgentTurnResult] | type[WorkGenerationResult],
+    output_type: type[str] | type[WorkGenerationResult],
     request_id: UUID | None,
-) -> AgentTurnResult | WorkGenerationResult:
+) -> str | WorkGenerationResult:
     """Run one independent agent generation with the existing per-run limits."""
     usage = RunUsage()
     messages: list[object] = []
@@ -1394,12 +1434,19 @@ async def _run_work_manager(
     *,
     request: ChatCompletionRequest,
     claim: TurnClaim,
-    initial: WorkGenerationResult,
 ) -> str:
-    """Drive independent generations until the work completes, waits, or fails."""
+    """Persist the work before running its first independent generation."""
     store = _require_conversation_store()
     objective = request.messages[0].content.strip()
     await store.create_work(claim, objective=objective)
+    initial = await _run_agent_generation(
+        _work_generation_prompt(objective, {}),
+        claim,
+        output_type=WorkGenerationResult,
+        request_id=request.request_id,
+    )
+    if not isinstance(initial, WorkGenerationResult):
+        raise ConversationStoreError("The agent returned an invalid initial work decision.")
     decision = initial
 
     while True:
@@ -1481,7 +1528,7 @@ async def _run_work_manager(
             str(work["objective"]),
             work["work_state"] if isinstance(work["work_state"], dict) else {},
         )
-        next_result = await _run_work_generation(
+        next_result = await _run_agent_generation(
             next_prompt,
             claim,
             output_type=WorkGenerationResult,
@@ -1559,45 +1606,27 @@ async def _persistent_completion(
                     initial=resumed_result,
                 )
             else:
-                with capture_run_messages() as captured_messages:
-                    messages = captured_messages
-                    result = await asyncio.wait_for(
-                        _agent.run(
-                            f"{WORK_ROUTING_INSTRUCTIONS}\n\n{agent_prompt}",
-                            deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
-                            usage=usage,
-                            usage_limits=UsageLimits(
-                                request_limit=AGENT_REQUEST_LIMIT,
-                                tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
-                            ),
-                            output_type=AgentTurnResult,
-                        ),
-                        timeout=CHAT_TIMEOUT_SECONDS,
+                routing = await _route_persistent_turn(
+                    agent_prompt,
+                    request_id=request.request_id,
+                )
+                if routing.mode == "normal":
+                    normal_result = await _run_agent_generation(
+                        agent_prompt,
+                        resumed_claim,
+                        output_type=str,
+                        request_id=request.request_id,
                     )
-                    if _last_model_finish_reason(messages) == "length":
-                        termination_reason = "model_finish_reason_length"
-                        await store.fail_turn(claim, error_code="output_token_limit")
-                        return _completion_response(
-                            completion_id=completion_id,
-                            created=created,
-                            content=OUTPUT_TOKEN_LIMIT_MESSAGE,
-                            request_status="failed",
-                        )
-                    turn = result.output
-                    if not isinstance(turn, AgentTurnResult):
-                        raise ConversationStoreError("The agent returned an invalid turn decision.")
-                    if turn.mode == "normal":
-                        content = turn.normal_answer or ""
-                        await store.complete_turn(claim, content)
-                        await _enqueue_summary_if_needed(claim.conversation_id)
-                    else:
-                        if turn.work is None:
-                            raise ConversationStoreError("The agent omitted its work decision.")
-                        content = await _run_work_manager(
-                            request=request,
-                            claim=claim,
-                            initial=turn.work,
-                        )
+                    if not isinstance(normal_result, str) or not normal_result.strip():
+                        raise ConversationStoreError("The agent returned an empty normal answer.")
+                    content = normal_result
+                    await store.complete_turn(claim, content)
+                    await _enqueue_summary_if_needed(claim.conversation_id)
+                else:
+                    content = await _run_work_manager(
+                        request=request,
+                        claim=resumed_claim,
+                    )
         except asyncio.CancelledError:
             await asyncio.shield(
                 store.fail_turn(claim, error_code="client_cancelled")
