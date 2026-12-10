@@ -462,6 +462,8 @@ class AliceDesktop(QMainWindow):
         self.stream_active = False
         self.streaming_row: MessageRow | None = None
         self.conversation_items: list[dict[str, object]] = []
+        self.visible_progress_sequences: set[int] = set()
+        self.progress_refresh_in_flight = False
         self._settings_dialog: QDialog | None = None
 
         self._build_ui()
@@ -482,6 +484,9 @@ class AliceDesktop(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_events)
         self.timer.start(60)
+        self.progress_refresh_timer = QTimer(self)
+        self.progress_refresh_timer.timeout.connect(self.start_progress_refresh)
+        self.progress_refresh_timer.setInterval(2500)
         self.clock_timer = QTimer(self)
         self.clock_timer.timeout.connect(self.update_clock)
         self.clock_timer.start(1000)
@@ -1230,6 +1235,31 @@ class AliceDesktop(QMainWindow):
 
         threading.Thread(target=work, name="alice-transcript-restore", daemon=True).start()
 
+    def start_progress_refresh(self) -> None:
+        """Fetch persisted progress while a long-running chat turn is active."""
+        if (
+            self.closed
+            or not self.busy
+            or not self.conversation_id
+            or self.progress_refresh_in_flight
+        ):
+            return
+        self.progress_refresh_in_flight = True
+        conversation_id = self.conversation_id
+
+        def work() -> None:
+            try:
+                messages = self.client.get_transcript(conversation_id)
+                self.events.put(("progress_refresh", None, messages))
+            except GatewayError:
+                self.events.put(("progress_refresh", None, []))
+
+        threading.Thread(
+            target=work,
+            name="alice-work-progress-refresh",
+            daemon=True,
+        ).start()
+
     def toggle_voice_capture(self, _checked: bool = False) -> None:
         if not self.chat_visible:
             self.voice_listening_enabled = not (
@@ -1511,6 +1541,7 @@ class AliceDesktop(QMainWindow):
                     )
                 )
 
+        self.progress_refresh_timer.start()
         threading.Thread(target=work, name="alice-gateway", daemon=True).start()
 
     def append_stream_delta(self, delta: str) -> None:
@@ -1672,6 +1703,8 @@ class AliceDesktop(QMainWindow):
                         for message in value:
                             role = "TÚ" if message["role"] == "user" else "ALICE"
                             self.append_message(role, message["content"])
+                            if message.get("message_type") == "assistant_progress":
+                                self.visible_progress_sequences.add(message["sequence"])
                         waiting = next(
                             (
                                 message
@@ -1819,8 +1852,23 @@ class AliceDesktop(QMainWindow):
                     self._start_next_voice_transcription()
                     self._submit_next_voice_transcript()
                     continue
+                if event == "progress_refresh":
+                    self.progress_refresh_in_flight = False
+                    for message in value:
+                        sequence = message.get("sequence")
+                        if (
+                            message.get("message_type") == "assistant_progress"
+                            and isinstance(sequence, int)
+                            and sequence not in self.visible_progress_sequences
+                        ):
+                            self.visible_progress_sequences.add(sequence)
+                            self.append_message("ALICE", message["content"])
+                            self.status.setText("Alice está trabajando…")
+                    continue
                 if self.pending_turn is not turn:
                     continue
+                self.progress_refresh_timer.stop()
+                self.progress_refresh_in_flight = False
                 self.busy = False
                 self.chat_cancel = None
                 if event == "success":
