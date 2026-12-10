@@ -440,6 +440,7 @@ class AliceDesktop(QMainWindow):
             self.conversation_id = self.client.new_conversation_id()
 
         self.pending_turn: PendingTurn | None = None
+        self.waiting_work_turn: PendingTurn | None = None
         self.busy = False
         self.restoring = bool(self.settings.get("conversation_id"))
         self.closed = False
@@ -1205,6 +1206,7 @@ class AliceDesktop(QMainWindow):
         if self.speaking:
             self.stop_audio()
         self.pending_turn = None
+        self.waiting_work_turn = None
         self.retry_button.setEnabled(False)
         self.conversation_id = str(target_id)
         self.conversation_action = "continue"
@@ -1735,6 +1737,12 @@ class AliceDesktop(QMainWindow):
                             None,
                         )
                         if waiting is not None:
+                            self.waiting_work_turn = PendingTurn(
+                                self.conversation_id,
+                                waiting["request_id"],
+                                "continue",
+                                waiting["content"],
+                            )
                             self.pending_turn = None
                             self.retry_button.setEnabled(False)
                             self.send_button.setEnabled(True)
@@ -1746,6 +1754,7 @@ class AliceDesktop(QMainWindow):
                             )
                             self._show_chat_for_review()
                         elif incomplete is not None:
+                            self.waiting_work_turn = None
                             self.pending_turn = PendingTurn(
                                 self.conversation_id,
                                 incomplete["request_id"],
@@ -1893,12 +1902,20 @@ class AliceDesktop(QMainWindow):
                     if not had_stream:
                         self.append_message("ALICE", answer)
                     if request_status == "failed":
-                        self.pending_turn = turn
+                        retry_turn = self.waiting_work_turn
+                        if retry_turn is None or retry_turn.request_id == turn.request_id:
+                            retry_turn = turn
+                        self.pending_turn = retry_turn
+                        self.waiting_work_turn = None
                         self.retry_button.setEnabled(True)
                         self.status.setText(
                             "Trabajo detenido · puedes reintentar desde el último checkpoint"
                         )
                     else:
+                        if request_status == "waiting" and self.waiting_work_turn is None:
+                            self.waiting_work_turn = turn
+                        elif request_status == "completed":
+                            self.waiting_work_turn = None
                         self.pending_turn = None
                         self.conversation_action = "continue"
                         self.retry_button.setEnabled(False)
@@ -1963,6 +1980,7 @@ class AliceDesktop(QMainWindow):
         self.conversation_id = self.client.new_conversation_id()
         self.conversation_action = "create"
         self.pending_turn = None
+        self.waiting_work_turn = None
         self.conversation_list.clearSelection()
         self.retry_button.setEnabled(False)
         try:
