@@ -463,6 +463,7 @@ class AliceDesktop(QMainWindow):
         self.streaming_row: MessageRow | None = None
         self.conversation_items: list[dict[str, object]] = []
         self.visible_progress_sequences: set[int] = set()
+        self.last_seen_sequence = 0
         self.progress_refresh_in_flight = False
         self._settings_dialog: QDialog | None = None
 
@@ -807,6 +808,7 @@ class AliceDesktop(QMainWindow):
 
     def clear_transcript(self) -> None:
         self.visible_progress_sequences.clear()
+        self.last_seen_sequence = 0
         self.progress_refresh_in_flight = False
         while self.messages_layout.count() > 1:
             item = self.messages_layout.takeAt(0)
@@ -1251,7 +1253,10 @@ class AliceDesktop(QMainWindow):
 
         def work() -> None:
             try:
-                messages = self.client.get_transcript(conversation_id)
+                messages = self.client.get_transcript(
+                    conversation_id,
+                    after_sequence=self.last_seen_sequence,
+                )
                 self.events.put(("progress_refresh", conversation_id, messages))
             except GatewayError:
                 self.events.put(("progress_refresh", conversation_id, []))
@@ -1705,6 +1710,9 @@ class AliceDesktop(QMainWindow):
                         for message in value:
                             role = "TÚ" if message["role"] == "user" else "ALICE"
                             self.append_message(role, message["content"])
+                            self.last_seen_sequence = max(
+                                self.last_seen_sequence, message["sequence"]
+                            )
                             if message.get("message_type") == "assistant_progress":
                                 self.visible_progress_sequences.add(message["sequence"])
                         waiting = next(
@@ -1860,6 +1868,8 @@ class AliceDesktop(QMainWindow):
                         continue
                     for message in value:
                         sequence = message.get("sequence")
+                        if isinstance(sequence, int):
+                            self.last_seen_sequence = max(self.last_seen_sequence, sequence)
                         if (
                             message.get("message_type") == "assistant_progress"
                             and isinstance(sequence, int)
