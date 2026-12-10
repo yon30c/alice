@@ -738,3 +738,27 @@ El transporte de Telegram se adaptará para permitir que el procesamiento de una
 En esta primera versión no se incorpora una cola durable de entregas ni una garantía de entrega exactamente una vez. Los mensajes persistidos seguirán disponibles en el historial aunque falle su envío inmediato por Telegram; los mecanismos generales de reintento y reconciliación de entregas quedan aplazados.
 
 Esta decisión concreta el alcance mínimo de la primera versión y prevalece sobre los componentes más amplios descritos como arquitectura futura en las secciones anteriores cuando exista conflicto de alcance. No implica todavía implementación, migraciones, pruebas ni despliegue.
+
+## 30. Compatibilidad de roles y tipado semántico de mensajes
+
+Se conserva la columna y semántica actual de `role` para mantener la compatibilidad con los consumidores que esperan los roles estándar `user` y `assistant`. No se sustituirán esos valores por tipos específicos del Work Manager.
+
+Se añadirá un campo separado `message_type` para expresar la función semántica del mensaje:
+
+- `user`: mensaje del usuario.
+- `assistant_progress`: avance útil emitido por Alice mientras el trabajo continúa.
+- `assistant_final`: respuesta final que cierra la solicitud.
+
+La combinación de ambos campos debe ser coherente: los mensajes de tipo `user` usan `role=user`; los mensajes `assistant_progress` y `assistant_final` usan `role=assistant`. El historial y los clientes que solo entiendan `role` seguirán identificando correctamente quién habla; los clientes actualizados podrán usar `message_type` para distinguir avances y respuestas finales.
+
+La restricción actual que permite como máximo un mensaje por combinación de solicitud y rol debe sustituirse por unicidad semántica: como máximo un mensaje `user` y como máximo un `assistant_final` por solicitud, permitiendo múltiples mensajes `assistant_progress`. La forma SQL concreta (incluidos los índices únicos parciales y la restricción de coherencia entre campos) se definirá al diseñar la migración.
+
+Para los mensajes históricos, el backfill asignará `user` a los mensajes con `role=user` y `assistant_final` a los mensajes existentes con `role=assistant`, ya que el esquema anterior solo admitía una respuesta assistant por solicitud.
+
+### Estado de solicitud cuando se espera una aclaración
+
+La inspección del esquema confirmó que una solicitud en estado `processing` debe mantener un lease vigente. Por tanto, no se dejará una solicitud indefinidamente en `processing` mientras Alice espera una aclaración del usuario.
+
+El ciclo deberá contemplar un estado explícito de espera (por ejemplo, `waiting`), liberando el lease al pausar. La reanudación deberá adquirir un lease nuevo y definir cómo se vincula la respuesta posterior del usuario con el trabajo original. Esa relación entre la solicitud original, el mensaje aclaratorio y la solicitud que reanuda el trabajo queda pendiente de diseño antes de implementar.
+
+Esta decisión no autoriza todavía cambios de esquema, migraciones, código, pruebas ni despliegue. La implementación seguirá aplazada hasta cerrar el diseño completo.
