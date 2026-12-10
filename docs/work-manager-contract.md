@@ -6,9 +6,26 @@
 
 Este documento es el contrato de referencia para la futura implementación. No implica que las capacidades descritas ya estén implementadas ni que el servicio haya sido desplegado.
 
-## 1. Objetivo y principios
+## 1. Principio de Alice única
 
-Alice debe poder recibir solicitudes desde Alice Desktop y Telegram, ejecutar trabajos autónomos en segundo plano, mantener conversaciones mientras trabaja, conservar progreso, recuperarse de reinicios y entregar resultados por el canal actual del usuario. Cuando una solicitud requiera trabajo autónomo, Alice debe persistir el trabajo antes de confirmar que lo ha aceptado y responder con una confirmación breve sin esperar a que termine. La restricción única de `work_jobs` sobre la solicitud de origen evita crear trabajos duplicados en reintentos.
+**Alice es una sola persona digital, persistente y coherente.** Alice Desktop, Telegram y cualquier otra plataforma presente o futura son únicamente interfaces para comunicarse con la misma Alice; no son agentes, instancias ni identidades independientes.
+
+Por tanto, en todas las interfaces autorizadas:
+
+- Alice conserva una única identidad y un único sentido de continuidad.
+- La memoria de Alice es compartida. Lo que aprende y recuerda de sus conversaciones con el usuario puede recuperarse desde cualquier interfaz.
+- El historial de conversaciones y los trabajos en curso o pendientes siguen perteneciendo a Alice aunque se hayan iniciado en otra plataforma.
+- Una consulta, decisión, compromiso o resultado no queda ligado exclusivamente al canal donde surgió.
+- Alice puede recuperar el contexto relevante de conversaciones anteriores y relacionarlo con la conversación o el trabajo actual.
+- Cambiar de interfaz no reinicia a Alice, no crea otra memoria y no obliga al usuario a repetir lo que ya habló o estaba trabajando con ella.
+
+Las conversaciones pueden conservar identificadores e historiales separados por razones de organización, transporte o presentación. Eso no las convierte en agentes distintos ni en memorias independientes. Alice debe poder buscar y recuperar el contexto pertinente de sus conversaciones autorizadas y de sus trabajos compartidos. No necesita insertar indiscriminadamente todo el historial en cada prompt: debe recuperar lo relevante sin perder la continuidad global.
+
+El estado específico de una plataforma se limita a autenticación, transporte, presentación, identificadores de conversación y destino de entrega. Esos metadatos indican cómo comunicarse con el usuario, nunca qué Alice está hablando con él.
+
+## 3. Objetivo y principios
+
+Alice debe poder recibir solicitudes desde cualquier interfaz autorizada, ejecutar trabajos autónomos en segundo plano, mantener conversaciones mientras trabaja, conservar progreso, recuperarse de reinicios y entregar resultados por el canal actual del usuario. Cuando una solicitud requiera trabajo autónomo, Alice debe persistir el trabajo antes de confirmar que lo ha aceptado y responder con una confirmación breve sin esperar a que termine. La restricción única de `work_jobs` sobre la solicitud de origen evita crear trabajos duplicados en reintentos.
 
 **Principio fundamental:** el modelo dirige el razonamiento y la resolución de objetivos. El runtime administra identidad, capacidades, permisos, ejecución, persistencia, concurrencia, recuperación y entrega.
 
@@ -16,7 +33,7 @@ El runtime no debe convertirse en un planificador rígido que dicte a Alice cóm
 
 La autonomía opera dentro de los permisos concedidos y de límites configurables de recursos. Alice no puede cambiar sus propias reglas, elevar su autoridad ni concederse permisos.
 
-## 2. Identidades y cardinalidad
+## 3. Identidades y cardinalidad
 
 Se distinguen cuatro identidades:
 
@@ -29,12 +46,12 @@ Una solicitud origina como máximo un trabajo. Si Alice identifica varios objeti
 
 Cambiar el plan, dividir una subtarea o reorganizar el árbol no crea otro `work_id`.
 
-El `principal_id` se obtiene de la identidad autenticada que el servidor asocia al canal; no se acepta como autoridad un identificador arbitrario enviado por el modelo o por contenido conversacional. En la instalación personal actual, Desktop y el usuario privado autorizado de Telegram deben resolverse al mismo principal.
+El `principal_id` se obtiene de la identidad autenticada que el servidor asocia al canal; no se acepta como autoridad un identificador arbitrario enviado por el modelo o por contenido conversacional. En la instalación personal actual, Alice Desktop, el usuario privado autorizado de Telegram y cualquier otra interfaz autorizada del mismo usuario deben resolverse al mismo principal.
 
-## 3. Componentes y responsabilidades
+## 4. Componentes y responsabilidades
 
 ### Conversation Runtime
-Gestiona conversaciones, solicitudes, historial y asociación de mensajes con consultas pendientes. Mantiene la identidad de usuario y la actividad reciente por canal.
+Gestiona conversaciones, solicitudes, historial y asociación de mensajes con consultas pendientes. Vincula todas las conversaciones autorizadas al mismo principal y permite recuperar el contexto compartido relevante. Mantiene la actividad reciente y los destinos de comunicación por interfaz.
 
 ### Work Manager
 Crea, reclama, pausa, reanuda, recupera y finaliza trabajos. Gestiona subtareas, leases, checkpoints, resultados y entregas pendientes. No decide cómo resolver el objetivo.
@@ -51,7 +68,7 @@ Administra generaciones del modelo, concurrencia, prioridades y asignación de r
 ### Delivery Workers
 Entregan resultados por el canal actual del usuario y gestionan reintentos sin volver a ejecutar el trabajo.
 
-## 4. Persistencia PostgreSQL
+## 5. Persistencia PostgreSQL
 
 Se ampliará la base PostgreSQL de conversaciones existente. No se introducirá SQLite, Redis ni otro sistema externo de colas.
 
@@ -96,7 +113,7 @@ Las consultas pendientes y las entregas finales son conceptos distintos: una con
 
 ### Evolución de la tabla de conversaciones
 
-La implementación actual no asocia las conversaciones a un principal común ni conserva toda la información de destino necesaria para cambiar de canal. La migración del Work Manager deberá añadir a `alice_chat.conversations` la asociación de principal y los metadatos mínimos de canal/destino/actividad que permitan resolver de forma segura la conversación actual. Los datos existentes deberán recibir un backfill explícito para el principal personal configurado.
+La implementación actual no asocia las conversaciones de distintas interfaces a un principal común ni conserva toda la información de destino necesaria para cambiar de canal o recuperar de forma unificada el contexto. La migración del Work Manager deberá añadir a `alice_chat.conversations` la asociación de principal y los metadatos mínimos de canal/destino/actividad que permitan resolver de forma segura la conversación actual. Los datos existentes deberán recibir un backfill explícito para el principal personal configurado.
 
 No se creará una segunda tabla de conversaciones ni se trasladará el transcript.
 
@@ -106,7 +123,7 @@ Cada invocación tendrá un `invocation_id` generado por runtime. El `call_id` d
 
 El runtime y cada capacidad deberán aplicar idempotencia y reconciliación. El checkpoint conservará el estado mínimo de las invocaciones activas o inciertas para que un reinicio no provoque escrituras repetidas a ciegas. Una tabla independiente de invocaciones queda aplazada hasta que la experiencia de v1 demuestre que el estado dentro del trabajo no es suficiente.
 
-## 5. Estados y transiciones
+## 6. Estados y transiciones
 
 ### Trabajos y subtareas
 
@@ -128,7 +145,7 @@ Un trabajo puede pasar de `waiting` a `queued` cuando desaparece el impedimento.
 
 Un fallo de entrega no provoca la repetición del Agent Loop. No se promete entrega exactamente una vez cuando el canal acepta un mensaje y se pierde la confirmación; se usarán identificadores, reintentos y reconciliación para reducir duplicados.
 
-## 6. Consultas pendientes entre canales
+## 7. Consultas pendientes entre canales
 
 Una consulta pertenece al trabajo y al usuario, no al canal donde se originó.
 
@@ -147,7 +164,7 @@ Reglas:
 
 En v1 se contempla una consulta activa por trabajo. Si posteriormente se necesitan varias consultas simultáneas, se ampliará el modelo de datos.
 
-## 7. Concurrencia e inferencia
+## 8. Concurrencia e inferencia
 
 La arquitectura tendrá desde el inicio dos canales lógicos:
 
@@ -171,7 +188,7 @@ Todas las generaciones que utilicen el endpoint/modelos locales administrados po
 
 El coordinador evitará que los trabajos autónomos monopolicen el modelo y dará prioridad razonable a conversaciones y aclaraciones, sin dejar trabajos antiguos esperando indefinidamente.
 
-## 8. Interrupción segura de generaciones
+## 9. Interrupción segura de generaciones
 
 Una conversación nueva podrá recibir prioridad mientras el Agent Loop está trabajando.
 
@@ -191,7 +208,7 @@ Las operaciones externas ya iniciadas no se cancelarán indiscriminadamente. Se 
 
 Una interrupción de generación no equivale a cancelar el trabajo.
 
-## 9. Agent Loop y autonomía
+## 10. Agent Loop y autonomía
 
 El modelo dirige el ciclo:
 
@@ -222,7 +239,7 @@ Cuando un trabajo alcanza un límite de recursos sin cumplir el objetivo:
 
 Si no puede reanudarse dentro de la política vigente, conserva su estado y puede comunicar que está pausado.
 
-## 10. Entrega por el canal actual
+## 11. Entrega por el canal actual
 
 **Decisión v1: entregar el resultado por el canal actual del usuario, no necesariamente por el canal donde nació el trabajo.**
 
@@ -236,7 +253,7 @@ La entrega a Desktop requiere un mecanismo ligero de consulta autenticada de ent
 
 Si no existe un canal disponible, el resultado permanece pendiente. La entrega se gestiona independientemente del Agent Loop y no provoca una nueva ejecución del trabajo.
 
-## 11. Seguridad e idempotencia
+## 12. Seguridad e idempotencia
 
 - Solo pueden ejecutarse capacidades registradas.
 - El modelo no puede modificar permisos ni concederse autoridad.
@@ -250,7 +267,7 @@ Si no existe un canal disponible, el resultado permanece pendiente. La entrega s
 
 Se mantienen las políticas existentes de Nextcloud: las acciones permitidas se ejecutan cuando la intención y el objetivo están claros; las acciones que requieren confirmación conservan sus reglas específicas.
 
-## 12. Recuperación y persistencia
+## 13. Recuperación y persistencia
 
 El sistema debe sobrevivir a reinicios de `alice.service`.
 
@@ -263,7 +280,7 @@ El sistema debe sobrevivir a reinicios de `alice.service`.
 - Las entregas pendientes se recuperan independientemente del Agent Loop.
 - La recuperación no repite indiscriminadamente operaciones externas.
 
-## 13. Límites de v1
+## 14. Límites de v1
 
 No se implementarán inicialmente:
 
@@ -276,7 +293,7 @@ No se implementarán inicialmente:
 - Múltiples consultas simultáneas por trabajo.
 - Aprobaciones constantes para acciones ya permitidas.
 
-## 14. Invariantes
+## 15. Invariantes
 
 1. Una solicitud origina como máximo un trabajo.
 2. Un trabajo conserva su identidad aunque cambie su plan.
@@ -293,9 +310,10 @@ No se implementarán inicialmente:
 13. Un trabajo pausado por recursos conserva su progreso.
 14. Una conversación puede interrumpir de forma segura el razonamiento de un trabajo.
 15. Un trabajo no queda olvidado indefinidamente por la prioridad de otros trabajos.
-16. El resultado se entrega por el canal actual del usuario, si está disponible.
+16. El resultado se entrega por la interfaz actual del usuario, si está disponible.
+17. Todas las interfaces autorizadas se comunican con la misma Alice y comparten su identidad, memoria y continuidad de trabajo.
 
-## 15. Orden de implementación
+## 16. Orden de implementación
 
 1. Persistencia PostgreSQL y contratos de datos.
 2. Work Manager: creación, estados, leases y recuperación.
@@ -307,7 +325,7 @@ No se implementarán inicialmente:
 
 La implementación, revisión y pruebas locales deben completarse antes de cualquier despliegue o reinicio de Alice.
 
-## 16. Compatibilidad con la implementación actual
+## 17. Compatibilidad con la implementación actual
 
 Esta sección registra el punto de partida observado en GitHub `main`; no afirma que el contrato ya esté implementado.
 
