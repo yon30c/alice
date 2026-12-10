@@ -103,6 +103,9 @@ if not 0 < CHAT_TIMEOUT_SECONDS <= 3540:
         "so persistent request leases retain at least 60 seconds beyond a generation."
     )
 WORK_LEASE_SECONDS = max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60))
+WORK_MANAGER_ROUTING_MODE = os.getenv("ALICE_WORK_MANAGER_ROUTING_MODE", "auto").strip().lower()
+if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
+    raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto or work.")
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
 AGENT_TOOL_CALLS_LIMIT = int(os.getenv("ALICE_AGENT_TOOL_CALLS_LIMIT", "12"))
@@ -1649,10 +1652,18 @@ async def _persistent_completion(
                     create_work=False,
                 )
             else:
-                routing = await _route_persistent_turn(
-                    agent_prompt,
-                    request_id=request.request_id,
-                )
+                if WORK_MANAGER_ROUTING_MODE == "work":
+                    routing = WorkRoutingDecision(mode="work")
+                    logger.info(
+                        "Alice request routing forced by configuration: "
+                        "request_id=%s mode=work",
+                        request.request_id,
+                    )
+                else:
+                    routing = await _route_persistent_turn(
+                        agent_prompt,
+                        request_id=request.request_id,
+                    )
                 if routing.mode == "normal":
                     normal_result = await _run_agent_generation(
                         agent_prompt,
