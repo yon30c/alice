@@ -42,7 +42,7 @@ class PendingTurn:
 
 class GatewayClient:
     """Small synchronous HTTP client; call it from a worker thread, never Tk."""
-    def __init__(self, base_url: str | None = None, api_key: str | None = None, *, timeout: float = 180.0) -> None:
+    def __init__(self, base_url: str | None = None, api_key: str | None = None, *, timeout: float = 3600.0) -> None:
         raw_url = (base_url or os.getenv("ALICE_GATEWAY_URL", "http://10.0.0.81:8000")).strip()
         self.api_key = (api_key if api_key is not None else os.getenv("ALICE_API_KEY", "")).strip()
         self.timeout = timeout
