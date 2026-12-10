@@ -878,3 +878,19 @@ Se aprueba mantener una única persistencia canónica de mensajes y adaptar la e
 
 Cuando una decisión de diseño pueda aumentar innecesariamente la complejidad o alejarse del objetivo inicial, debe señalarse antes de adoptarla. Se priorizará siempre la solución más sencilla que permita completar el flujo funcional. Los refinamientos, automatizaciones y mecanismos avanzados se añadirán después, cuando una limitación real lo justifique.
 
+## 37. Ciclo mínimo de ejecución, continuación y finalización
+
+Se aprueba el siguiente ciclo sencillo para Work Manager:
+
+1. Alice recibe la solicitud y decide autónomamente si puede resolverla en una ejecución normal o si necesita Work Manager.
+2. Si necesita Work Manager, ejecuta una generación independiente del agente con los límites configurados para esa generación.
+3. Guarda el resultado válido y el progreso confirmado en el estado persistido del trabajo. Solo comunica avances cuando exista información concreta y útil.
+4. Evalúa si el objetivo está realmente cumplido. No confunde una generación terminada correctamente con la tarea completada.
+5. Si faltan partes, decide el siguiente paso a partir del estado guardado y continúa en otra generación.
+6. Si necesita una aclaración, pausa el trabajo en `waiting`, libera el lease y espera la nueva solicitud vinculada que aporte la aclaración.
+7. Antes de finalizar, contrasta el objetivo, los requisitos y las restricciones con los resultados disponibles. Solo cuando estén suficientemente cubiertos guarda el mensaje `assistant_final` y marca la solicitud original como `completed` de forma atómica.
+8. Si una generación queda incompleta o falla, Alice intenta una reorganización razonable del trabajo. No reutiliza salidas truncadas como resultados confirmados ni repite indefinidamente el mismo intento sin cambios.
+9. Si no puede continuar por falta de información, acceso o autorización, espera lo necesario. Si existe un impedimento real que no puede resolver, marca el trabajo como `failed` y explica con claridad el progreso, el impedimento y qué permitiría desbloquearlo.
+
+No se introducen planes rígidos, cantidades predeterminadas de etapas, estados adicionales ni mecanismos avanzados de recuperación. El modelo decide cómo continuar; Work Manager aplica los límites, conserva el estado y controla la persistencia.
+
