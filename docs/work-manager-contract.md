@@ -431,7 +431,7 @@ Estas reglas describen el comportamiento esperado; no presuponen que la implemen
 
 ## 20. Pendiente por definir
 
-Los siguientes puntos quedan explícitamente abiertos. No deben resolverse por suposición durante la implementación. La prioridad de diseño es completar primero el Work Manager y el flujo de trabajos en segundo plano; los detalles de memoria que no bloqueen ese objetivo se abordarán después.
+Los siguientes puntos quedan explícitamente abiertos. No deben resolverse por suposición durante la implementación. La prioridad inmediata es definir e implementar un Work Manager mínimo que resuelva el agotamiento de tokens durante tareas largas. Las capacidades avanzadas de ejecución, coordinación y continuidad se aplazarán hasta que la primera versión demuestre ser útil. Los detalles de memoria que no bloqueen ese objetivo se abordarán después.
 
 ### Prioridad 1: Work Manager y trabajos en segundo plano
 
@@ -459,3 +459,56 @@ Los siguientes puntos quedan explícitamente abiertos. No deben resolverse por s
 19. **Consolidación:** señales y umbral práctico para considerar que una información es suficientemente fiable, útil y duradera, sin introducir puntuaciones o un motor complejo.
 
 Esta lista es una agenda de diseño, no una autorización para ampliar el alcance ni una afirmación de que estos mecanismos estén implementados. Los puntos se podrán simplificar o descartar si al definirlos no aportan una necesidad real a v1.
+
+
+## 21. Alcance inicial mínimo del Work Manager
+
+**Objetivo principal:** resolver el problema por el que Alice agota los tokens disponibles durante una tarea y no logra completarla ni entregar su respuesta. La primera versión debe permitir que Alice avance por partes, en generaciones independientes, conserve lo necesario entre ellas y entregue primero avances útiles y después el resultado final.
+
+Esta sección define el alcance de la primera implementación y tiene prioridad sobre las capacidades más amplias descritas como arquitectura futura en las secciones anteriores. Esas capacidades no quedan rechazadas; simplemente no son requisito de esta primera versión.
+
+### Flujo mínimo
+
+1. Alice recibe una solicitud que requiere más trabajo del que conviene resolver en una sola generación.
+2. El modelo divide el objetivo en partes manejables y decide el orden de trabajo. No se exige un plan rígido ni que todas las subtareas se definan por adelantado.
+3. Cada parte se aborda mediante una generación independiente, con un presupuesto de tokens acotado.
+4. Al terminar una parte, Alice conserva su resultado y el progreso mínimo necesario para continuar. No debe volver a cargar todo el razonamiento ni el transcript completo en cada generación.
+5. Cuando haya completado una parte que aporte valor al usuario, Alice puede comunicar un avance o resultado parcial.
+6. Cuando considere cumplido el objetivo, consolida los resultados y entrega la respuesta final.
+
+### Persistencia mínima
+
+Se reutilizará PostgreSQL y la infraestructura existente siempre que sea suficiente. Deben persistirse el objetivo, las partes pendientes o completadas, los resultados parciales útiles y el estado necesario para continuar después de cada generación. La persistencia debe evitar que el progreso dependa exclusivamente del contexto volátil del modelo.
+
+No se requiere inicialmente un sistema completo de leases, workers distribuidos, outbox, recuperación avanzada ni coordinación entre canales. Se incorporarán únicamente los mecanismos mínimos necesarios para que el flujo por etapas sea fiable en la ejecución actual de Alice.
+
+### Presupuesto de generación
+
+Cada generación tendrá un límite explícito y configurable que deje espacio suficiente para producir una salida completa y guardar el progreso. El presupuesto se aplicará por etapa, no como un único presupuesto consumible por toda la tarea. Alice debe poder continuar en otra generación usando los resultados persistidos de las etapas anteriores.
+
+El límite de tokens no debe confundirse con el cumplimiento del objetivo: alcanzar el presupuesto de una generación no significa que el trabajo haya terminado. Si queda trabajo pendiente, Alice conserva el progreso y continúa en una generación posterior.
+
+### Comunicación con el usuario
+
+Los avances parciales deben distinguirse claramente del resultado final. Alice no debe presentar una parte como si fuera la tarea completa ni esperar a terminar todo para comunicar un resultado parcial que ya sea útil. Al completar el objetivo, entrega una respuesta final consolidada.
+
+### Fuera del alcance inicial
+
+Se aplazan expresamente:
+
+- Ejecución simultánea de varios trabajos autónomos y planificación avanzada de prioridades.
+- Interrupción/preempción sofisticada entre conversación y trabajo.
+- Recuperación automática completa ante reinicios, leases y workers distribuidos.
+- Continuidad de un trabajo entre Telegram y Alice Desktop y selección dinámica del canal de entrega.
+- Sistema general de notificaciones, outbox y reintentos de entrega.
+- Tool Registry/Executor independiente si el registro actual de herramientas resulta suficiente.
+- Coordinación global de todas las generaciones auxiliares, salvo que sea imprescindible para imponer el presupuesto por etapa y evitar competir por recursos.
+- Árboles complejos de subtareas, múltiples consultas pendientes y mecanismos de compensación de operaciones externas.
+
+Estas capacidades se evaluarán e integrarán progresivamente cuando exista una necesidad demostrada. No deben anticiparse en la primera implementación.
+
+### Criterio de éxito de la primera versión
+
+La primera versión será útil cuando Alice pueda completar una tarea que no cabe de forma fiable en una sola generación: dividirla en etapas, conservar resultados entre generaciones, comunicar avances parciales cuando corresponda y entregar una respuesta final consolidada sin agotar en una sola generación todo el presupuesto disponible.
+
+Este alcance no autoriza todavía implementación, pruebas en GitHub ni despliegue. La implementación se realizará después de cerrar el diseño mínimo, y cualquier despliegue seguirá requiriendo revisión, pruebas locales y autorización expresa.
