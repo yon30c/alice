@@ -663,3 +663,19 @@ Como posibilidad para una evolución posterior, Alice podría disponer de una he
 Esta posibilidad no forma parte del alcance inicial del Work Manager ni autoriza a incorporar ahora una herramienta de navegación. Si se implementa en el futuro, Alice deberá decidir cuándo la búsqueda externa es realmente necesaria, evaluar la fiabilidad y vigencia de las fuentes y conservar la procedencia de la información obtenida. El acceso externo deberá estar sujeto a las capacidades, permisos y políticas que se definan para esa herramienta.
 
 La disponibilidad de búsqueda no debe convertirla en un paso obligatorio: Alice debe preferir los recursos locales adecuados y recurrir a información externa solo cuando aporte valor real al objetivo.
+
+## 28. Verificación del cumplimiento antes de finalizar un trabajo
+
+Antes de marcar un trabajo como completado y presentar su respuesta final, Alice debe comprobar que los resultados obtenidos satisfacen el objetivo original del usuario. Completar las etapas o ejecutar el plan previsto no demuestra por sí solo que el objetivo se haya cumplido.
+
+La verificación debe ser proporcionada a la naturaleza del trabajo y utilizar la evidencia disponible. Como mínimo, Alice debe:
+
+1. **Revisar el objetivo original:** recuperar la solicitud y sus requisitos, restricciones y condiciones relevantes, sin sustituirlos por el plan interno que Alice haya elaborado.
+2. **Examinar los resultados:** comprobar que los resultados persistidos y la evidencia disponible respaldan lo que se pretende declarar como completado.
+3. **Identificar lo pendiente o incierto:** detectar requisitos no satisfechos, resultados dudosos, limitaciones y partes que no pudieron resolverse.
+4. **Elegir cómo proceder:** si todavía puede avanzar, continuar el trabajo; si necesita información del usuario, solicitarla y continuar las partes independientes; si existe un impedimento real, conservar lo conseguido y comunicar claramente la limitación.
+5. **Finalizar con honestidad:** generar la respuesta final consolidada solo cuando el objetivo esté suficientemente satisfecho, o comunicar explícitamente qué se completó y qué quedó pendiente cuando no haya sido posible cumplirlo por completo.
+
+La profundidad de la verificación debe adaptarse al tipo de tarea. Alice no debe introducir comprobaciones innecesarias cuando el resultado sea claro y suficiente, pero tampoco debe afirmar que algo se realizó, funciona o quedó resuelto sin evidencia adecuada.
+
+La verificación forma parte habitual del ciclo de finalización del Work Manager. Su propósito es evaluar el cumplimiento de la solicitud original, no limitarse a confirmar que el runtime o las generaciones terminaron correctamente.
