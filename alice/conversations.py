@@ -1022,11 +1022,16 @@ class ConversationStore:
                     work.objective,
                     work.work_state,
                     request.status,
+                    (request.status = 'processing' AND request.lease_expires_at > now())
+                        AS lease_active,
+                    conversation.source,
                     work.updated_at
                 FROM alice_chat.conversation_work AS work
                 JOIN alice_chat.conversation_requests AS request
                   ON request.conversation_id = work.conversation_id
                  AND request.request_id = work.request_id
+                JOIN alice_chat.conversations AS conversation
+                  ON conversation.id = work.conversation_id
                 WHERE request.status IN ('processing', 'waiting')
                 ORDER BY work.updated_at DESC
                 LIMIT %s
@@ -1041,6 +1046,8 @@ class ConversationStore:
                 "objective": row["objective"],
                 "work_state": row["work_state"],
                 "status": row["status"],
+                "lease_active": row["lease_active"],
+                "source": row["source"],
                 "updated_at": row["updated_at"].isoformat(),
             }
             for row in rows
