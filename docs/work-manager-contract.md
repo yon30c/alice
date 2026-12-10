@@ -415,3 +415,43 @@ Esta sección registra el punto de partida observado en GitHub `main`; no afirma
 - Open WebUI no forma parte del alcance de esta arquitectura.
 
 Las brechas anteriores son trabajo de diseño e implementación futuro, no fallos nuevos del sistema actual.
+
+
+## 19. Selección, mantenimiento y olvido de recuerdos
+
+Alice decide autónomamente qué información merece convertirse en memoria de largo plazo. No debe guardar cada mensaje: prioriza información fiable, útil para interacciones futuras y suficientemente duradera, como decisiones, preferencias confirmadas, datos relevantes, experiencias y resultados que ayuden a mantener continuidad. Puede guardar estos recuerdos sin pedir permiso por cada operación normal.
+
+No debe guardar secretos de autenticación ni información que el usuario haya pedido expresamente no recordar. Se mantienen las restricciones de privacidad y de información sensible establecidas en la política de memoria existente.
+
+El mantenimiento de recuerdos se realiza por eventos, no mediante procesos continuos: cuando Alice incorpora información nueva, recupera recuerdos relacionados o realiza una consolidación. En esos momentos puede actualizar información obsoleta, relacionar o consolidar recuerdos y evitar duplicados. Debe conservar episodios históricos que sigan aportando contexto. No se introduce un proceso periódico de revisión que consuma recursos sin una necesidad demostrada.
+
+Cuando el usuario pide olvidar información, Alice debe localizar y eliminar los recuerdos correspondientes y dejar de recuperarlos deliberadamente. Si la petición se refiere a un tema completo, debe identificar los recuerdos relacionados con ese tema. Olvidar un dato o tema no autoriza a eliminar recuerdos no relacionados. Si el alcance de una petición de eliminación no está claro y puede provocar una pérdida importante de información, Alice debe aclararlo antes de actuar.
+
+Estas reglas describen el comportamiento esperado; no presuponen que la implementación actual de Mem0 ya las aplique automáticamente.
+
+## 20. Pendiente por definir
+
+Los siguientes puntos quedan explícitamente abiertos. No deben resolverse por suposición durante la implementación; se definirán cuando las partes de diseño acordadas estén completas.
+
+### Memoria
+
+1. **Metadatos y procedencia:** conjunto mínimo de campos que cada recuerdo debe conservar, además del tipo, para representar origen, fecha/contexto, confirmación o inferencia y estado vigente/reemplazado/en conflicto.
+2. **Recuperación y selección:** cómo combinar relevancia, tipo, vigencia y contexto para seleccionar recuerdos, y cómo limitar el volumen incorporado a cada generación.
+3. **Retención:** si ciertos recuerdos temporales deben caducar y bajo qué regla, sin eliminar automáticamente información histórica valiosa.
+4. **Alcance del olvido:** cómo resolver solicitudes que afecten también a episodios relacionados, resúmenes derivados, índices y copias persistentes, y cómo comunicar los límites de eliminación.
+5. **Información sensible:** criterios operativos para reconocer y tratar categorías sensibles más allá de las prohibiciones ya establecidas.
+6. **Consolidación:** señales y umbral práctico para considerar que una información es suficientemente fiable, útil y duradera, sin introducir puntuaciones o un motor complejo.
+
+### Runtime y trabajos
+
+7. **Contrato de datos definitivo:** esquema exacto, restricciones, índices y migraciones de las tablas nuevas y de los metadatos de conversación.
+8. **Ciclo de vida:** transiciones permitidas y condiciones concretas para pasar trabajos y subtareas entre estados, incluidos cancelación, fallo y reanudación.
+9. **Presupuestos y equidad:** valores/configuración de límites de tiempo, tokens e iteraciones, y regla sencilla de planificación para evitar inanición.
+10. **Herramientas y permisos:** contrato definitivo del Tool Registry, clasificación de operaciones, confirmaciones requeridas y reconciliación por tipo de capacidad.
+11. **Inferencia:** configuración inicial del proveedor, límites de concurrencia y comportamiento ante errores/interrupciones de Ollama.
+12. **Canal actual y entregas:** criterio exacto de actividad reciente, caducidad de actividad, polling de Desktop y resolución de entregas cuando cambia el canal.
+13. **Consultas pendientes:** persistencia y resolución de consultas ambiguas cuando haya más de una consulta potencialmente aplicable.
+14. **Seguridad entre interfaces:** asociación y validación de identidades, destinos y sesiones para garantizar que todos los canales autorizados corresponden al mismo principal.
+15. **Recuperación y fallos:** reconciliación concreta de operaciones externas inciertas y política de reintentos/backoff para trabajos y entregas.
+
+Esta lista es una agenda de diseño, no una autorización para ampliar el alcance ni una afirmación de que estos mecanismos estén implementados. Los puntos se podrán simplificar o descartar si al definirlos no aportan una necesidad real a v1.
