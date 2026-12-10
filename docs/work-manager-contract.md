@@ -679,3 +679,62 @@ La verificación debe ser proporcionada a la naturaleza del trabajo y utilizar l
 La profundidad de la verificación debe adaptarse al tipo de tarea. Alice no debe introducir comprobaciones innecesarias cuando el resultado sea claro y suficiente, pero tampoco debe afirmar que algo se realizó, funciona o quedó resuelto sin evidencia adecuada.
 
 La verificación forma parte habitual del ciclo de finalización del Work Manager. Su propósito es evaluar el cumplimiento de la solicitud original, no limitarse a confirmar que el runtime o las generaciones terminaron correctamente.
+
+## 29. Integración mínima del Work Manager con el historial canónico
+
+Se aprueba reutilizar el almacenamiento PostgreSQL y el historial canónico de conversaciones existente. No se creará un segundo historial ni un sistema paralelo de conversaciones para los trabajos.
+
+### Separación de responsabilidades
+
+La primera implementación distinguirá tres conceptos:
+
+- **Solicitud (request_id):** representa el mensaje del usuario y conserva su identidad e idempotencia durante toda la ejecución.
+- **Trabajo:** representa el estado operativo necesario para continuar una solicitud mediante varias generaciones. Solo se crea cuando Alice selecciona el Work Manager.
+- **Mensajes:** representan lo que el usuario ve en la conversación. Los avances y el resultado final son mensajes independientes, ordenados en el mismo historial y asociados al request_id original.
+
+Una solicitud podrá tener como máximo un trabajo asociado. El trabajo no sustituye a la solicitud ni crea otra conversación.
+
+### Estado persistido del trabajo
+
+Se añadirá una tabla pequeña de estado de trabajo, relacionada uno a uno con la solicitud que la originó. Su contenido lógico mínimo será:
+
+- Identidad del trabajo y referencias a la conversación y solicitud originales.
+- Estado operativo: en ejecución, esperando información o un impedimento, completado o detenido sin poder continuar.
+- Objetivo original y restricciones relevantes.
+- Progreso confirmado y resultados útiles para generaciones posteriores.
+- Trabajo pendiente y siguiente paso previsto.
+- Fechas de creación y última actualización.
+
+La estructura física y los nombres definitivos de columnas se concretarán al revisar las migraciones y el esquema real. No se introducirán de entrada árboles complejos de subtareas, leases distribuidos, workers, outbox ni mecanismos avanzados de recuperación. El estado no almacenará razonamientos internos extensos ni duplicará el transcript.
+
+### Mensajes de progreso y respuesta final
+
+La tabla actual de mensajes se ampliará para distinguir, como mínimo, estos tipos semánticos:
+
+- user: solicitud original del usuario.
+- assistant_progress: avance concreto que Alice decide comunicar mientras el trabajo continúa.
+- assistant_final: respuesta final consolidada de la solicitud.
+
+Cada mensaje tendrá su propia secuencia dentro de la conversación y los mensajes del asistente conservarán el request_id de origen. Los avances no se enviarán obligatoriamente después de cada generación: solo se publicarán cuando aporten información útil al usuario.
+
+### Estado de la solicitud e idempotencia
+
+La solicitud permanecerá en estado de procesamiento mientras el trabajo continúe o espere una aclaración. Solo pasará a completada cuando se haya persistido la respuesta final. Un avance nunca completará la solicitud.
+
+Los reintentos de una solicitud ya completada deberán recuperar la respuesta final, no confundir un mensaje de progreso con el resultado definitivo. La escritura del mensaje final y la transición de la solicitud a completada deberán ser atómicas.
+
+### Contexto del modelo e historial visible
+
+El historial visible conservará los avances para que las interfaces puedan mostrarlos. Sin embargo, las generaciones posteriores no incorporarán automáticamente todos esos avances a su contexto. Para continuar, el modelo recibirá el objetivo, el progreso confirmado, los resultados pertinentes y el trabajo pendiente desde el estado del trabajo.
+
+Las consultas de contexto reciente, resúmenes, vistas previas y recuperación del transcript deberán distinguir los tipos de mensaje. Un avance no debe convertirse accidentalmente en una respuesta final ni contaminar el contexto operativo con mensajes de presentación repetidos.
+
+### Interfaces
+
+Alice Desktop continuará leyendo el historial canónico paginado y podrá representar los avances y la respuesta final según su tipo.
+
+El transporte de Telegram se adaptará para permitir que el procesamiento de una solicitud entregue varios mensajes durante su ejecución, en lugar de devolver únicamente una cadena al terminar. Los avances se enviarán conforme se produzcan y la respuesta final se entregará al completar el trabajo. La entrega fallida no debe provocar que se vuelva a ejecutar la tarea.
+
+En esta primera versión no se incorpora una cola durable de entregas ni una garantía de entrega exactamente una vez. Los mensajes persistidos seguirán disponibles en el historial aunque falle su envío inmediato por Telegram; los mecanismos generales de reintento y reconciliación de entregas quedan aplazados.
+
+Esta decisión concreta el alcance mínimo de la primera versión y prevalece sobre los componentes más amplios descritos como arquitectura futura en las secciones anteriores cuando exista conflicto de alcance. No implica todavía implementación, migraciones, pruebas ni despliegue.
