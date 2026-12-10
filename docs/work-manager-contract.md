@@ -650,7 +650,7 @@ La primera parte ya incorporada al código incluye:
 - Exclusión de `assistant_progress` del contexto ordinario, de la búsqueda histórica y de la compactación; los mensajes de avance siguen disponibles en el historial canónico.
 - Integración del ciclo multigeneración con el `_agent` existente y los límites actuales por generación.
 - Actualización de Alice Desktop para consultar mensajes nuevos por cursor y mostrar avances mientras el trabajo continúa. Al restaurar una conversación, reconoce el estado `waiting` y permite responder.
-- Procesamiento de respuestas de Telegram en tareas de fondo para que el sondeo no se bloquee. El comando `/status` (también `/trabajos` y `/estado`) permite consultar trabajos activos o esperando aclaración, incluidos los iniciados desde Desktop. Telegram sigue entregando únicamente la respuesta final de cada trabajo.
+- Telegram procesa cada update de forma secuencial y confirma el offset únicamente después de procesar y entregar la respuesta. Los IDs deterministas permiten reintentar el mismo update sin duplicar la ejecución del agente; las solicitudes completadas reproducen la respuesta persistida y las que están en `waiting` reproducen la pregunta guardada. El comando `/status` (también `/trabajos` y `/estado`) permite consultar trabajos activos o esperando aclaración, incluidos los iniciados desde Desktop, pero espera detrás del update que se esté procesando.
 
 Esta implementación todavía requiere revisión y verificación local antes de considerarse lista para uso. No se han ejecutado pruebas, no se ha aplicado la migración 003 y no se ha desplegado ni reiniciado Alice. La migración deberá revisarse y aplicarse expresamente en el servidor antes de iniciar esta versión del código.
 
@@ -658,7 +658,7 @@ Esta implementación todavía requiere revisión y verificación local antes de 
 
 La revisión del flujo de persistencia e interfaces produjo estos ajustes:
 
-- Telegram serializa los mensajes normales dentro de cada chat para conservar su orden y evitar que dos solicitudes simultáneas compitan por la misma conversación. Los comandos de consulta de estado no esperan detrás del trabajo activo.
+- Telegram procesa los updates secuencialmente antes de avanzar el offset persistido. Esto evita perder un update solo porque su tarea de fondo fue programada, y mantiene el orden de llegada sin locks ni tareas de fondo. Como contrapartida, el sondeo y `/status` esperan durante una generación larga.
 - El Work Manager detecta también la repetición del último avance o resultado cuando el siguiente paso no cambia; no basta con que el modelo vuelva a emitir texto para considerar que hubo progreso.
 - Una solicitud que ya está en `waiting` no puede reactivarse reutilizando su mismo `request_id`. La reanudación requiere un nuevo mensaje del usuario, que queda vinculado mediante `resumes_request_id`.
 - La respuesta persistente comunica a Desktop el estado canónico final (`completed`, `waiting` o `failed`). Si un trabajo termina en `failed`, Desktop conserva el identificador original y permite reintentarlo desde el checkpoint confirmado; si queda en `waiting`, habilita el envío de la aclaración.
@@ -666,7 +666,7 @@ La revisión del flujo de persistencia e interfaces produjo estos ajustes:
 
 ### Limitaciones conocidas que siguen fuera del alcance actual
 
-- La recepción de Telegram se desacopla del sondeo, pero no existe una cola durable de entregas ni recuperación automática de tareas tras reiniciar el proceso. El estado y los checkpoints sobreviven en PostgreSQL; la ejecución interrumpida puede requerir un reintento desde Desktop. Telegram no ofrece todavía un comando para reanudar un trabajo fallido.
+- Telegram no tiene una cola durable ni procesamiento en paralelo: el sondeo se pausa mientras se procesa un update, por lo que `/status` también espera. Si Alice se reinicia antes de confirmar el offset, Telegram vuelve a entregar el update y el ID determinista permite reproducir o reintentar la solicitud. Si el proceso se interrumpe durante una generación, el reintento puede esperar a que expire el lease; no existe un worker autónomo que recupere trabajos sin que Telegram vuelva a entregar el update. Una respuesta ya aceptada por Telegram puede duplicarse si el proceso cae antes de persistir el offset.
 - Telegram puede consultar trabajos de cualquier conversación mediante `/status`, pero una aclaración enviada por Telegram no reanuda directamente un trabajo iniciado en Desktop. La aclaración debe enviarse en la conversación original.
 - El streaming persistente entrega la respuesta de cada solicitud como un bloque final, mientras Desktop consulta los avances persistidos. No se conserva todavía la emisión token a token de las respuestas normales persistentes.
 
