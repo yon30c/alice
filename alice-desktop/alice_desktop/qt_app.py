@@ -1528,12 +1528,12 @@ class AliceDesktop(QMainWindow):
 
         def work() -> None:
             try:
-                answer = self.client.complete_stream(
+                result = self.client.complete_stream(
                     turn,
                     lambda delta: self.events.put(("chat_delta", turn, delta)),
                     self.chat_cancel,
                 )
-                self.events.put(("success", turn, answer))
+                self.events.put(("success", turn, result))
             except GatewayCancelled as error:
                 self.events.put(("cancelled", turn, str(error)))
             except GatewayError as error:
@@ -1887,12 +1887,26 @@ class AliceDesktop(QMainWindow):
                 self.busy = False
                 self.chat_cancel = None
                 if event == "success":
+                    answer, request_status = value
                     had_stream = self.stream_active
                     self.finish_stream(True)
                     if not had_stream:
-                        self.append_message("ALICE", value)
-                    self.pending_turn = None
-                    self.conversation_action = "continue"
+                        self.append_message("ALICE", answer)
+                    if request_status == "failed":
+                        self.pending_turn = turn
+                        self.retry_button.setEnabled(True)
+                        self.status.setText(
+                            "Trabajo detenido · puedes reintentar desde el último checkpoint"
+                        )
+                    else:
+                        self.pending_turn = None
+                        self.conversation_action = "continue"
+                        self.retry_button.setEnabled(False)
+                        self.status.setText(
+                            "Alice espera tu aclaración"
+                            if request_status == "waiting"
+                            else "Respuesta recibida"
+                        )
                     try:
                         self.settings = save_settings(
                             dict(self.settings, conversation_id=self.conversation_id)
@@ -1903,16 +1917,14 @@ class AliceDesktop(QMainWindow):
                             "La respuesta quedó guardada en Alice, pero no pude "
                             "guardar localmente el identificador de conversación.",
                         )
-                    self.status.setText("Respuesta recibida")
                     self.set_core_state("idle")
-                    self.retry_button.setEnabled(False)
                     self._set_stop_control(False)
                     self.refresh_conversations()
                     if self._has_voice_work_pending():
                         self.status.setText("Procesando la siguiente frase…")
                         self._submit_next_voice_transcript()
                     else:
-                        self.start_speech(value)
+                        self.start_speech(answer)
                 else:
                     self.finish_stream(False)
                     self.append_message("SISTEMA", value)
