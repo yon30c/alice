@@ -662,6 +662,7 @@ La revisión del flujo de persistencia e interfaces produjo estos ajustes:
 - El Work Manager detecta también la repetición del último avance o resultado cuando el siguiente paso no cambia; no basta con que el modelo vuelva a emitir texto para considerar que hubo progreso.
 - Una solicitud que ya está en `waiting` no puede reactivarse reutilizando su mismo `request_id`. La reanudación requiere un nuevo mensaje del usuario, que queda vinculado mediante `resumes_request_id`.
 - La respuesta persistente comunica a Desktop el estado canónico final (`completed`, `waiting` o `failed`). Si un trabajo termina en `failed`, Desktop conserva el identificador original y permite reintentarlo desde el checkpoint confirmado; si queda en `waiting`, habilita el envío de la aclaración.
+- Desktop conserva también la identidad de la tarea original mientras espera una aclaración. Si la reanudación posterior falla, el botón de reintento vuelve a enviar la solicitud original (con el mismo `request_id` y contenido), no la solicitud de aclaración ya completada; así el Gateway continúa desde el checkpoint que ya incluye esa aclaración.
 
 ### Limitaciones conocidas que siguen fuera del alcance actual
 
