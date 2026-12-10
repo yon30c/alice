@@ -1547,7 +1547,7 @@ class ConversationStore:
 
                 messages_cursor = await connection.execute(
                     """
-                    SELECT sequence, role, content, created_at
+                    SELECT sequence, request_id, role, content, created_at
                     FROM alice_chat.messages
                     WHERE conversation_id = %s
                       AND sequence BETWEEN %s AND %s
@@ -1568,16 +1568,16 @@ class ConversationStore:
                     (conversation_id, job["from_sequence"], job["through_sequence"]),
                 )
                 expected_count = int((await expected_cursor.fetchone())["message_count"])
+                grouped_roles: dict[UUID, set[str]] = {}
+                for message in rows:
+                    grouped_roles.setdefault(message["request_id"], set()).add(
+                        message["role"]
+                    )
                 if (
                     len(rows) != expected_count
                     or not rows
                     or rows[-1]["role"] != "assistant"
-                    or len(rows) % 2 != 0
-                    or any(
-                        rows[index]["role"] != "user"
-                        or rows[index + 1]["role"] != "assistant"
-                        for index in range(0, len(rows), 2)
-                    )
+                    or any(roles != {"user", "assistant"} for roles in grouped_roles.values())
                 ):
                     await connection.execute(
                         """
@@ -1614,6 +1614,7 @@ class ConversationStore:
                         role=row["role"],
                         content=row["content"],
                         created_at=row["created_at"],
+                        request_id=row["request_id"],
                     )
                     for row in rows
                 )
