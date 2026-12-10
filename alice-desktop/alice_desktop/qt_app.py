@@ -1726,13 +1726,28 @@ class AliceDesktop(QMainWindow):
                             ),
                             None,
                         )
+                        active = next(
+                            (
+                                message
+                                for message in reversed(value)
+                                if message["role"] == "user"
+                                and message["request_status"] == "processing"
+                                and message["request_lease_active"]
+                            ),
+                            None,
+                        )
                         incomplete = next(
                             (
                                 message
                                 for message in reversed(value)
                                 if message["role"] == "user"
-                                and message["request_status"]
-                                in ("processing", "failed")
+                                and (
+                                    message["request_status"] == "failed"
+                                    or (
+                                        message["request_status"] == "processing"
+                                        and not message["request_lease_active"]
+                                    )
+                                )
                             ),
                             None,
                         )
@@ -1751,6 +1766,18 @@ class AliceDesktop(QMainWindow):
                                 "SISTEMA",
                                 "Alice está esperando una aclaración. Responde aquí y "
                                 "el trabajo se reanudará automáticamente.",
+                            )
+                            self._show_chat_for_review()
+                        elif active is not None:
+                            self.waiting_work_turn = None
+                            self.pending_turn = None
+                            self.retry_button.setEnabled(False)
+                            self.send_button.setEnabled(False)
+                            self.status.setText("Alice sigue trabajando en el Gateway")
+                            self.append_message(
+                                "SISTEMA",
+                                "Este turno sigue activo en Alice. No lo reenvíes; "
+                                "vuelve a seleccionar esta conversación para actualizar su estado.",
                             )
                             self._show_chat_for_review()
                         elif incomplete is not None:
