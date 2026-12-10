@@ -133,7 +133,7 @@ Las decisiones de alcance, ciclo de ejecución, persistencia, aclaraciones, lím
 
 Los detalles de memoria de las secciones 3 y 5 son decisiones generales de arquitectura de Alice; no bloquean el Work Manager salvo cuando afecten directamente al contexto necesario para ejecutar un trabajo.
 
-La siguiente fase es cerrar el orden práctico de implementación y contrastar los cambios necesarios con el esquema y el código existentes. Se incluye al final de este documento una propuesta de secuencia de trabajo, todavía orientativa. Antes de implementar se concretarán los detalles SQL y de integración que dependan de esa revisión. No se ampliará el alcance por anticipar necesidades futuras.
+El orden práctico de implementación se recoge en la sección 38 y las decisiones mínimas están cerradas. La implementación ya comenzó en `main`; los detalles de integración que dependen del código se resolverán dentro del alcance aprobado. No se ampliará el alcance por anticipar necesidades futuras.
 
 ## 21. Alcance inicial mínimo del Work Manager
 
@@ -567,7 +567,7 @@ No se introducen planes rígidos, cantidades predeterminadas de etapas, estados 
 
 ## 38. Orden práctico propuesto para la implementación
 
-La implementación debe avanzar de las piezas fundamentales hacia el flujo completo, reutilizando la infraestructura actual y evitando desarrollar componentes que no sean necesarios para el alcance acordado. Esta secuencia es una propuesta de trabajo para orientar la revisión final; no amplía el alcance ni autoriza por sí sola cambios de código, pruebas, migraciones o despliegues.
+La implementación avanza de las piezas fundamentales hacia el flujo completo, reutilizando la infraestructura actual y evitando desarrollar componentes que no sean necesarios para el alcance acordado. Esta secuencia es la guía aprobada para el trabajo. La autorización posterior para comenzar la implementación no implica autorización para ejecutar pruebas en GitHub, aplicar migraciones en el servidor ni desplegar o reiniciar Alice.
 
 1. **Persistencia y `ConversationStore`.** Revisar la migración existente `migrations/conversations/003_work_manager.sql` contra el esquema real y las decisiones de este contrato. Confirmar sus restricciones, índices, claves foráneas y backfill antes de considerar aplicarla. Después, adaptar `ConversationStore` para crear y recuperar el estado de `conversation_work`, guardar avances, gestionar `waiting` y reanudación, persistir el mensaje final de forma atómica y devolver `assistant_final` en los reintentos idempotentes. El contexto de generaciones posteriores debe excluir los mensajes `assistant_progress`.
 2. **Contrato de salida de cada generación.** Usar una salida estructurada, pequeña y validable con cuatro decisiones: `continue`, `ask_user`, `complete` y `fail`. Cada generación devuelve únicamente los cambios incrementales (progreso, resultados y siguiente paso, más la pregunta, respuesta final o motivo de fallo cuando corresponda).
@@ -580,7 +580,7 @@ La implementación debe avanzar de las piezas fundamentales hacia el flujo compl
 - La migración 003 ya existe en el repositorio, pero su presencia en GitHub no demuestra que esté aplicada en la base de datos del servidor. No se debe asumir ni aplicar sin revisión y autorización.
 - La secuencia puede ajustarse si la inspección del código o del esquema revela una dependencia real, pero cualquier cambio debe conservar el alcance mínimo acordado.
 - No se incorporarán en esta fase recuperación avanzada, ejecución paralela de subtareas, notificaciones de progreso por Telegram, outbox durable ni coordinación global de inferencia por anticipación.
-- Antes de implementar se revisarán los detalles concretos de integración que dependen del código existente. El contrato estructurado de salida está cerrado en la sección 39. La localización de trabajos entre interfaces y el desacoplamiento mínimo del procesamiento secuencial de Telegram se resolverán durante la implementación, sin ampliar el alcance.
+- Los detalles de integración que dependen del código existente se resuelven durante la implementación. El contrato estructurado de salida está cerrado en la sección 39; la consulta compartida de trabajos y el procesamiento de Telegram se implementan dentro del alcance aprobado.
 
 
 
