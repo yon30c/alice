@@ -1407,31 +1407,33 @@ async def _persistent_completion(
         tool_trace, trace_token = start_tool_trace()
         termination_reason = "completed"
         try:
+            resumed_claim = claim
             if claim.resumes_request_id is not None:
                 resumed_claim = await store.resume_waiting_work(claim)
-                work = await store.get_work(
-                    resumed_claim.conversation_id,
-                    resumed_claim.request_id,
-                )
-                if work is None:
-                    raise ConversationStoreError("The waiting work state could not be recovered.")
+            existing_work = await store.get_work(
+                resumed_claim.conversation_id,
+                resumed_claim.request_id,
+            )
+            if existing_work is not None:
                 await store.renew_work_lease(resumed_claim)
-                clarification_prompt = (
-                    _work_generation_prompt(
-                        str(work["objective"]),
-                        work["work_state"] if isinstance(work["work_state"], dict) else {},
-                    )
-                    + "\n\nUSER CLARIFICATION:\n"
-                    + request.messages[0].content
+                continuation_prompt = _work_generation_prompt(
+                    str(existing_work["objective"]),
+                    existing_work["work_state"]
+                    if isinstance(existing_work["work_state"], dict)
+                    else {},
                 )
+                if claim.resumes_request_id is not None:
+                    continuation_prompt += (
+                        "\n\nUSER CLARIFICATION:\n" + request.messages[0].content
+                    )
                 resumed_result = await _run_agent_generation(
-                    clarification_prompt,
+                    continuation_prompt,
                     resumed_claim,
                     output_type=WorkGenerationResult,
                     request_id=request.request_id,
                 )
                 if not isinstance(resumed_result, WorkGenerationResult):
-                    raise ConversationStoreError("The agent returned an invalid clarification decision.")
+                    raise ConversationStoreError("The agent returned an invalid work decision.")
                 content = await _run_work_manager(
                     request=request,
                     claim=resumed_claim,
