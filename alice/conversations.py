@@ -421,7 +421,7 @@ class ConversationStore:
                     raise ConversationStoreError("The referenced work state is unavailable.")
                 clarification_user = await connection.execute(
                     """
-                    SELECT sequence
+                    SELECT sequence, content
                     FROM alice_chat.messages
                     WHERE conversation_id = %s
                       AND request_id = %s
@@ -432,6 +432,25 @@ class ConversationStore:
                 user_row = await clarification_user.fetchone()
                 if user_row is None:
                     raise ConversationStoreError("The clarification has no user message.")
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_work
+                    SET work_state = jsonb_set(
+                            work_state,
+                            '{clarifications}',
+                            COALESCE(work_state->'clarifications', '[]'::jsonb)
+                                || to_jsonb(%s::text),
+                            true
+                        ) - 'pending_question',
+                        updated_at = now()
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (
+                        user_row["content"],
+                        clarification_claim.conversation_id,
+                        clarification_claim.resumes_request_id,
+                    ),
+                )
                 next_sequence = int(current["last_sequence"]) + 1
                 await connection.execute(
                     """
@@ -834,7 +853,7 @@ class ConversationStore:
                             '{pending_question}',
                             to_jsonb(%s::text),
                             true
-                        ),
+                        ) || jsonb_build_object('next_step', NULL),
                         updated_at = now()
                     WHERE conversation_id = %s AND request_id = %s
                     """,
