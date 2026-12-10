@@ -430,7 +430,7 @@ Para los mensajes históricos, el backfill asignará `user` a los mensajes con `
 
 La inspección del esquema confirmó que una solicitud en estado `processing` debe mantener un lease vigente. Por tanto, no se dejará una solicitud indefinidamente en `processing` mientras Alice espera una aclaración del usuario.
 
-El ciclo deberá contemplar un estado explícito de espera (por ejemplo, `waiting`), liberando el lease al pausar. La reanudación deberá adquirir un lease nuevo y definir cómo se vincula la respuesta posterior del usuario con el trabajo original. Esa relación entre la solicitud original, el mensaje aclaratorio y la solicitud que reanuda el trabajo queda pendiente de diseño antes de implementar.
+El ciclo contempla el estado `waiting`, libera el lease al pausar y adquiere uno nuevo al reanudar. La relación entre la solicitud original y la solicitud de aclaración se define en las secciones 31 y 32, que sustituyen esta descripción inicial.
 
 Esta decisión no autoriza todavía cambios de esquema, migraciones, código, pruebas ni despliegue. La implementación seguirá aplazada hasta cerrar el diseño completo.
 
