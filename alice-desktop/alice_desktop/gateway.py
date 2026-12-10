@@ -204,7 +204,8 @@ class GatewayClient:
                     if (not isinstance(sequence, int) or sequence <= after_sequence
                             or role not in ("user", "assistant") or not isinstance(content, str)
                             or not isinstance(request_id, str)
-                            or request_status not in ("processing", "waiting", "failed", "completed")):
+                            or request_status not in ("processing", "waiting", "failed", "completed")
+                            or not isinstance(item.get("request_lease_active"), bool)):
                         raise ValueError
                     uuid.UUID(request_id)
                     messages.append(item)
