@@ -1078,9 +1078,11 @@ class ConversationStore:
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT message.sequence, message.role, message.content, message.created_at
+                SELECT message.sequence, message.role, message.content, message.created_at,
+                       message.request_id
                 FROM (
-                    SELECT message.sequence, message.role, message.content, message.created_at
+                    SELECT message.sequence, message.role, message.content, message.created_at,
+                           message.request_id
                     FROM alice_chat.messages AS message
                     JOIN alice_chat.conversation_requests AS request
                       ON request.conversation_id = message.conversation_id
@@ -1106,6 +1108,7 @@ class ConversationStore:
                 role=row["role"],
                 content=row["content"],
                 created_at=row["created_at"],
+                request_id=row["request_id"],
             )
             for row in rows
         ]
