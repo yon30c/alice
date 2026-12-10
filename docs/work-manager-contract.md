@@ -133,7 +133,7 @@ Las decisiones mínimas de alcance, ciclo de ejecución, persistencia, aclaracio
 
 Los detalles de memoria de las secciones 3 y 5 son decisiones generales de arquitectura de Alice; no bloquean el Work Manager salvo cuando afecten directamente al contexto necesario para ejecutar un trabajo.
 
-La siguiente fase es revisar el orden práctico de implementación y contrastar los cambios necesarios con el esquema y el código existentes. Antes de implementar se concretarán los detalles SQL y de integración que todavía dependen de esa revisión. No se ampliará el alcance por anticipar necesidades futuras.
+La siguiente fase es cerrar el orden práctico de implementación y contrastar los cambios necesarios con el esquema y el código existentes. Se incluye al final de este documento una propuesta de secuencia de trabajo, todavía orientativa. Antes de implementar se concretarán los detalles SQL y de integración que dependan de esa revisión. No se ampliará el alcance por anticipar necesidades futuras.
 
 ## 21. Alcance inicial mínimo del Work Manager
 
@@ -287,19 +287,18 @@ La reorganización es autónoma y no requiere pedir permiso al usuario por ser u
 
 El objetivo sigue siendo la solicitud original. Dividir o reorganizar una etapa no debe hacer que Alice pierda requisitos, restricciones ni resultados ya confirmados.
 
-## 26. Consultas no bloqueantes y continuidad del trabajo
+## 26. Aclaraciones y pausa del trabajo
 
-Solicitar una aclaración al usuario no debe detener automáticamente todo el trabajo. Cuando Alice detecte que necesita información adicional, debe distinguir entre las partes que dependen de esa respuesta y las que puede continuar resolviendo de forma independiente.
+En Work Manager v1, cuando Alice necesite una aclaración imprescindible del usuario para continuar, pausará el trabajo completo. No intentará mantener en ejecución otras partes independientes mientras espera.
 
-- Alice formula y envía la pregunta al usuario tan pronto como identifique la información que necesita.
-- Si quedan partes independientes que puede completar sin esa respuesta y sin hacer suposiciones importantes, continúa trabajando en ellas mientras espera.
-- Solo pausa la parte concreta cuya ejecución dependa de la aclaración. El resto del trabajo conserva su estado y puede avanzar.
-- Cuando el usuario responda, Alice incorpora la información a la parte correspondiente y continúa desde el progreso confirmado, sin repetir trabajo ya completado.
-- La pregunta pendiente y su relación con el trabajo deben conservarse para que la respuesta pueda asociarse correctamente.
+- Alice formula la pregunta y conserva en el estado persistido el progreso confirmado, los resultados y la aclaración pendiente.
+- La solicitud original pasa a `waiting` y libera su lease.
+- La respuesta del usuario se registra como una nueva solicitud vinculada a la solicitud original, siguiendo el ciclo definido en las secciones 31–33.
+- Una vez validada e incorporada la aclaración, la solicitud original vuelve a `processing`, adquiere un lease nuevo y continúa desde el estado guardado, sin repetir trabajo ya completado.
 
-Si la información faltante es imprescindible para continuar cualquier parte útil del trabajo, o si avanzar implicaría asumir decisiones relevantes del usuario, crear riesgos o realizar una acción que requiere autorización, Alice debe esperar antes de ejecutar esa parte. La autonomía para continuar tareas independientes no sustituye los permisos ni las confirmaciones exigidas para acciones concretas.
+Esta simplificación evita introducir en v1 gestión de subtareas independientes, dependencias parciales o varios estados de espera. Continuar partes independientes mientras una aclaración está pendiente podrá evaluarse en una evolución posterior, si el uso real demuestra que aporta un beneficio suficiente para justificar esa complejidad.
 
-Por tanto, una consulta pendiente no equivale necesariamente a poner el trabajo completo en espera: Alice debe mantener el avance posible y detener únicamente aquello que realmente dependa de la respuesta.
+La pausa no sustituye los permisos ni las confirmaciones exigidas para acciones concretas: si Alice necesita autorización, debe esperar a recibirla antes de realizar la acción correspondiente.
 
 ## 27. Gestión autónoma de obstáculos y límites reales
 
@@ -565,4 +564,21 @@ Se aprueba el siguiente ciclo sencillo para Work Manager:
 9. Si no puede continuar por falta de información, acceso o autorización, espera lo necesario. Si existe un impedimento real que no puede resolver, marca el trabajo como `failed` y explica con claridad el progreso, el impedimento y qué permitiría desbloquearlo.
 
 No se introducen planes rígidos, cantidades predeterminadas de etapas, estados adicionales ni mecanismos avanzados de recuperación. El modelo decide cómo continuar; Work Manager aplica los límites, conserva el estado y controla la persistencia.
+
+## 38. Orden práctico propuesto para la implementación
+
+La implementación debe avanzar de las piezas fundamentales hacia el flujo completo, reutilizando la infraestructura actual y evitando desarrollar componentes que no sean necesarios para el alcance acordado. Esta secuencia es una propuesta de trabajo para orientar la revisión final; no amplía el alcance ni autoriza por sí sola cambios de código, pruebas, migraciones o despliegues.
+
+1. **Persistencia y `ConversationStore`.** Revisar la migración existente `migrations/conversations/003_work_manager.sql` contra el esquema real y las decisiones de este contrato. Confirmar sus restricciones, índices, claves foráneas y backfill antes de considerar aplicarla. Después, adaptar `ConversationStore` para crear y recuperar el estado de `conversation_work`, guardar avances, gestionar `waiting` y reanudación, persistir el mensaje final de forma atómica y devolver `assistant_final` en los reintentos idempotentes. El contexto de generaciones posteriores debe excluir los mensajes `assistant_progress`.
+2. **Contrato de salida de cada generación.** Definir una salida estructurada, pequeña y validable para que el agente indique si debe continuar, pedir una aclaración, finalizar o detenerse por un impedimento. No depender de interpretar frases libres ni introducir un segundo agente.
+3. **Ciclo del Work Manager.** Integrar el ciclo multigeneración con el `_agent` existente: preparar el contexto compacto desde el estado persistido, ejecutar una generación con los límites actuales, validar su salida, guardar el resultado y decidir si continuar, esperar o finalizar. No añadir un worker distribuido, una cola general ni un coordinador adicional salvo que la revisión demuestre que son imprescindibles.
+4. **API e interfaces.** Exponer el estado y los mensajes mediante la API existente. Adaptar Desktop para reconocer `message_type` y el estado `waiting`, y para refrescar el historial mientras un trabajo continúa. Adaptar Telegram para que pueda seguir recibiendo solicitudes mientras un trabajo se ejecuta y entregar únicamente el resultado final. Resolver en esta fase, con el mecanismo mínimo, cómo localizar desde Telegram un trabajo activo iniciado en Desktop y cómo desacoplar su ejecución del procesamiento secuencial de updates, sin duplicar el trabajo ni crear una identidad paralela.
+5. **Verificación local.** Revisar el flujo de extremo a extremo y los casos de idempotencia, pausa, aclaración, reanudación, avances y finalización. Las pruebas se ejecutarán localmente por el usuario; no se ejecutarán pruebas en GitHub. No se desplegará ni reiniciará Alice sin autorización expresa.
+
+### Criterios para mantener el alcance
+
+- La migración 003 ya existe en el repositorio, pero su presencia en GitHub no demuestra que esté aplicada en la base de datos del servidor. No se debe asumir ni aplicar sin revisión y autorización.
+- La secuencia puede ajustarse si la inspección del código o del esquema revela una dependencia real, pero cualquier cambio debe conservar el alcance mínimo acordado.
+- No se incorporarán en esta fase recuperación avanzada, ejecución paralela de subtareas, notificaciones de progreso por Telegram, outbox durable ni coordinación global de inferencia por anticipación.
+- Antes de implementar se revisarán y cerrarán los detalles concretos que sigan abiertos, especialmente el contrato estructurado de salida y la integración mínima de Telegram con trabajos iniciados desde Desktop.
 
