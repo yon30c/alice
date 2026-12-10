@@ -137,10 +137,14 @@ class ConversationStore:
                 "messages",
                 "conversation_summaries",
                 "summary_jobs",
+                "conversation_work",
             ):
                 await connection.execute(
                     f"SELECT 1 FROM alice_chat.{table} LIMIT 0"
                 )
+            await connection.execute(
+                "SELECT message_type FROM alice_chat.messages LIMIT 0"
+            )
 
     async def close(self) -> None:
         """Close all pooled database connections."""
