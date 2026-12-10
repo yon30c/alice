@@ -906,6 +906,43 @@ class ConversationStore:
                     ),
                 )
 
+    async def list_active_work(self, *, limit: int = 10) -> list[dict[str, object]]:
+        """List active and waiting work across Alice's shared conversations."""
+        if not 1 <= limit <= 50:
+            raise ValueError("Active work limit must be between 1 and 50.")
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT
+                    work.conversation_id,
+                    work.request_id,
+                    work.objective,
+                    work.work_state,
+                    request.status,
+                    work.updated_at
+                FROM alice_chat.conversation_work AS work
+                JOIN alice_chat.conversation_requests AS request
+                  ON request.conversation_id = work.conversation_id
+                 AND request.request_id = work.request_id
+                WHERE request.status IN ('processing', 'waiting')
+                ORDER BY work.updated_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = await cursor.fetchall()
+        return [
+            {
+                "conversation_id": str(row["conversation_id"]),
+                "request_id": str(row["request_id"]),
+                "objective": row["objective"],
+                "work_state": row["work_state"],
+                "status": row["status"],
+                "updated_at": row["updated_at"].isoformat(),
+            }
+            for row in rows
+        ]
+
     async def ensure_conversation(
         self,
         conversation_id: UUID,
