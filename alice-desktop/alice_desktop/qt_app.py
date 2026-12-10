@@ -806,6 +806,8 @@ class AliceDesktop(QMainWindow):
         self._add_message_row(role, content)
 
     def clear_transcript(self) -> None:
+        self.visible_progress_sequences.clear()
+        self.progress_refresh_in_flight = False
         while self.messages_layout.count() > 1:
             item = self.messages_layout.takeAt(0)
             widget = item.widget()
