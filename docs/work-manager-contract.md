@@ -844,3 +844,23 @@ Los nombres y tipos SQL definitivos, claves foráneas, restricciones e índices 
 El desarrollo comenzará cuando estén cerradas las decisiones mínimas necesarias para implementar el flujo de extremo a extremo. No se ampliará el diseño por anticipar necesidades futuras. Una vez cubierto el alcance inicial acordado, se pasará a implementación y las mejoras adicionales se incorporarán cuando el uso real de Alice las justifique.
 
 Hasta ese momento, no se modificará código ni se ejecutarán migraciones, pruebas o despliegues.
+
+## 35. Integración con el agente y límites por generación
+
+Se aprueba reutilizar el agente `_agent` existente y sus herramientas actuales para ejecutar los trabajos gestionados por Work Manager. No se introduce un segundo agente ni un sistema de herramientas paralelo.
+
+Cada generación del trabajo será una ejecución independiente del agente. Los límites configurables actuales se aplicarán individualmente a cada generación:
+
+- `ALICE_AGENT_MAX_TOKENS`: máximo de tokens de salida por generación.
+- `ALICE_AGENT_REQUEST_LIMIT`: máximo de solicitudes al modelo por generación.
+- `ALICE_AGENT_TOOL_CALLS_LIMIT`: máximo de llamadas a herramientas por generación.
+- `ALICE_CHAT_TIMEOUT_SECONDS`: tiempo máximo de ejecución por generación.
+
+Al comenzar una nueva generación, sus límites de ejecución comienzan de nuevo. No se establece un presupuesto global de tokens, llamadas o tiempo para todo el trabajo en esta primera versión.
+
+El estado confirmado entre generaciones se guarda en `conversation_work`. Cada nueva ejecución recibe el objetivo, las restricciones y el progreso/resultados necesarios para continuar, sin reconstruir el transcript completo ni reutilizar razonamiento interno extenso.
+
+Una salida truncada o una generación que alcance un límite sin producir un resultado válido no se considera una etapa completada. Alice reorganiza el trabajo y continúa en otra generación cuando sea posible.
+
+Las solicitudes normales conservan el flujo actual y no pasan por Work Manager innecesariamente. Se mantienen los valores actuales de configuración como punto de partida, sin introducir nuevos mecanismos de límites globales.
+
