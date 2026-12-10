@@ -15,6 +15,7 @@ VALID_TTS_VOICES = frozenset(TTS_VOICES.values())
 DEFAULTS = {
     "avatar_mode": "abstract",
     "core_style": "resonancia",
+    "chat_visible": False,
     "topmost": False,
     "voice_enabled": True,
     "tts_voice": "evfxKSxpDIhmsNoq",
@@ -47,6 +48,8 @@ def load_settings():
     settings = dict(DEFAULTS)
     if raw.get("core_style") in VALID_STYLES:
         settings["core_style"] = raw["core_style"]
+    if isinstance(raw.get("chat_visible"), bool):
+        settings["chat_visible"] = raw["chat_visible"]
     if raw.get("topmost") in (True, False):
         settings["topmost"] = raw["topmost"]
     settings["conversation_id"] = _valid_conversation_id(raw.get("conversation_id"))
@@ -68,6 +71,7 @@ def save_settings(settings):
     safe = {
         "avatar_mode": "abstract",
         "core_style": settings.get("core_style", DEFAULTS["core_style"]),
+        "chat_visible": bool(settings.get("chat_visible", False)),
         "topmost": bool(settings.get("topmost", False)),
         "voice_enabled": bool(settings.get("voice_enabled", True)),
         "tts_voice": settings.get("tts_voice", DEFAULTS["tts_voice"]),

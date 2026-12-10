@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = "Stop"
 $DesktopRoot = $PSScriptRoot
 $VenvPython = Join-Path $DesktopRoot ".venv\Scripts\python.exe"
+$DesktopRequirements = Join-Path $DesktopRoot "requirements-desktop.txt"
 $AudioRequirements = Join-Path $DesktopRoot "requirements-audio.txt"
 
 function Stop-Setup([string]$Message) {
@@ -22,9 +23,9 @@ if (-not $PyLauncher) {
     Stop-Setup "No encuentro el lanzador py.exe. Instala Python 3.13 de 64 bits desde python.org y activa Python Launcher."
 }
 
-& $PyLauncher.Source -3.13 -c "import sys, tkinter; assert sys.version_info[:2] == (3, 13); print('Python', sys.version.split()[0], '- Tkinter disponible')"
+& $PyLauncher.Source -3.13 -c "import sys; assert sys.version_info[:2] == (3, 13); print('Python', sys.version.split()[0])"
 if ($LASTEXITCODE -ne 0) {
-    Stop-Setup "No pude iniciar Python 3.13 o Tkinter no está instalado. Reinstala Python 3.13 de 64 bits incluyendo Tcl/Tk y Python Launcher."
+    Stop-Setup "No pude iniciar Python 3.13. Instala Python 3.13 de 64 bits y Python Launcher."
 }
 
 if (-not (Test-Path $VenvPython)) {
@@ -35,17 +36,22 @@ if (-not (Test-Path $VenvPython)) {
     Write-Host "Entorno virtual existente: se conservará." -ForegroundColor DarkGray
 }
 
-if (-not (Test-Path $AudioRequirements)) {
-    Stop-Setup "No encuentro requirements-audio.txt. Comprueba que descargaste el proyecto completo."
+if (-not (Test-Path $DesktopRequirements) -or -not (Test-Path $AudioRequirements)) {
+    Stop-Setup "No encuentro los archivos de requisitos de Alice Desktop. Comprueba que descargaste el proyecto completo."
 }
 
-Write-Host "Instalando soporte de micrófono y reproducción..." -ForegroundColor Cyan
+Write-Host "Instalando interfaz y soporte de audio..." -ForegroundColor Cyan
+& $VenvPython -m pip install -r $DesktopRequirements
+if ($LASTEXITCODE -ne 0) {
+    Stop-Setup "Falló la instalación de Qt para Alice Desktop. Revisa la conexión y vuelve a ejecutar este preparador."
+}
+
 & $VenvPython -m pip install -r $AudioRequirements
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup "Falló la instalación de sounddevice. Revisa la conexión y vuelve a ejecutar este preparador."
 }
 
-& $VenvPython -c "import tkinter, sounddevice; print('Tkinter y sounddevice disponibles')"
+& $VenvPython -c "from PySide6.QtWidgets import QApplication; import sounddevice; print('Qt Widgets y sounddevice disponibles')"
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup "La comprobación final de dependencias no fue satisfactoria."
 }

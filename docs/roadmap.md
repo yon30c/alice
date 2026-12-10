@@ -76,6 +76,7 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 - [x] Port the dark theme and three procedural particle cores under the Alice package.
 - [x] Add a desktop-only preferences allowlist and live core selector.
 - [x] Add the initial Tkinter chat window, asynchronous Gateway calls, explicit create/continue behavior, and same-request retry handling.
+- [x] Replace Tkinter in the desktop launch path with a PySide6 voice-first shell, a chat visibility toggle, and unboxed assistant messages while retaining Python Gateway/audio logic; Windows validation remains pending.
 - [x] Remove legacy local provider, memory, learning, agenda, notes, and task behavior from the new desktop shell.
 - [x] Document transcript restoration, first-turn recovery, and remote audio/cancellation API gaps.
 - [x] Add a Windows PowerShell setup script and CMD launcher; create an isolated Python 3.13 environment and install desktop audio dependencies.
@@ -93,15 +94,15 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 - [x] Recover and integrate the supplied standard-library Spanish TTS normalizer at the Gateway synthesis boundary; normalize only the spoken copy and split long responses into ordered Phonon chunks. Windows pronunciation validation remains pending.
 - [x] Add interruptible persistent SSE chat streaming and HTTP disconnect cancellation to Alice Desktop.
 - [x] Add client-only Windows PCM16 microphone capture and streamed PCM playback; do not include local Whisper/Piper engines.
-- [x] Integrate push-to-talk → remote STT → transcript confirmation → persistent chat → remote Phonon playback, with an interruption control.
+- [x] Integrate continuous voice-view listening with local pause detection → remote STT → automatic persistent chat turns → remote Phonon playback, including pause/resume and spoken barge-in.
 - [x] Add authenticated `GET /v1/conversations` backed by the canonical PostgreSQL transcript store; return recent non-empty conversations and short previews.
 - [x] Add a collapsible desktop conversation drawer that loads and switches canonical Gateway conversations without storing transcripts locally.
 - [x] Add a one-second local Windows clock in the desktop header; server timestamps remain timezone-aware UTC values.
 - [x] Add the desktop main menu and delayed contextual tooltips for navigation, chat, and audio controls.
 - [x] Add Windows microphone/output device selection in preferences; device IDs remain local and STT/TTS inference stays on the Gateway.
-- [x] Add a manual Windows validation runbook covering connection, transcript restore, PTT, STT confirmation, chat, TTS and cancellation. See `docs/alice-desktop-validation.md`.
+- [x] Add a manual Windows validation runbook covering connection, transcript restore, continuous voice capture, automatic remote STT submission, chat, TTS and interruption. See `docs/alice-desktop-validation.md`.
 - [x] Confirm an integrated Phonon response is audible in Alice Desktop on Windows (8 December 2026; Regina voice).
-- [ ] Validate transcript pagination, restoration, first-turn recovery, push-to-talk/STT, SSE cancellation, speech interruption, recovery, and all five voice choices on Windows against the provisioned Gateway.
+- [ ] Validate transcript pagination, restoration, first-turn recovery, continuous listening and spoken interruption, SSE cancellation, recovery, and all five voice choices on Windows against the provisioned Gateway.
 
 ## Persistent reminder scheduler — implementation and validation
 

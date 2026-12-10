@@ -1,6 +1,6 @@
 # Validación manual de Alice Desktop
 
-Estado (8 de diciembre de 2026): el endpoint TTS integrado del Gateway devolvió PCM válido y Alice Desktop reprodujo una respuesta audible en Windows. La incidencia se resolvió seleccionando el dispositivo de salida PortAudio correcto en las preferencias locales. La validación completa de STT, interrupción, recuperación, conversaciones y las cinco voces sigue pendiente. No se ejecutan pruebas automatizadas durante los cambios del repositorio.
+Estado (9 de diciembre de 2026): el endpoint TTS integrado del Gateway devolvió PCM válido y Alice Desktop reprodujo una respuesta audible en Windows el 8 de diciembre. La incidencia se resolvió seleccionando el dispositivo de salida PortAudio correcto en las preferencias locales. Pruebas locales verificaron el envío automático de la transcripción, la detección de pausa y la cancelación por segundo clic; no validan el micrófono, la red ni el Gateway reales. La validación manual completa de voz, interrupción, recuperación, conversaciones y las cinco voces sigue pendiente.
 
 ## 1. Actualizar el cliente en Windows
 
@@ -25,7 +25,7 @@ Abre PowerShell dentro de `alice-desktop`:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Preparar Alice.ps1"
 ```
 
-El preparador usa Python 3.13 de 64 bits, comprueba Tkinter y prepara el entorno virtual local con `sounddevice`. No instala ni modifica componentes en Debian.
+El preparador usa Python 3.13 de 64 bits, instala PySide6 y prepara el entorno virtual local con `sounddevice`. No instala ni modifica componentes en Debian.
 
 Después inicia con doble clic en `Iniciar Alice.cmd` o desde PowerShell:
 
@@ -47,22 +47,24 @@ La URL y las preferencias se guardan localmente. La API key permanece solo en me
 
 ## 4. Validación de chat y persistencia
 
-1. Envía un mensaje escrito sencillo, por ejemplo: `Hola Alice. Confirma que recibes mis mensajes desde el escritorio.`
-2. Comprueba que aparecen los fragmentos de respuesta progresivamente y que la ventana sigue respondiendo.
-3. Cierra Alice normalmente y vuelve a abrirla.
-4. Comprueba que restaura el historial de esa conversación desde el Gateway.
-5. Crea una conversación nueva y verifica que aparece en el panel lateral después del primer turno.
-6. Cambia entre dos conversaciones y comprueba que cada transcript corresponde a la conversación seleccionada.
+1. Al iniciar con Gateway configurado, confirma que aparece la vista de voz, el núcleo animado y el indicador **Micrófono activo · pausar**.
+2. Pulsa **Mostrar chat**. Envía un mensaje escrito sencillo, por ejemplo: `Hola Alice. Confirma que recibes mis mensajes desde el escritorio.`
+3. Comprueba que el mensaje del usuario aparece en una burbuja ancha a la derecha, que la respuesta de Alice no está dentro de una burbuja y que aparecen sus fragmentos progresivamente.
+4. Pulsa **Ocultar chat** durante una respuesta o después de ella; confirma que vuelve la vista del núcleo y que puedes usar voz.
+5. Cierra Alice normalmente y vuelve a abrirla. Confirma que recuerda si dejaste el chat visible u oculto y que el historial sigue restaurándose desde el Gateway al mostrarlo.
+6. Crea una conversación nueva y verifica que aparece en el panel lateral después del primer turno.
+7. Cambia entre dos conversaciones y comprueba que cada transcript corresponde a la conversación seleccionada.
 
 ## 5. Validación de voz
 
 1. En Ajustes, confirma que está activada la lectura en voz alta.
-2. Mantén pulsado **Mantener para hablar** durante una frase de varios segundos.
-3. Suelta el botón. Alice debe mostrar **Reconociendo voz en Debian…** y después colocar la transcripción en el cuadro de escritura.
-4. Revisa y corrige el texto si es necesario. La transcripción no debe enviarse automáticamente.
-5. Pulsa **Enviar**. Alice debe responder por el chat y reproducir la respuesta con Phonon usando la voz seleccionada en Ajustes. Esta reproducción integrada quedó confirmada el 8 de diciembre de 2026 con la voz Regina.
-6. Pulsa **Detener voz** durante la reproducción. El audio debe detenerse sin borrar la respuesta escrita.
-7. Repite una captura breve y comprueba que el micrófono vuelve a estar disponible.
+2. Sin pulsar el botón, habla una frase de varios segundos. Tras una pausa natural de 1,2 segundos, Alice Desktop debe enviar el WAV a Alice, recibir la transcripción del servidor y enviarla automáticamente como turno persistente. No debe transcribir localmente ni esperar confirmación manual.
+3. Comprueba que el mensaje reconocido aparece en el historial y que Alice responde por voz con Phonon y la voz seleccionada en Ajustes. Esta reproducción integrada quedó confirmada el 8 de diciembre de 2026 con Regina.
+4. Habla varias frases seguidas, incluidas mientras Alice responde. Cada frase debe procesarse en orden; al empezar a hablar durante TTS, la reproducción debe detenerse. Usa auriculares para evitar que el audio de Alice active el micrófono.
+5. Pulsa **Micrófono activo · pausar**. Confirma que el indicador cambia y que el silencio no genera mensajes; pulsa **Activar micrófono** y verifica que vuelve a escuchar.
+6. Pulsa **Mostrar chat** y confirma que se detiene la captura continua. Vuelve a **Ocultar chat** y confirma que se reactiva automáticamente si no pausaste el micrófono.
+7. Pulsa **Detener voz** o **Escape** durante la reproducción. El audio debe detenerse sin borrar la respuesta escrita.
+8. Repite la prueba con un dispositivo de entrada no disponible; la interfaz debe mostrar el error y permitir reintentar desde el botón del micrófono.
 
 ## 6. Normalización de voz
 
@@ -116,9 +118,13 @@ No cambies los modelos, los permisos de systemd ni la configuración de GPU como
 - [ ] La aplicación inicia y permanece interactiva.
 - [ ] La conexión autenticada con el Gateway es correcta.
 - [ ] El chat transmite respuestas y restaura el historial.
+- [ ] La vista de voz muestra el núcleo animado y permite ocultar/mostrar el chat recordando la preferencia.
+- [ ] Solo los mensajes del usuario tienen burbuja; las respuestas de Alice se muestran sin caja y con ancho suficiente.
 - [ ] El panel lateral cambia entre conversaciones sin mezclar historiales.
-- [ ] Push-to-talk captura audio y recibe transcripción en español.
-- [ ] La transcripción requiere confirmación manual antes de enviarse.
+- [ ] En la vista de voz, la captura se activa automáticamente; una pausa de 1,2 s envía el audio a Alice para transcribirlo y crea automáticamente un turno de chat en español.
+- [ ] Mostrar el chat pausa la escucha; volver a la vista de voz la reanuda si no se pausó manualmente.
+- [ ] Hablar durante TTS interrumpe la reproducción y encola el siguiente turno sin solapar solicitudes persistentes.
+- [ ] En la vista de chat, un segundo clic cancela la captura manual sin enviar un turno.
 - [x] Una respuesta de Alice se reproduce con Phonon desde Debian en Windows (Regina; validado el 8 de diciembre de 2026).
 - [ ] La voz normaliza fechas, horas, importes, unidades, números y siglas sin modificar el texto visible.
 - [ ] Las respuestas largas se sintetizan en fragmentos ordenados.

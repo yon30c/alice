@@ -1,6 +1,6 @@
 # Migración de Bender a alice-desktop
 
-Estado: cliente Gateway, restauración de transcript, índice remoto de conversaciones, panel lateral plegable, reloj local, menú principal, tooltips contextuales, selección de dispositivos de audio de Windows, captura push-to-talk, STT remoto, confirmación de transcripción, TTS remoto, cancelación, configuración de URL/API key dentro de la aplicación y prueba explícita de conexión implementados en el repositorio. El lanzador abre directamente sin pedir credenciales. La prueba de humo STT pasó en Debian el 7 de diciembre de 2026 y el CLI Phonon se validó independientemente; el endpoint TTS integrado del Gateway aún requiere validación. La validación integral del cliente en Windows sigue pendiente. Consulta la [guía de validación manual](alice-desktop-validation.md).
+Estado: el cliente Gateway y sus flujos persistentes están implementados. El punto de entrada ahora usa PySide6, conservando en Python la lógica de Gateway, preferencias y audio; el código Tkinter anterior queda temporalmente como respaldo en `legacy_tk_app.py` durante la validación. La vista principal prioriza voz y recupera el núcleo animado; el chat se alterna desde el encabezado. En el chat, solo los mensajes del usuario llevan burbuja. La validación integral en Windows sigue pendiente. Consulta la [guía de validación manual](alice-desktop-validation.md).
 
 ## Objetivo
 
@@ -8,11 +8,15 @@ Convertir el prototipo Tkinter de `Bender/` en un cliente de escritorio ligero p
 
 Toda la interacción visible con Alice será en español. El prompt interno de Alice permanece en inglés y vive exclusivamente en el servidor.
 
+## Decisión de interfaz
+
+PySide6 reemplaza Tkinter como toolkit visible. Se mantiene Python y se reutilizan el cliente Gateway, la lógica de persistencia, las preferencias y el transporte de audio. El cambio se limita a la capa de presentación; no agrega un runtime JavaScript ni cambia los servicios de Debian.
+
 ## Inventario del prototipo
 
 ### Conservar como base visual y de interacción
 
-- `app.py`: ventana principal, cola de eventos, ejecución de red/trabajo fuera del hilo Tkinter, controles y ciclo de vida. Requiere una refactorización amplia.
+- `app.py`: ventana principal del prototipo, cola de eventos, red/trabajo fuera del hilo Tkinter, controles y ciclo de vida. Requirió una refactorización amplia.
 - `bender/shell.py`: composición de la ventana, panel de chat, botones, atajos F8/Escape y distribución.
 - `bender/theme.py`: paleta oscura y estilos ttk.
 - `bender/visual.py`: los tres núcleos procedurales y su animación.
@@ -37,7 +41,7 @@ Toda la interacción visible con Alice será en español. El prompt interno de A
 - Se retiran faster-whisper y Piper del PC, junto con `WhisperRecognizer`, `PiperSpeaker`, `RobotEffect`, `prepare_voice.py`, `Preparar voz.cmd`, `requirements-voice.txt`, modelos y copias vendorizadas.
 - La voz se procesa en Debian: faster-whisper para STT y Phonon 0.8.1 con CUDA como motor TTS.
 - El Gateway es el punto de entrada/salida de audio. El cliente implementa `POST /v1/audio/transcriptions`, `POST /v1/audio/speech` y streaming SSE persistente con cancelación por desconexión.
-- El modo de conversación será push-to-talk; no habrá escucha permanente ni palabra de activación.
+- En la vista de voz, la escucha se activa automáticamente y permanece abierta entre frases. La pausa de 1,2 segundos cierra cada segmento; el botón permite pausar/reactivar el micrófono y mostrar el chat detiene la captura. No hay palabra de activación.
 
 ## Contrato de chat que debe usar el cliente
 
@@ -75,7 +79,7 @@ No enviar el historial completo, instrucciones de personalidad, recuerdos, resum
 6. [x] Resolver la recuperación visual del transcript mediante lectura paginada en la ruta de chat existente; persistir el UUID local antes del primer POST.
 7. [x] Definir el contrato de audio de Debian con faster-whisper y Phonon.
 8. [x] Implementar los endpoints STT/TTS en el Gateway. La validación del endpoint TTS con Phonon y el perfil de latencia, VRAM, concurrencia y cancelación siguen pendientes en Debian.
-9. Integrar push-to-talk y reproducción remota en Alice Desktop.
+9. [x] Integrar escucha continua en la vista de voz, detección local de pausa, STT remoto y reproducción remota en Alice Desktop.
 10. Añadir reloj local de Windows y panel lateral plegable alimentado por el índice canónico del Gateway; no se guardan transcripciones ni índices de conversación en el PC.
 11. Completar menú principal, tooltips y selección local de dispositivos de entrada/salida de Windows; el procesamiento STT/TTS continúa en Debian.
 12. [x] Mover URL y API key a Ajustes dentro de Alice; añadir prueba de conexión autenticada y del almacenamiento persistente; hacer que el lanzador abra la interfaz sin prompts.

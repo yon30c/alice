@@ -1,0 +1,2 @@
+# Alice Desktop's Windows interface; the Essentials package includes Qt Widgets.
+PySide6-Essentials>=6.9,<7
