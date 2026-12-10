@@ -115,9 +115,7 @@ class TelegramPoller:
         self._set_offset = set_offset
         self._transcribe_audio = transcribe_audio
         self._synthesize_voice = synthesize_voice
-        self._background_tasks: set[asyncio.Task[None]] = set()
-        self._chat_locks: dict[int, asyncio.Lock] = {}
-
+ 
     async def run(self) -> None:
         """Run until cancelled; transient failures are retried with a short delay."""
         try:
@@ -130,57 +128,48 @@ class TelegramPoller:
             return
 
         logger.info("Alice Telegram private-message polling started.")
-        try:
-            while True:
-                try:
-                    response = await asyncio.to_thread(
-                        self._api_call,
-                        "getUpdates",
-                        {
-                            "offset": offset,
-                            "timeout": LONG_POLL_SECONDS,
-                            "allowed_updates": ["message"],
-                        },
-                        LONG_POLL_SECONDS + 10,
-                    )
-                    updates = response.get("result", [])
-                    if not isinstance(updates, list):
-                        raise TelegramAPIError("Telegram returned an invalid update list.")
-                    for update in updates:
-                        if not isinstance(update, dict):
-                            continue
-                        update_id = update.get("update_id")
-                        if not isinstance(update_id, int) or isinstance(update_id, bool):
-                            continue
-                        try:
-                            await self._handle_update(update)
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as error:
-                            logger.warning(
-                                "Telegram update processing failed; it will be retried (%s).",
-                                type(error).__name__,
-                            )
-                            await asyncio.sleep(5)
-                            break
-                        offset = update_id + 1
-                        await self._set_offset(offset)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as error:
-                    logger.warning(
-                        "Telegram polling request failed; retrying (%s).",
-                        type(error).__name__,
-                    )
-                    await asyncio.sleep(5)
-
-
-        finally:
-            tasks = tuple(self._background_tasks)
-            for task in tasks:
-                task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
+        while True:
+            try:
+                response = await asyncio.to_thread(
+                    self._api_call,
+                    "getUpdates",
+                    {
+                        "offset": offset,
+                        "timeout": LONG_POLL_SECONDS,
+                        "allowed_updates": ["message"],
+                    },
+                    LONG_POLL_SECONDS + 10,
+                )
+                updates = response.get("result", [])
+                if not isinstance(updates, list):
+                    raise TelegramAPIError("Telegram returned an invalid update list.")
+                for update in updates:
+                    if not isinstance(update, dict):
+                        continue
+                    update_id = update.get("update_id")
+                    if not isinstance(update_id, int) or isinstance(update_id, bool):
+                        continue
+                    try:
+                        await self._handle_update(update)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
+                        logger.warning(
+                            "Telegram update processing failed; it will be retried (%s).",
+                            type(error).__name__,
+                        )
+                        await asyncio.sleep(5)
+                        break
+                    offset = update_id + 1
+                    await self._set_offset(offset)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                logger.warning(
+                    "Telegram polling request failed; retrying (%s).",
+                    type(error).__name__,
+                )
+                await asyncio.sleep(5)
 
     async def _handle_update(self, update: dict[str, Any]) -> None:
         message = update.get("message")
@@ -210,7 +199,7 @@ class TelegramPoller:
                     "Ese mensaje supera el límite de 4000 caracteres. Divídelo en varios mensajes.",
                 )
                 return
-            self._schedule_process_and_reply(chat_id, update["update_id"], text)
+            await self._process_and_reply(chat_id, update["update_id"], text)
             return
 
         audio = message.get("voice") or message.get("audio")
@@ -241,7 +230,7 @@ class TelegramPoller:
                     "No pude procesar el audio. Intenta enviar una nota de voz clara de hasta 60 segundos y menos de 10 MB.",
                 )
                 return
-            self._schedule_process_and_reply(
+            await self._process_and_reply(
                 chat_id,
                 update["update_id"],
                 transcript,
@@ -253,44 +242,7 @@ class TelegramPoller:
             "Puedo recibir texto y notas de voz. Envíame un mensaje escrito o una nota de voz.",
         )
 
-    def _schedule_process_and_reply(self, chat_id: int, update_id: int, text: str) -> None:
-        """Run a potentially long agent turn without blocking Telegram polling."""
-        task = asyncio.create_task(
-            self._process_and_reply_safely(chat_id, update_id, text),
-            name=f"alice-telegram-update-{update_id}",
-        )
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
-
-    async def _process_and_reply_safely(
-        self,
-        chat_id: int,
-        update_id: int,
-        text: str,
-    ) -> None:
-        try:
-            if text.strip().casefold() in {"/status", "/trabajos", "/estado"}:
-                await self._process_and_reply(chat_id, update_id, text)
-                return
-            lock = self._chat_locks.setdefault(chat_id, asyncio.Lock())
-            async with lock:
-                await self._process_and_reply(chat_id, update_id, text)
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            logger.warning(
-                "Telegram background update %s failed (%s).",
-                update_id,
-                type(error).__name__,
-            )
-            try:
-                await self._send_message(
-                    chat_id,
-                    "No pude completar ese mensaje. Puedes consultar el estado con /status.",
-                )
-            except Exception:
-                logger.warning("Telegram failure notice could not be delivered.")
-
+    async def _process_and_reply(self, chat_id: int, update_id: int, text: str) -> None:
     async def _process_and_reply(self, chat_id: int, update_id: int, text: str) -> None:
         response = await self._process_message(chat_id, update_id, text)
         for chunk in split_telegram_message(response):
