@@ -1413,9 +1413,11 @@ async def _persistent_completion(
         tool_trace, trace_token = start_tool_trace()
         termination_reason = "completed"
         try:
+            is_clarification = claim.resumes_request_id is not None
             resumed_claim = claim
-            if claim.resumes_request_id is not None:
+            if is_clarification:
                 resumed_claim = await store.resume_waiting_work(claim)
+                claim = resumed_claim
             existing_work = await store.get_work(
                 resumed_claim.conversation_id,
                 resumed_claim.request_id,
@@ -1428,7 +1430,7 @@ async def _persistent_completion(
                     if isinstance(existing_work["work_state"], dict)
                     else {},
                 )
-                if claim.resumes_request_id is not None:
+                if is_clarification:
                     continuation_prompt += (
                         "\n\nUSER CLARIFICATION:\n" + request.messages[0].content
                     )
