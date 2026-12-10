@@ -77,6 +77,11 @@ from alice.nextcloud import (
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
+from alice.work_manager import (
+    AgentTurnResult,
+    WORK_ROUTING_INSTRUCTIONS,
+    WorkGenerationResult,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1238,6 +1243,123 @@ def _current_local_time_context() -> str:
     )
 
 
+class WorkGenerationIncomplete(RuntimeError):
+    """A generation ended without a complete, valid structured result."""
+
+
+async def _run_work_generation(
+    prompt: str,
+    claim: TurnClaim,
+    *,
+    output_type: type[AgentTurnResult] | type[WorkGenerationResult],
+    request_id: UUID | None,
+) -> AgentTurnResult | WorkGenerationResult:
+    """Run one independent agent generation with the existing per-run limits."""
+    usage = RunUsage()
+    messages: list[object] = []
+    tool_trace, trace_token = start_tool_trace()
+    termination_reason = "completed"
+    try:
+        with capture_run_messages() as captured_messages:
+            messages = captured_messages
+            result = await asyncio.wait_for(
+                _agent.run(
+                    prompt,
+                    deps=ConversationToolContext(claim.conversation_id, claim.user_sequence),
+                    usage=usage,
+                    usage_limits=UsageLimits(
+                        request_limit=AGENT_REQUEST_LIMIT,
+                        tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                    ),
+                    output_type=output_type,
+                ),
+                timeout=CHAT_TIMEOUT_SECONDS,
+            )
+        if _last_model_finish_reason(messages) == "length":
+            termination_reason = "model_finish_reason_length"
+            raise WorkGenerationIncomplete("The model output was truncated.")
+        return result.output
+    except (OutputTokenLimitExceeded, UsageLimitExceeded, TimeoutError) as error:
+        termination_reason = type(error).__name__
+        raise
+    finally:
+        stop_tool_trace(trace_token)
+        _log_persistent_agent_usage(
+            usage, messages, tool_trace, request_id, termination_reason
+        )
+
+
+def _work_generation_prompt(
+    objective: str,
+    work_state: dict[str, object],
+) -> str:
+    """Build the compact, confirmed context for the next independent generation."""
+    return (
+        "Continue the user's original objective. The following state contains only "
+        "confirmed checkpoints; preserve it and make only explicit, justified updates.\n\n"
+        f"OBJECTIVE:\n{objective}\n\n"
+        "CONFIRMED WORK STATE (JSON):\n"
+        + json.dumps(work_state, ensure_ascii=False, separators=(",", ":"))
+        + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
+        "Do not repeat completed work."
+    )
+
+
+async def _run_work_manager(
+    *,
+    request: ChatCompletionRequest,
+    claim: TurnClaim,
+    initial: WorkGenerationResult,
+) -> str:
+    """Drive independent generations until the work completes, waits, or fails."""
+    store = _require_conversation_store()
+    objective = request.messages[0].content.strip()
+    await store.create_work(claim, objective=objective)
+    decision = initial
+
+    while True:
+        if decision.decision == "complete":
+            final_answer = decision.final_answer or ""
+            await store.complete_turn(claim, final_answer)
+            await _enqueue_summary_if_needed(claim.conversation_id)
+            return final_answer
+
+        if decision.decision == "ask_user":
+            question = decision.question or ""
+            await store.pause_work(claim, question)
+            return question
+
+        if decision.decision == "fail":
+            reason = decision.failure_reason or "Alice encontró un impedimento."
+            await store.fail_work(claim, error_code="work_blocked")
+            return f"No pude completar la tarea: {reason}"
+
+        await store.save_work_checkpoint(
+            claim,
+            progress=decision.progress,
+            result=decision.result,
+            next_step=decision.next_step,
+            progress_message=decision.progress,
+        )
+        work = await store.get_work(claim.conversation_id, claim.request_id)
+        if work is None:
+            raise ConversationStoreError("The persisted work state could not be read.")
+        await store.renew_work_lease(claim)
+        next_prompt = _work_generation_prompt(
+            str(work["objective"]),
+            work["work_state"] if isinstance(work["work_state"], dict) else {},
+        )
+        next_result = await _run_work_generation(
+            next_prompt,
+            claim,
+            output_type=WorkGenerationResult,
+            request_id=request.request_id,
+        )
+        if not isinstance(next_result, WorkGenerationResult):
+            raise ConversationStoreError("The agent returned an invalid work decision.")
+        decision = next_result
+
+
 async def _persistent_completion(
     *,
     request: ChatCompletionRequest,
@@ -1268,13 +1390,14 @@ async def _persistent_completion(
                 messages = captured_messages
                 result = await asyncio.wait_for(
                     _agent.run(
-                        agent_prompt,
+                        f"{WORK_ROUTING_INSTRUCTIONS}\n\n{agent_prompt}",
                         deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
                         usage=usage,
                         usage_limits=UsageLimits(
                             request_limit=AGENT_REQUEST_LIMIT,
                             tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
                         ),
+                        output_type=AgentTurnResult,
                     ),
                     timeout=CHAT_TIMEOUT_SECONDS,
                 )
@@ -1286,15 +1409,27 @@ async def _persistent_completion(
                         created=created,
                         content=OUTPUT_TOKEN_LIMIT_MESSAGE,
                     )
-                content = str(result.output)
-                await store.complete_turn(claim, content)
-                await _enqueue_summary_if_needed(claim.conversation_id)
+                turn = result.output
+                if not isinstance(turn, AgentTurnResult):
+                    raise ConversationStoreError("The agent returned an invalid turn decision.")
+                if turn.mode == "normal":
+                    content = turn.normal_answer or ""
+                    await store.complete_turn(claim, content)
+                    await _enqueue_summary_if_needed(claim.conversation_id)
+                else:
+                    if turn.work is None:
+                        raise ConversationStoreError("The agent omitted its work decision.")
+                    content = await _run_work_manager(
+                        request=request,
+                        claim=claim,
+                        initial=turn.work,
+                    )
         except asyncio.CancelledError:
             await asyncio.shield(
                 store.fail_turn(claim, error_code="client_cancelled")
             )
             raise
-        except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
+        except (OutputTokenLimitExceeded, UsageLimitExceeded, WorkGenerationIncomplete) as error:
             termination_reason = type(error).__name__
             usage_limit_hit = isinstance(error, UsageLimitExceeded)
             error_code = "agent_usage_limit" if usage_limit_hit else "output_token_limit"
