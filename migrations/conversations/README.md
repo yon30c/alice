@@ -86,3 +86,18 @@ The application setting is `ALICE_CONVERSATIONS_DATABASE_URL`, pointing to the e
 - Do not deploy or apply this migration until the user reviews the target host's existing PostgreSQL state.
 
 Repository schema files are not evidence that the migration has been applied or validated.
+
+## Apply migration 003 — Work Manager
+
+After migrations 001 and 002 are already applied, add the minimal Work Manager schema manually:
+
+```bash
+sudo -u postgres psql \
+  --dbname=alice_conversations \
+  --set=ON_ERROR_STOP=1 \
+  --file=migrations/conversations/003_work_manager.sql
+```
+
+Migration 003 adds the `waiting` request state, links clarification requests to the original request, adds semantic `message_type` values while preserving standard `role`, and creates the one-to-one `conversation_work` state table. Existing messages are backfilled as `user` or `assistant_final`. The application role receives SELECT, INSERT, and UPDATE on `conversation_work`; transcript messages remain append-only.
+
+Do not apply migration 003 until the application changes that write and read `message_type` and `conversation_work` are ready, and the user has reviewed the target host's PostgreSQL state.
