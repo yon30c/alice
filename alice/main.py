@@ -1377,10 +1377,24 @@ async def _run_work_manager(
                 and isinstance(previous_work["work_state"], dict)
                 else {}
             )
+            previous_progress = previous_state.get("progress", [])
+            previous_results = previous_state.get("results", [])
+            last_progress = (
+                previous_progress[-1]
+                if isinstance(previous_progress, list) and previous_progress
+                else None
+            )
+            last_result = (
+                previous_results[-1]
+                if isinstance(previous_results, list) and previous_results
+                else None
+            )
+            repeats_progress = not decision.progress or decision.progress == last_progress
+            repeats_result = not decision.result or decision.result == last_result
             if (
                 decision.next_step == previous_state.get("next_step")
-                and not decision.progress
-                and not decision.result
+                and repeats_progress
+                and repeats_result
             ):
                 failure_message = (
                     "Detuve el trabajo porque la última generación no produjo "
