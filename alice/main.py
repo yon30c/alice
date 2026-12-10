@@ -1315,14 +1315,21 @@ def _work_generation_prompt(
     work_state: dict[str, object],
 ) -> str:
     """Build the compact, confirmed context for the next independent generation."""
+    compact_state = dict(work_state)
+    for key, keep in (("progress", 5), ("results", 5), ("clarifications", 5)):
+        value = compact_state.get(key)
+        if isinstance(value, list):
+            compact_state[key] = value[-keep:]
     return (
-        "Continue the user's original objective. The following state contains only "
-        "confirmed checkpoints; preserve it and make only explicit, justified updates.\n\n"
+        "Continue the user's original objective. The state below contains confirmed "
+        "checkpoints; older entries remain persisted but only the latest relevant "
+        "items are included here. Preserve them and make explicit, justified updates.\n\n"
         f"OBJECTIVE:\n{objective}\n\n"
-        "CONFIRMED WORK STATE (JSON):\n"
-        + json.dumps(work_state, ensure_ascii=False, separators=(",", ":"))
+        "COMPACT CONFIRMED WORK STATE (JSON):\n"
+        + json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
         + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
-        "Do not repeat completed work."
+        "Do not repeat completed work. If an omitted older detail is essential, retrieve "
+        "the relevant conversation history or ask the user; do not invent it."
     )
 
 
