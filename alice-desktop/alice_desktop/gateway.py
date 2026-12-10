@@ -143,16 +143,23 @@ class GatewayClient:
             raise GatewayError("El Gateway devolvió una conversación con formato inesperado.") from None
         return validated
 
-    def get_transcript(self, conversation_id: str) -> list[dict[str, object]]:
-        """Fetch every canonical transcript page in sequence order."""
+    def get_transcript(
+        self,
+        conversation_id: str,
+        *,
+        after_sequence: int = 0,
+    ) -> list[dict[str, object]]:
+        """Fetch canonical transcript pages after a sequence cursor."""
+
         if len(self.api_key) < 32:
             raise GatewayError("Falta ALICE_API_KEY o no cumple el mínimo requerido. Configura el secreto en el entorno de Windows.")
         try:
             conversation = str(uuid.UUID(conversation_id))
         except (ValueError, TypeError, AttributeError):
             raise GatewayError("El identificador de conversación no es válido.") from None
+        if after_sequence < 0:
+            raise GatewayError("El cursor del historial no es válido.")
         messages: list[dict[str, object]] = []
-        after_sequence = 0
         while True:
             query = urlencode({
                 "conversation_id": conversation,
