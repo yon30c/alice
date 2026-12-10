@@ -143,6 +143,34 @@ La memoria debe conservar información útil y reutilizable de las interacciones
 
 Los secretos de autenticación, contraseñas y claves API no deben guardarse como recuerdos.
 
+### Clasificación de la memoria de largo plazo
+
+La memoria de largo plazo tendrá tres tipos:
+
+- **Episódica:** experiencias y acontecimientos relevantes, como decisiones, motivos, problemas y resultados. Conserva el contexto de cuándo ocurrió algo y su procedencia.
+- **Semántica:** hechos relativamente estables sobre el usuario, sus sistemas y sus proyectos, además de preferencias confirmadas y conocimiento vigente.
+- **Procedimental:** métodos de trabajo, rutinas, convenciones y preferencias operativas estables.
+
+Los proyectos no constituyen un tipo de memoria independiente. Son una forma de relacionar recuerdos episódicos, semánticos y procedimentales.
+
+Alice puede consolidar autónomamente información episódica en recuerdos semánticos o procedimentales cuando sea suficientemente fiable, útil y duradera. No necesita pedir permiso para cada consolidación. Debe conservar la procedencia y distinguir la información confirmada de las inferencias. Esta autonomía no permite convertir recuerdos en autoridad, cambiar permisos ni contradecir las reglas del sistema.
+
+### Cambios y contradicciones en los recuerdos
+
+Alice debe mantener claro qué información considera vigente sin perder el contexto histórico relevante. Aplicará una regla sencilla:
+
+- **Vigente:** información que Alice considera válida actualmente.
+- **Reemplazada:** información que fue válida, pero dejó de serlo.
+- **En conflicto:** información incompatible cuya validez todavía no se ha podido establecer.
+
+Cuando un cambio esté confirmado o sea suficientemente claro y fiable, Alice actualizará autónomamente la información vigente y conservará el episodio histórico si aporta contexto. Si los datos describen momentos o circunstancias diferentes, conservará esa distinción en lugar de tratarlos como una contradicción.
+
+Cuando exista una contradicción importante que no pueda resolver con la evidencia disponible, conservará el conflicto pendiente y no presentará ninguna de las versiones como certeza actual. Preguntará al usuario cuando la incertidumbre sea relevante para responder o actuar; no interrumpirá por diferencias irrelevantes para el trabajo actual.
+
+La procedencia, el contexto temporal y la distinción entre información confirmada e inferida deben ser suficientes para aplicar estas reglas. No se requiere un sistema complejo de puntuaciones de confianza ni un motor independiente de versionado para v1.
+
+La ausencia de un recuerdo en una búsqueda no demuestra que el hecho sea falso ni que nunca haya ocurrido. Un error de recuperación tampoco debe interpretarse como ausencia de memoria.
+
 ### Estado de trabajos y compromisos
 
 El objetivo, el progreso, las subtareas, los checkpoints, las consultas pendientes y los resultados de trabajos autónomos pertenecen al Work Manager y se persisten en PostgreSQL. No deben depender de que el transcript siga cargado en el contexto del modelo ni confundirse con recuerdos personales de largo plazo.
@@ -150,6 +178,7 @@ El objetivo, el progreso, las subtareas, los checkpoints, las consultas pendient
 ### Construcción del contexto
 
 Al responder o reanudar un trabajo, Alice recupera el historial, los recuerdos y el estado de trabajo que sean pertinentes para esa tarea. No necesita insertar indiscriminadamente todo el historial o toda la memoria en cada generación. La selección de contexto no debe hacer que Alice pierda la continuidad de conversaciones o trabajos anteriores.
+
 ## 7. Estados y transiciones
 
 ### Trabajos y subtareas
