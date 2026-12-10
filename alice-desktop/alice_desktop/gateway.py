@@ -275,7 +275,7 @@ class GatewayClient:
         if response is not None:
             response.close()
 
-    def complete_stream(self, turn: PendingTurn, on_delta, stop_event) -> str:
+    def complete_stream(self, turn: PendingTurn, on_delta, stop_event) -> tuple[str, str]:
         """Stream one persistent assistant turn and preserve request identity on retry."""
         if len(self.api_key) < 32:
             raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
@@ -299,6 +299,7 @@ class GatewayClient:
         )
         response = None
         pieces: list[str] = []
+        request_status = "completed"
         completed = False
         try:
             try:
@@ -333,6 +334,10 @@ class GatewayClient:
                     event = json.loads(data)
                 except json.JSONDecodeError:
                     continue
+                if isinstance(event, dict):
+                    status_value = event.get("alice_request_status")
+                    if status_value in ("completed", "waiting", "failed"):
+                        request_status = status_value
                 if isinstance(event, dict) and "error" in event:
                     raise GatewayError("Alice no pudo completar la respuesta. El turno queda disponible para reintentar.")
                 try:
@@ -349,7 +354,7 @@ class GatewayClient:
             answer = "".join(pieces).strip()
             if not answer:
                 raise GatewayError("Alice devolvió una respuesta vacía.")
-            return answer
+            return answer, request_status
         except GatewayCancelled:
             raise
         except GatewayError:
