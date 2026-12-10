@@ -222,6 +222,10 @@ class ConversationStore:
                         )
                     if existing["status"] == "processing" and existing["lease_active"]:
                         raise TurnInProgress("This turn is already being processed.")
+                    if existing["status"] == "waiting":
+                        raise TurnInProgress(
+                            "This work is waiting for a new user clarification."
+                        )
 
                 await connection.execute(
                     """
