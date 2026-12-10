@@ -129,48 +129,57 @@ class TelegramPoller:
             return
 
         logger.info("Alice Telegram private-message polling started.")
-        while True:
-            try:
-                response = await asyncio.to_thread(
-                    self._api_call,
-                    "getUpdates",
-                    {
-                        "offset": offset,
-                        "timeout": LONG_POLL_SECONDS,
-                        "allowed_updates": ["message"],
-                    },
-                    LONG_POLL_SECONDS + 10,
-                )
-                updates = response.get("result", [])
-                if not isinstance(updates, list):
-                    raise TelegramAPIError("Telegram returned an invalid update list.")
-                for update in updates:
-                    if not isinstance(update, dict):
-                        continue
-                    update_id = update.get("update_id")
-                    if not isinstance(update_id, int) or isinstance(update_id, bool):
-                        continue
-                    try:
-                        await self._handle_update(update)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as error:
-                        logger.warning(
-                            "Telegram update processing failed; it will be retried (%s).",
-                            type(error).__name__,
-                        )
-                        await asyncio.sleep(5)
-                        break
-                    offset = update_id + 1
-                    await self._set_offset(offset)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                logger.warning(
-                    "Telegram polling request failed; retrying (%s).",
-                    type(error).__name__,
-                )
-                await asyncio.sleep(5)
+        try:
+            while True:
+                try:
+                    response = await asyncio.to_thread(
+                        self._api_call,
+                        "getUpdates",
+                        {
+                            "offset": offset,
+                            "timeout": LONG_POLL_SECONDS,
+                            "allowed_updates": ["message"],
+                        },
+                        LONG_POLL_SECONDS + 10,
+                    )
+                    updates = response.get("result", [])
+                    if not isinstance(updates, list):
+                        raise TelegramAPIError("Telegram returned an invalid update list.")
+                    for update in updates:
+                        if not isinstance(update, dict):
+                            continue
+                        update_id = update.get("update_id")
+                        if not isinstance(update_id, int) or isinstance(update_id, bool):
+                            continue
+                        try:
+                            await self._handle_update(update)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as error:
+                            logger.warning(
+                                "Telegram update processing failed; it will be retried (%s).",
+                                type(error).__name__,
+                            )
+                            await asyncio.sleep(5)
+                            break
+                        offset = update_id + 1
+                        await self._set_offset(offset)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    logger.warning(
+                        "Telegram polling request failed; retrying (%s).",
+                        type(error).__name__,
+                    )
+                    await asyncio.sleep(5)
+
+
+        finally:
+            tasks = tuple(self._background_tasks)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _handle_update(self, update: dict[str, Any]) -> None:
         message = update.get("message")
