@@ -101,3 +101,40 @@ sudo -u postgres psql \
 Migration 003 adds the `waiting` request state, links clarification requests to the original request, adds semantic `message_type` values while preserving standard `role`, and creates the one-to-one `conversation_work` state table. Existing messages are backfilled as `user` or `assistant_final`. The application role receives SELECT, INSERT, and UPDATE on `conversation_work`; transcript messages remain append-only.
 
 Do not apply migration 003 until the application changes that write and read `message_type` and `conversation_work` are ready, and the user has reviewed the target host's PostgreSQL state.
+
+### Migration 003 preflight and installation order
+
+There is no automatic migration runner or migration-history table. Before applying 003 to an existing database, inspect the actual schema; do not infer migration state from repository files or from application startup.
+
+Run these read-only checks against `alice_conversations` as a PostgreSQL administrator:
+
+```sql
+SELECT
+    to_regclass('alice_chat.conversations') AS conversations,
+    to_regclass('alice_chat.conversation_requests') AS requests,
+    to_regclass('alice_chat.messages') AS messages,
+    to_regclass('alice_chat.telegram_state') AS telegram_state,
+    to_regclass('alice_chat.conversation_work') AS conversation_work;
+
+SELECT column_name
+FROM information_schema.columns
+WHERE table_schema = 'alice_chat'
+  AND table_name = 'messages'
+  AND column_name = 'message_type';
+
+SELECT column_name
+FROM information_schema.columns
+WHERE table_schema = 'alice_chat'
+  AND table_name = 'conversation_requests'
+  AND column_name = 'resumes_request_id';
+
+SELECT conname, pg_get_constraintdef(oid)
+FROM pg_constraint
+WHERE connamespace = 'alice_chat'::regnamespace
+  AND conrelid = 'alice_chat.conversation_requests'::regclass
+ORDER BY conname;
+```
+
+For an existing installation, the expected precondition is that 001 and 002 are present, while 003's `message_type`, `resumes_request_id`, and `conversation_work` additions are absent. Take and verify a PostgreSQL backup before applying 003. If the schema is partially migrated or differs from that precondition, stop and inspect it; do not rerun 003 or manually patch it by guesswork.
+
+For a fresh installation, apply in this order: 001, 002, then 003. For an existing installation with 001 and 002 already applied, apply only 003 after the preflight and backup. In both cases, run the application only after the migration has completed successfully and the service role can read/write the new table and columns. These are instructions only; no migration has been applied by this repository change.
