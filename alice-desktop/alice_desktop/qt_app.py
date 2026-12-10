@@ -1872,6 +1872,7 @@ class AliceDesktop(QMainWindow):
                             self.last_seen_sequence = max(self.last_seen_sequence, sequence)
                         if (
                             message.get("message_type") == "assistant_progress"
+                            and message.get("request_status") == "processing"
                             and isinstance(sequence, int)
                             and sequence not in self.visible_progress_sequences
                         ):
