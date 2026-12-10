@@ -512,3 +512,52 @@ Estas capacidades se evaluarán e integrarán progresivamente cuando exista una 
 La primera versión será útil cuando Alice pueda completar una tarea que no cabe de forma fiable en una sola generación: dividirla en etapas, conservar resultados entre generaciones, comunicar avances parciales cuando corresponda y entregar una respuesta final consolidada sin agotar en una sola generación todo el presupuesto disponible.
 
 Este alcance no autoriza todavía implementación, pruebas en GitHub ni despliegue. La implementación se realizará después de cerrar el diseño mínimo, y cualquier despliegue seguirá requiriendo revisión, pruebas locales y autorización expresa.
+
+## 22. Ciclo de trabajo dirigido por el modelo
+
+La primera versión utilizará un ciclo sencillo en el que el modelo decide el siguiente paso, mientras que el Work Manager conserva el estado y controla los límites de cada generación. No se introduce un planificador externo ni un flujo rígido de etapas predefinidas.
+
+### Inicio de cada generación
+
+El modelo recibe únicamente el contexto necesario para continuar:
+
+- Objetivo original del usuario.
+- Resumen compacto del progreso confirmado.
+- Resultados de las partes ya completadas que sean relevantes.
+- Trabajo pendiente conocido y cualquier restricción aplicable.
+
+No se debe reconstruir el contexto enviando repetidamente el transcript completo ni conservar pensamientos internos extensos. El estado persistido debe describir resultados, decisiones operativas necesarias y lo que falta por hacer.
+
+### Decisión del siguiente paso
+
+En cada generación, el modelo puede:
+
+- Elegir y ejecutar una parte concreta del trabajo.
+- Dividir una parte en pasos menores si resulta demasiado amplia.
+- Cambiar el orden o la estrategia a partir de los resultados obtenidos.
+- Determinar que necesita información del usuario o que existe un impedimento.
+- Declarar que el objetivo está cumplido, siempre que los resultados disponibles lo respalden.
+
+No necesita definir todas las etapas al comienzo. El plan puede evolucionar durante la ejecución.
+
+### Cierre de cada generación
+
+Cada generación debe terminar en un límite de trabajo coherente y dejar un resultado que pueda conservarse:
+
+1. Qué se completó en esta etapa.
+2. Qué resultado o evidencia se obtuvo.
+3. Qué queda pendiente, si algo.
+4. Cuál es el siguiente paso recomendado o si el objetivo ya está cumplido.
+
+El Work Manager persiste ese resultado antes de iniciar la siguiente generación. Una salida incompleta, truncada o que no permita determinar con seguridad el resultado de la etapa no se considera progreso confirmado ni se utiliza para ejecutar acciones posteriores.
+
+### Continuación y finalización
+
+Después de guardar una etapa, el ciclo vuelve a consultar al modelo con el estado actualizado. Continúa mientras haya trabajo pendiente y recursos disponibles. Si necesita una aclaración, se detiene y conserva el estado para continuar cuando el usuario responda. Si el objetivo está cumplido, consolida los resultados persistidos y genera la respuesta final.
+
+El Work Manager controla el presupuesto por generación y la persistencia; el modelo conserva la responsabilidad de decidir cómo resolver el objetivo. El runtime no marca un trabajo como completado únicamente porque una generación terminó correctamente.
+
+### Comunicación de avances
+
+Alice puede comunicar un avance cuando exista un resultado parcial concreto y útil. No es necesario enviar un mensaje después de cada etapa. Cada avance debe indicar claramente que el trabajo continúa y no sustituye la respuesta final.
+
