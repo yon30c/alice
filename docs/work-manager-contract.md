@@ -654,3 +654,21 @@ La primera parte ya incorporada al código incluye:
 
 Esta implementación todavía requiere revisión y verificación local antes de considerarse lista para uso. No se han ejecutado pruebas, no se ha aplicado la migración 003 y no se ha desplegado ni reiniciado Alice. La migración deberá revisarse y aplicarse expresamente en el servidor antes de iniciar esta versión del código.
 
+## 43. Revisión técnica de la primera implementación
+
+La revisión del flujo de persistencia e interfaces produjo estos ajustes:
+
+- Telegram serializa los mensajes normales dentro de cada chat para conservar su orden y evitar que dos solicitudes simultáneas compitan por la misma conversación. Los comandos de consulta de estado no esperan detrás del trabajo activo.
+- El Work Manager detecta también la repetición del último avance o resultado cuando el siguiente paso no cambia; no basta con que el modelo vuelva a emitir texto para considerar que hubo progreso.
+- Una solicitud que ya está en `waiting` no puede reactivarse reutilizando su mismo `request_id`. La reanudación requiere un nuevo mensaje del usuario, que queda vinculado mediante `resumes_request_id`.
+- La respuesta persistente comunica a Desktop el estado canónico final (`completed`, `waiting` o `failed`). Si un trabajo termina en `failed`, Desktop conserva el identificador original y permite reintentarlo desde el checkpoint confirmado; si queda en `waiting`, habilita el envío de la aclaración.
+
+### Limitaciones conocidas que siguen fuera del alcance actual
+
+- La recepción de Telegram se desacopla del sondeo, pero no existe una cola durable de entregas ni recuperación automática de tareas tras reiniciar el proceso. El estado y los checkpoints sobreviven en PostgreSQL; la ejecución interrumpida puede requerir un reintento desde Desktop. Telegram no ofrece todavía un comando para reanudar un trabajo fallido.
+- Telegram puede consultar trabajos de cualquier conversación mediante `/status`, pero una aclaración enviada por Telegram no reanuda directamente un trabajo iniciado en Desktop. La aclaración debe enviarse en la conversación original.
+- El streaming persistente entrega la respuesta de cada solicitud como un bloque final, mientras Desktop consulta los avances persistidos. No se conserva todavía la emisión token a token de las respuestas normales persistentes.
+
+Estos límites no justifican añadir ahora una cola, un outbox, coordinación distribuida ni estados adicionales. Se mantienen visibles para la verificación local y para decidir si una necesidad real posterior justifica ampliarlos.
+
+La revisión y los cambios anteriores no sustituyen las pruebas locales. No se han ejecutado pruebas, no se ha aplicado la migración 003 ni se ha desplegado o reiniciado Alice.
