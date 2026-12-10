@@ -1316,23 +1316,41 @@ def _work_generation_prompt(
     objective: str,
     work_state: dict[str, object],
 ) -> str:
-    """Build the compact, confirmed context for the next independent generation."""
+    """Build a compact, time-aware context within the configured prompt budget."""
     compact_state = dict(work_state)
-    for key, keep in (("progress", 5), ("results", 5), ("clarifications", 5)):
+    for key, keep in (("progress", 3), ("results", 2), ("clarifications", 3)):
         value = compact_state.get(key)
         if isinstance(value, list):
-            compact_state[key] = value[-keep:]
-    return (
-        "Continue the user's original objective. The state below contains confirmed "
-        "checkpoints; older entries remain persisted but only the latest relevant "
-        "items are included here. Preserve them and make explicit, justified updates.\n\n"
-        f"OBJECTIVE:\n{objective}\n\n"
-        "COMPACT CONFIRMED WORK STATE (JSON):\n"
-        + json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
-        + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
-        "Do not repeat completed work. If an omitted older detail is essential, retrieve "
-        "the relevant conversation history or ask the user; do not invent it."
-    )
+            compact_state[key] = list(value[-keep:])
+
+    def render() -> str:
+        return (
+            _current_local_time_context()
+            + "\n\nContinue the user's original objective. The state below contains "
+            "confirmed checkpoints; older entries remain persisted but only the latest "
+            "relevant items are included here. Preserve them and make explicit, justified updates.\n\n"
+            f"OBJECTIVE:\n{objective}\n\n"
+            "COMPACT CONFIRMED WORK STATE (JSON):\n"
+            + json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
+            + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
+            "Do not repeat completed work. If an omitted older detail is essential, retrieve "
+            "the relevant conversation history or ask the user; do not invent it."
+        )
+
+    prompt = render()
+    for key in ("progress", "clarifications", "results"):
+        while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+            value = compact_state.get(key)
+            if not isinstance(value, list) or len(value) <= 1:
+                break
+            value.pop(0)
+            prompt = render()
+    if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+        raise HTTPException(
+            status_code=413,
+            detail="The confirmed work state is too large to fit the next generation's context.",
+        )
+    return prompt
 
 
 async def _run_work_manager(
