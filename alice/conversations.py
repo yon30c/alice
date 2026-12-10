@@ -408,6 +408,301 @@ class ConversationStore:
                     raise TurnLeaseLost("The turn lease changed during completion.")
                 return next_sequence
 
+    async def create_work(
+        self,
+        claim: TurnClaim,
+        *,
+        objective: str,
+        constraints: list[str] | None = None,
+    ) -> None:
+        """Create the single durable work-state row for a claimed request."""
+        if claim.lease_token is None or not objective.strip():
+            raise ValueError("A live claim and non-empty objective are required.")
+        state = {
+            "constraints": [item.strip() for item in (constraints or []) if item.strip()],
+            "progress": [],
+            "results": [],
+            "next_step": None,
+        }
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                request = await connection.execute(
+                    """
+                    SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id, claim.request_id),
+                )
+                row = await request.fetchone()
+                if (
+                    row is None
+                    or row["status"] != "processing"
+                    or row["lease_token"] != claim.lease_token
+                    or not row["lease_active"]
+                ):
+                    raise TurnLeaseLost("The work request lease is no longer owned.")
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.conversation_work (
+                        conversation_id, request_id, objective, work_state
+                    )
+                    VALUES (%s, %s, %s, %s::jsonb)
+                    ON CONFLICT (conversation_id, request_id) DO NOTHING
+                    """,
+                    (
+                        claim.conversation_id,
+                        claim.request_id,
+                        objective.strip(),
+                        json.dumps(state, ensure_ascii=False),
+                    ),
+                )
+
+    async def get_work(
+        self,
+        conversation_id: UUID,
+        request_id: UUID,
+    ) -> dict[str, object] | None:
+        """Return the compact persisted objective and state for one request."""
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT objective, work_state, updated_at
+                FROM alice_chat.conversation_work
+                WHERE conversation_id = %s AND request_id = %s
+                """,
+                (conversation_id, request_id),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "objective": row["objective"],
+            "work_state": row["work_state"],
+            "updated_at": row["updated_at"].isoformat(),
+        }
+
+    async def save_work_checkpoint(
+        self,
+        claim: TurnClaim,
+        *,
+        progress: str | None = None,
+        result: str | None = None,
+        next_step: str | None = None,
+        progress_message: str | None = None,
+    ) -> int | None:
+        """Atomically save incremental state and, when useful, its transcript update."""
+        if claim.lease_token is None:
+            raise ValueError("A live work claim is required.")
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                conversation = await connection.execute(
+                    """
+                    SELECT last_sequence
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id,),
+                )
+                current = await conversation.fetchone()
+                if current is None:
+                    raise ConversationNotFound(str(claim.conversation_id))
+                request = await connection.execute(
+                    """
+                    SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id, claim.request_id),
+                )
+                request_row = await request.fetchone()
+                if (
+                    request_row is None
+                    or request_row["status"] != "processing"
+                    or request_row["lease_token"] != claim.lease_token
+                    or not request_row["lease_active"]
+                ):
+                    raise TurnLeaseLost("The work request lease is no longer owned.")
+                work_cursor = await connection.execute(
+                    """
+                    SELECT work_state
+                    FROM alice_chat.conversation_work
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id, claim.request_id),
+                )
+                work_row = await work_cursor.fetchone()
+                if work_row is None:
+                    raise ConversationStoreError("Work state has not been initialized.")
+                state = work_row["work_state"]
+                if not isinstance(state, dict):
+                    raise ConversationStoreError("Persisted work state is invalid.")
+                state = dict(state)
+                if progress and progress.strip():
+                    state.setdefault("progress", []).append(progress.strip())
+                if result and result.strip():
+                    state.setdefault("results", []).append(result.strip())
+                if next_step is not None:
+                    state["next_step"] = next_step.strip() or None
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_work
+                    SET work_state = %s::jsonb, updated_at = now()
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (
+                        json.dumps(state, ensure_ascii=False),
+                        claim.conversation_id,
+                        claim.request_id,
+                    ),
+                )
+                if not progress_message or not progress_message.strip():
+                    return None
+                next_sequence = int(current["last_sequence"]) + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.messages (
+                        id, conversation_id, request_id, sequence,
+                        role, message_type, content
+                    )
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
+                    """,
+                    (
+                        uuid4(),
+                        claim.conversation_id,
+                        claim.request_id,
+                        next_sequence,
+                        progress_message.strip(),
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversations
+                    SET last_sequence = %s, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (next_sequence, claim.conversation_id),
+                )
+                return next_sequence
+
+    async def renew_work_lease(
+        self,
+        claim: TurnClaim,
+        *,
+        lease_seconds: int = 300,
+    ) -> None:
+        """Extend the current generation lease without changing its ownership token."""
+        if claim.lease_token is None or not 30 <= lease_seconds <= 3600:
+            raise ValueError("A live claim and lease between 30 and 3600 seconds are required.")
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                UPDATE alice_chat.conversation_requests
+                SET lease_expires_at = now() + (%s * interval '1 second'),
+                    updated_at = now()
+                WHERE conversation_id = %s
+                  AND request_id = %s
+                  AND status = 'processing'
+                  AND lease_token = %s
+                  AND lease_expires_at > now()
+                """,
+                (lease_seconds, claim.conversation_id, claim.request_id, claim.lease_token),
+            )
+            if cursor.rowcount != 1:
+                raise TurnLeaseLost("The work request lease could not be renewed.")
+
+    async def pause_work(self, claim: TurnClaim, question: str) -> int:
+        """Persist the user's required question and release the request lease."""
+        if claim.lease_token is None or not question.strip():
+            raise ValueError("A live claim and non-empty question are required.")
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                conversation = await connection.execute(
+                    """
+                    SELECT last_sequence
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id,),
+                )
+                current = await conversation.fetchone()
+                if current is None:
+                    raise ConversationNotFound(str(claim.conversation_id))
+                request = await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_requests
+                    SET status = 'waiting',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        error_code = NULL,
+                        updated_at = now()
+                    WHERE conversation_id = %s
+                      AND request_id = %s
+                      AND status = 'processing'
+                      AND lease_token = %s
+                      AND lease_expires_at > now()
+                    """,
+                    (claim.conversation_id, claim.request_id, claim.lease_token),
+                )
+                if request.rowcount != 1:
+                    raise TurnLeaseLost("The work request lease is no longer owned.")
+                next_sequence = int(current["last_sequence"]) + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.messages (
+                        id, conversation_id, request_id, sequence,
+                        role, message_type, content
+                    )
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
+                    """,
+                    (
+                        uuid4(),
+                        claim.conversation_id,
+                        claim.request_id,
+                        next_sequence,
+                        question.strip(),
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversations
+                    SET last_sequence = %s, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (next_sequence, claim.conversation_id),
+                )
+                return next_sequence
+
+    async def fail_work(self, claim: TurnClaim, *, error_code: str) -> None:
+        """Stop a work request permanently while preserving its confirmed checkpoints."""
+        if claim.lease_token is None:
+            return
+        safe_error_code = error_code[:64] or "work_failed"
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                UPDATE alice_chat.conversation_requests
+                SET status = 'failed',
+                    lease_token = NULL,
+                    lease_expires_at = NULL,
+                    error_code = %s,
+                    updated_at = now()
+                WHERE conversation_id = %s
+                  AND request_id = %s
+                  AND status = 'processing'
+                  AND lease_token = %s
+                  AND lease_expires_at > now()
+                """,
+                (safe_error_code, claim.conversation_id, claim.request_id, claim.lease_token),
+            )
+            if cursor.rowcount != 1:
+                raise TurnLeaseLost("The work request lease is no longer owned.")
+
     async def fail_turn(self, claim: TurnClaim, *, error_code: str) -> None:
         """Mark a failed attempt retryable without removing its user message."""
         if claim.is_replay or claim.lease_token is None:
