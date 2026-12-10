@@ -1339,6 +1339,14 @@ async def _run_work_manager(
     decision = initial
 
     while True:
+        await store.save_work_checkpoint(
+            claim,
+            progress=decision.progress,
+            result=decision.result,
+            next_step=decision.next_step,
+            progress_message=decision.progress,
+        )
+
         if decision.decision == "complete":
             final_answer = decision.final_answer or ""
             await store.complete_turn(claim, final_answer)
@@ -1352,16 +1360,14 @@ async def _run_work_manager(
 
         if decision.decision == "fail":
             reason = decision.failure_reason or "Alice encontró un impedimento."
-            await store.fail_work(claim, error_code="work_blocked")
-            return f"No pude completar la tarea: {reason}"
+            failure_message = f"No pude completar la tarea: {reason}"
+            await store.fail_work(
+                claim,
+                error_code="work_blocked",
+                failure_message=failure_message,
+            )
+            return failure_message
 
-        await store.save_work_checkpoint(
-            claim,
-            progress=decision.progress,
-            result=decision.result,
-            next_step=decision.next_step,
-            progress_message=decision.progress,
-        )
         work = await store.get_work(claim.conversation_id, claim.request_id)
         if work is None:
             raise ConversationStoreError("The persisted work state could not be read.")
