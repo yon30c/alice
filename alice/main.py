@@ -1780,7 +1780,16 @@ async def create_chat_completion(
                 content=claim.replayed_response or "",
             )
         try:
-            prompt = await _build_stored_prompt(request.conversation_id)
+            store = _require_conversation_store()
+            existing_work = (
+                await store.get_work(claim.conversation_id, claim.request_id)
+                if claim.resumes_request_id is None
+                else None
+            )
+            if claim.resumes_request_id is not None or existing_work is not None:
+                prompt = ""
+            else:
+                prompt = await _build_stored_prompt(request.conversation_id)
         except Exception as error:
             logger.exception(
                 "Alice persistent prompt construction failed (%s).",
