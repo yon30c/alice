@@ -431,27 +431,31 @@ Estas reglas describen el comportamiento esperado; no presuponen que la implemen
 
 ## 20. Pendiente por definir
 
-Los siguientes puntos quedan explícitamente abiertos. No deben resolverse por suposición durante la implementación; se definirán cuando las partes de diseño acordadas estén completas.
+Los siguientes puntos quedan explícitamente abiertos. No deben resolverse por suposición durante la implementación. La prioridad de diseño es completar primero el Work Manager y el flujo de trabajos en segundo plano; los detalles de memoria que no bloqueen ese objetivo se abordarán después.
 
-### Memoria
+### Prioridad 1: Work Manager y trabajos en segundo plano
 
-1. **Metadatos y procedencia:** conjunto mínimo de campos que cada recuerdo debe conservar, además del tipo, para representar origen, fecha/contexto, confirmación o inferencia y estado vigente/reemplazado/en conflicto.
-2. **Recuperación y selección:** cómo combinar relevancia, tipo, vigencia y contexto para seleccionar recuerdos, y cómo limitar el volumen incorporado a cada generación.
-3. **Retención:** si ciertos recuerdos temporales deben caducar y bajo qué regla, sin eliminar automáticamente información histórica valiosa.
-4. **Alcance del olvido:** cómo resolver solicitudes que afecten también a episodios relacionados, resúmenes derivados, índices y copias persistentes, y cómo comunicar los límites de eliminación.
-5. **Información sensible:** criterios operativos para reconocer y tratar categorías sensibles más allá de las prohibiciones ya establecidas.
-6. **Consolidación:** señales y umbral práctico para considerar que una información es suficientemente fiable, útil y duradera, sin introducir puntuaciones o un motor complejo.
+1. **Ciclo completo de un trabajo:** definir el recorrido desde que Alice recibe una solicitud hasta que la acepta, la ejecuta en segundo plano, evalúa su resultado y lo entrega al usuario.
+2. **Integración Agent Loop–Work Manager:** definir el contrato de interacción entre el razonamiento dirigido por el modelo y el runtime que persiste y coordina el trabajo, incluidos los límites entre iteraciones y los checkpoints.
+3. **Ejecución en segundo plano y conversación:** definir cómo se desacopla la petición HTTP/Telegram del trabajo, cómo Alice confirma su aceptación y cómo puede seguir conversando mientras el trabajo continúa.
+4. **Ciclo de vida y recuperación:** concretar transiciones permitidas, leases, checkpoints, reanudación tras reinicios y condiciones de finalización, fallo o cancelación.
+5. **Interrupción y reanudación:** concretar el protocolo operativo para ceder inferencia a una conversación y reanudar el trabajo sin ejecutar salidas parciales ni repetir operaciones externas.
+6. **Presupuestos y equidad:** definir límites configurables de tiempo, tokens e iteraciones y una regla sencilla para repartir inferencia entre conversación y trabajos sin inanición.
+7. **Herramientas y permisos:** cerrar el contrato del Tool Registry/Executor, validación, operaciones que requieren confirmación e idempotencia/reconciliación por capacidad.
+8. **Inferencia:** definir configuración inicial del coordinador, concurrencia efectiva con Ollama y comportamiento ante errores del proveedor.
+9. **Consultas pendientes:** definir cómo asociar respuestas del usuario al trabajo y consulta correctos cuando cambie de canal o haya ambigüedad.
+10. **Canal actual y entregas:** concretar actividad autenticada, selección del destino, polling de Desktop, entrega Telegram, reintentos y cambio de canal durante un trabajo.
+11. **Contrato de datos definitivo:** cerrar esquema, restricciones, índices y migraciones de PostgreSQL para trabajos, subtareas, entregas e identidad/actividad de conversaciones.
+12. **Seguridad entre interfaces:** concretar asociación y validación de identidades, destinos y sesiones para garantizar que todos los canales autorizados corresponden al mismo principal.
+13. **Recuperación de fallos:** definir reconciliación de operaciones externas inciertas y política de reintentos/backoff para trabajos y entregas, sin duplicar efectos.
 
-### Runtime y trabajos
+### Prioridad 2: detalles de memoria que no bloqueen el Work Manager
 
-7. **Contrato de datos definitivo:** esquema exacto, restricciones, índices y migraciones de las tablas nuevas y de los metadatos de conversación.
-8. **Ciclo de vida:** transiciones permitidas y condiciones concretas para pasar trabajos y subtareas entre estados, incluidos cancelación, fallo y reanudación.
-9. **Presupuestos y equidad:** valores/configuración de límites de tiempo, tokens e iteraciones, y regla sencilla de planificación para evitar inanición.
-10. **Herramientas y permisos:** contrato definitivo del Tool Registry, clasificación de operaciones, confirmaciones requeridas y reconciliación por tipo de capacidad.
-11. **Inferencia:** configuración inicial del proveedor, límites de concurrencia y comportamiento ante errores/interrupciones de Ollama.
-12. **Canal actual y entregas:** criterio exacto de actividad reciente, caducidad de actividad, polling de Desktop y resolución de entregas cuando cambia el canal.
-13. **Consultas pendientes:** persistencia y resolución de consultas ambiguas cuando haya más de una consulta potencialmente aplicable.
-14. **Seguridad entre interfaces:** asociación y validación de identidades, destinos y sesiones para garantizar que todos los canales autorizados corresponden al mismo principal.
-15. **Recuperación y fallos:** reconciliación concreta de operaciones externas inciertas y política de reintentos/backoff para trabajos y entregas.
+14. **Metadatos y procedencia:** conjunto mínimo de campos que cada recuerdo debe conservar, además del tipo, para representar origen, fecha/contexto, confirmación o inferencia y estado vigente/reemplazado/en conflicto.
+15. **Recuperación y selección:** cómo combinar relevancia, tipo, vigencia y contexto para seleccionar recuerdos, y cómo limitar el volumen incorporado a cada generación.
+16. **Retención:** si ciertos recuerdos temporales deben caducar y bajo qué regla, sin eliminar automáticamente información histórica valiosa.
+17. **Alcance del olvido:** cómo resolver solicitudes que afecten también a episodios relacionados, resúmenes derivados, índices y copias persistentes, y cómo comunicar los límites de eliminación.
+18. **Información sensible:** criterios operativos para reconocer y tratar categorías sensibles más allá de las prohibiciones ya establecidas.
+19. **Consolidación:** señales y umbral práctico para considerar que una información es suficientemente fiable, útil y duradera, sin introducir puntuaciones o un motor complejo.
 
 Esta lista es una agenda de diseño, no una autorización para ampliar el alcance ni una afirmación de que estos mecanismos estén implementados. Los puntos se podrán simplificar o descartar si al definirlos no aportan una necesidad real a v1.
