@@ -1566,6 +1566,9 @@ async def _persistent_completion(
                 created=created,
                 content=content,
             )
+        except HTTPException:
+            await store.fail_turn(claim, error_code="work_context_error")
+            raise
         except TimeoutError as error:
             termination_reason = "TimeoutError"
             await store.fail_turn(claim, error_code="timeout")
