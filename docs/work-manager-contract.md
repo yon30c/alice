@@ -762,3 +762,17 @@ La inspección del esquema confirmó que una solicitud en estado `processing` de
 El ciclo deberá contemplar un estado explícito de espera (por ejemplo, `waiting`), liberando el lease al pausar. La reanudación deberá adquirir un lease nuevo y definir cómo se vincula la respuesta posterior del usuario con el trabajo original. Esa relación entre la solicitud original, el mensaje aclaratorio y la solicitud que reanuda el trabajo queda pendiente de diseño antes de implementar.
 
 Esta decisión no autoriza todavía cambios de esquema, migraciones, código, pruebas ni despliegue. La implementación seguirá aplazada hasta cerrar el diseño completo.
+
+## 31. Vinculación de aclaraciones con el trabajo original
+
+Cuando Alice necesite una aclaración para continuar un trabajo, la respuesta del usuario se registrará como una nueva solicitud, con su propio `request_id` y su propio mensaje canónico. Esa nueva solicitud tendrá una referencia explícita a la solicitud original que estaba esperando; conceptualmente, el vínculo indica que la nueva solicitud reanuda o aporta información a la original.
+
+La solicitud original conserva la identidad del trabajo y su estado persistido. La aclaración se incorpora al contexto compacto del trabajo original y, una vez disponible, Alice puede continuar desde el progreso y los resultados ya confirmados, sin tratar la aclaración como un objetivo independiente ni reiniciar el trabajo desde cero.
+
+El vínculo debe validarse: la solicitud referenciada debe pertenecer a la misma conversación y corresponder a un trabajo que esté esperando esa aclaración. La relación no debe permitir reanudar trabajos completados, fallidos o ajenos a la conversación.
+
+Se mantienen dos identidades distintas:
+- La solicitud original conserva el trabajo, sus avances y la respuesta final consolidada.
+- La solicitud nueva conserva la identidad e idempotencia del mensaje de aclaración y su relación con el trabajo original.
+
+Queda pendiente definir el ciclo exacto de estados y respuestas de ambas solicitudes durante la reanudación (incluido qué resultado devuelve una repetición idempotente de la solicitud de aclaración y cómo se representa su aceptación). Ese detalle se cerrará al completar el diseño de persistencia y API, antes de implementar.
