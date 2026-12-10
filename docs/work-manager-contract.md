@@ -638,3 +638,19 @@ Si falta información necesaria que no esté en el estado compacto, Alice puede 
 Los resultados confirmados se conservan como referencia. Una generación posterior puede corregir o ampliar un resultado anterior, pero debe identificar explícitamente qué resultado está actualizando y por qué; no debe sustituirlo silenciosamente.
 
 Esta decisión mantiene el contexto de cada generación pequeño y evita reconstruir el trabajo desde cero, sin impedir que Alice recupere información histórica cuando realmente la necesite.
+
+## 42. Estado de la primera implementación
+
+Se inició la implementación del alcance acordado directamente en `main`, reutilizando el agente, el almacenamiento y las interfaces existentes.
+
+La primera parte ya incorporada al código incluye:
+
+- Un contrato Pydantic validado para la decisión de enrutamiento (`normal` o `work`) y para las cuatro decisiones de cada generación (`continue`, `ask_user`, `complete`, `fail`).
+- Persistencia de `conversation_work`, checkpoints incrementales, avances tipados, renovación del lease, pausa en `waiting` y reanudación vinculada mediante `resumes_request_id`.
+- Exclusión de `assistant_progress` del contexto ordinario, de la búsqueda histórica y de la compactación; los mensajes de avance siguen disponibles en el historial canónico.
+- Integración del ciclo multigeneración con el `_agent` existente y los límites actuales por generación.
+- Actualización de Alice Desktop para consultar mensajes nuevos por cursor y mostrar avances mientras el trabajo continúa. Al restaurar una conversación, reconoce el estado `waiting` y permite responder.
+- Procesamiento de respuestas de Telegram en tareas de fondo para que el sondeo no se bloquee. El comando `/status` (también `/trabajos` y `/estado`) permite consultar trabajos activos o esperando aclaración, incluidos los iniciados desde Desktop. Telegram sigue entregando únicamente la respuesta final de cada trabajo.
+
+Esta implementación todavía requiere revisión y verificación local antes de considerarse lista para uso. No se han ejecutado pruebas, no se ha aplicado la migración 003 y no se ha desplegado ni reiniciado Alice. La migración deberá revisarse y aplicarse expresamente en el servidor antes de iniciar esta versión del código.
+
