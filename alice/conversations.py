@@ -1205,6 +1205,7 @@ class ConversationStore:
                 content=row["content"],
                 created_at=row["created_at"],
                 request_id=row["request_id"],
+                message_type=row["message_type"],
             )
             for row in rows
         ]
