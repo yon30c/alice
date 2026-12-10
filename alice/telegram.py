@@ -116,6 +116,7 @@ class TelegramPoller:
         self._transcribe_audio = transcribe_audio
         self._synthesize_voice = synthesize_voice
         self._background_tasks: set[asyncio.Task[None]] = set()
+        self._chat_locks: dict[int, asyncio.Lock] = {}
 
     async def run(self) -> None:
         """Run until cancelled; transient failures are retried with a short delay."""
@@ -268,7 +269,12 @@ class TelegramPoller:
         text: str,
     ) -> None:
         try:
-            await self._process_and_reply(chat_id, update_id, text)
+            if text.strip().casefold() in {"/status", "/trabajos", "/estado"}:
+                await self._process_and_reply(chat_id, update_id, text)
+                return
+            lock = self._chat_locks.setdefault(chat_id, asyncio.Lock())
+            async with lock:
+                await self._process_and_reply(chat_id, update_id, text)
         except asyncio.CancelledError:
             raise
         except Exception as error:
