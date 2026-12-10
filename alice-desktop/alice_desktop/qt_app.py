@@ -1672,6 +1672,15 @@ class AliceDesktop(QMainWindow):
                         for message in value:
                             role = "TÚ" if message["role"] == "user" else "ALICE"
                             self.append_message(role, message["content"])
+                        waiting = next(
+                            (
+                                message
+                                for message in reversed(value)
+                                if message["role"] == "user"
+                                and message["request_status"] == "waiting"
+                            ),
+                            None,
+                        )
                         incomplete = next(
                             (
                                 message
@@ -1682,7 +1691,18 @@ class AliceDesktop(QMainWindow):
                             ),
                             None,
                         )
-                        if incomplete is not None:
+                        if waiting is not None:
+                            self.pending_turn = None
+                            self.retry_button.setEnabled(False)
+                            self.send_button.setEnabled(True)
+                            self.status.setText("Alice espera tu aclaración")
+                            self.append_message(
+                                "SISTEMA",
+                                "Alice está esperando una aclaración. Responde aquí y "
+                                "el trabajo se reanudará automáticamente.",
+                            )
+                            self._show_chat_for_review()
+                        elif incomplete is not None:
                             self.pending_turn = PendingTurn(
                                 self.conversation_id,
                                 incomplete["request_id"],
