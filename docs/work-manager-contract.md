@@ -8,7 +8,7 @@ Este documento es el contrato de referencia para la futura implementación. No i
 
 ## 1. Objetivo y principios
 
-Alice debe poder recibir solicitudes desde Alice Desktop y Telegram, ejecutar trabajos autónomos en segundo plano, mantener conversaciones mientras trabaja, conservar progreso, recuperarse de reinicios y entregar resultados por el canal actual del usuario.
+Alice debe poder recibir solicitudes desde Alice Desktop y Telegram, ejecutar trabajos autónomos en segundo plano, mantener conversaciones mientras trabaja, conservar progreso, recuperarse de reinicios y entregar resultados por el canal actual del usuario. Cuando una solicitud requiera trabajo autónomo, Alice debe persistir el trabajo antes de confirmar que lo ha aceptado y responder con una confirmación breve sin esperar a que termine. La restricción única de `work_jobs` sobre la solicitud de origen evita crear trabajos duplicados en reintentos.
 
 **Principio fundamental:** el modelo dirige el razonamiento y la resolución de objetivos. El runtime administra identidad, capacidades, permisos, ejecución, persistencia, concurrencia, recuperación y entrega.
 
@@ -165,6 +165,10 @@ La concurrencia efectiva dependerá de Ollama, el modelo y el hardware. La arqui
 
 Las operaciones externas independientes podrán ejecutarse en paralelo incluso mientras el modelo está ocupado.
 
+El límite se aplica a cada generación de modelo, no a la duración completa de un Agent Loop. Un loop adquiere un slot para cada generación y lo libera mientras ejecuta herramientas u otras operaciones externas. Así la conversación puede usar el otro slot sin esperar a que termine todo el trabajo autónomo.
+
+Todas las generaciones que utilicen el endpoint/modelos locales administrados por Alice —incluidos Agent Loop, resúmenes/compactación y extracción generativa de Mem0— deben respetar el mismo coordinador y no abrir concurrencia paralela por fuera de él. Las operaciones de embeddings no son generaciones, aunque pueden requerir límites de recursos propios. Ningún worker auxiliar obtiene un slot implícito.
+
 El coordinador evitará que los trabajos autónomos monopolicen el modelo y dará prioridad razonable a conversaciones y aclaraciones, sin dejar trabajos antiguos esperando indefinidamente.
 
 ## 8. Interrupción segura de generaciones
@@ -319,7 +323,7 @@ Esta sección registra el punto de partida observado en GitHub `main`; no afirma
 
 1. `claim_turn()` impide otro turno activo en la misma conversación; no existe una cola de solicitudes conversacionales.
 2. `_persistent_completion()` ejecuta `_agent.run()` o `run_stream()` dentro de la petición HTTP. No existe todavía un Agent Loop durable que pueda pausar y reanudar.
-3. No hay coordinador global de inferencia ni límite central de generaciones entre agente, resúmenes y otros usos de Ollama.
+3. No hay coordinador global de inferencia ni límite central de generaciones entre agente, resúmenes y otros usos de Ollama. El worker de resúmenes y algunas operaciones de memoria llaman a Ollama por separado y deberán integrarse en la misma coordinación para que el límite configurado sea real.
 4. Telegram procesa updates secuencialmente y espera la respuesta completa antes de avanzar al siguiente update.
 5. Desktop y Telegram mantienen conversaciones distintas. No existe todavía asociación persistente de principal, actividad actual ni consulta pendiente entre canales.
 6. Telegram entrega la respuesta directamente dentro del procesamiento del update. No existe outbox de entregas generales.
