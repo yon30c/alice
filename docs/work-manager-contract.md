@@ -24,7 +24,7 @@ Se prioriza la solución más sencilla que complete ese flujo con la infraestruc
 
 Este documento describe decisiones de diseño; no afirma que estén implementadas. No autoriza por sí solo cambios de código, migraciones, pruebas ni despliegues.
 
-## 6. Memoria compartida y continuidad
+## 3. Memoria compartida y continuidad
 
 La memoria pertenece a la única Alice y al principal autenticado, no a una interfaz ni a una conversación aislada. Todas las interfaces autorizadas deben poder consultar el contexto pertinente, respetando identidad, permisos y aislamiento.
 
