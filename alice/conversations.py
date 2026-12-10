@@ -67,6 +67,7 @@ class StoredMessage:
     created_at: datetime
     request_id: UUID | None = None
     request_status: str | None = None
+    request_lease_active: bool | None = None
     message_type: Literal["user", "assistant_progress", "assistant_final"] = "user"
 
 
@@ -1174,7 +1175,9 @@ class ConversationStore:
             cursor = await connection.execute(
                 """
                 SELECT m.sequence, m.role, m.message_type, m.content, m.created_at,
-                       m.request_id, r.status AS request_status
+                       m.request_id, r.status AS request_status,
+                       (r.status = 'processing' AND r.lease_expires_at > now())
+                           AS request_lease_active
                 FROM alice_chat.messages AS m
                 LEFT JOIN alice_chat.conversation_requests AS r
                   ON r.conversation_id = m.conversation_id
@@ -1197,6 +1200,7 @@ class ConversationStore:
                     created_at=row["created_at"],
                     request_id=row["request_id"],
                     request_status=row["request_status"],
+                    request_lease_active=row["request_lease_active"],
                     message_type=row["message_type"],
                 )
                 for row in page
