@@ -657,6 +657,26 @@ class ConversationStore:
                     ),
                 )
 
+    async def get_request_status(
+        self,
+        conversation_id: UUID,
+        request_id: UUID,
+    ) -> str:
+        """Return the canonical status for one persisted request."""
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT status
+                FROM alice_chat.conversation_requests
+                WHERE conversation_id = %s AND request_id = %s
+                """,
+                (conversation_id, request_id),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            raise ConversationStoreError("The conversation request could not be found.")
+        return str(row["status"])
+
     async def get_work(
         self,
         conversation_id: UUID,
