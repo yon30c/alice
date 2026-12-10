@@ -1639,6 +1639,7 @@ async def read_chat_transcript(
             {
                 "sequence": message.sequence,
                 "role": message.role,
+                "message_type": message.message_type,
                 "content": message.content,
                 "created_at": message.created_at.isoformat(),
                 "request_id": str(message.request_id) if message.request_id else None,
