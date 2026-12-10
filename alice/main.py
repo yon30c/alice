@@ -1544,93 +1544,46 @@ async def _persistent_completion(
             "created": created,
             "model": APP_MODEL_ID,
         }
-        accumulated: list[str] = []
-        usage = RunUsage()
-        messages: list[object] = []
-        tool_trace, trace_token = start_tool_trace()
-        termination_reason = "completed"
+        yield encode_sse({
+            **base,
+            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+        })
         try:
-            with capture_run_messages() as captured_messages:
-                messages = captured_messages
-                yield encode_sse({
-                    **base,
-                    "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-                })
-                async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                    async with _agent.run_stream(
-                        agent_prompt,
-                        deps=ConversationToolContext(request.conversation_id, claim.user_sequence),
-                        usage=usage,
-                        usage_limits=UsageLimits(
-                            request_limit=AGENT_REQUEST_LIMIT,
-                            tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
-                        ),
-                    ) as result:
-                        async for delta in result.stream_text(delta=True, debounce_by=None):
-                            if delta:
-                                accumulated.append(delta)
-                                yield encode_sse({
-                                    **base,
-                                    "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
-                                })
-                content = "".join(accumulated)
-                if _last_model_finish_reason(messages) == "length":
-                    termination_reason = "model_finish_reason_length"
-                    await store.fail_turn(claim, error_code="output_token_limit")
-                    yield encode_sse({
-                        "error": {
-                            "message": OUTPUT_TOKEN_LIMIT_MESSAGE,
-                            "type": "server_error",
-                            "code": "output_token_limit",
-                        }
-                    })
-                    yield encode_sse("[DONE]")
-                    return
-                await store.complete_turn(claim, content)
-                await _enqueue_summary_if_needed(claim.conversation_id)
-                yield encode_sse({
-                    **base,
-                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                })
-                yield encode_sse("[DONE]")
-        except asyncio.CancelledError:
-            await asyncio.shield(
-                store.fail_turn(claim, error_code="client_disconnected")
+            response = await _persistent_completion(
+                request=request.model_copy(update={"stream": False}),
+                claim=claim,
+                prompt=prompt,
+                completion_id=completion_id,
+                created=created,
             )
-            raise
-        except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
-            termination_reason = type(error).__name__
-            usage_limit_hit = isinstance(error, UsageLimitExceeded)
-            error_code = "agent_usage_limit" if usage_limit_hit else "output_token_limit"
-            message = AGENT_USAGE_LIMIT_MESSAGE if usage_limit_hit else OUTPUT_TOKEN_LIMIT_MESSAGE
-            logger.warning(
-                "Alice streaming agent stopped before completing the turn (%s).",
-                type(error).__name__,
-            )
-            await store.fail_turn(claim, error_code=error_code)
+            if not isinstance(response, dict):
+                raise RuntimeError("Persistent non-stream completion returned an invalid response.")
+            content = response["choices"][0]["message"]["content"]
             yield encode_sse({
-                "error": {
-                    "message": message,
-                    "type": "server_error",
-                    "code": error_code,
-                }
+                **base,
+                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+            })
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
             })
             yield encode_sse("[DONE]")
-            return
-        except TimeoutError:
-            termination_reason = "TimeoutError"
-            await store.fail_turn(claim, error_code="timeout")
+        except asyncio.CancelledError:
+            raise
+        except HTTPException as error:
             yield encode_sse({
                 "error": {
-                    "message": "Local model request timed out.",
+                    "message": str(error.detail),
                     "type": "server_error",
-                    "code": "timeout",
+                    "code": "persistent_completion_error",
                 }
             })
             yield encode_sse("[DONE]")
         except Exception as error:
-            termination_reason = type(error).__name__
-            await store.fail_turn(claim, error_code="model_or_storage_error")
+            logger.exception(
+                "Alice persistent streaming completion failed (%s).",
+                type(error).__name__,
+            )
             yield encode_sse({
                 "error": {
                     "message": "The local model failed or the response could not be stored.",
@@ -1639,11 +1592,6 @@ async def _persistent_completion(
                 }
             })
             yield encode_sse("[DONE]")
-        finally:
-            stop_tool_trace(trace_token)
-            _log_persistent_agent_usage(
-                usage, messages, tool_trace, request.request_id, termination_reason
-            )
 
     return StreamingResponse(
         stream_response(),
