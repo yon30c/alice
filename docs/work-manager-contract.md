@@ -446,7 +446,7 @@ Se mantienen dos identidades distintas:
 - La solicitud original conserva el trabajo, sus avances y la respuesta final consolidada.
 - La solicitud nueva conserva la identidad e idempotencia del mensaje de aclaración y su relación con el trabajo original.
 
-Queda pendiente definir el ciclo exacto de estados y respuestas de ambas solicitudes durante la reanudación (incluido qué resultado devuelve una repetición idempotente de la solicitud de aclaración y cómo se representa su aceptación). Ese detalle se cerrará al completar el diseño de persistencia y API, antes de implementar.
+El ciclo de estados, la aceptación de la aclaración y el comportamiento idempotente quedan definidos en la sección 32.
 
 ## 32. Ciclo de vida de la solicitud de aclaración
 
@@ -580,7 +580,7 @@ La implementación debe avanzar de las piezas fundamentales hacia el flujo compl
 - La migración 003 ya existe en el repositorio, pero su presencia en GitHub no demuestra que esté aplicada en la base de datos del servidor. No se debe asumir ni aplicar sin revisión y autorización.
 - La secuencia puede ajustarse si la inspección del código o del esquema revela una dependencia real, pero cualquier cambio debe conservar el alcance mínimo acordado.
 - No se incorporarán en esta fase recuperación avanzada, ejecución paralela de subtareas, notificaciones de progreso por Telegram, outbox durable ni coordinación global de inferencia por anticipación.
-- Antes de implementar se revisarán y cerrarán los detalles concretos que sigan abiertos, especialmente el contrato estructurado de salida y la integración mínima de Telegram con trabajos iniciados desde Desktop.
+- Antes de implementar se revisarán los detalles concretos de integración que dependen del código existente. El contrato estructurado de salida está cerrado en la sección 39. La localización de trabajos entre interfaces y el desacoplamiento mínimo del procesamiento secuencial de Telegram se resolverán durante la implementación, sin ampliar el alcance.
 
 
 
