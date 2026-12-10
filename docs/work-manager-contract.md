@@ -4,7 +4,7 @@
 **Estado:** diseño acordado; pendiente de revisión final del orden de implementación y posterior implementación.  
 **Alcance:** Alice Core, Alice Desktop y Telegram. Open WebUI queda fuera de este trabajo.
 
-Este documento es el contrato de referencia para la futura implementación. Las secciones 1–5 describen principios generales y contexto existente de Alice. Las secciones 21–37 contienen las decisiones específicas del Work Manager v1 y prevalecen ante cualquier diferencia de interpretación.
+Este documento es el contrato de referencia para la futura implementación. Las secciones 1–5 describen principios generales y contexto existente de Alice. Las secciones 21–41 contienen las decisiones específicas del Work Manager v1 y prevalecen ante cualquier diferencia de interpretación.
 
 ## 1. Principios generales de Alice
 
@@ -129,7 +129,7 @@ Estas reglas describen el comportamiento esperado; no presuponen que la implemen
 
 ## 20. Estado del diseño y paso a implementación
 
-Las decisiones mínimas de alcance, ciclo de ejecución, persistencia, aclaraciones, límites por generación y entrega por interfaz están recogidas en las secciones 21–37 y constituyen el contrato vigente de Work Manager v1.
+Las decisiones de alcance, ciclo de ejecución, persistencia, aclaraciones, límites por generación, entrega por interfaz y contrato de cada generación están recogidas en las secciones 21–41 y constituyen el contrato vigente de Work Manager v1.
 
 Los detalles de memoria de las secciones 3 y 5 son decisiones generales de arquitectura de Alice; no bloquean el Work Manager salvo cuando afecten directamente al contexto necesario para ejecutar un trabajo.
 
@@ -570,7 +570,7 @@ No se introducen planes rígidos, cantidades predeterminadas de etapas, estados 
 La implementación debe avanzar de las piezas fundamentales hacia el flujo completo, reutilizando la infraestructura actual y evitando desarrollar componentes que no sean necesarios para el alcance acordado. Esta secuencia es una propuesta de trabajo para orientar la revisión final; no amplía el alcance ni autoriza por sí sola cambios de código, pruebas, migraciones o despliegues.
 
 1. **Persistencia y `ConversationStore`.** Revisar la migración existente `migrations/conversations/003_work_manager.sql` contra el esquema real y las decisiones de este contrato. Confirmar sus restricciones, índices, claves foráneas y backfill antes de considerar aplicarla. Después, adaptar `ConversationStore` para crear y recuperar el estado de `conversation_work`, guardar avances, gestionar `waiting` y reanudación, persistir el mensaje final de forma atómica y devolver `assistant_final` en los reintentos idempotentes. El contexto de generaciones posteriores debe excluir los mensajes `assistant_progress`.
-2. **Contrato de salida de cada generación.** Definir una salida estructurada, pequeña y validable para que el agente indique si debe continuar, pedir una aclaración, finalizar o detenerse por un impedimento. No depender de interpretar frases libres ni introducir un segundo agente.
+2. **Contrato de salida de cada generación.** Usar una salida estructurada, pequeña y validable con cuatro decisiones: `continue`, `ask_user`, `complete` y `fail`. Cada generación devuelve únicamente los cambios incrementales (progreso, resultados y siguiente paso, más la pregunta, respuesta final o motivo de fallo cuando corresponda).
 3. **Ciclo del Work Manager.** Integrar el ciclo multigeneración con el `_agent` existente: preparar el contexto compacto desde el estado persistido, ejecutar una generación con los límites actuales, validar su salida, guardar el resultado y decidir si continuar, esperar o finalizar. No añadir un worker distribuido, una cola general ni un coordinador adicional salvo que la revisión demuestre que son imprescindibles.
 4. **API e interfaces.** Exponer el estado y los mensajes mediante la API existente. Adaptar Desktop para reconocer `message_type` y el estado `waiting`, y para refrescar el historial mientras un trabajo continúa. Adaptar Telegram para que pueda seguir recibiendo solicitudes mientras un trabajo se ejecuta y entregar únicamente el resultado final. Resolver en esta fase, con el mecanismo mínimo, cómo localizar desde Telegram un trabajo activo iniciado en Desktop y cómo desacoplar su ejecución del procesamiento secuencial de updates, sin duplicar el trabajo ni crear una identidad paralela.
 5. **Verificación local.** Revisar el flujo de extremo a extremo y los casos de idempotencia, pausa, aclaración, reanudación, avances y finalización. Las pruebas se ejecutarán localmente por el usuario; no se ejecutarán pruebas en GitHub. No se desplegará ni reiniciará Alice sin autorización expresa.
@@ -582,3 +582,59 @@ La implementación debe avanzar de las piezas fundamentales hacia el flujo compl
 - No se incorporarán en esta fase recuperación avanzada, ejecución paralela de subtareas, notificaciones de progreso por Telegram, outbox durable ni coordinación global de inferencia por anticipación.
 - Antes de implementar se revisarán y cerrarán los detalles concretos que sigan abiertos, especialmente el contrato estructurado de salida y la integración mínima de Telegram con trabajos iniciados desde Desktop.
 
+
+
+## 39. Contrato estructurado de salida por generación
+
+Cada generación del agente debe devolver una salida estructurada, pequeña y validable. No se dependerá de interpretar frases libres para decidir el ciclo de vida del trabajo.
+
+La salida tendrá una decisión obligatoria, con cuatro valores posibles:
+
+- `continue`: el objetivo todavía requiere trabajo y Alice puede avanzar sin esperar al usuario.
+- `ask_user`: falta información, una decisión o una autorización imprescindible del usuario; el trabajo pasa a `waiting`.
+- `complete`: el objetivo está cumplido y existe una respuesta final respaldada por los resultados disponibles.
+- `fail`: existe un impedimento que Alice no puede resolver razonablemente y el trabajo debe detenerse.
+
+La salida incluirá actualizaciones incrementales, no una reescritura completa del estado persistido:
+
+- `progress`: avance concreto confirmado durante esta generación.
+- `result`: resultado útil obtenido, si lo hubo.
+- `next_step`: siguiente paso necesario cuando la decisión sea `continue`.
+- `question`: pregunta para el usuario cuando la decisión sea `ask_user`.
+- `final_answer`: respuesta consolidada cuando la decisión sea `complete`.
+- `failure_reason`: explicación del impedimento cuando la decisión sea `fail`.
+
+Los campos que no correspondan a la decisión pueden omitirse o quedar vacíos según el esquema de validación que se concrete al implementar. El Work Manager valida la coherencia entre decisión y campos antes de persistir o cambiar el estado.
+
+El modelo propone la decisión y el contenido; el Work Manager controla las transiciones, los límites, la persistencia y la entrega. Una salida del modelo no puede cambiar directamente el estado de la solicitud ni concederse permisos.
+
+## 40. Validación, checkpoints y generaciones incompletas
+
+La salida de cada generación debe validarse antes de incorporarse al estado persistido del trabajo.
+
+- Solo se incorporan actualizaciones que cumplan el contrato y sean suficientemente completas para considerarse resultados válidos.
+- Una salida truncada, mal formada o incoherente no se considera una etapa completada y no reemplaza el estado confirmado anterior.
+- La incorporación de una actualización válida debe ser atómica: si falla la persistencia, el estado anterior permanece intacto.
+- Cada actualización válida actúa como un checkpoint de progreso. Se conserva el progreso confirmado aunque una generación posterior falle.
+- Ante una generación inválida o incompleta, Alice puede reorganizar el trabajo, reducir el alcance del siguiente paso o cambiar de estrategia. No debe repetir indefinidamente un intento idéntico ni utilizar una salida truncada como resultado.
+- Los errores recuperables pueden dar lugar a otro intento razonable. Un impedimento que no pueda resolverse razonablemente puede terminar en `fail`.
+
+Los límites acordados siguen aplicándose individualmente a cada generación. No se añade en v1 un presupuesto global de tokens, llamadas o tiempo para todo el trabajo, ni un sistema general de reintentos con políticas complejas.
+
+La analogía con Git se limita al principio de conservar checkpoints confirmados: el Work Manager mantiene resultados y progreso válidos frente a intentos posteriores fallidos. No se implementan commits, ramas, merges, diffs ni un repositorio por trabajo.
+
+## 41. Contexto compacto para continuar entre generaciones
+
+Cada generación recibe el contexto mínimo necesario, construido a partir del estado persistido:
+
+1. El objetivo original y las restricciones aplicables.
+2. El progreso y los resultados confirmados que sean relevantes.
+3. El siguiente paso pendiente o el problema que debe resolver.
+
+No se vuelve a enviar automáticamente el transcript completo ni el razonamiento interno extenso de generaciones anteriores. Los mensajes de progreso permanecen en el historial canónico, pero no se incorporan por defecto al contexto de la siguiente generación.
+
+Si falta información necesaria que no esté en el estado compacto, Alice puede consultar el historial pertinente o pedir una aclaración. No debe inventar datos para compensar contexto ausente.
+
+Los resultados confirmados se conservan como referencia. Una generación posterior puede corregir o ampliar un resultado anterior, pero debe identificar explícitamente qué resultado está actualizando y por qué; no debe sustituirlo silenciosamente.
+
+Esta decisión mantiene el contexto de cada generación pequeño y evita reconstruir el trabajo desde cero, sin impedir que Alice recupere información histórica cuando realmente la necesite.
