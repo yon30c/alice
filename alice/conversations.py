@@ -1174,11 +1174,11 @@ class ConversationStore:
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT message.sequence, message.role, message.content, message.created_at,
-                       message.request_id
+                SELECT message.sequence, message.role, message.message_type,
+                       message.content, message.created_at, message.request_id
                 FROM (
-                    SELECT message.sequence, message.role, message.content, message.created_at,
-                           message.request_id
+                    SELECT message.sequence, message.role, message.message_type,
+                           message.content, message.created_at, message.request_id
                     FROM alice_chat.messages AS message
                     JOIN alice_chat.conversation_requests AS request
                       ON request.conversation_id = message.conversation_id
@@ -1396,7 +1396,7 @@ class ConversationStore:
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT sequence, role, content, created_at
+                SELECT sequence, role, message_type, content, created_at, request_id
                 FROM alice_chat.messages
                 WHERE conversation_id = %s
                   AND sequence > %s
@@ -1413,6 +1413,8 @@ class ConversationStore:
                 role=row["role"],
                 content=row["content"],
                 created_at=row["created_at"],
+                request_id=row["request_id"],
+                message_type=row["message_type"],
             )
             for row in rows
         ]
@@ -1643,7 +1645,7 @@ class ConversationStore:
 
                 messages_cursor = await connection.execute(
                     """
-                    SELECT sequence, request_id, role, content, created_at
+                    SELECT sequence, request_id, role, message_type, content, created_at
                     FROM alice_chat.messages
                     WHERE conversation_id = %s
                       AND sequence BETWEEN %s AND %s
@@ -1711,6 +1713,7 @@ class ConversationStore:
                         content=row["content"],
                         created_at=row["created_at"],
                         request_id=row["request_id"],
+                        message_type=row["message_type"],
                     )
                     for row in rows
                 )
