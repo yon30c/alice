@@ -42,6 +42,8 @@ The poller handles one update at a time and does not acknowledge it by advancing
 
 Each Telegram update maps to a deterministic request ID. If processing fails or the process stops before the offset is committed, Telegram can deliver the update again and Alice reuses that request ID. Completed turns replay their stored final response; a Work Manager request already in `waiting` replays its persisted clarification question. Active leases are allowed to expire before a retry can claim the same request. A crash after Telegram accepted a reply but before the offset was committed can still cause that reply to be sent again. Delivery is at least once, not exactly once.
 
+The `/status`, `/trabajos`, and `/estado` commands list Work Manager tasks across Alice's conversations. They identify whether the lease is still active, whether a task is waiting, or whether its lease expired, and indicate whether it originated in Telegram or another interface. These commands are informational: a clarification must be sent in the original conversation where the task began.
+
 ## Limits and operations
 
 - Incoming text is limited to 4000 characters to fit the existing Alice persistent API contract.
