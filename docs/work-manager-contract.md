@@ -776,3 +776,24 @@ Se mantienen dos identidades distintas:
 - La solicitud nueva conserva la identidad e idempotencia del mensaje de aclaración y su relación con el trabajo original.
 
 Queda pendiente definir el ciclo exacto de estados y respuestas de ambas solicitudes durante la reanudación (incluido qué resultado devuelve una repetición idempotente de la solicitud de aclaración y cómo se representa su aceptación). Ese detalle se cerrará al completar el diseño de persistencia y API, antes de implementar.
+
+## 32. Ciclo de vida de la solicitud de aclaración
+
+Se aprueba separar el ciclo de vida de la solicitud que contiene la aclaración del ciclo de vida del trabajo original que se reanuda.
+
+El flujo acordado es:
+
+1. La respuesta del usuario se registra como una nueva solicitud, con su propio `request_id`, y queda vinculada explícitamente a la solicitud original cuyo trabajo está esperando.
+2. Alice valida que la solicitud original pertenece a la misma conversación y que su trabajo sigue esperando esa aclaración.
+3. Alice incorpora la aclaración al estado persistido del trabajo original.
+4. Una vez que la aclaración queda aceptada y guardada correctamente, la nueva solicitud pasa a `completed`. Su respuesta confirma que la aclaración fue incorporada y que el trabajo continúa; no afirma que el trabajo completo haya terminado.
+5. La solicitud original vuelve a `processing`, adquiere un lease nuevo y continúa desde el progreso y los resultados previamente confirmados.
+6. La respuesta final del trabajo se publica en la solicitud original, que solo pasa a `completed` cuando esa respuesta final queda persistida de forma atómica.
+
+La idempotencia de la nueva solicitud debe garantizar que un reintento con el mismo `request_id` no incorpore la aclaración dos veces ni provoque reanudaciones duplicadas. El reintento devuelve la confirmación ya registrada cuando la aclaración fue aceptada.
+
+Si la aclaración no puede validarse o asociarse al trabajo esperado, la nueva solicitud falla y el trabajo original permanece esperando. Si la aclaración ya fue guardada pero la reanudación encuentra un error técnico, la solicitud de aclaración conserva su estado completado y el trabajo original mantiene la información incorporada para poder recuperarse y reanudarse sin perderla.
+
+La confirmación de recepción/incorporación de la aclaración y la respuesta final del trabajo son mensajes distintos y no deben confundirse. La solicitud nueva es responsable de confirmar la aclaración; la solicitud original sigue siendo responsable del resultado final del trabajo.
+
+La coordinación transaccional exacta entre guardar la aclaración, completar la solicitud nueva y dejar preparado el trabajo original para reanudación se definirá durante el diseño de persistencia, antes de implementar.
