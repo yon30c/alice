@@ -3254,27 +3254,50 @@ async def _persistent_completion(
                     if isinstance(existing_work["work_state"], dict)
                     else {}
                 )
-                phase_managed = existing_state.get("phase_plan_version") in {1, 2}
-                if is_clarification and phase_managed:
-                    clarifications = existing_state.get("clarifications", [])
-                    if not isinstance(clarifications, list):
-                        clarifications = []
-                    clarifications.append(request.messages[0].content)
-                    existing_state["clarifications"] = clarifications[-10:]
-                    await store.save_work_checkpoint(
-                        resumed_claim,
-                        state_updates={"clarifications": existing_state["clarifications"]},
+                pending_actions = existing_state.get("pending_write_action")
+                approved_action: dict[str, Any] | None = None
+                resume_worker = True
+                if is_clarification and isinstance(pending_actions, list) and pending_actions:
+                    pending_action = pending_actions[0]
+                    normalized_reply = (
+                        (clarification_text or "").strip().casefold().strip(" .,!¡¿?;:")
                     )
-                _start_background_work(
-                    request=request,
-                    claim=resumed_claim,
-                    clarification=clarification_text,
-                )
-                content = (
-                    "Aclaración recibida. Retomo el trabajo en segundo plano."
-                    if is_clarification
-                    else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
-                )
+                    if _is_explicit_work_approval(clarification_text):
+                        approved_action = pending_action if isinstance(pending_action, dict) else None
+                    elif normalized_reply == "cancelar":
+                        approved_action = None
+                    else:
+                        proposal = json.dumps(pending_action, ensure_ascii=False, indent=2)
+                        question = (
+                            "El trabajo está esperando autorización para esta acción. "
+                            "Responde CONFIRMO para ejecutar exactamente la acción o "
+                            "CANCELAR para descartarla.\n\nACCIÓN PROPUESTA:\n"
+                            + proposal
+                        )
+                        await store.pause_work(
+                            resumed_claim,
+                            question,
+                            pending_action=[pending_action] if isinstance(pending_action, dict) else [],
+                        )
+                        resume_worker = False
+                        content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
+                if resume_worker:
+                    if is_clarification and isinstance(pending_actions, list) and pending_actions:
+                        await store.save_work_checkpoint(
+                            resumed_claim,
+                            state_updates={"pending_write_action": None},
+                        )
+                    _start_background_work(
+                        request=request,
+                        claim=resumed_claim,
+                        clarification=clarification_text,
+                        approved_action=approved_action,
+                    )
+                    content = (
+                        "Aclaración recibida. Retomo el trabajo en segundo plano."
+                        if is_clarification
+                        else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
+                    )
             else:
                 active_work_count = await store.count_active_work()
                 capacity_available = active_work_count < WORK_MAX_ACTIVE
