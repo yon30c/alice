@@ -1577,7 +1577,7 @@ def _work_generation_prompt(
             + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
             + "\n\nUSER CLARIFICATIONS:\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
-            + "\\n\\nReturn decision='plan' with 2 to "
+            + "\n\nReturn decision='plan' with 2 to "
             + str(min(3, WORK_MAX_PHASES) if strict_plan else WORK_MAX_PHASES)
             + " small, ordered phases. Use consecutive IDs from 1; every phase must be pending. "
             "Keep every title to at most 60 characters, every instruction to at most 300 characters, "
