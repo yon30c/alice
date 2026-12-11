@@ -141,6 +141,27 @@ class WorkGenerationResult(BaseModel):
         return state
 
 
+class PhaseWorkGenerationResult(WorkGenerationResult):
+    """Phase-only output contract with a pre-validation compatibility normalization."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_misplaced_phase_result(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        if (
+            value.get("decision") == "continue"
+            and not value.get("result")
+            and isinstance(value.get("final_answer"), str)
+            and value["final_answer"].strip()
+        ):
+            normalized = dict(value)
+            normalized["result"] = normalized["final_answer"]
+            normalized["final_answer"] = None
+            return normalized
+        return value
+
+
 class AgentTurnResult(BaseModel):
     """Let the existing agent choose a normal answer or a durable multi-generation task."""
 
