@@ -59,6 +59,8 @@ class PlanOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
+    _generation_finish_reason: str | None = PrivateAttr(default=None)
+    _generation_output_tokens: int | None = PrivateAttr(default=None)
     _generation_requests: int = PrivateAttr(default=0)
     _generation_input_tokens_by_request: list[int] = PrivateAttr(default_factory=list)
 
