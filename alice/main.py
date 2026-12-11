@@ -1209,6 +1209,7 @@ def _completion_response(
     content: str,
     request_status: str | None = None,
     work_request_id: UUID | None = None,
+    error_code: str | None = None,
 ) -> dict[str, object]:
     response: dict[str, object] = {
         "id": completion_id,
@@ -1227,6 +1228,8 @@ def _completion_response(
         response["alice_request_status"] = request_status
     if work_request_id is not None:
         response["alice_work_request_id"] = str(work_request_id)
+    if error_code is not None:
+        response["alice_error_code"] = error_code
     return response
 
 
@@ -3499,6 +3502,7 @@ async def _persistent_completion(
                     "espera un momento y vuelve a enviarlo."
                 ),
                 request_status="failed",
+                error_code="inference_busy",
             )
         except asyncio.CancelledError:
             await asyncio.shield(
@@ -3612,9 +3616,14 @@ async def _persistent_completion(
             content = response["choices"][0]["message"]["content"]
             request_status = response.get("alice_request_status", "completed")
             work_request_id = response.get("alice_work_request_id")
+            error_code = response.get("alice_error_code")
             yield encode_sse({
                 **base,
                 "alice_request_status": request_status,
+                **(
+                    {"alice_error_code": error_code}
+                    if isinstance(error_code, str) else {}
+                ),
                 **(
                     {"alice_work_request_id": work_request_id}
                     if isinstance(work_request_id, str) else {}
