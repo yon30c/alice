@@ -1443,6 +1443,7 @@ async def _run_agent_generation(
         if output_type is WorkGenerationResult
         else output_type
     )
+    # PydanticAI run settings override the model default; normal chat passes no override.
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     try:
         with capture_run_messages() as captured_messages:
