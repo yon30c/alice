@@ -39,6 +39,7 @@ class AliceDesktop:
         self.active_background_work = {}
         self.last_seen_sequence = 0
         self.visible_message_sequences = set()
+        self.visible_final_request_ids = set()
         self.progress_poll_interval_ms = 3000
         self.progress_refresh_in_flight = False
         self.busy = False
@@ -372,6 +373,7 @@ class AliceDesktop:
         self.active_background_work.clear()
         self.last_seen_sequence = 0
         self.visible_message_sequences.clear()
+        self.visible_final_request_ids.clear()
         self.retry_button.configure(state="disabled")
         self.conversation_id = target_id
         self.conversation_action = "continue"
@@ -661,6 +663,8 @@ class AliceDesktop:
                                 self.last_seen_sequence, message["sequence"]
                             )
                             self.visible_message_sequences.add(message["sequence"])
+                            if message.get("role") == "assistant" and message.get("message_type") == "assistant_final":
+                                self.visible_final_request_ids.add(message["request_id"])
                         active_work = [
                             message for message in value
                             if message["role"] == "user"
@@ -791,10 +795,23 @@ class AliceDesktop:
                             and sequence not in self.visible_message_sequences
                         ):
                             self.visible_message_sequences.add(sequence)
-                            self.append_message("ALICE", message["content"])
-                            received_new = True
                             status = message.get("request_status")
                             request_id = message.get("request_id")
+                            already_shown = (
+                                message.get("message_type") == "assistant_final"
+                                and (
+                                    request_id in self.visible_final_request_ids
+                                    or (
+                                        self.pending_turn is not None
+                                        and self.pending_turn.request_id == request_id
+                                    )
+                                )
+                            )
+                            if message.get("message_type") == "assistant_final":
+                                self.visible_final_request_ids.add(request_id)
+                            if not already_shown:
+                                self.append_message("ALICE", message["content"])
+                                received_new = True
                             if status in ("completed", "failed", "waiting"):
                                 self.active_background_work.pop(request_id, None)
                                 self.status.set(
@@ -871,6 +888,8 @@ class AliceDesktop:
                         self.finish_stream(True)
                     else:
                         self.append_message("ALICE", answer)
+                    if work_request_id is None or work_request_id != turn.request_id:
+                        self.visible_final_request_ids.add(turn.request_id)
                     if work_request_id is not None:
                         work_turn = PendingTurn(
                             self.conversation_id, work_request_id,
@@ -944,6 +963,7 @@ class AliceDesktop:
         self.active_background_work.clear()
         self.last_seen_sequence = 0
         self.visible_message_sequences.clear()
+        self.visible_final_request_ids.clear()
         self.conversation_list.selection_clear(0, "end")
         self.retry_button.configure(state="disabled")
         try:
