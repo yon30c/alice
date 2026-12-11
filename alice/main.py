@@ -908,7 +908,12 @@ def _persistent_prompt(
         key = message.request_id
         entry = grouped.setdefault(
             key,
-            {"sequence": message.sequence, "user": None, "assistant": None},
+            {
+                "sequence": message.sequence,
+                "user": None,
+                "assistant": None,
+                "request_status": message.request_status,
+            },
         )
         if message.role == "user":
             entry["user"] = message.content
@@ -927,6 +932,11 @@ def _persistent_prompt(
         if isinstance(assistant_content, str):
             transcript.append(
                 f"user: {user_content}\nassistant: {assistant_content}"
+            )
+        elif entry.get("request_status") == "processing":
+            transcript.append(
+                f"user: {user_content}\n"
+                "assistant: Alice accepted this as background work and is continuing it independently."
             )
         else:
             transcript.append(f"current user: {user_content}")
