@@ -154,9 +154,10 @@ class TelegramPoller:
                     except asyncio.CancelledError:
                         raise
                     except Exception as error:
-                        logger.warning(
-                            "Telegram update processing failed; it will be retried (%s).",
+                        logger.exception(
+                            "Telegram update processing failed; it will be retried (%s: %s).",
                             type(error).__name__,
+                            error,
                         )
                         await asyncio.sleep(5)
                         break
