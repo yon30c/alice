@@ -682,3 +682,26 @@ La revisión del flujo de persistencia e interfaces produjo estos ajustes:
 Estos límites no justifican añadir ahora una cola, un outbox, coordinación distribuida ni estados adicionales. Se mantienen visibles para la verificación local y para decidir si una necesidad real posterior justifica ampliarlos.
 
 La revisión y los cambios anteriores no sustituyen las pruebas locales. No se han ejecutado pruebas, no se ha aplicado la migración 003 ni se ha desplegado o reiniciado Alice.
+
+## 44. Salida estructurada nativa y fallos definitivos en Telegram
+
+La primera integración utilizaba `output_type=WorkGenerationResult` con el modo de salida predeterminado de PydanticAI. Ese modo representa la salida estructurada como una herramienta especial (`final_result`) dentro del mismo agente que expone las herramientas funcionales de Alice. Con MiMo se observaron respuestas que mezclaban el JSON esperado con fragmentos de sintaxis de llamadas a herramientas; PydanticAI agotaba sus reintentos de validación y la generación no llegaba al checkpoint.
+
+Se corrige utilizando `NativeOutput(WorkGenerationResult)` únicamente para las generaciones de Work Manager:
+
+- PydanticAI solicita el objeto mediante salida estructurada nativa basada en JSON Schema, en lugar de añadir otra herramienta de salida al conjunto de herramientas del agente.
+- Las herramientas funcionales del agente siguen disponibles durante la generación; no se crea un agente paralelo ni se deshabilitan Nextcloud, memoria o búsqueda de historial.
+- La salida sigue validándose contra `WorkGenerationResult` antes de que Work Manager pueda guardar un checkpoint o cambiar el estado.
+- La implementación se apoya en la salida JSON Schema nativa disponible en PydanticAI 2.77.0 y en el servidor Ollama local utilizado por Alice. No se cambia la versión de la dependencia ni `uv.lock`.
+
+Si PydanticAI termina agotando la validación y lanza `UnexpectedModelBehavior` durante una generación estructurada, Alice lo convierte en `WorkGenerationIncomplete`. La solicitud se marca como `failed`, se conserva el estado confirmado anterior y se devuelve un mensaje explícito; no se interpreta una salida inválida como progreso.
+
+### Reintentos de Telegram después de un fallo
+
+Telegram mantiene el reintento de updates cuando el procesamiento o la entrega falla, porque el offset solo avanza después de procesar el update. Sin embargo, el identificador determinista del update permite reconocer una solicitud que ya terminó con estado `failed`.
+
+Cuando Telegram vuelve a recibir ese mismo update, Alice ya no vuelve a ejecutar el agente automáticamente: responde que el intento anterior falló y que el usuario puede enviar de nuevo el mensaje para iniciar un reintento explícito. Las solicitudes `completed` continúan reproduciendo su respuesta persistida y las solicitudes `waiting` continúan reproduciendo la pregunta guardada.
+
+Así se conserva el reintento de transporte sin convertir un error definitivo del modelo en un ciclo de ejecuciones repetidas. No se añade una cola, un outbox ni un sistema nuevo de estados.
+
+Esta corrección está incorporada en el código de `main`; requiere verificación local con MiMo y Telegram. No se han ejecutado pruebas en GitHub, no se ha aplicado la migración 003 y no se ha desplegado ni reiniciado Alice.
