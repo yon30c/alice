@@ -3187,6 +3187,11 @@ async def _execute_background_work(
 ) -> None:
     """Continue one persisted work request independently of its originating chat turn."""
     store = _require_conversation_store()
+    # asyncio.create_task copies the caller's ContextVars. A work task can be
+    # created while the router holds an INTERACTIVE inference reservation; it
+    # must not inherit that reservation or bypass InferenceGate for its phases.
+    priority_token = _inference_priority.set(None)
+    queue_wait_token = _inference_queue_wait.set(0.0)
     heartbeat_task = asyncio.create_task(
         _renew_background_work_lease(claim),
         name=f"alice-work-lease-{claim.request_id}",
@@ -3318,6 +3323,8 @@ async def _execute_background_work(
     finally:
         heartbeat_task.cancel()
         await asyncio.gather(heartbeat_task, return_exceptions=True)
+        _inference_queue_wait.reset(queue_wait_token)
+        _inference_priority.reset(priority_token)
 
 
 def _start_background_work(
