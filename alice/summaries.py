@@ -60,17 +60,42 @@ DEFAULT_SUMMARY_POLICY = SummaryPolicy()
 
 
 def _complete_turns(messages: list[Any]) -> list[tuple[Any, Any]]:
+    """Return complete user/final-assistant pairs grouped by their request ID.
+
+    Sequence numbers are conversation-wide, so assistant progress messages
+    legitimately create gaps between a request's user and final messages.
+    The request ID, not adjacency, is the authoritative turn boundary.
+    """
+    requests: dict[UUID, dict[str, list[Any]]] = {}
+    for message in messages:
+        request_id = getattr(message, "request_id", None)
+        if request_id is None:
+            # Never guess a turn boundary for legacy or malformed rows.
+            continue
+        request_status = getattr(message, "request_status", None)
+        if request_status not in (None, "completed"):
+            continue
+
+        message_type = getattr(message, "message_type", None)
+        bucket = requests.setdefault(request_id, {"user": [], "assistant": []})
+        if message.role == "user" and message_type in (None, "user"):
+            bucket["user"].append(message)
+        elif (
+            message.role == "assistant"
+            and message_type in (None, "assistant_final")
+        ):
+            bucket["assistant"].append(message)
+
     turns: list[tuple[Any, Any]] = []
-    index = 0
-    while index + 1 < len(messages):
-        user, assistant = messages[index], messages[index + 1]
-        if user.role != "user" or assistant.role != "assistant":
-            break
-        if assistant.sequence != user.sequence + 1:
-            break
-        turns.append((user, assistant))
-        index += 2
-    return turns
+    for request_messages in requests.values():
+        users = request_messages["user"]
+        assistants = request_messages["assistant"]
+        # Exactly one of each is required; incomplete, duplicate, or ambiguous
+        # requests must not be included in a durable summary.
+        if len(users) == 1 and len(assistants) == 1:
+            turns.append((users[0], assistants[0]))
+
+    return sorted(turns, key=lambda turn: turn[0].sequence)
 
 
 async def enqueue_if_needed(
