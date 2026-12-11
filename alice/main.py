@@ -998,7 +998,6 @@ async def _compact_stored_summary(
             status_code=503,
             detail="Alice could not compact the saved conversation summary; retry shortly.",
         ) from error
-
     try:
         content = validated_summary_content(response)
     except RuntimeError as error:
@@ -1710,9 +1709,9 @@ def _work_generation_prompt(
             "Always include next_step for a continue decision. Do not use final_answer or "
             "question for decision='continue'; question is allowed only with decision='ask_user'. "
             "Example shape: "
-            "{\\"decision\\":\\"continue\\",\\"next_step\\":\\"...\\","
-            "\\"result\\":\\"<phase content>\\",\\"phase_done\\":true,"
-            "\\"phase_summary\\":\\"<one-line summary>\\"}. "
+            '{"decision":"continue","next_step":"...",'
+            '"result":"<phase content>","phase_done":true,'
+            '"phase_summary":"<one-line summary>"}. '
             "Do not start another phase or repeat completed phases. Do not return "
             "decision='complete'; final consolidation is a separate generation after every "
             "phase is done."
@@ -1997,8 +1996,7 @@ async def _run_phase_work_manager(
             return question
         if decision.decision == "fail":
             failure_message = f"No pude completar la tarea: {decision.failure_reason or 'planificación bloqueada.'}"
-            await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)
-            return failure_message
+            await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)            return failure_message
         if decision.decision != "plan" or decision.plan is None:
             failure_message = (
                 "No pude continuar con la tarea porque falló la planificación: "
