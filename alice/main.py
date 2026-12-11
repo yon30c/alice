@@ -3488,6 +3488,7 @@ async def read_chat_transcript(
                 "request_id": str(message.request_id) if message.request_id else None,
                 "request_status": message.request_status,
                 "request_lease_active": message.request_lease_active,
+                "request_has_work": message.request_has_work,
             }
             for message in messages
         ],
