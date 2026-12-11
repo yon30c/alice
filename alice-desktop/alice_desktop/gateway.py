@@ -50,6 +50,7 @@ class GatewayClient:
         self._opener = build_opener(ProxyHandler({}), _NoRedirect())
         self._chat_lock = threading.Lock()
         self._active_chat_response = None
+        self.last_work_request_id: str | None = None
 
     @staticmethod
     def _normalize_url(value: str) -> str:
@@ -279,7 +280,7 @@ class GatewayClient:
 
     def complete_stream(
         self, turn: PendingTurn, on_delta, stop_event
-    ) -> tuple[str, str, str | None]:
+    ) -> tuple[str, str]:
         """Stream one persistent assistant turn and preserve request identity on retry."""
         if len(self.api_key) < 32:
             raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
@@ -304,7 +305,7 @@ class GatewayClient:
         response = None
         pieces: list[str] = []
         request_status = "completed"
-        work_request_id: str | None = None
+        self.last_work_request_id = None
         completed = False
         try:
             try:
@@ -346,7 +347,7 @@ class GatewayClient:
                     work_id_value = event.get("alice_work_request_id")
                     if isinstance(work_id_value, str):
                         try:
-                            work_request_id = str(uuid.UUID(work_id_value))
+                            self.last_work_request_id = str(uuid.UUID(work_id_value))
                         except ValueError:
                             raise GatewayError(
                                 "Alice devolvió un identificador de trabajo no válido."
@@ -367,7 +368,7 @@ class GatewayClient:
             answer = "".join(pieces).strip()
             if not answer:
                 raise GatewayError("Alice devolvió una respuesta vacía.")
-            return answer, request_status, work_request_id
+            return answer, request_status
         except GatewayCancelled:
             raise
         except GatewayError:
