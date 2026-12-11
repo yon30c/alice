@@ -216,6 +216,8 @@ if WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS < 256:
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
+_background_work_tasks: set[asyncio.Task[None]] = set()
+_agent_generation_semaphore = asyncio.Semaphore(1)
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 
 _nextcloud_service: NextcloudService | None = None
@@ -751,6 +753,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _telegram_worker_task.cancel()
             await asyncio.gather(_telegram_worker_task, return_exceptions=True)
             _telegram_worker_task = None
+        if _background_work_tasks:
+            background_tasks = tuple(_background_work_tasks)
+            for task in background_tasks:
+                task.cancel()
+            await asyncio.gather(*background_tasks, return_exceptions=True)
+            _background_work_tasks.clear()
         if _scheduler_worker_task is not None:
             _scheduler_worker_task.cancel()
             await asyncio.gather(_scheduler_worker_task, return_exceptions=True)
@@ -1492,9 +1500,10 @@ async def _route_persistent_turn(
     """Make a bounded routing decision without exposing the agent's tools."""
     client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
     try:
-        response = await asyncio.wait_for(
-            client.chat(
-                model=AGENT_MODEL,
+        async with _agent_generation_semaphore:
+            response = await asyncio.wait_for(
+                client.chat(
+                    model=AGENT_MODEL,
                 messages=[
                     {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
                     {"role": "user", "content": prompt},
@@ -1505,10 +1514,10 @@ async def _route_persistent_turn(
                     "temperature": 0,
                     "num_ctx": AGENT_CONTEXT_TOKENS,
                     "num_predict": 128,
-                },
-            ),
-            timeout=CHAT_TIMEOUT_SECONDS,
-        )
+                    },
+                ),
+                timeout=CHAT_TIMEOUT_SECONDS,
+            )
     except Exception:
         logger.exception(
             "Alice request routing call failed: request_id=%s",
@@ -1603,10 +1612,11 @@ async def _run_agent_generation(
                 run_kwargs["deps"] = ConversationToolContext(
                     claim.conversation_id, claim.user_sequence
                 )
-            result = await asyncio.wait_for(
-                selected_agent.run(prompt, **run_kwargs),
-                timeout=CHAT_TIMEOUT_SECONDS,
-            )
+            async with _agent_generation_semaphore:
+                result = await asyncio.wait_for(
+                    selected_agent.run(prompt, **run_kwargs),
+                    timeout=CHAT_TIMEOUT_SECONDS,
+                )
         if _last_model_finish_reason(messages) == "length":
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
@@ -2663,6 +2673,92 @@ async def _run_work_manager(
     )
 
 
+async def _execute_background_work(
+    *,
+    request: ChatCompletionRequest,
+    claim: TurnClaim,
+    clarification: str | None = None,
+) -> None:
+    """Continue one persisted work request independently of its originating chat turn."""
+    store = _require_conversation_store()
+    try:
+        work = await store.get_work(claim.conversation_id, claim.request_id)
+        if work is None:
+            raise ConversationStoreError("The persisted background work state is unavailable.")
+        state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+        phase_managed = state.get("phase_plan_version") in {1, 2}
+        initial: WorkGenerationResult | None = None
+        if not phase_managed:
+            continuation_prompt = _work_generation_prompt(
+                str(work["objective"]), state
+            )
+            if clarification:
+                continuation_prompt += "\\n\\nUSER CLARIFICATION:\\n" + clarification
+            initial = await _run_agent_generation(
+                continuation_prompt,
+                claim,
+                output_type=WorkGenerationResult,
+                request_id=claim.request_id,
+                phase_label="legacy",
+            )
+            if not isinstance(initial, WorkGenerationResult):
+                raise ConversationStoreError("The legacy work generator returned invalid output.")
+
+        await _run_work_manager(
+            request=request,
+            claim=claim,
+            initial=initial,
+            create_work=False,
+        )
+    except asyncio.CancelledError:
+        logger.info(
+            "Alice background work task stopped during shutdown; persisted lease remains "
+            "available for later recovery: request_id=%s",
+            claim.request_id,
+        )
+        raise
+    except Exception as error:
+        logger.exception(
+            "Alice background work execution failed: request_id=%s error=%s",
+            claim.request_id,
+            type(error).__name__,
+        )
+        try:
+            await store.fail_work(
+                claim,
+                error_code="background_work_error",
+                failure_message=(
+                    "No pude completar el trabajo por un error interno. "
+                    "Conservé los checkpoints confirmados para poder reintentarlo."
+                ),
+            )
+        except Exception as persistence_error:
+            logger.exception(
+                "Alice could not persist background work failure: request_id=%s error=%s",
+                claim.request_id,
+                type(persistence_error).__name__,
+            )
+
+
+def _start_background_work(
+    *,
+    request: ChatCompletionRequest,
+    claim: TurnClaim,
+    clarification: str | None = None,
+) -> None:
+    """Retain a strong reference to a work task after its chat request returns."""
+    task = asyncio.create_task(
+        _execute_background_work(
+            request=request,
+            claim=claim,
+            clarification=clarification,
+        ),
+        name=f"alice-work-{claim.request_id}",
+    )
+    _background_work_tasks.add(task)
+    task.add_done_callback(_background_work_tasks.discard)
+
+
 async def _persistent_completion(
     *,
     request: ChatCompletionRequest,
@@ -2691,6 +2787,7 @@ async def _persistent_completion(
         try:
             is_clarification = claim.resumes_request_id is not None
             resumed_claim = claim
+            clarification_text = request.messages[0].content if is_clarification else None
             if is_clarification:
                 resumed_claim = await store.resume_waiting_work(
                     claim,
@@ -2722,36 +2819,16 @@ async def _persistent_completion(
                         resumed_claim,
                         state_updates={"clarifications": existing_state["clarifications"]},
                     )
-
-                if phase_managed:
-                    content = await _run_work_manager(
-                        request=request,
-                        claim=resumed_claim,
-                        create_work=False,
-                    )
-                else:
-                    continuation_prompt = _work_generation_prompt(
-                        str(existing_work["objective"]), existing_state
-                    )
-                    if is_clarification:
-                        continuation_prompt += (
-                            "\n\nUSER CLARIFICATION:\n" + request.messages[0].content
-                        )
-                    resumed_result = await _run_agent_generation(
-                        continuation_prompt,
-                        resumed_claim,
-                        output_type=WorkGenerationResult,
-                        request_id=request.request_id,
-                        phase_label="legacy",
-                    )
-                    if not isinstance(resumed_result, WorkGenerationResult):
-                        raise ConversationStoreError("The agent returned an invalid work decision.")
-                    content = await _run_work_manager(
-                        request=request,
-                        claim=resumed_claim,
-                        initial=resumed_result,
-                        create_work=False,
-                    )
+                _start_background_work(
+                    request=request,
+                    claim=resumed_claim,
+                    clarification=clarification_text,
+                )
+                content = (
+                    "Aclaración recibida. Retomo el trabajo en segundo plano."
+                    if is_clarification
+                    else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
+                )
             else:
                 if WORK_MANAGER_ROUTING_MODE == "work":
                     routing = WorkRoutingDecision(mode="work")
@@ -2778,9 +2855,16 @@ async def _persistent_completion(
                     await store.complete_turn(claim, content)
                     await _enqueue_summary_if_needed(claim.conversation_id)
                 else:
-                    content = await _run_work_manager(
+                    await store.create_work(
+                        resumed_claim,
+                        objective=request.messages[0].content,
+                    )
+                    _start_background_work(
                         request=request,
                         claim=resumed_claim,
+                    )
+                    content = (
+                        "Estoy trabajando en ello. Cuando termine, te entregaré los resultados."
                     )
         except asyncio.CancelledError:
             await asyncio.shield(
