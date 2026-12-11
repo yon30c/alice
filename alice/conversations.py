@@ -925,6 +925,14 @@ class ConversationStore:
         """Persist a question or proposed action and release the request lease."""
         if claim.lease_token is None or not question.strip():
             raise ValueError("A live claim and non-empty question are required.")
+        work_id = str(claim.request_id).replace("-", "")[:8]
+        clarification_hint = (
+            "\n\nPara responder y reanudar este trabajo, inicia tu mensaje con:\n"
+            f"ACLARACIÓN #{work_id}: <tu respuesta>"
+        )
+        display_question = display_question
+        if clarification_hint not in display_question:
+            display_question += clarification_hint
         async with self._pool.connection() as connection:
             async with connection.transaction():
                 conversation = await connection.execute(
@@ -973,7 +981,7 @@ class ConversationStore:
                     WHERE conversation_id = %s AND request_id = %s
                     """,
                     (
-                        question.strip(),
+                        display_question,
                         json.dumps(pending_action, ensure_ascii=False) if pending_action else "null",
                         claim.conversation_id,
                         claim.request_id,
@@ -993,7 +1001,7 @@ class ConversationStore:
                         claim.conversation_id,
                         claim.request_id,
                         next_sequence,
-                        question.strip(),
+                        display_question,
                     ),
                 )
                 await connection.execute(
