@@ -84,12 +84,18 @@ from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.work_manager import (
     WORK_MAX_PHASES,
+    LegacyWorkPhase,
     WorkPhase,
     WorkRoutingDecision,
     WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
 )
 
+_log_level_name = os.getenv("ALICE_LOG_LEVEL", "INFO").strip().upper()
+_log_level = getattr(logging, _log_level_name, None)
+if not isinstance(_log_level, int):
+    raise RuntimeError("ALICE_LOG_LEVEL must be a valid Python logging level.")
+logging.getLogger().setLevel(_log_level)
 logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
@@ -116,7 +122,7 @@ if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
 WORK_PHASE_MAX_ATTEMPTS = int(os.getenv("ALICE_WORK_PHASE_MAX_ATTEMPTS", "2"))
 WORK_PHASE_RESULT_MAX_CHARS = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "4000"))
 WORK_PHASE_MAX_TOKENS = int(os.getenv("ALICE_WORK_PHASE_MAX_TOKENS", "1024"))
-WORK_PLAN_MAX_TOKENS = 768
+WORK_PLAN_MAX_TOKENS = int(os.getenv("ALICE_WORK_PLAN_MAX_TOKENS", "1536"))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
 AGENT_TOOL_CALLS_LIMIT = int(os.getenv("ALICE_AGENT_TOOL_CALLS_LIMIT", "12"))
@@ -164,10 +170,14 @@ if not 1 <= WORK_PHASE_MAX_ATTEMPTS <= 5:
     raise RuntimeError("ALICE_WORK_PHASE_MAX_ATTEMPTS must be between 1 and 5.")
 if not 1 <= WORK_PHASE_RESULT_MAX_CHARS <= 12000:
     raise RuntimeError("ALICE_WORK_PHASE_RESULT_MAX_CHARS must be between 1 and 12000.")
-if not WORK_PLAN_MAX_TOKENS < WORK_PHASE_MAX_TOKENS <= AGENT_MAX_TOKENS:
+if not 256 <= WORK_PLAN_MAX_TOKENS <= AGENT_MAX_TOKENS:
     raise RuntimeError(
-        "ALICE_WORK_PHASE_MAX_TOKENS must be greater than the 768-token planning limit "
-        "and no greater than ALICE_AGENT_MAX_TOKENS."
+        "ALICE_WORK_PLAN_MAX_TOKENS must be between 256 and ALICE_AGENT_MAX_TOKENS."
+    )
+if not 769 <= WORK_PHASE_MAX_TOKENS <= AGENT_MAX_TOKENS:
+    raise RuntimeError(
+        "ALICE_WORK_PHASE_MAX_TOKENS must be greater than 768 and no greater than "
+        "ALICE_AGENT_MAX_TOKENS."
     )
 
 
@@ -1466,8 +1476,17 @@ async def _run_agent_generation(
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
         return result.output
-    except (OutputTokenLimitExceeded, UsageLimitExceeded, TimeoutError) as error:
+    except (
+        OutputTokenLimitExceeded,
+        UsageLimitExceeded,
+        TimeoutError,
+        WorkGenerationIncomplete,
+    ) as error:
         termination_reason = type(error).__name__
+        error.phase_label = phase_label
+        error.finish_reason = _last_model_finish_reason(messages)
+        error.prompt_tokens = usage.input_tokens
+        error.output_tokens = usage.output_tokens
         raise
     except UnexpectedModelBehavior as error:
         if output_type is WorkGenerationResult:
@@ -1483,20 +1502,23 @@ async def _run_agent_generation(
         )
 
 
-def _work_phase_plan(work_state: dict[str, object]) -> list[WorkPhase]:
+def _work_phase_plan(work_state: dict[str, object]) -> list[WorkPhase | LegacyWorkPhase]:
     """Validate the JSONB phase plan before using it to drive execution."""
     raw_plan = work_state.get("plan")
     if not isinstance(raw_plan, list):
         return []
-    return [WorkPhase.model_validate(item) for item in raw_plan]
+    phase_model = LegacyWorkPhase if work_state.get("phase_plan_version") == 1 else WorkPhase
+    return [phase_model.model_validate(item) for item in raw_plan]
 
 
 def _work_generation_prompt(
     objective: str,
     work_state: dict[str, object],
+    *,
+    strict_plan: bool = False,
 ) -> str:
     """Build a bounded planning, legacy, or single-phase prompt."""
-    if work_state.get("phase_plan_version") != 1:
+    if work_state.get("phase_plan_version") not in {1, 2}:
         compact_state = dict(work_state)
         for key, keep in (("progress", 3), ("results", 2), ("clarifications", 3)):
             value = compact_state.get(key)
@@ -1550,11 +1572,17 @@ def _work_generation_prompt(
             + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
             + "\n\nUSER CLARIFICATIONS:\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
-            + "\n\nReturn decision='plan' with 2 to "
-            + str(WORK_MAX_PHASES)
+            + "\\n\\nReturn decision='plan' with 2 to "
+            + str(min(3, WORK_MAX_PHASES) if strict_plan else WORK_MAX_PHASES)
             + " small, ordered phases. Use consecutive IDs from 1; every phase must be pending. "
-            "Each phase needs a concise title, a concrete instruction, and an observable done_when "
-            "condition. Do not perform any phase in this generation."
+            "Keep every title to at most 60 characters, every instruction to at most 300 characters, "
+            "and every done_when condition to at most 150 characters. Each field must be a single "
+            "line, concise and concrete. Do not include explanations outside the plan and do not "
+            "perform any phase in this generation."
+            + (
+                " STRICT RETRY: use no more than 3 phases; each text field must be one short line."
+                if strict_plan else ""
+            )
         )
     else:
         current = next((phase for phase in plan if phase.status == "in_progress"), None)
@@ -1817,14 +1845,59 @@ async def _run_phase_work_manager(
     if not _work_phase_plan(state):
         if decision is None:
             await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-            decision = await _run_agent_generation(
-                _work_generation_prompt(objective, state),
-                claim,
-                output_type=WorkGenerationResult,
-                request_id=request.request_id,
-                max_tokens=WORK_PLAN_MAX_TOKENS,
-                phase_label="planning",
-            )
+            for planning_attempt in range(2):
+                try:
+                    decision = await _run_agent_generation(
+                        _work_generation_prompt(
+                            objective, state, strict_plan=planning_attempt == 1
+                        ),
+                        claim,
+                        output_type=WorkGenerationResult,
+                        request_id=request.request_id,
+                        max_tokens=WORK_PLAN_MAX_TOKENS,
+                        phase_label="planning",
+                    )
+                    if (
+                        planning_attempt == 1
+                        and decision.decision == "plan"
+                        and decision.plan is not None
+                        and len(decision.plan) > 3
+                    ):
+                        raise WorkGenerationIncomplete(
+                            "The strict planning retry returned more than three phases."
+                        )
+                    break
+                except (
+                    OutputTokenLimitExceeded,
+                    WorkGenerationIncomplete,
+                    UsageLimitExceeded,
+                    TimeoutError,
+                ) as error:
+                    logger.warning(
+                        "Alice Work Manager planning failed: request_id=%s phase_label=planning "
+                        "attempt=%d/2 finish_reason=%s prompt_tokens=%s output_tokens=%s error=%s",
+                        str(request.request_id),
+                        planning_attempt + 1,
+                        getattr(error, "finish_reason", None) or "unavailable",
+                        getattr(error, "prompt_tokens", None)
+                        if getattr(error, "prompt_tokens", None) is not None else "unavailable",
+                        getattr(error, "output_tokens", None)
+                        if getattr(error, "output_tokens", None) is not None else "unavailable",
+                        type(error).__name__,
+                    )
+                    if planning_attempt == 1:
+                        failure_message = (
+                            "No pude continuar con la tarea porque falló la planificación "
+                            "del trabajo después de dos generaciones. No se inició ninguna fase; "
+                            "puedes reintentarlo con una descripción más concreta."
+                        )
+                        await store.fail_work(
+                            claim,
+                            error_code="work_plan_failed",
+                            failure_message=failure_message,
+                        )
+                        return failure_message
+                    decision = None
         if decision.decision == "ask_user":
             question = decision.question or ""
             await store.pause_work(claim, question)
@@ -2075,7 +2148,7 @@ async def _run_work_manager(
     if work is None:
         raise ConversationStoreError("The persisted work state could not be read.")
     state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-    if state.get("phase_plan_version") == 1:
+    if state.get("phase_plan_version") in {1, 2}:
         return await _run_phase_work_manager(
             request=request,
             claim=claim,
@@ -2138,7 +2211,7 @@ async def _persistent_completion(
                     if isinstance(existing_work["work_state"], dict)
                     else {}
                 )
-                phase_managed = existing_state.get("phase_plan_version") == 1
+                phase_managed = existing_state.get("phase_plan_version") in {1, 2}
                 if is_clarification and phase_managed:
                     clarifications = existing_state.get("clarifications", [])
                     if not isinstance(clarifications, list):
@@ -2226,7 +2299,14 @@ async def _persistent_completion(
                 error_code = "output_token_limit"
                 content = OUTPUT_TOKEN_LIMIT_MESSAGE
             logger.warning(
-                "Alice persistent agent stopped before completing the turn (%s).",
+                "Alice persistent agent stopped before completing the turn: phase_label=%s "
+                "finish_reason=%s prompt_tokens=%s output_tokens=%s error=%s.",
+                getattr(error, "phase_label", "normal"),
+                getattr(error, "finish_reason", None) or "unavailable",
+                getattr(error, "prompt_tokens", None)
+                if getattr(error, "prompt_tokens", None) is not None else "unavailable",
+                getattr(error, "output_tokens", None)
+                if getattr(error, "output_tokens", None) is not None else "unavailable",
                 type(error).__name__,
             )
             await store.fail_turn(claim, error_code=error_code)
