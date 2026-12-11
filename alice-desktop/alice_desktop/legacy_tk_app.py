@@ -866,27 +866,33 @@ class AliceDesktop:
                 self.busy = False
                 self.chat_cancel = None
                 if event == "success":
-                    answer, request_status = value
+                    answer, request_status, work_request_id = value
                     if self.stream_active:
                         self.finish_stream(True)
                     else:
                         self.append_message("ALICE", answer)
-                    if request_status == "processing":
+                    if work_request_id is not None:
+                        work_turn = PendingTurn(
+                            self.conversation_id, work_request_id,
+                            "continue", turn.content,
+                        )
                         self.pending_turn = None
-                        self.active_background_work[turn.request_id] = turn
+                        self.active_background_work[work_request_id] = work_turn
                         self.progress_poll_interval_ms = 3000
                         self.root.after(3000, self.start_progress_refresh)
-                        self.status.set("Alice está trabajando · puedes seguir conversando")
+                        self.status.set(
+                            "Alice espera tu aclaración" if request_status == "waiting"
+                            else "El trabajo terminó; recuperando el resultado"
+                            if request_status in ("completed", "failed")
+                            else "Alice está trabajando · puedes seguir conversando"
+                        )
                     elif request_status == "failed":
                         self.pending_turn = turn
                         self.retry_button.configure(state="normal")
-                        self.status.set("El trabajo terminó con un error · puedes reintentar")
+                        self.status.set("El turno terminó con un error · puedes reintentar")
                     else:
                         self.pending_turn = None
-                        if request_status == "waiting":
-                            self.status.set("Alice espera tu aclaración")
-                        else:
-                            self.status.set("Respuesta recibida")
+                        self.status.set("Respuesta recibida")
                     self.conversation_action = "continue"
                     updated = dict(
                         self.settings, conversation_id=self.conversation_id,
@@ -899,7 +905,6 @@ class AliceDesktop:
                             "La respuesta se guardó en Alice, pero no pude "
                             "guardar localmente el identificador de conversación.",
                         )
-                    self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
                     self.retry_button.configure(state="disabled")
                     self.stop_audio_button.configure(text="Interrumpir", state="disabled")
