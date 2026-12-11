@@ -778,7 +778,7 @@ Cada turno conversacional puede recibir un bloque compacto `BACKGROUND WORK` con
 
 ## 51. Gateway y Desktop
 
-- El Gateway acepta los cuatro estados canónicos `processing`, `waiting`, `failed` y `completed`. `processing` significa aceptación de trabajo, no error ni respuesta final.
+- El Gateway acepta los cuatro estados canónicos `processing`, `waiting`, `failed` y `completed`. `processing` significa aceptación de trabajo, no error ni respuesta final. Las respuestas incluyen `alice_work_request_id` para identificar el trabajo canónico cuando una aclaración usa un request ID distinto, y `alice_error_code=inference_busy` cuando vence la espera interactiva.
 - PySide6 Desktop y el cliente Tk heredado liberan el compositor después del acuse `processing`, permiten nuevos mensajes y mantienen un sondeo independiente del turno de chat.
 - El sondeo consulta el historial canónico con cursor y backoff de 3 a 15 segundos. Los mensajes finales se muestran una sola vez; `waiting` presenta la pregunta de Alice y `failed` presenta el error.
 - Al restaurar una conversación, el campo `request_has_work` permite reanudar el seguimiento de tareas activas sin bloquear el compositor. Un turno normal que siga activo conserva su comportamiento anterior.
