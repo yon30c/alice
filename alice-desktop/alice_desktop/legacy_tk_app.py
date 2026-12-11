@@ -873,11 +873,7 @@ class AliceDesktop:
                     elif event == "speech_stopped":
                         self.status.set("Reproducción detenida")
                     else:
-                        if request_status != "processing" and request_status != "failed":
-                        self.status.set(
-                            "Alice espera tu aclaración" if request_status == "waiting"
-                            else "Respuesta recibida"
-                        )
+                        self.status.set("Respuesta recibida")
                     self.set_core_state("idle")
                     continue
                 if self.pending_turn is not turn:
@@ -927,10 +923,12 @@ class AliceDesktop:
                             "guardar localmente el identificador de conversación.",
                         )
                     self.set_core_state("idle")
-                    self.retry_button.configure(state="disabled")
+                    self.retry_button.configure(
+                        state="normal" if self.pending_turn is not None else "disabled"
+                    )
                     self.stop_audio_button.configure(text="Interrumpir", state="disabled")
                     self.refresh_conversations()
-                    self.start_speech(value)
+                    self.start_speech(answer)
                 else:
                     self.finish_stream(False)
                     self.append_message("SISTEMA", value)
