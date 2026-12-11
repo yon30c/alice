@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 WORK_MAX_PHASES = int(os.getenv("ALICE_WORK_MAX_PHASES", "4"))
@@ -48,6 +48,9 @@ class WorkGenerationResult(BaseModel):
     """One incremental, validated decision returned by the existing Alice agent."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    _generation_finish_reason: str | None = PrivateAttr(default=None)
+    _generation_output_tokens: int | None = PrivateAttr(default=None)
 
     decision: Literal["plan", "continue", "ask_user", "complete", "fail"]
     plan: list[WorkPhase] | None = Field(
