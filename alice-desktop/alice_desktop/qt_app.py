@@ -465,6 +465,7 @@ class AliceDesktop(QMainWindow):
         self.conversation_items: list[dict[str, object]] = []
         self.visible_progress_sequences: set[int] = set()
         self.visible_message_sequences: set[int] = set()
+        self.visible_final_request_ids: set[str] = set()
         self.active_background_work: dict[str, PendingTurn] = {}
         self.progress_poll_interval_ms = 3000
         self.last_seen_sequence = 0
@@ -1213,6 +1214,7 @@ class AliceDesktop(QMainWindow):
         self.active_background_work.clear()
         self.last_seen_sequence = 0
         self.visible_message_sequences.clear()
+        self.visible_final_request_ids.clear()
         self.visible_progress_sequences.clear()
         self.progress_refresh_timer.stop()
         self.retry_button.setEnabled(False)
@@ -1724,6 +1726,8 @@ class AliceDesktop(QMainWindow):
                                 self.last_seen_sequence, message["sequence"]
                             )
                             self.visible_message_sequences.add(message["sequence"])
+                            if message.get("role") == "assistant" and message.get("message_type") == "assistant_final":
+                                self.visible_final_request_ids.add(message["request_id"])
                             if message.get("message_type") == "assistant_progress":
                                 self.visible_progress_sequences.add(message["sequence"])
                         waiting = next(
@@ -2000,10 +2004,23 @@ class AliceDesktop(QMainWindow):
                             self.visible_message_sequences.add(sequence)
                             if message.get("message_type") == "assistant_progress":
                                 self.visible_progress_sequences.add(sequence)
-                            self.append_message("ALICE", message["content"])
-                            received_new_message = True
                             request_id = message.get("request_id")
                             status = message.get("request_status")
+                            already_shown = (
+                                message.get("message_type") == "assistant_final"
+                                and (
+                                    request_id in self.visible_final_request_ids
+                                    or (
+                                        self.pending_turn is not None
+                                        and self.pending_turn.request_id == request_id
+                                    )
+                                )
+                            )
+                            if message.get("message_type") == "assistant_final":
+                                self.visible_final_request_ids.add(request_id)
+                            if not already_shown:
+                                self.append_message("ALICE", message["content"])
+                                received_new_message = True
                             if status == "waiting":
                                 self.waiting_work_turn = self.active_background_work.pop(
                                     request_id, self.waiting_work_turn
@@ -2049,6 +2066,8 @@ class AliceDesktop(QMainWindow):
                     self.finish_stream(True)
                     if not had_stream:
                         self.append_message("ALICE", answer)
+                    if work_request_id is None or work_request_id != turn.request_id:
+                        self.visible_final_request_ids.add(turn.request_id)
                     if work_request_id is not None:
                         work_turn = PendingTurn(
                             self.conversation_id,
