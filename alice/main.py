@@ -435,7 +435,7 @@ async def _prepare_agent_tools(
 ) -> list[Any]:
     """Hide side-effecting tools from unattended generations in PydanticAI itself."""
     if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
-        approved = ctx.deps.approved_write_action
+        approved = current_approved_background_write()
         approved_tool = approved.get("tool") if isinstance(approved, dict) else None
         return [
             tool for tool in tool_defs
