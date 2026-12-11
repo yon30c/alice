@@ -138,6 +138,12 @@ AGENT_FIXED_PROMPT_RESERVE_TOKENS = int(
 AGENT_CONTEXT_SAFETY_TOKENS = int(
     os.getenv("ALICE_AGENT_CONTEXT_SAFETY_TOKENS", "512")
 )
+WORK_FULL_AGENT_FIXED_PROMPT_TOKENS = int(
+    os.getenv("ALICE_WORK_FULL_AGENT_FIXED_PROMPT_TOKENS", "5500")
+)
+WORK_LIGHT_AGENT_FIXED_PROMPT_TOKENS = int(
+    os.getenv("ALICE_WORK_LIGHT_AGENT_FIXED_PROMPT_TOKENS", "0")
+)
 AGENT_PROMPT_BUDGET_TOKENS = (
     AGENT_CONTEXT_TOKENS
     - AGENT_MAX_TOKENS
@@ -187,6 +193,22 @@ if not 769 <= WORK_PHASE_MAX_TOKENS <= AGENT_MAX_TOKENS:
     raise RuntimeError(
         "ALICE_WORK_PHASE_MAX_TOKENS must be greater than 768 and no greater than "
         "ALICE_AGENT_MAX_TOKENS."
+    )
+if WORK_FULL_AGENT_FIXED_PROMPT_TOKENS < 0 or WORK_LIGHT_AGENT_FIXED_PROMPT_TOKENS < 0:
+    raise RuntimeError("Work Manager fixed prompt reserves cannot be negative.")
+WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS = (
+    AGENT_CONTEXT_TOKENS
+    - WORK_PHASE_MAX_TOKENS
+    - AGENT_CONTEXT_SAFETY_TOKENS
+    - WORK_FULL_AGENT_FIXED_PROMPT_TOKENS
+)
+if WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS < 256:
+    raise RuntimeError(
+        "ALICE_WORK_PHASE_MAX_TOKENS does not fit the configured context with the full "
+        "Alice agent: context - phase output - safety reserve - full-agent system/tools "
+        f"reserve leaves {WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS} prompt tokens; at least "
+        "256 are required. Increase ALICE_AGENT_CONTEXT_TOKENS or reduce "
+        "ALICE_WORK_PHASE_MAX_TOKENS / ALICE_WORK_FULL_AGENT_FIXED_PROMPT_TOKENS."
     )
 
 
