@@ -90,6 +90,7 @@ from alice.tool_permissions import (
     deny_background_write,
     is_background_work,
     take_denied_background_writes,
+    current_approved_background_write,
 )
 from alice.work_manager import (
     WORK_MAX_PHASES,
@@ -413,6 +414,7 @@ class ConversationToolContext:
     conversation_id: UUID | None
     current_sequence: int | None = None
     background_work: bool = False
+    approved_write_action: dict[str, Any] | None = None
 
 
 _SIDE_EFFECT_TOOL_NAMES = frozenset(
@@ -433,7 +435,12 @@ async def _prepare_agent_tools(
 ) -> list[Any]:
     """Hide side-effecting tools from unattended generations in PydanticAI itself."""
     if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
-        return [tool for tool in tool_defs if tool.name not in _SIDE_EFFECT_TOOL_NAMES]
+        approved = ctx.deps.approved_write_action
+        approved_tool = approved.get("tool") if isinstance(approved, dict) else None
+        return [
+            tool for tool in tool_defs
+            if tool.name not in _SIDE_EFFECT_TOOL_NAMES or tool.name == approved_tool
+        ]
     return tool_defs
 
 
@@ -1888,11 +1895,22 @@ async def _run_agent_generation(
                 "model_settings": run_settings,
             }
             if not light_generation:
+                approved_action = (
+                    current_approved_background_write() if is_background_work() else None
+                )
                 run_kwargs["deps"] = ConversationToolContext(
                     claim.conversation_id,
                     claim.user_sequence,
                     background_work=is_background_work(),
+                    approved_write_action=approved_action,
                 )
+                if approved_action is not None:
+                    prompt += (
+                        "\n\nUSER-APPROVED ACTION: The user explicitly confirmed this exact "
+                        "side effect. Execute only this action once, with the exact approved "
+                        "arguments, and do not substitute or expand it:\n"
+                        + json.dumps(approved_action, ensure_ascii=False)
+                    )
 
             async def generate() -> Any:
                 return await asyncio.wait_for(
