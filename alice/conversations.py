@@ -652,7 +652,11 @@ class ConversationStore:
                     JOIN alice_chat.conversation_work AS work
                       ON work.conversation_id = request.conversation_id
                      AND work.request_id = request.request_id
-                    WHERE request.status IN ('processing', 'waiting')
+                    WHERE request.status = 'waiting'
+                       OR (
+                           request.status = 'processing'
+                           AND request.lease_expires_at > now()
+                       )
                     """
                 )
                 active_row = await active.fetchone()
@@ -1055,7 +1059,11 @@ class ConversationStore:
                 JOIN alice_chat.conversation_work AS work
                   ON work.conversation_id = request.conversation_id
                  AND work.request_id = request.request_id
-                WHERE request.status IN ('processing', 'waiting')
+                WHERE request.status = 'waiting'
+                   OR (
+                       request.status = 'processing'
+                       AND request.lease_expires_at > now()
+                   )
                 """
             )
             row = await cursor.fetchone()
