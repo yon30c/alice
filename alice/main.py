@@ -1912,7 +1912,16 @@ async def _run_phase_work_manager(
             await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)
             return failure_message
         if decision.decision != "plan" or decision.plan is None:
-            raise WorkGenerationIncomplete("The planning generation did not return a valid phase plan.")
+            failure_message = (
+                "No pude continuar con la tarea porque falló la planificación: "
+                "el modelo no devolvió un plan de fases válido."
+            )
+            await store.fail_work(
+                claim,
+                error_code="work_plan_failed",
+                failure_message=failure_message,
+            )
+            return failure_message
         plan = [phase.model_copy(deep=True) for phase in decision.plan]
         plan[0].status = "in_progress"
         await store.save_work_checkpoint(
