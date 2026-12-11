@@ -41,7 +41,7 @@ ALICE_AGENT_MODEL=alice-mimo-v2.6:latest
 
 Then restart `alice.service` during a maintenance window. This repository change does not edit the private environment file, build the Ollama model, or restart the service.
 
-The Mem0 extraction model remains independently configured by `ALICE_MEMORY_LLM_MODEL` (currently `mimo-v2.6:latest`). The embedding model is also unchanged. The model alias affects only Alice's main conversational agent unless the operator explicitly changes other settings.
+The summary model remains independently configured by `ALICE_SUMMARY_MODEL` and defaults to the base `mimo-v2.6:latest`, so summaries do not inherit the conversational persona unless explicitly configured. The Mem0 extraction model remains independently configured by `ALICE_MEMORY_LLM_MODEL` (currently `mimo-v2.6:latest`). The embedding model is also unchanged. The model alias affects only Alice's main conversational agent unless the operator explicitly changes other settings.
 
 ## Rollback
 
