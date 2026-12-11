@@ -164,10 +164,10 @@ if not 1 <= WORK_PHASE_MAX_ATTEMPTS <= 5:
     raise RuntimeError("ALICE_WORK_PHASE_MAX_ATTEMPTS must be between 1 and 5.")
 if not 1 <= WORK_PHASE_RESULT_MAX_CHARS <= 12000:
     raise RuntimeError("ALICE_WORK_PHASE_RESULT_MAX_CHARS must be between 1 and 12000.")
-if not WORK_PLAN_MAX_TOKENS < WORK_PHASE_MAX_TOKENS <= AGENT_CONTEXT_TOKENS:
+if not WORK_PLAN_MAX_TOKENS < WORK_PHASE_MAX_TOKENS <= AGENT_MAX_TOKENS:
     raise RuntimeError(
         "ALICE_WORK_PHASE_MAX_TOKENS must be greater than the 768-token planning limit "
-        "and no greater than ALICE_AGENT_CONTEXT_TOKENS."
+        "and no greater than ALICE_AGENT_MAX_TOKENS."
     )
 
 
@@ -1511,9 +1511,10 @@ def _work_generation_prompt(
                 f"OBJECTIVE:\n{objective}\n\n"
                 "COMPACT CONFIRMED WORK STATE (JSON):\n"
                 + json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
-                + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
-                "Do not repeat completed work. If an omitted older detail is essential, retrieve "
-                "the relevant conversation history or ask the user; do not invent it."
+                + "\n\nReturn one WorkGenerationResult in legacy checkpoint mode; do not create a phase plan. "
+                "Execute the next concrete step now. Do not repeat completed work. If an omitted "
+                "older detail is essential, retrieve the relevant conversation history or ask the user; "
+                "do not invent it."
             )
 
         prompt = render_legacy()
@@ -1681,6 +1682,8 @@ async def _run_legacy_work_manager(
     decision = initial
 
     while True:
+        if decision.decision == "plan":
+            raise WorkGenerationIncomplete("Legacy work cannot switch to phase planning implicitly.")
         if decision.decision == "continue":
             previous_work = await _require_conversation_store().get_work(
                 claim.conversation_id, claim.request_id
@@ -1709,7 +1712,7 @@ async def _run_legacy_work_manager(
         await _require_conversation_store().save_work_checkpoint(
             claim,
             progress=decision.progress,
-            result=decision.result,
+            result=decision.result[:2000] if decision.result else None,
             next_step=decision.next_step,
             progress_message=decision.progress,
         )
@@ -1746,6 +1749,8 @@ async def _run_legacy_work_manager(
         )
         if not isinstance(next_result, WorkGenerationResult):
             raise ConversationStoreError("The agent returned an invalid work decision.")
+        if next_result.decision == "plan":
+            raise WorkGenerationIncomplete("Legacy work cannot switch to phase planning implicitly.")
         decision = next_result
 
 
