@@ -1195,6 +1195,7 @@ def _completion_response(
     created: int,
     content: str,
     request_status: str | None = None,
+    work_request_id: UUID | None = None,
 ) -> dict[str, object]:
     response: dict[str, object] = {
         "id": completion_id,
@@ -1211,6 +1212,8 @@ def _completion_response(
     }
     if request_status is not None:
         response["alice_request_status"] = request_status
+    if work_request_id is not None:
+        response["alice_work_request_id"] = str(work_request_id)
     return response
 
 
@@ -3534,6 +3537,11 @@ async def _persistent_completion(
             created=created,
             content=content,
             request_status=request_status,
+            work_request_id=(
+                claim.request_id
+                if request_status in {"processing", "waiting"}
+                else None
+            ),
         )
 
     async def stream_response():
@@ -3559,9 +3567,14 @@ async def _persistent_completion(
                 raise RuntimeError("Persistent non-stream completion returned an invalid response.")
             content = response["choices"][0]["message"]["content"]
             request_status = response.get("alice_request_status", "completed")
+            work_request_id = response.get("alice_work_request_id")
             yield encode_sse({
                 **base,
                 "alice_request_status": request_status,
+                **(
+                    {"alice_work_request_id": work_request_id}
+                    if isinstance(work_request_id, str) else {}
+                ),
                 "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
             })
             yield encode_sse({
