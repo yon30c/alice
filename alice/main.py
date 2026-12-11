@@ -93,7 +93,7 @@ logger = logging.getLogger(__name__)
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "alice-mimo-v2.6:latest")
-SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", AGENT_MODEL)
+SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", "mimo-v2.6:latest")
 MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "mimo-v2.6:latest")
 EMBEDDING_MODEL = os.getenv("ALICE_EMBEDDING_MODEL", "embeddinggemma-2:740m-q8_0")
 EMBEDDING_DIMENSIONS = 768
@@ -232,6 +232,7 @@ _model = OllamaModel(
     provider=OllamaProvider(base_url=f"{OLLAMA_BASE_URL}/v1"),
     settings={"max_tokens": AGENT_MAX_TOKENS},
 )
+
 
 def _load_alice_persona() -> str:
     """Load the canonical identity embedded in Alice's Ollama Modelfile."""
