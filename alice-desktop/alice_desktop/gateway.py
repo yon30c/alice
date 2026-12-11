@@ -51,6 +51,7 @@ class GatewayClient:
         self._chat_lock = threading.Lock()
         self._active_chat_response = None
         self.last_work_request_id: str | None = None
+        self.last_error_code: str | None = None
 
     @staticmethod
     def _normalize_url(value: str) -> str:
@@ -308,6 +309,7 @@ class GatewayClient:
         pieces: list[str] = []
         request_status = "completed"
         self.last_work_request_id = None
+        self.last_error_code = None
         completed = False
         try:
             try:
@@ -354,6 +356,9 @@ class GatewayClient:
                             raise GatewayError(
                                 "Alice devolvió un identificador de trabajo no válido."
                             ) from None
+                    error_code_value = event.get("alice_error_code")
+                    if isinstance(error_code_value, str):
+                        self.last_error_code = error_code_value
                 if isinstance(event, dict) and "error" in event:
                     raise GatewayError("Alice no pudo completar la respuesta. El turno queda disponible para reintentar.")
                 try:
