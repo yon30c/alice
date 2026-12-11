@@ -514,7 +514,8 @@ async def list_memories(limit: int = 100) -> dict[str, Any]:
 @track_tool
 async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
     """Replace the content of one existing Alice memory by its exact ID."""
-    if not memory_id.strip() or not text.strip() or len(text) > 10000:        return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
+    if not memory_id.strip() or not text.strip() or len(text) > 10000:
+        return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
     try:
         result = await _require_memory().update(memory_id.strip(), text=text.strip())
         return {"status": "success", **result}
@@ -806,7 +807,8 @@ def encode_sse(payload: dict[str, object] | str) -> str:
 def _require_conversation_store() -> ConversationStore:
     if _conversation_store is None:
         raise HTTPException(
-            status_code=503,            detail="Alice conversation persistence is not configured or unavailable.",
+            status_code=503,
+            detail="Alice conversation persistence is not configured or unavailable.",
         )
     return _conversation_store
 
@@ -1013,7 +1015,8 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
     current_user_tokens = (
         estimate_tokens(messages[-1].content)
         if messages and messages[-1].role == "user"
-        else 0    )
+        else 0
+    )
     if summary is not None:
         summary_tokens = estimate_tokens(summary.content)
         available_summary_tokens = (
@@ -2044,7 +2047,8 @@ async def create_chat_completion(
                     {
                         "error": {
                             "message": "Local model request timed out.",
-                            "type": "server_error",                            "code": "timeout",
+                            "type": "server_error",
+                            "code": "timeout",
                         }
                     }
                 )
