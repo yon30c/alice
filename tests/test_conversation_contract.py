@@ -211,6 +211,7 @@ class ProgressiveSummaryTests(unittest.TestCase):
             SimpleNamespace(
                 sequence=1,
                 role="user",
+                request_id=uuid4(),
                 content="x" * (AGENT_PROMPT_BUDGET_TOKENS * 4),
             )
         ]
@@ -230,12 +231,15 @@ class ProgressiveSummaryTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 413)
 
     def test_prompt_keeps_summary_complete_turns_and_current_user_message(self) -> None:
+        first_request_id = uuid4()
+        second_request_id = uuid4()
+        current_request_id = uuid4()
         messages = [
-            SimpleNamespace(sequence=1, role="user", content="Primera pregunta."),
-            SimpleNamespace(sequence=2, role="assistant", content="Primera respuesta."),
-            SimpleNamespace(sequence=3, role="user", content="Segunda pregunta."),
-            SimpleNamespace(sequence=4, role="assistant", content="Segunda respuesta."),
-            SimpleNamespace(sequence=5, role="user", content="Mensaje actual."),
+            SimpleNamespace(sequence=1, role="user", request_id=first_request_id, content="Primera pregunta."),
+            SimpleNamespace(sequence=2, role="assistant", request_id=first_request_id, content="Primera respuesta."),
+            SimpleNamespace(sequence=3, role="user", request_id=second_request_id, content="Segunda pregunta."),
+            SimpleNamespace(sequence=4, role="assistant", request_id=second_request_id, content="Segunda respuesta."),
+            SimpleNamespace(sequence=5, role="user", request_id=current_request_id, content="Mensaje actual."),
         ]
         prompt = _persistent_prompt(
             messages,
