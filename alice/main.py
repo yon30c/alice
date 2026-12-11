@@ -2271,6 +2271,15 @@ def _work_generation_prompt(
             "content in result. If clarification is essential, put the question in question; "
             "otherwise question must be null. Do not start another phase or repeat completed phases."
         )
+        if any(
+            isinstance(item, str)
+            and item.strip().casefold().strip(" .,!¡¿?;:") == "cancelar"
+            for item in clarifications[-3:]
+        ):
+            prompt += (
+                "\n\nThe user declined the previously proposed side effect. Do not retry "
+                "that action; continue with a read-only alternative or ask for a different direction."
+            )
         if previous_failure_category in {
             "truncado por longitud",
             "campo vacío",
@@ -3127,6 +3136,11 @@ async def _execute_background_work(
                     )
                     if clarification:
                         continuation_prompt += "\n\nUSER CLARIFICATION:\n" + clarification
+                        if clarification.strip().casefold().strip(" .,!¡¿?;:") == "cancelar":
+                            continuation_prompt += (
+                                "\n\nThe user declined the proposed side effect. Do not retry it; "
+                                "continue only with a read-only alternative or ask for a different direction."
+                            )
                     initial = await _run_agent_generation(
                         continuation_prompt,
                         claim,
