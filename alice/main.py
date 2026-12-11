@@ -1292,10 +1292,10 @@ def _log_persistent_agent_usage(
                 "finish_reason": str(finish_reason) if finish_reason is not None else None,
             }
         )
-    logger.warning(
-        "Alice persistent agent usage: request_id=%s phase=%s input_tokens=%d output_tokens=%d "
-        "requests=%d tool_calls=%d max_request_input_tokens=%d termination_reason=%s "
-        "model_rounds=%s tools=%s",
+    logger.info(
+        "Alice work generation usage: request_id=%s phase=%s prompt_tokens=%d "
+        "output_tokens=%d requests=%d tool_calls=%d max_request_prompt_tokens=%d "
+        "termination_reason=%s model_rounds=%s tool_events=%d",
         str(request_id) if request_id is not None else "-",
         phase_label,
         usage.input_tokens,
@@ -1305,7 +1305,7 @@ def _log_persistent_agent_usage(
         max((item["input_tokens"] for item in model_rounds), default=0),
         termination_reason,
         json.dumps(model_rounds, ensure_ascii=False, separators=(",", ":")),
-        json.dumps(tool_trace, ensure_ascii=False, separators=(",", ":")),
+        len(tool_trace),
     )
 
 
@@ -1899,6 +1899,7 @@ async def _run_phase_work_manager(
             "next_step": decision.next_step,
             "progress": decision.progress,
             "result": decision.result,
+            "phase_done": decision.phase_done,
         }
         previous_signature = signatures.get(str(current.id))
         if previous_signature == signature:
