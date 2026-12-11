@@ -3040,11 +3040,18 @@ async def _renew_background_work_lease(claim: TurnClaim) -> None:
             )
 
 
+def _is_explicit_work_approval(value: str | None) -> bool:
+    """Require an unambiguous confirmation token for a proposed side effect."""
+    normalized = (value or "").strip().casefold().strip(" .,!¡¿?;:")
+    return normalized in {"confirmo", "confirmo la accion", "confirmo la acción"}
+
+
 async def _execute_background_work(
     *,
     request: ChatCompletionRequest,
     claim: TurnClaim,
     clarification: str | None = None,
+    approved_action: dict[str, Any] | None = None,
 ) -> None:
     """Continue one persisted work request independently of its originating chat turn."""
     store = _require_conversation_store()
@@ -3053,7 +3060,7 @@ async def _execute_background_work(
         name=f"alice-work-lease-{claim.request_id}",
     )
     try:
-        with background_work_scope():
+        with background_work_scope(approved_action=approved_action):
             try:
                 work = await store.get_work(claim.conversation_id, claim.request_id)
                 if work is None:
@@ -3125,7 +3132,10 @@ async def _execute_background_work(
                     "y la atenderé como una acción interactiva.\n\n"
                     "ACCIÓN PROPUESTA:\n" + proposal
                 )
-                await store.pause_work(claim, question)
+                question += "\n\nResponde CONFIRMO para ejecutar exactamente esta acción, o CANCELAR para descartarla."
+                await store.pause_work(
+                    claim, question, pending_action=error.actions
+                )
                 logger.info(
                     "Alice Work Manager transition: request_id=%s state=waiting "
                     "phase_label=tool-approval agent=%s input_tokens=%d "
@@ -3179,6 +3189,7 @@ def _start_background_work(
     request: ChatCompletionRequest,
     claim: TurnClaim,
     clarification: str | None = None,
+    approved_action: dict[str, Any] | None = None,
 ) -> None:
     """Retain a strong reference to a work task after its chat request returns."""
     task = asyncio.create_task(
@@ -3186,6 +3197,7 @@ def _start_background_work(
             request=request,
             claim=claim,
             clarification=clarification,
+            approved_action=approved_action,
         ),
         name=f"alice-work-{claim.request_id}",
     )
