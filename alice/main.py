@@ -2683,6 +2683,30 @@ async def _run_work_manager(
     )
 
 
+async def _renew_background_work_lease(claim: TurnClaim) -> None:
+    """Keep a detached work claim alive while it waits for or uses local inference."""
+    store = _require_conversation_store()
+    interval = max(15, min(60, WORK_LEASE_SECONDS // 3))
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+        except ConversationStoreError as error:
+            logger.warning(
+                "Alice background work lease could not be renewed: request_id=%s error=%s",
+                claim.request_id,
+                type(error).__name__,
+            )
+            return
+        except Exception as error:
+            logger.warning(
+                "Alice background work lease renewal failed temporarily: "
+                "request_id=%s error=%s",
+                claim.request_id,
+                type(error).__name__,
+            )
+
+
 async def _execute_background_work(
     *,
     request: ChatCompletionRequest,
@@ -2691,6 +2715,10 @@ async def _execute_background_work(
 ) -> None:
     """Continue one persisted work request independently of its originating chat turn."""
     store = _require_conversation_store()
+    heartbeat_task = asyncio.create_task(
+        _renew_background_work_lease(claim),
+        name=f"alice-work-lease-{claim.request_id}",
+    )
     try:
         work = await store.get_work(claim.conversation_id, claim.request_id)
         if work is None:
@@ -2748,6 +2776,9 @@ async def _execute_background_work(
                 claim.request_id,
                 type(persistence_error).__name__,
             )
+    finally:
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
 
 
 def _start_background_work(
