@@ -3532,16 +3532,15 @@ async def _persistent_completion(
             claim.conversation_id,
             claim.request_id,
         )
+        persisted_work = await store.get_work(
+            claim.conversation_id, claim.request_id
+        )
         return _completion_response(
             completion_id=completion_id,
             created=created,
             content=content,
             request_status=request_status,
-            work_request_id=(
-                claim.request_id
-                if request_status in {"processing", "waiting"}
-                else None
-            ),
+            work_request_id=claim.request_id if persisted_work is not None else None,
         )
 
     async def stream_response():
