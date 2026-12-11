@@ -72,6 +72,7 @@ class StoredMessage:
     request_id: UUID | None = None
     request_status: str | None = None
     request_lease_active: bool | None = None
+    request_has_work: bool = False
     message_type: Literal["user", "assistant_progress", "assistant_final"] = "user"
 
 
@@ -1270,7 +1271,12 @@ class ConversationStore:
                 SELECT m.sequence, m.role, m.message_type, m.content, m.created_at,
                        m.request_id, r.status AS request_status,
                        (r.status = 'processing' AND r.lease_expires_at > now())
-                           AS request_lease_active
+                           AS request_lease_active,
+                       EXISTS (
+                           SELECT 1 FROM alice_chat.conversation_work AS work
+                           WHERE work.conversation_id = m.conversation_id
+                             AND work.request_id = m.request_id
+                       ) AS request_has_work
                 FROM alice_chat.messages AS m
                 LEFT JOIN alice_chat.conversation_requests AS r
                   ON r.conversation_id = m.conversation_id
@@ -1294,6 +1300,7 @@ class ConversationStore:
                     request_id=row["request_id"],
                     request_status=row["request_status"],
                     request_lease_active=row["request_lease_active"],
+                    request_has_work=bool(row["request_has_work"]),
                     message_type=row["message_type"],
                 )
                 for row in page
