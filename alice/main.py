@@ -3093,7 +3093,20 @@ async def _persistent_completion(
                     else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
                 )
             else:
-                if WORK_MANAGER_ROUTING_MODE == "work":
+                active_work_count = await store.count_active_work()
+                capacity_available = active_work_count < WORK_MAX_ACTIVE
+                normal_result: Any = None
+                if not capacity_available:
+                    agent_prompt += (
+                        "\n\nBACKGROUND WORK CAPACITY: Alice already has "
+                        + str(active_work_count)
+                        + " active or waiting background works (limit "
+                        + str(WORK_MAX_ACTIVE)
+                        + "). Do not start another work item. Explain this limit briefly "
+                        "and offer to continue with ordinary conversation."
+                    )
+                    routing = WorkRoutingDecision(mode="normal")
+                elif WORK_MANAGER_ROUTING_MODE == "work":
                     routing = WorkRoutingDecision(mode="work")
                     logger.info(
                         "Alice request routing forced by configuration: "
@@ -3101,34 +3114,90 @@ async def _persistent_completion(
                         request.request_id,
                     )
                 else:
-                    routing = await _route_persistent_turn(
-                        agent_prompt,
+                    # Keep one interactive reservation across routing and the normal
+                    # answer; a background phase cannot take the slot between them.
+                    async with _inference_gate.acquire(
+                        "INTERACTIVE",
                         request_id=request.request_id,
-                    )
+                        phase_label="routing+interactive-turn",
+                    ):
+                        routing = await _route_persistent_turn(
+                            agent_prompt,
+                            request_id=request.request_id,
+                        )
+                        if routing.mode == "normal":
+                            normal_result = await _run_agent_generation(
+                                agent_prompt,
+                                resumed_claim,
+                                output_type=str,
+                                request_id=request.request_id,
+                            )
+
                 if routing.mode == "normal":
-                    normal_result = await _run_agent_generation(
-                        agent_prompt,
-                        resumed_claim,
-                        output_type=str,
-                        request_id=request.request_id,
-                    )
+                    if normal_result is None:
+                        normal_result = await _run_agent_generation(
+                            agent_prompt,
+                            resumed_claim,
+                            output_type=str,
+                            request_id=request.request_id,
+                        )
                     if not isinstance(normal_result, str) or not normal_result.strip():
                         raise ConversationStoreError("The agent returned an empty normal answer.")
                     content = normal_result
                     await store.complete_turn(claim, content)
                     await _enqueue_summary_if_needed(claim.conversation_id)
                 else:
-                    await store.create_work(
-                        resumed_claim,
-                        objective=request.messages[0].content,
-                    )
-                    _start_background_work(
-                        request=request,
-                        claim=resumed_claim,
-                    )
-                    content = (
-                        "Estoy trabajando en ello. Cuando termine, te entregaré los resultados."
-                    )
+                    try:
+                        await store.create_work(
+                            resumed_claim,
+                            objective=request.messages[0].content,
+                            max_active=WORK_MAX_ACTIVE,
+                        )
+                    except WorkCapacityReached:
+                        capacity_prompt = (
+                            agent_prompt
+                            + "\n\nBACKGROUND WORK CAPACITY: Alice reached the global "
+                            + str(WORK_MAX_ACTIVE)
+                            + "-work limit while routing. Do not start another work item. "
+                            "Explain that existing work must finish first."
+                        )
+                        normal_result = await _run_agent_generation(
+                            capacity_prompt,
+                            resumed_claim,
+                            output_type=str,
+                            request_id=request.request_id,
+                        )
+                        if not isinstance(normal_result, str) or not normal_result.strip():
+                            raise ConversationStoreError("The agent returned an empty capacity response.")
+                        content = normal_result
+                        await store.complete_turn(claim, content)
+                        await _enqueue_summary_if_needed(claim.conversation_id)
+                    else:
+                        logger.info(
+                            "Alice Work Manager transition: request_id=%s state=processing "
+                            "phase_label=planning agent=light input_tokens=0 "
+                            "queue_wait_seconds=%.3f",
+                            claim.request_id,
+                            _last_generation_queue_wait.get(),
+                        )
+                        _start_background_work(
+                            request=request,
+                            claim=resumed_claim,
+                        )
+                        content = (
+                            "Estoy trabajando en ello. Cuando termine, te entregaré los resultados."
+                        )
+        except InferenceBusyError:
+            await store.fail_turn(claim, error_code="inference_busy")
+            return _completion_response(
+                completion_id=completion_id,
+                created=created,
+                content=(
+                    "Alice está ocupada con otra generación. Tu turno no se ejecutó; "
+                    "espera un momento y vuelve a enviarlo."
+                ),
+                request_status="failed",
+            )
         except asyncio.CancelledError:
             await asyncio.shield(
                 store.fail_turn(claim, error_code="client_cancelled")
