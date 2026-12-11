@@ -40,7 +40,11 @@ class WorkGenerationResult(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     decision: Literal["plan", "continue", "ask_user", "complete", "fail"]
-    plan: list[WorkPhase] | None = Field(default=None, min_length=2)
+    plan: list[WorkPhase] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=WORK_MAX_PHASES,
+    )
     progress: str | None = Field(default=None, max_length=2000)
     result: str | None = Field(default=None, max_length=12000)
     next_step: str | None = Field(default=None, max_length=2000)
