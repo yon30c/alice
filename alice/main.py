@@ -1171,6 +1171,11 @@ async def _process_telegram_message(
         raise ConversationStoreError(
             "A waiting Telegram work request has no persisted clarification question."
         )
+    if existing_status == "failed":
+        return (
+            "El intento anterior de este mensaje terminó con un error y no lo repetiré "
+            "automáticamente. Si quieres reintentarlo, envíame el mensaje de nuevo."
+        )
     request = ChatCompletionRequest(
         model=APP_MODEL_ID,
         messages=[ChatMessage(role="user", content=text)],
