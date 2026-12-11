@@ -2515,6 +2515,23 @@ async def _run_phase_work_manager(
             "phase_done": decision.phase_done,
         }
         if signatures.get(str(current.id)) == signature and not decision.phase_done:
+            if agent_used == "light":
+                attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
+                escalated_phases[str(current.id)] = True
+                await store.save_work_checkpoint(
+                    claim,
+                    state_updates={
+                        "phase_attempts": attempts,
+                        "phase_results": phase_results,
+                        "phase_agent_escalated": escalated_phases,
+                    },
+                )
+                logger.warning(
+                    "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
+                    "to_agent=full reason=no_progress",
+                    f"phase:{current.id}",
+                )
+                continue
             await store.save_work_checkpoint(
                 claim,
                 state_updates={"phase_results": phase_results},
