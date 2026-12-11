@@ -1326,6 +1326,7 @@ def _log_persistent_agent_usage(
     request_id: UUID | None,
     termination_reason: str = "completed",
     phase_label: str = "normal",
+    agent_used: str = "full",
 ) -> None:
     model_rounds = []
     for message in messages:
@@ -1342,11 +1343,12 @@ def _log_persistent_agent_usage(
             }
         )
     logger.info(
-        "Alice work generation usage: request_id=%s phase=%s prompt_tokens=%d "
+        "Alice work generation usage: request_id=%s phase=%s agent=%s prompt_tokens=%d "
         "output_tokens=%d requests=%d tool_calls=%d max_request_prompt_tokens=%d "
         "termination_reason=%s model_rounds=%s tool_events=%d",
         str(request_id) if request_id is not None else "-",
         phase_label,
+        agent_used,
         usage.input_tokens,
         usage.output_tokens,
         usage.requests,
@@ -1564,13 +1566,19 @@ async def _run_agent_generation(
     request_id: UUID | None,
     max_tokens: int | None = None,
     phase_label: str = "normal",
+    agent_mode: Literal["light", "full"] | None = None,
 ) -> Any:
-    """Run one bounded generation; planning/finalization use a tool-free agent."""
+    """Run one bounded generation with an explicitly selected tool/persona surface."""
     usage = RunUsage()
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
-    light_generation = phase_label in {"planning", "finalization"}
+    light_generation = (
+        agent_mode == "light"
+        if agent_mode is not None
+        else phase_label in {"planning", "finalization"}
+    )
+    agent_used = "light" if light_generation else "full"
     selected_agent = _work_agent if light_generation else _agent
     agent_output_type = (
         NativeOutput(output_type)
@@ -1654,7 +1662,8 @@ async def _run_agent_generation(
     finally:
         stop_tool_trace(trace_token)
         _log_persistent_agent_usage(
-            usage, messages, tool_trace, request_id, termination_reason, phase_label
+            usage, messages, tool_trace, request_id, termination_reason, phase_label,
+            agent_used,
         )
 
 
