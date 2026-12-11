@@ -1714,13 +1714,18 @@ class BackgroundWriteApprovalRequired(RuntimeError):
         super().__init__("A background phase proposed a side-effecting tool call.")
 
 
-def _background_write_proposals(messages: list[object]) -> list[dict[str, Any]]:
-    """Detect attempted write-tool calls even when PrepareTools hid their definitions."""
+def _background_write_proposals(
+    messages: list[object], executed_tool_names: set[str]
+) -> list[dict[str, Any]]:
+    """Detect hidden write-tool attempts that never reached a registered tool."""
     proposals: list[dict[str, Any]] = []
     for message in messages:
         for part in getattr(message, "parts", ()):
             tool_name = getattr(part, "tool_name", None)
-            if tool_name not in _SIDE_EFFECT_TOOL_NAMES:
+            if (
+                tool_name not in _SIDE_EFFECT_TOOL_NAMES
+                or tool_name in executed_tool_names
+            ):
                 continue
             arguments = getattr(part, "args", None)
             if isinstance(arguments, str):
@@ -1937,7 +1942,14 @@ async def _run_agent_generation(
 
         denied_actions = take_denied_background_writes()
         if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
-            denied_actions.extend(_background_write_proposals(messages))
+            executed_tool_names = {
+                str(event.get("name"))
+                for event in tool_trace
+                if isinstance(event, dict) and event.get("name")
+            }
+            denied_actions.extend(
+                _background_write_proposals(messages, executed_tool_names)
+            )
         if denied_actions:
             raise BackgroundWriteApprovalRequired(denied_actions)
         if _last_model_finish_reason(messages) == "length":
@@ -3122,19 +3134,18 @@ async def _execute_background_work(
                     _last_generation_queue_wait.get(),
                 )
             except BackgroundWriteApprovalRequired as error:
+                proposed_action = error.actions[0]
                 proposal = json.dumps(
-                    error.actions, ensure_ascii=False, indent=2
+                    proposed_action, ensure_ascii=False, indent=2
                 )
                 question = (
                     "Para continuar necesito que confirmes esta acción con efectos. "
                     "No la ejecuté porque el trabajo desatendido solo tiene permisos "
-                    "de lectura. Si quieres realizarla, indícalo en la conversación "
-                    "y la atenderé como una acción interactiva.\n\n"
-                    "ACCIÓN PROPUESTA:\n" + proposal
+                    "de lectura.\n\nACCIÓN PROPUESTA:\n" + proposal
                 )
                 question += "\n\nResponde CONFIRMO para ejecutar exactamente esta acción, o CANCELAR para descartarla."
                 await store.pause_work(
-                    claim, question, pending_action=error.actions
+                    claim, question, pending_action=[proposed_action]
                 )
                 logger.info(
                     "Alice Work Manager transition: request_id=%s state=waiting "
