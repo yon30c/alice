@@ -2319,10 +2319,11 @@ async def _run_phase_work_manager(
                     category = "JSON inválido"
             failure_categories[str(current.id)] = category
             logger.warning(
-                "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
+                "Alice Work Manager phase attempt failed: phase_label=%s agent=%s attempt=%d "
                 "category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s requests=%s "
                 "input_tokens_by_request=%s validation_errors=%s",
                 f"phase:{current.id}",
+                agent_used,
                 attempt_number,
                 category,
                 getattr(error, "finish_reason", None) or "unavailable",
@@ -2341,14 +2342,26 @@ async def _run_phase_work_manager(
                     separators=(",", ":"),
                 ),
             )
+            if agent_used == "light" and attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
+                escalated_phases[str(current.id)] = True
+                logger.warning(
+                    "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
+                    "to_agent=full reason=light_attempts_exhausted",
+                    f"phase:{current.id}",
+                )
             await store.save_work_checkpoint(
                 claim,
                 state_updates={
                     "phase_attempts": attempts,
                     "phase_failure_categories": failure_categories,
+                    "phase_agent_escalated": escalated_phases,
                 },
             )
-            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
+            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS and agent_used == "light":
+                continue
+            if attempt_number >= (
+                WORK_PHASE_MAX_ATTEMPTS + 1 if phase_escalated else WORK_PHASE_MAX_ATTEMPTS
+            ):
                 failure_message = (
                     f"No pude completar la fase {current.id} ({current.title}) tras "
                     f"{WORK_PHASE_MAX_ATTEMPTS} generaciones incompletas. "
@@ -2360,6 +2373,47 @@ async def _run_phase_work_manager(
                     failure_message=failure_message,
                 )
                 return failure_message
+            continue
+
+        logger.info(
+            "Alice Work Manager phase generation: phase_label=%s agent=%s requests=%d "
+            "input_tokens_by_request=%s",
+            f"phase:{current.id}",
+            agent_used,
+            phase_output._generation_requests,
+            json.dumps(
+                phase_output._generation_input_tokens_by_request,
+                separators=(",", ":"),
+            ),
+        )
+        if (
+            agent_used == "light"
+            and phase_output.question
+            and phase_output.question.strip().startswith("NEEDS_TOOLS:")
+        ):
+            attempts[str(current.id)] = max(
+                int(attempts.get(str(current.id), 0)) + 1,
+                WORK_PHASE_MAX_ATTEMPTS,
+            )
+            escalated_phases[str(current.id)] = True
+            await store.save_work_checkpoint(
+                claim,
+                state_updates={
+                    "phase_attempts": attempts,
+                    "phase_agent_escalated": escalated_phases,
+                    "phase_failure_categories": failure_categories,
+                },
+            )
+            logger.warning(
+                "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
+                "to_agent=full reason=tool_required requests=%d input_tokens_by_request=%s",
+                f"phase:{current.id}",
+                phase_output._generation_requests,
+                json.dumps(
+                    phase_output._generation_input_tokens_by_request,
+                    separators=(",", ":"),
+                ),
+            )
             continue
 
         # Translate the dedicated output contract into the internal legacy-compatible shape.
@@ -2391,10 +2445,11 @@ async def _run_phase_work_manager(
             attempts[str(current.id)] = attempt_number
             failure_categories[str(current.id)] = "campo vacío"
             logger.warning(
-                "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
+                "Alice Work Manager phase attempt failed: phase_label=%s agent=%s attempt=%d "
                 "category=campo vacío finish_reason=%s output_tokens=%s requests=%s "
                 "input_tokens_by_request=%s validation_errors=[]",
                 f"phase:{current.id}",
+                agent_used,
                 attempt_number,
                 phase_output._generation_finish_reason or "unavailable",
                 phase_output._generation_output_tokens
@@ -2483,7 +2538,28 @@ async def _run_phase_work_manager(
                 "phase_failure_categories": failure_categories,
             },
         )
-        if not decision.phase_done and int(attempts[str(current.id)]) >= WORK_PHASE_MAX_ATTEMPTS:
+        if (
+            not decision.phase_done
+            and int(attempts[str(current.id)]) >= WORK_PHASE_MAX_ATTEMPTS
+            and agent_used == "light"
+        ):
+            escalated_phases[str(current.id)] = True
+            await store.save_work_checkpoint(
+                claim,
+                state_updates={"phase_agent_escalated": escalated_phases},
+            )
+            logger.warning(
+                "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
+                "to_agent=full reason=light_attempts_exhausted",
+                f"phase:{current.id}",
+            )
+            continue
+        if (
+            not decision.phase_done
+            and int(attempts[str(current.id)]) >= (
+                WORK_PHASE_MAX_ATTEMPTS + 1 if phase_escalated else WORK_PHASE_MAX_ATTEMPTS
+            )
+        ):
             failure_message = (
                 f"No pude completar la fase {current.id} ({current.title}) tras "
                 f"{WORK_PHASE_MAX_ATTEMPTS} intentos. Los checkpoints confirmados se conservaron."
