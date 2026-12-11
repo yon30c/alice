@@ -1693,6 +1693,9 @@ def _work_finalization_prompt(
             break
         largest["result"] = largest["result"][: max(160, len(largest["result"]) // 2)]
         prompt = render()
+    while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS and len(clarifications) > 1:
+        clarifications = clarifications[1:]
+        prompt = render()
     if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
         raise HTTPException(
             status_code=413,
