@@ -1504,16 +1504,16 @@ async def _route_persistent_turn(
             response = await asyncio.wait_for(
                 client.chat(
                     model=AGENT_MODEL,
-                messages=[
-                    {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
-                    {"role": "user", "content": prompt},
-                ],
-                format=WorkRoutingDecision.model_json_schema(),
-                think=False,
-                options={
-                    "temperature": 0,
-                    "num_ctx": AGENT_CONTEXT_TOKENS,
-                    "num_predict": 128,
+                    messages=[
+                        {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
+                        {"role": "user", "content": prompt},
+                    ],
+                    format=WorkRoutingDecision.model_json_schema(),
+                    think=False,
+                    options={
+                        "temperature": 0,
+                        "num_ctx": AGENT_CONTEXT_TOKENS,
+                        "num_predict": 128,
                     },
                 ),
                 timeout=CHAT_TIMEOUT_SECONDS,
@@ -2693,7 +2693,7 @@ async def _execute_background_work(
                 str(work["objective"]), state
             )
             if clarification:
-                continuation_prompt += "\\n\\nUSER CLARIFICATION:\\n" + clarification
+                continuation_prompt += "\n\nUSER CLARIFICATION:\n" + clarification
             initial = await _run_agent_generation(
                 continuation_prompt,
                 claim,
