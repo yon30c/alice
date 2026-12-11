@@ -164,10 +164,10 @@ if not 1 <= WORK_PHASE_MAX_ATTEMPTS <= 5:
     raise RuntimeError("ALICE_WORK_PHASE_MAX_ATTEMPTS must be between 1 and 5.")
 if not 1 <= WORK_PHASE_RESULT_MAX_CHARS <= 12000:
     raise RuntimeError("ALICE_WORK_PHASE_RESULT_MAX_CHARS must be between 1 and 12000.")
-if not 128 <= WORK_PHASE_MAX_TOKENS <= AGENT_CONTEXT_TOKENS:
+if not WORK_PLAN_MAX_TOKENS < WORK_PHASE_MAX_TOKENS <= AGENT_CONTEXT_TOKENS:
     raise RuntimeError(
-        "ALICE_WORK_PHASE_MAX_TOKENS must be at least 128 and no greater than "
-        "ALICE_AGENT_CONTEXT_TOKENS."
+        "ALICE_WORK_PHASE_MAX_TOKENS must be greater than the 768-token planning limit "
+        "and no greater than ALICE_AGENT_CONTEXT_TOKENS."
     )
 
 
@@ -1836,6 +1836,10 @@ async def _run_phase_work_manager(
                     final_result = decision
                     decision = None
                 if final_result.decision == "complete":
+                    if final_result.phase_done is not True or not final_result.phase_summary:
+                        raise WorkGenerationIncomplete(
+                            "The final consolidation omitted its completion fields."
+                        )
                     final_answer = final_result.final_answer or ""
                     await store.complete_turn(claim, final_answer)
                     await _enqueue_summary_if_needed(claim.conversation_id)
@@ -1885,6 +1889,8 @@ async def _run_phase_work_manager(
             return failure_message
         if decision.decision != "continue":
             raise WorkGenerationIncomplete("A phase generation returned an incompatible decision.")
+        if not isinstance(decision.phase_done, bool):
+            raise WorkGenerationIncomplete("A planned phase decision omitted phase_done.")
 
         signatures = state.get("phase_signatures", {})
         signatures = dict(signatures) if isinstance(signatures, dict) else {}
