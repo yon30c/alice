@@ -1600,9 +1600,10 @@ def _work_generation_prompt(
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
             "Do not start another phase or repeat completed phases. When the DONE WHEN condition "
-            "is satisfied, return decision='continue', phase_done=true, and a one-line phase_summary "
-            "(maximum 200 characters). Otherwise return phase_done=false and the next_step needed "
-            "to finish this same phase. Do not return decision='complete'; final consolidation "
+            "is satisfied, return decision='continue', next_step='phase completed', "
+            "phase_done=true, and a one-line phase_summary (maximum 200 characters). "
+            "Otherwise return phase_done=false and the next_step needed to finish this same phase. "
+            "Always include next_step for a continue decision. Do not return decision='complete'; final consolidation "
             "is a separate generation after every phase is done."
         )
 
@@ -1884,22 +1885,32 @@ async def _run_phase_work_manager(
         if not isinstance(decision, WorkGenerationResult):
             raise ConversationStoreError("The agent returned an invalid phase decision.")
         if decision.decision == "ask_user":
+            phase_results = state.get("phase_results", {})
+            phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
+            if decision.result:
+                phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
             await store.save_work_checkpoint(
                 claim,
                 progress=decision.progress,
                 next_step=decision.next_step,
                 progress_message=decision.progress,
+                state_updates={"phase_results": phase_results},
             )
             question = decision.question or ""
             await store.pause_work(claim, question)
             return question
         if decision.decision == "fail":
             failure_message = f"No pude completar la fase {current.id}: {decision.failure_reason or 'impedimento no especificado.'}"
+            phase_results = state.get("phase_results", {})
+            phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
+            if decision.result:
+                phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
             await store.save_work_checkpoint(
                 claim,
                 progress=decision.progress,
                 next_step=decision.next_step,
                 progress_message=decision.progress,
+                state_updates={"phase_results": phase_results},
             )
             await store.fail_work(claim, error_code="work_phase_blocked", failure_message=failure_message)
             return failure_message
