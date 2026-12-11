@@ -53,7 +53,7 @@ class PlanPhaseOutput(BaseModel):
     title: str
     instruction: str
     done_when: str
-    needs_tools: bool = False
+    needs_tools: bool
 
 
 class PlanOutput(BaseModel):
