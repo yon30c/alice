@@ -2188,6 +2188,10 @@ async def _run_phase_work_manager(
             if not phase_output.phase_summary.strip():
                 error = WorkGenerationIncomplete("The phase summary is empty.")
                 error.failure_category = "campo vacío"
+                error.finish_reason = phase_output._generation_finish_reason
+                error.output_tokens = phase_output._generation_output_tokens
+                error.usage_requests = phase_output._generation_requests
+                error.input_tokens_by_request = phase_output._generation_input_tokens_by_request
                 raise error
         except (
             OutputTokenLimitExceeded,
@@ -2276,18 +2280,6 @@ async def _run_phase_work_manager(
         # Persist even an empty string so a completed phase can never silently lose its result.
         phase_results[str(current.id)] = phase_output.result[:WORK_PHASE_RESULT_MAX_CHARS]
 
-        if decision.decision == "ask_user":
-            await store.save_work_checkpoint(
-                claim,
-                progress=None,
-                next_step=None,
-                progress_message=None,
-                state_updates={"phase_results": phase_results},
-            )
-            question = decision.question or ""
-            await store.pause_work(claim, question)
-            return question
-
         if decision.phase_done and not decision.result.strip():
             attempt_number = int(attempts.get(str(current.id), 0)) + 1
             attempts[str(current.id)] = attempt_number
@@ -2327,6 +2319,18 @@ async def _run_phase_work_manager(
                 )
                 return failure_message
             continue
+
+        if decision.decision == "ask_user":
+            await store.save_work_checkpoint(
+                claim,
+                progress=None,
+                next_step=None,
+                progress_message=None,
+                state_updates={"phase_results": phase_results},
+            )
+            question = decision.question or ""
+            await store.pause_work(claim, question)
+            return question
 
         signatures = state.get("phase_signatures", {})
         signatures = dict(signatures) if isinstance(signatures, dict) else {}
