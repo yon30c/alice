@@ -2195,7 +2195,8 @@ async def _persistent_completion(
         finally:
             stop_tool_trace(trace_token)
             _log_persistent_agent_usage(
-                usage, messages, tool_trace, request.request_id, termination_reason
+                usage, messages, tool_trace, request.request_id, termination_reason,
+                phase_label="request-wrapper",
             )
         request_status = await store.get_request_status(
             claim.conversation_id,
