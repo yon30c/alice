@@ -202,14 +202,16 @@ class GatewayClient:
                     content = item["content"]
                     request_id = item["request_id"]
                     request_status = item["request_status"]
+                    request_has_work = item.get("request_has_work", False)
                     if (not isinstance(sequence, int) or sequence <= after_sequence
                             or role not in ("user", "assistant") or not isinstance(content, str)
                             or not isinstance(request_id, str)
                             or request_status not in ("processing", "waiting", "failed", "completed")
                             or not isinstance(item.get("request_lease_active"), bool)
-                            or not isinstance(item.get("request_has_work"), bool)):
+                            or not isinstance(request_has_work, bool)):
                         raise ValueError
                     uuid.UUID(request_id)
+                    item["request_has_work"] = request_has_work
                     messages.append(item)
                 if not isinstance(has_more, bool) or not isinstance(next_sequence, int):
                     raise ValueError
