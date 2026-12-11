@@ -247,7 +247,8 @@ def _load_alice_persona() -> str:
     except OSError as error:
         raise RuntimeError(
             f"Alice's identity Modelfile is unavailable: {modelfile}"
-        ) from error    marker = 'SYSTEM """'
+        ) from error
+    marker = 'SYSTEM """'
     _, separator, remainder = content.partition(marker)
     persona, terminator, _ = remainder.partition('"""')
     if not separator or not terminator or not persona.strip():
@@ -504,7 +505,8 @@ async def list_memories(limit: int = 100) -> dict[str, Any]:
         result = await _require_memory().get_all(
             filters={"user_id": "alice"}, top_k=limit
         )
-        return {"status": "success", **result}    except Exception as error:
+        return {"status": "success", **result}
+    except Exception as error:
         return _memory_error("list", error)
 
 
@@ -753,7 +755,8 @@ class ChatCompletionRequest(BaseModel):
             "conversation_action",
             "request_id",
         }
-        provided = persistent_fields.intersection(self.model_fields_set)        values = (self.conversation_id, self.conversation_action, self.request_id)
+        provided = persistent_fields.intersection(self.model_fields_set)
+        values = (self.conversation_id, self.conversation_action, self.request_id)
         if provided and (
             len(provided) != len(persistent_fields)
             or any(value is None for value in values)
@@ -1002,7 +1005,8 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             conversation_id,
             policy=SummaryPolicy(trigger_tokens=256, recent_tokens=128),
         )
-        raise HTTPException(            status_code=503,
+        raise HTTPException(
+            status_code=503,
             detail="Alice is compacting older conversation history; retry this turn shortly.",
         )
 
@@ -1251,7 +1255,8 @@ def _log_persistent_agent_usage(
     messages: list[object],
     tool_trace: list[dict[str, Any]],
     request_id: UUID | None,
-    termination_reason: str = "completed",) -> None:
+    termination_reason: str = "completed",
+) -> None:
     model_rounds = []
     for message in messages:
         if not isinstance(message, ModelResponse):
@@ -1500,7 +1505,8 @@ async def _run_work_manager(
     create_work: bool = True,
 ) -> str:
     """Drive independent generations, creating a work row only for new work."""
-    store = _require_conversation_store()    objective = request.messages[0].content.strip()
+    store = _require_conversation_store()
+    objective = request.messages[0].content.strip()
     if create_work:
         await store.create_work(claim, objective=objective)
     if initial is None:
@@ -1524,7 +1530,8 @@ async def _run_work_manager(
                 previous_work["work_state"]
                 if previous_work is not None
                 and isinstance(previous_work["work_state"], dict)
-                else {}            )
+                else {}
+            )
             previous_progress = previous_state.get("progress", [])
             previous_results = previous_state.get("results", [])
             last_progress = (
@@ -1749,7 +1756,8 @@ async def _persistent_completion(
             raise HTTPException(
                 status_code=503,
                 detail="The local model is unavailable or the response could not be stored.",
-            ) from error        finally:
+            ) from error
+        finally:
             stop_tool_trace(trace_token)
             _log_persistent_agent_usage(
                 usage, messages, tool_trace, request.request_id, termination_reason
@@ -1998,7 +2006,8 @@ async def create_chat_completion(
                     {
                         **base_chunk,
                         "choices": [
-                            {                                "index": 0,
+                            {
+                                "index": 0,
                                 "delta": {},
                                 "finish_reason": "stop",
                             }
