@@ -1956,6 +1956,13 @@ async def _run_agent_generation(
             )
         if denied_actions:
             raise BackgroundWriteApprovalRequired(denied_actions)
+        unused_approval = (
+            current_approved_background_write()
+            if is_background_work() and not WORK_ALLOW_WRITE_TOOLS
+            else None
+        )
+        if unused_approval is not None:
+            raise BackgroundWriteApprovalRequired([unused_approval])
         if _last_model_finish_reason(messages) == "length":
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
@@ -1974,6 +1981,9 @@ async def _run_agent_generation(
         WorkGenerationIncomplete,
     ) as error:
         if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
+            unused_approval = current_approved_background_write()
+            if unused_approval is not None:
+                raise BackgroundWriteApprovalRequired([unused_approval]) from error
             denied_actions = take_denied_background_writes()
             executed_tool_names = {
                 str(event.get("name"))
@@ -2005,6 +2015,9 @@ async def _run_agent_generation(
         raise
     except UnexpectedModelBehavior as error:
         if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
+            unused_approval = current_approved_background_write()
+            if unused_approval is not None:
+                raise BackgroundWriteApprovalRequired([unused_approval]) from error
             denied_actions = take_denied_background_writes()
             executed_tool_names = {
                 str(event.get("name"))
