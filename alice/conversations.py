@@ -166,6 +166,7 @@ class ConversationStore:
         source: str,
         model: str,
         user_content: str,
+        resume_request_id: UUID | None = None,
         lease_seconds: int = 300,
     ) -> TurnClaim:
         """Persist a new user message or safely claim an existing retry.
@@ -298,23 +299,25 @@ class ConversationStore:
                         resumes_request_id=existing.get("resumes_request_id"),
                     )
 
-                waiting_cursor = await connection.execute(
-                    """
-                    SELECT request.request_id
-                    FROM alice_chat.conversation_requests AS request
-                    JOIN alice_chat.conversation_work AS work
-                      ON work.conversation_id = request.conversation_id
-                     AND work.request_id = request.request_id
-                    WHERE request.conversation_id = %s
-                      AND request.status = 'waiting'
-                    ORDER BY request.updated_at DESC
-                    LIMIT 1
-                    FOR UPDATE OF request
-                    """,
-                    (conversation_id,),
-                )
-                waiting_row = await waiting_cursor.fetchone()
-                resumes_request_id = waiting_row["request_id"] if waiting_row else None
+                if resume_request_id is not None:
+                    waiting_cursor = await connection.execute(
+                        """
+                        SELECT request.request_id
+                        FROM alice_chat.conversation_requests AS request
+                        JOIN alice_chat.conversation_work AS work
+                          ON work.conversation_id = request.conversation_id
+                         AND work.request_id = request.request_id
+                        WHERE request.conversation_id = %s
+                          AND request.request_id = %s
+                          AND request.status = 'waiting'
+                        FOR UPDATE OF request
+                        """,
+                        (conversation_id, resume_request_id),
+                    )
+                    if await waiting_cursor.fetchone() is None:
+                        raise ConversationStoreError(
+                            "The explicitly selected work is not waiting in this conversation."
+                        )
 
                 next_sequence = int(conversation["last_sequence"]) + 1
                 await connection.execute(
@@ -366,6 +369,7 @@ class ConversationStore:
         self,
         clarification_claim: TurnClaim,
         *,
+        clarification_text: str | None = None,
         lease_seconds: int = 300,
     ) -> TurnClaim:
         """Accept a new user clarification and reacquire the original work lease."""
@@ -448,6 +452,13 @@ class ConversationStore:
                 user_row = await clarification_user.fetchone()
                 if user_row is None:
                     raise ConversationStoreError("The clarification has no user message.")
+                accepted_clarification = (
+                    clarification_text.strip()
+                    if isinstance(clarification_text, str)
+                    else user_row["content"]
+                )
+                if not accepted_clarification:
+                    raise ConversationStoreError("The clarification message is empty.")
                 await connection.execute(
                     """
                     UPDATE alice_chat.conversation_work
@@ -462,7 +473,7 @@ class ConversationStore:
                     WHERE conversation_id = %s AND request_id = %s
                     """,
                     (
-                        user_row["content"],
+                        accepted_clarification,
                         clarification_claim.conversation_id,
                         clarification_claim.resumes_request_id,
                     ),
@@ -738,6 +749,36 @@ class ConversationStore:
             "work_state": row["work_state"],
             "updated_at": row["updated_at"].isoformat(),
         }
+
+    async def waiting_work_items(
+        self,
+        conversation_id: UUID,
+    ) -> list[dict[str, object]]:
+        """Return waiting work in one conversation for explicit clarification routing."""
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT request.request_id, work.objective, work.work_state, work.updated_at
+                FROM alice_chat.conversation_requests AS request
+                JOIN alice_chat.conversation_work AS work
+                  ON work.conversation_id = request.conversation_id
+                 AND work.request_id = request.request_id
+                WHERE request.conversation_id = %s
+                  AND request.status = 'waiting'
+                ORDER BY request.updated_at DESC
+                """,
+                (conversation_id,),
+            )
+            rows = await cursor.fetchall()
+        return [
+            {
+                "request_id": row["request_id"],
+                "objective": row["objective"],
+                "work_state": row["work_state"],
+                "updated_at": row["updated_at"].isoformat(),
+            }
+            for row in rows
+        ]
 
     async def save_work_checkpoint(
         self,
