@@ -1707,6 +1707,29 @@ class BackgroundWriteApprovalRequired(RuntimeError):
         super().__init__("A background phase proposed a side-effecting tool call.")
 
 
+def _background_write_proposals(messages: list[object]) -> list[dict[str, Any]]:
+    """Detect attempted write-tool calls even when PrepareTools hid their definitions."""
+    proposals: list[dict[str, Any]] = []
+    for message in messages:
+        for part in getattr(message, "parts", ()):
+            tool_name = getattr(part, "tool_name", None)
+            if tool_name not in _SIDE_EFFECT_TOOL_NAMES:
+                continue
+            arguments = getattr(part, "args", None)
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError:
+                    arguments = {"raw": arguments}
+            proposals.append(
+                {
+                    "tool": tool_name,
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                }
+            )
+    return proposals
+
+
 def _extract_validation_field_names(error: BaseException) -> tuple[tuple[str, ...], bool]:
     """Extract only schema field names and whether validation rejected extra fields."""
     pending: list[object] = [error]
@@ -1895,6 +1918,8 @@ async def _run_agent_generation(
         _last_generation_input_tokens.set(usage.input_tokens)
 
         denied_actions = take_denied_background_writes()
+        if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
+            denied_actions.extend(_background_write_proposals(messages))
         if denied_actions:
             raise BackgroundWriteApprovalRequired(denied_actions)
         if _last_model_finish_reason(messages) == "length":
