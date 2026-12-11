@@ -2295,6 +2295,10 @@ async def _run_phase_work_manager(
             needs_tools=current.needs_tools or phase_escalated,
             prompt_budget_tokens=phase_prompt_budget,
         )
+        included_dependency_ids = [
+            phase.id for phase in plan
+            if phase.id in current.depends_on and phase.status == "done" and phase.summary
+        ]
         await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
         try:
             phase_output = await _run_agent_generation(
@@ -2335,10 +2339,14 @@ async def _run_phase_work_manager(
                 else:
                     category = "JSON inválido"
             failure_categories[str(current.id)] = category
+            error_input_tokens = getattr(error, "input_tokens_by_request", [])
+            if not isinstance(error_input_tokens, list):
+                error_input_tokens = []
             logger.warning(
                 "Alice Work Manager phase attempt failed: phase_label=%s agent=%s attempt=%d "
                 "category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s requests=%s "
-                "input_tokens_by_request=%s validation_errors=%s",
+                "input_tokens=%d input_tokens_by_request=%s dependencies_included=%s "
+                "validation_errors=%s",
                 f"phase:{current.id}",
                 agent_used,
                 attempt_number,
@@ -2349,10 +2357,9 @@ async def _run_phase_work_manager(
                 getattr(error, "output_tokens", None)
                 if getattr(error, "output_tokens", None) is not None else "unavailable",
                 getattr(error, "usage_requests", "unavailable"),
-                json.dumps(
-                    getattr(error, "input_tokens_by_request", []),
-                    separators=(",", ":"),
-                ),
+                sum(token_count for token_count in error_input_tokens if type(token_count) is int),
+                json.dumps(error_input_tokens, separators=(",", ":")),
+                json.dumps(included_dependency_ids, separators=(",", ":")),
                 json.dumps(
                     getattr(error, "validation_errors", []),
                     ensure_ascii=False,
@@ -2392,10 +2399,6 @@ async def _run_phase_work_manager(
                 return failure_message
             continue
 
-        included_dependency_ids = [
-            phase.id for phase in plan
-            if phase.id in current.depends_on and phase.status == "done" and phase.summary
-        ]
         phase_input_tokens = sum(phase_output._generation_input_tokens_by_request)
         logger.info(
             "Alice Work Manager phase generation: phase_label=%s agent=%s requests=%d "
