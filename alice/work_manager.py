@@ -22,6 +22,7 @@ class WorkPhase(BaseModel):
     title: str = Field(min_length=1, max_length=60)
     instruction: str = Field(min_length=1, max_length=300)
     done_when: str = Field(min_length=1, max_length=150)
+    needs_tools: bool = False
     status: Literal["pending", "in_progress", "done"] = "pending"
     summary: str | None = Field(default=None, max_length=200)
 
@@ -52,6 +53,7 @@ class PlanPhaseOutput(BaseModel):
     title: str
     instruction: str
     done_when: str
+    needs_tools: bool = False
 
 
 class PlanOutput(BaseModel):
