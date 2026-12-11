@@ -1768,8 +1768,8 @@ def _work_generation_prompt(
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nReturn a PlanOutput object with a phases array containing 2 to "
             + str(WORK_MAX_PHASES)
-            + " small, ordered phases. Each phase must contain only the required title, instruction, "
-            "and done_when fields; do not include id, status, or summary because Alice assigns those. "
+            + " small, ordered phases. Each phase must contain the required title, instruction, "
+            "done_when, and needs_tools fields; do not include id, status, or summary because Alice assigns those. "
             "Set needs_tools=true only when the phase must read or write external data such as Alice's "
             "memory, conversation history, Nextcloud, or reminders. Set needs_tools=false when drafting "
             "text alone is sufficient. Keep title to at most 60 characters, instruction to at most 300 "
@@ -1865,7 +1865,7 @@ def _work_generation_prompt(
     effective_prompt_budget = (
         prompt_budget_tokens
         if prompt_budget_tokens is not None
-        else effective_prompt_budget
+        else AGENT_PROMPT_BUDGET_TOKENS
     )
     # Drop the oldest clarification first, then shorten only this phase's own prior result.
     clarifications = clarifications[-3:]
@@ -1945,7 +1945,7 @@ def _work_finalization_prompt(
     effective_prompt_budget = (
         prompt_budget_tokens
         if prompt_budget_tokens is not None
-        else effective_prompt_budget
+        else AGENT_PROMPT_BUDGET_TOKENS
     )
     prompt = render()
     while estimate_tokens(prompt) > effective_prompt_budget:
