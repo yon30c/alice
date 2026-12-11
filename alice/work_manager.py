@@ -72,6 +72,9 @@ class PhaseOutput(BaseModel):
     phase_done: bool
     question: str | None
 
+    _generation_finish_reason: str | None = PrivateAttr(default=None)
+    _generation_output_tokens: int | None = PrivateAttr(default=None)
+
     @model_validator(mode="before")
     @classmethod
     def sanitize_phase_content(cls, value: Any) -> Any:
