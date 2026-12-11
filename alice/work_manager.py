@@ -44,6 +44,58 @@ class LegacyWorkPhase(WorkPhase):
     done_when: str = Field(min_length=1, max_length=300)
 
 
+class PlanPhaseOutput(BaseModel):
+    """Minimal model-authored phase fields; Alice owns IDs and runtime status."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str
+    instruction: str
+    done_when: str
+
+
+class PlanOutput(BaseModel):
+    """Dedicated planning contract with no general work-decision fields."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    phases: list[PlanPhaseOutput]
+
+
+class PhaseOutput(BaseModel):
+    """Dedicated phase-generation contract with mandatory content fields."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    result: str
+    phase_summary: str
+    phase_done: bool
+    question: str | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def sanitize_phase_content(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        sanitized = dict(value)
+        result = sanitized.get("result")
+        if isinstance(result, str):
+            max_chars = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "3000"))
+            sanitized["result"] = result[:max_chars]
+        summary = sanitized.get("phase_summary")
+        if isinstance(summary, str):
+            sanitized["phase_summary"] = summary.splitlines()[0][:200] if summary.splitlines() else ""
+        return sanitized
+
+
+class FinalOutput(BaseModel):
+    """Dedicated final-consolidation contract."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    final_answer: str
+
+
 class WorkGenerationResult(BaseModel):
     """One incremental, validated decision returned by the existing Alice agent."""
 
