@@ -49,6 +49,7 @@ from pydantic_ai.exceptions import (
 )
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
+from pydantic_ai.capabilities import PrepareTools
 
 from alice.conversations import (
     ConversationAlreadyExists,
@@ -402,10 +403,33 @@ def _build_memory_config() -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class ConversationToolContext:
-    """Per-request scope for private transcript retrieval tools."""
+    """Per-request scope for private transcript retrieval tools and permissions."""
 
     conversation_id: UUID | None
     current_sequence: int | None = None
+    background_work: bool = False
+
+
+_SIDE_EFFECT_TOOL_NAMES = frozenset(
+    {
+        "configure_reminder", "disable_reminder",
+        "remember_memory", "update_memory", "forget_memory", "clear_memory",
+        "create_calendar_event", "update_calendar_event",
+        "cancel_calendar_event", "delete_calendar_event",
+        "create_nextcloud_task", "update_nextcloud_task",
+        "cancel_nextcloud_task", "complete_nextcloud_task", "delete_nextcloud_task",
+    }
+)
+
+
+async def _prepare_agent_tools(
+    ctx: RunContext[ConversationToolContext],
+    tool_defs: list[Any],
+) -> list[Any]:
+    """Hide side-effecting tools from unattended generations in PydanticAI itself."""
+    if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
+        return [tool for tool in tool_defs if tool.name not in _SIDE_EFFECT_TOOL_NAMES]
+    return tool_defs
 
 
 _model = OllamaModel(
@@ -445,6 +469,7 @@ ALICE_PERSONA = _load_alice_persona()
 _agent = Agent(
     _model,
     deps_type=ConversationToolContext,
+    capabilities=[PrepareTools(_prepare_agent_tools)],
     instructions=(
         ALICE_PERSONA
         + "\n\n"
@@ -1836,7 +1861,9 @@ async def _run_agent_generation(
             }
             if not light_generation:
                 run_kwargs["deps"] = ConversationToolContext(
-                    claim.conversation_id, claim.user_sequence
+                    claim.conversation_id,
+                    claim.user_sequence,
+                    background_work=is_background_work(),
                 )
 
             async def generate() -> Any:
@@ -2120,7 +2147,14 @@ def _work_generation_prompt(
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
             + (
-                "Use Alice's available tools when external data must be read or written. "
+                (
+                    "Use Alice's read-only tools for external reads. If this phase requires "
+                    "creating, updating, deleting, scheduling, sending, or modifying external "
+                    "data, do not attempt that action; return a concise question describing "
+                    "the proposed action so the user can confirm it in the conversation. "
+                    if not WORK_ALLOW_WRITE_TOOLS
+                    else "Use Alice's available tools for the explicitly requested external operations. "
+                )
                 if needs_tools
                 else "You are running without tools. If external data must be read or written, "
                      "return question='NEEDS_TOOLS: briefly state the required external operation' "
