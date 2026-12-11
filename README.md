@@ -64,9 +64,9 @@ Configuration (defaults shown):
 | `ALICE_WORK_MANAGER_ROUTING_MODE` | `auto` | `auto` lets Alice choose; `work` forces new persistent requests through Work Manager. |
 | `ALICE_WORK_MAX_PHASES` | `4` | Maximum number of phases in a new plan (2–12). |
 | `ALICE_WORK_PHASE_MAX_ATTEMPTS` | `2` | Maximum unfinished generations allowed per phase (1–5). |
-| `ALICE_WORK_PHASE_RESULT_MAX_CHARS` | `4000` | Maximum stored result characters per phase (1–12000). |
+| `ALICE_WORK_PHASE_RESULT_MAX_CHARS` | `3000` | Maximum stored result characters per phase (1–12000 and no greater than three times `ALICE_WORK_PHASE_MAX_TOKENS`). |
 | `ALICE_WORK_PLAN_MAX_TOKENS` | `1536` | Output-token limit for planning (256–`ALICE_AGENT_MAX_TOKENS`). |
-| `ALICE_WORK_PHASE_MAX_TOKENS` | `1024` | Output-token limit for each phase and final consolidation; must be greater than 768 and no greater than `ALICE_AGENT_MAX_TOKENS`. |
+| `ALICE_WORK_PHASE_MAX_TOKENS` | `1536` | Output-token limit for each phase and final consolidation; must be greater than 768 and no greater than `ALICE_AGENT_MAX_TOKENS`. |
 | `ALICE_LOG_LEVEL` | `INFO` | Python logging level applied to Alice Core (for example `DEBUG`, `INFO`, `WARNING`). |
 
 Planning generations use a configurable output limit, separate from phase/finalization generations. Normal chat generation limits are unchanged. New plans contain at most four compact phases; previously persisted phase plans remain readable with their original field limits. These values are validated during Alice Core startup; phase plans, attempt counters, summaries and results require no SQL migration.
