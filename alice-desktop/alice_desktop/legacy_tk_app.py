@@ -849,6 +849,7 @@ class AliceDesktop:
                     else:
                         self.append_message("ALICE", answer)
                     if request_status == "processing":
+                        self.pending_turn = None
                         self.active_background_work[turn.request_id] = turn
                         self.progress_poll_interval_ms = 3000
                         self.root.after(3000, self.start_progress_refresh)
