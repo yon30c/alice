@@ -3365,7 +3365,7 @@ async def _persistent_completion(
                             resumed_claim.request_id,
                             resume_phase_label,
                             resume_agent,
-                            _last_generation_queue_wait.get(),
+                            0.0,
                         )
                         resume_worker = False
                         content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
