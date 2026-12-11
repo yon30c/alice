@@ -245,14 +245,20 @@ class ConversationStore:
                 )
                 active = await connection.execute(
                     """
-                    SELECT request_id
-                    FROM alice_chat.conversation_requests
-                    WHERE conversation_id = %s
-                      AND request_id <> %s
-                      AND status = 'processing'
-                      AND lease_expires_at > now()
+                    SELECT active_request.request_id
+                    FROM alice_chat.conversation_requests AS active_request
+                    WHERE active_request.conversation_id = %s
+                      AND active_request.request_id <> %s
+                      AND active_request.status = 'processing'
+                      AND active_request.lease_expires_at > now()
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM alice_chat.conversation_work AS active_work
+                          WHERE active_work.conversation_id = active_request.conversation_id
+                            AND active_work.request_id = active_request.request_id
+                      )
                     LIMIT 1
-                    FOR UPDATE
+                    FOR UPDATE OF active_request
                     """,
                     (conversation_id, request_id),
                 )
