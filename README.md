@@ -65,7 +65,7 @@ Configuration (defaults shown):
 | `ALICE_WORK_MAX_PHASES` | `6` | Maximum number of phases in a new plan (2–12). |
 | `ALICE_WORK_PHASE_MAX_ATTEMPTS` | `2` | Maximum unfinished generations allowed per phase (1–5). |
 | `ALICE_WORK_PHASE_RESULT_MAX_CHARS` | `4000` | Maximum stored result characters per phase (1–12000). |
-| `ALICE_WORK_PHASE_MAX_TOKENS` | `1024` | Output-token limit for each phase and final consolidation. |
+| `ALICE_WORK_PHASE_MAX_TOKENS` | `1024` | Output-token limit for each phase and final consolidation; must be greater than 768 and no greater than `ALICE_AGENT_MAX_TOKENS`. |
 
 Planning generations use a separate fixed output limit of 768 tokens. Normal chat generation limits are unchanged. These values are validated during Alice Core startup; phase plans, attempt counters, summaries and results require no SQL migration.
 
