@@ -1457,6 +1457,7 @@ def _log_persistent_agent_usage(
     termination_reason: str = "completed",
     phase_label: str = "normal",
     agent_used: str = "full",
+    queue_wait_seconds: float = 0.0,
 ) -> None:
     model_rounds = []
     for message in messages:
@@ -1475,7 +1476,7 @@ def _log_persistent_agent_usage(
     logger.info(
         "Alice work generation usage: request_id=%s phase=%s agent=%s prompt_tokens=%d "
         "output_tokens=%d requests=%d tool_calls=%d max_request_prompt_tokens=%d "
-        "termination_reason=%s model_rounds=%s tool_events=%d",
+        "termination_reason=%s model_rounds=%s tool_events=%d queue_wait_seconds=%.3f",
         str(request_id) if request_id is not None else "-",
         phase_label,
         agent_used,
@@ -1487,6 +1488,7 @@ def _log_persistent_agent_usage(
         termination_reason,
         json.dumps(model_rounds, ensure_ascii=False, separators=(",", ":")),
         len(tool_trace),
+        queue_wait_seconds,
     )
 
 
@@ -1575,6 +1577,14 @@ class WorkGenerationIncomplete(RuntimeError):
     """A generation ended without a complete, valid structured result."""
 
 
+class BackgroundWriteApprovalRequired(RuntimeError):
+    """A work phase proposed a side effect that requires the user's confirmation."""
+
+    def __init__(self, actions: list[dict[str, Any]]) -> None:
+        self.actions = actions
+        super().__init__("A background phase proposed a side-effecting tool call.")
+
+
 def _extract_validation_field_names(error: BaseException) -> tuple[tuple[str, ...], bool]:
     """Extract only schema field names and whether validation rejected extra fields."""
     pending: list[object] = [error]
@@ -1621,8 +1631,7 @@ async def _route_persistent_turn(
     """Make a bounded routing decision without exposing the agent's tools."""
     client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
     try:
-        async with _agent_generation_semaphore:
-            response = await asyncio.wait_for(
+        response = await asyncio.wait_for(
                 client.chat(
                     model=AGENT_MODEL,
                     messages=[
@@ -1717,6 +1726,10 @@ async def _run_agent_generation(
         else output_type
     )
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
+    queue_wait_seconds = _inference_queue_wait.get()
+    generation_timeout = (
+        WORK_GENERATION_TIMEOUT_SECONDS if is_background_work() else CHAT_TIMEOUT_SECONDS
+    )
     try:
         with capture_run_messages() as captured_messages:
             messages = captured_messages
@@ -1733,11 +1746,30 @@ async def _run_agent_generation(
                 run_kwargs["deps"] = ConversationToolContext(
                     claim.conversation_id, claim.user_sequence
                 )
-            async with _agent_generation_semaphore:
-                result = await asyncio.wait_for(
+
+            async def generate() -> Any:
+                return await asyncio.wait_for(
                     selected_agent.run(prompt, **run_kwargs),
-                    timeout=CHAT_TIMEOUT_SECONDS,
+                    timeout=generation_timeout,
                 )
+
+            if _inference_priority.get() == "INTERACTIVE":
+                result = await generate()
+            else:
+                priority: Literal["INTERACTIVE", "BACKGROUND"] = (
+                    "BACKGROUND" if is_background_work() else "INTERACTIVE"
+                )
+                async with _inference_gate.acquire(
+                    priority,
+                    request_id=request_id,
+                    phase_label=phase_label,
+                ) as waited:
+                    queue_wait_seconds = waited
+                    result = await generate()
+
+        denied_actions = take_denied_background_writes()
+        if denied_actions:
+            raise BackgroundWriteApprovalRequired(denied_actions)
         if _last_model_finish_reason(messages) == "length":
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
@@ -1795,8 +1827,18 @@ async def _run_agent_generation(
         stop_tool_trace(trace_token)
         _log_persistent_agent_usage(
             usage, messages, tool_trace, request_id, termination_reason, phase_label,
-            agent_used,
+            agent_used, queue_wait_seconds,
         )
+        if is_background_work():
+            logger.info(
+                "Alice Work Manager generation: request_id=%s state=processing "
+                "phase_label=%s agent=%s input_tokens=%d queue_wait_seconds=%.3f",
+                str(request_id) if request_id else "-",
+                phase_label,
+                agent_used,
+                usage.input_tokens,
+                queue_wait_seconds,
+            )
 
 
 def _work_phase_plan(work_state: dict[str, object]) -> list[WorkPhase | LegacyWorkPhase]:
