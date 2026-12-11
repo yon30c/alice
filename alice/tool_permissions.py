@@ -1,0 +1,66 @@
+"""Runtime permission context for tools invoked by unattended work."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+from typing import Any, Iterator
+
+
+_background_work: ContextVar[bool] = ContextVar("alice_background_work", default=False)
+_denied_actions: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "alice_background_denied_actions", default=None
+)
+
+
+@contextmanager
+def background_work_scope() -> Iterator[None]:
+    """Mark tool calls in this worker task as unattended and collect blocked writes."""
+    background_token: Token[bool] = _background_work.set(True)
+    actions: list[dict[str, Any]] = []
+    actions_token: Token[list[dict[str, Any]] | None] = _denied_actions.set(actions)
+    try:
+        yield
+    finally:
+        _denied_actions.reset(actions_token)
+        _background_work.reset(background_token)
+
+
+def is_background_work() -> bool:
+    return _background_work.get()
+
+
+def deny_background_write(
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    allow_write_tools: bool = False,
+) -> dict[str, Any] | None:
+    """Record and reject a side-effecting tool call made by unattended work."""
+    if not is_background_work() or allow_write_tools:
+        return None
+    actions = _denied_actions.get()
+    if actions is not None:
+        actions.append(
+            {
+                "tool": tool_name,
+                "arguments": arguments or {},
+            }
+        )
+    return {
+        "status": "confirmation_required",
+        "message": (
+            "This side-effecting action was not executed because unattended work "
+            "is restricted to read-only tools. Ask the user to confirm it in chat."
+        ),
+    }
+
+
+def take_denied_background_writes() -> list[dict[str, Any]]:
+    """Consume blocked action proposals after one model generation."""
+    actions = _denied_actions.get()
+    if actions is None or not actions:
+        return []
+    result = list(actions)
+    actions.clear()
+    return result
