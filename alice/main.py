@@ -1667,12 +1667,40 @@ def _work_phase_plan(work_state: dict[str, object]) -> list[WorkPhase | LegacyWo
     return [phase_model.model_validate(item) for item in raw_plan]
 
 
+def _work_agent_prompt_budget(*, max_tokens: int, needs_tools: bool) -> int:
+    """Budget user/work text after reserving context for the selected agent itself."""
+    fixed_cost = (
+        WORK_FULL_AGENT_FIXED_PROMPT_TOKENS
+        if needs_tools
+        else WORK_LIGHT_AGENT_FIXED_PROMPT_TOKENS
+    )
+    budget = (
+        AGENT_CONTEXT_TOKENS
+        - max_tokens
+        - AGENT_CONTEXT_SAFETY_TOKENS
+        - fixed_cost
+    )
+    if budget < 256:
+        agent_name = "full" if needs_tools else "light"
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"The {agent_name} Work Manager agent leaves only {budget} tokens "
+                "for task content after reserving its system prompt, tools, output, "
+                "and context safety margin."
+            ),
+        )
+    return budget
+
+
 def _work_generation_prompt(
     objective: str,
     work_state: dict[str, object],
     *,
     previous_failure_category: str | None = None,
     planning_failure_category: str | None = None,
+    needs_tools: bool = False,
+    prompt_budget_tokens: int | None = None,
 ) -> str:
     """Build a bounded planning, legacy, or single-phase prompt."""
     if work_state.get("phase_plan_version") not in {1, 2}:
@@ -1733,12 +1761,14 @@ def _work_generation_prompt(
             + str(WORK_MAX_PHASES)
             + " small, ordered phases. Each phase must contain only the required title, instruction, "
             "and done_when fields; do not include id, status, or summary because Alice assigns those. "
-            "Keep title to at most 60 characters, instruction to at most 300 characters, and "
-            "done_when to at most 150 characters. Each field must be a single line, concise and "
-            "concrete. Each done_when must be satisfiable by writing text alone. Do not ask to execute, "
-            "test, or verify anything in the real system; ask for the content to be written and complete. "
-            "Use brief text: a short title and a one-sentence instruction. Do not include explanations "
-            "outside the plan and do not perform any phase in this generation."
+            "Set needs_tools=true only when the phase must read or write external data such as Alice's "
+            "memory, conversation history, Nextcloud, or reminders. Set needs_tools=false when drafting "
+            "text alone is sufficient. Keep title to at most 60 characters, instruction to at most 300 "
+            "characters, and done_when to at most 150 characters. Each field must be a single line, "
+            "concise and concrete. Each done_when must be satisfiable by writing text alone. Do not ask "
+            "to execute, test, or verify anything in the real system; ask for the content to be written "
+            "and complete. Use brief text: a short title and a one-sentence instruction. Do not include "
+            "explanations outside the plan and do not perform any phase in this generation."
         )
         if planning_failure_category in {
             "campo vacío", "demasiadas fases", "JSON inválido", "timeout"
@@ -1793,7 +1823,14 @@ def _work_generation_prompt(
             + "\n\nUSER CLARIFICATIONS (latest 3):\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
-            "Return the complete text drafted for this phase in the required result field; "
+            + (
+                needs_tools
+                ? "Use Alice's available tools when external data must be read or written. "
+                : "You are running without tools. If external data must be read or written, "
+                  "return question='NEEDS_TOOLS: briefly state the required external operation' "
+                  "so Alice can escalate this phase to the full agent. "
+            )
+            + "Return the complete text drafted for this phase in the required result field; "
             "result must contain the full produced content, not merely a progress note or summary. "
             "The result is capped at "
             + str(WORK_PHASE_RESULT_MAX_CHARS)
@@ -1815,19 +1852,25 @@ def _work_generation_prompt(
                 + ". Corrige este problema en la nueva salida."
             )
 
+    # The caller supplies a budget that already reserves the selected agent's fixed context.
+    effective_prompt_budget = (
+        prompt_budget_tokens
+        if prompt_budget_tokens is not None
+        else effective_prompt_budget
+    )
     # Drop the oldest clarification first, then shorten only this phase's own prior result.
     clarifications = clarifications[-3:]
     rendered_clarifications = json.dumps(
         clarifications, ensure_ascii=False, separators=(",", ":")
     )
-    while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS and len(clarifications) > 1:
+    while estimate_tokens(prompt) > effective_prompt_budget and len(clarifications) > 1:
         clarifications = clarifications[1:]
         next_clarifications = json.dumps(
             clarifications, ensure_ascii=False, separators=(",", ":")
         )
         prompt = prompt.replace(rendered_clarifications, next_clarifications, 1)
         rendered_clarifications = next_clarifications
-    if current_result_section and estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+    if current_result_section and estimate_tokens(prompt) > effective_prompt_budget:
         for result_limit in (2000, 1000, 500, 200):
             shortened_section = (
                 "\n\nPREVIOUS RESULT FROM THIS SAME PHASE:\n"
@@ -1835,9 +1878,9 @@ def _work_generation_prompt(
             )
             prompt = prompt.replace(current_result_section, shortened_section, 1)
             current_result_section = shortened_section
-            if estimate_tokens(prompt) <= AGENT_PROMPT_BUDGET_TOKENS:
+            if estimate_tokens(prompt) <= effective_prompt_budget:
                 break
-    if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+    if estimate_tokens(prompt) > effective_prompt_budget:
         raise HTTPException(
             status_code=413,
             detail="The confirmed work state is too large to fit the next generation's context.",
@@ -1848,6 +1891,8 @@ def _work_generation_prompt(
 def _work_finalization_prompt(
     objective: str,
     work_state: dict[str, object],
+    *,
+    prompt_budget_tokens: int | None = None,
 ) -> str:
     """Consolidate phase summaries and bounded stored results after all phases finish."""
     plan = _work_phase_plan(work_state)
@@ -1888,8 +1933,13 @@ def _work_finalization_prompt(
             "synthesizes the confirmed summaries and stored results. Do not restart the work."
         )
 
+    effective_prompt_budget = (
+        prompt_budget_tokens
+        if prompt_budget_tokens is not None
+        else effective_prompt_budget
+    )
     prompt = render()
-    while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+    while estimate_tokens(prompt) > effective_prompt_budget:
         largest = max(
             (item for item in result_items if len(item["result"]) > 160),
             key=lambda item: len(item["result"]),
@@ -1899,10 +1949,10 @@ def _work_finalization_prompt(
             break
         largest["result"] = largest["result"][: max(160, len(largest["result"]) // 2)]
         prompt = render()
-    while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS and len(clarifications) > 1:
+    while estimate_tokens(prompt) > effective_prompt_budget and len(clarifications) > 1:
         clarifications = clarifications[1:]
         prompt = render()
-    if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+    if estimate_tokens(prompt) > effective_prompt_budget:
         raise HTTPException(
             status_code=413,
             detail="The completed work summaries do not fit the final generation context.",
