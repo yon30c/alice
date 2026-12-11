@@ -1545,7 +1545,9 @@ class AliceDesktop(QMainWindow):
                     lambda delta: self.events.put(("chat_delta", turn, delta)),
                     self.chat_cancel,
                 )
-                self.events.put(("success", turn, result))
+                self.events.put((
+                    "success", turn, (*result, self.client.last_work_request_id)
+                ))
             except GatewayCancelled as error:
                 self.events.put(("cancelled", turn, str(error)))
             except GatewayError as error:
