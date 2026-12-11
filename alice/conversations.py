@@ -1146,7 +1146,9 @@ class ConversationStore:
                       OR request.lease_expires_at > now()
                   )
                   AND work.updated_at > now() - interval '7 days'
-                ORDER BY work.updated_at DESC
+                ORDER BY
+                    CASE WHEN request.status IN ('processing', 'waiting') THEN 0 ELSE 1 END,
+                    work.updated_at DESC
                 LIMIT %s
                 """,
                 (conversation_id, limit),
