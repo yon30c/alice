@@ -733,18 +733,54 @@ Cada generación de fase registra la etiqueta, agente, número de solicitudes, t
 
 ## 47. Separación entre conversación y ejecución en segundo plano
 
-El objetivo operativo del Work Manager es que Alice pueda aceptar una tarea extensa, confirmar que se hará cargo y continuar conversando con el usuario mientras la tarea avanza. La duración del trabajo no debe mantener abierta la petición HTTP, el update de Telegram ni el turno conversacional.
+El objetivo operativo del Work Manager es que Alice acepte una tarea extensa, confirme que se hará cargo y continúe conversando con el usuario mientras un worker independiente la ejecuta. La duración del trabajo no mantiene abierta la petición HTTP ni bloquea la conversación.
 
-La primera implementación de esta separación adopta estas reglas:
+El contrato implementado es:
 
-- Una solicitud que el enrutador clasifica como trabajo crea primero su fila persistida en `conversation_work`; solo después de confirmar esa persistencia Alice devuelve el acuse de aceptación.
-- El ciclo existente de planificación, fases, herramientas, checkpoints y finalización se ejecuta en una tarea asíncrona independiente del ciclo de vida de la petición que la originó.
-- Las tareas activas mantienen una referencia fuerte dentro de Alice Core y se cancelan ordenadamente durante el cierre del proceso. La cancelación no marca el trabajo como fallido: deja su solicitud y lease persistidos para que una etapa posterior implemente recuperación autónoma.
-- Una solicitud con estado `processing` y una fila correspondiente en `conversation_work` no bloquea nuevos turnos conversacionales de la misma conversación. Las solicitudes normales que siguen en primer plano conservan la exclusión mutua existente.
-- Las generaciones del agente se serializan mediante un único semáforo local. Esto evita que una conversación y un trabajo lancen inferencias MiMo simultáneas y compitan por la VRAM limitada; las fases pueden ceder el turno de inferencia entre generaciones.
-- La respuesta inicial indica que Alice aceptó el trabajo. El resultado definitivo continúa guardándose en el historial canónico cuando el Work Manager finaliza.
+- Alice crea y persiste primero la fila de `conversation_work`; solo después devuelve el acuse de aceptación con `request_status=processing`.
+- `_start_background_work` conserva una tarea asíncrona independiente y `_execute_background_work` ejecuta el ciclo de planificación, fases, checkpoints y finalización.
+- El heartbeat del lease es una tarea independiente de la inferencia. Sigue renovando el lease mientras el worker espera el coordinador o ejecuta una generación.
+- Una solicitud `processing` que tiene fila en `conversation_work` no bloquea nuevos turnos de la misma conversación. Los turnos normales en primer plano conservan su exclusión mutua.
+- El historial expone `request_has_work` para distinguir una tarea de fondo de un turno normal que todavía está procesándose.
+- Al completar, Alice ensambla el cuerpo completo de las fases, lo conserva en `work_state.assembled_body` y lo guarda íntegro como mensaje `assistant_final` mediante `complete_turn`. La misma transacción cambia el estado persistido a `completed`; el mensaje completo queda disponible para historial, resúmenes y contexto posterior.
 
-Este primer incremento desacopla el trabajo de la petición y permite continuar la conversación en el mismo hilo. Todavía no ofrece recuperación automática tras reiniciar Alice Core ni una entrega proactiva durable del resultado a todos los canales. Esas capacidades requieren el worker de recuperación y el mecanismo de entrega descritos en las siguientes etapas. Mientras tanto, un reinicio puede interrumpir una tarea en ejecución; el lease y los checkpoints conservan la información necesaria para una recuperación posterior.
+La recuperación autónoma después de reiniciar Alice Core y la entrega durable/notificaciones a Telegram siguen fuera de esta etapa. Un cierre del proceso puede interrumpir el worker; el lease y los checkpoints conservan información para la etapa de recuperación.
 
-La ejecución en segundo plano no amplía permisos. El worker reutiliza exactamente el agente, las herramientas y las políticas autorizadas para la solicitud original.
+## 48. Coordinación de inferencia con prioridad
 
+Ollama dispone de un único espacio de inferencia compartido por conversación y trabajos. `InferenceGate` reemplaza el semáforo FIFO:
+
+- `INTERACTIVE` tiene prioridad sobre `BACKGROUND`.
+- El enrutador y la generación de respuesta de un mismo turno interactivo comparten una única reserva. El worker no puede intercalarse entre ambas generaciones.
+- `BACKGROUND` adquiere el espacio por generación —planificación, fase o consolidación— y lo libera al terminar. Si hay una reserva interactiva pendiente, las fases esperan.
+- No existe preemption: una generación que ya empezó no se cancela para dar paso a una conversación. La espera interactiva queda limitada por `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS` (180 segundos por defecto). Si vence, Alice marca el turno como fallido con `error_code=inference_busy` y comunica que el turno no se ejecutó.
+- Una fase que ya ocupa inferencia queda acotada por `ALICE_WORK_GENERATION_TIMEOUT_SECONDS` (300 segundos por defecto) y por su límite de tokens de salida. El worker libera el espacio al finalizar esa generación, tras lo cual la conversación pendiente puede adquirirlo.
+- Cada adquisición registra prioridad, `request_id`, `phase_label` y tiempo de espera, sin contenido de usuario ni del modelo.
+
+`ALICE_CHAT_TIMEOUT_SECONDS` (120 por defecto) se aplica únicamente a generaciones interactivas. Planificación, fases y consolidación usan el timeout independiente de trabajo. `WORK_LEASE_SECONDS` es fijo (360 segundos), no se deriva del timeout de chat; el heartbeat del worker lo renueva cada 60 segundos aproximadamente. El arranque valida que la suma del timeout de chat y la espera interactiva deje margen dentro del lease usado por las solicitudes persistentes.
+
+## 49. Permisos del trabajo desatendido
+
+El agente completo contiene herramientas de lectura y herramientas con efectos. `needs_tools=true` solo selecciona la superficie del agente completo; no concede por sí mismo permisos de escritura.
+
+- Solo lectura: consulta de memoria, listado de memorias, búsqueda de historial, lectura de eventos y tareas de Nextcloud.
+- Con efectos: crear, actualizar, cancelar o borrar eventos/tareas de Nextcloud; completar tareas; escribir, actualizar o borrar memoria; configurar o desactivar recordatorios locales.
+- PydanticAI 2.77.0 permite preparar dinámicamente las herramientas por ejecución. Alice usa `PrepareTools` para ocultar las herramientas con efectos cuando el contexto indica que se trata de trabajo desatendido.
+- Se mantiene además un `ContextVar` de defensa en profundidad. Si una herramienta con efectos llega a invocarse desde el worker, no ejecuta la operación y registra la propuesta; el worker convierte esa situación en `waiting` con la acción propuesta para que el usuario la confirme en la conversación.
+- `ALICE_WORK_ALLOW_WRITE_TOOLS=false` es el valor predeterminado. Cambiarlo a `true` habilita explícitamente las herramientas con efectos durante trabajo desatendido; no se cambia automáticamente por una petición del modelo.
+
+## 50. Contexto de trabajos y límite global
+
+Cada turno conversacional puede recibir un bloque compacto `BACKGROUND WORK` con hasta tres trabajos recientes de esa conversación en estados `processing`, `waiting` o `completed`. Cada línea contiene un ID corto, el objetivo recortado a 80 caracteres y la fase actual como `fase N de M`. Si el bloque amenaza el presupuesto del prompt, Alice descarta primero las referencias más antiguas.
+
+`ALICE_WORK_MAX_ACTIVE` limita globalmente los trabajos en `processing` con lease vigente y los trabajos en `waiting`; el valor predeterminado es 2. La comprobación de capacidad al crear trabajo se serializa con un advisory lock transaccional de PostgreSQL, sin migración ni tabla nueva. Cuando se alcanza el límite, el router no inicia otro trabajo y Alice responde en modo conversacional explicando que debe terminar uno de los trabajos existentes.
+
+## 51. Gateway y Desktop
+
+- El Gateway acepta los cuatro estados canónicos `processing`, `waiting`, `failed` y `completed`. `processing` significa aceptación de trabajo, no error ni respuesta final.
+- PySide6 Desktop y el cliente Tk heredado liberan el compositor después del acuse `processing`, permiten nuevos mensajes y mantienen un sondeo independiente del turno de chat.
+- El sondeo consulta el historial canónico con cursor y backoff de 3 a 15 segundos. Los mensajes finales se muestran una sola vez; `waiting` presenta la pregunta de Alice y `failed` presenta el error.
+- Al restaurar una conversación, el campo `request_has_work` permite reanudar el seguimiento de tareas activas sin bloquear el compositor. Un turno normal que siga activo conserva su comportamiento anterior.
+- `Bender/` permanece sin cambios; el contrato nuevo añade campos y estados a la API existente sin alterar la forma de los mensajes normales.
+
+Esta etapa no implementa recuperación automática tras reinicio ni notificaciones/entrega por Telegram. No requiere migraciones SQL. La verificación de código indicada para esta entrega es únicamente `python -m py_compile alice/*.py alice-desktop/alice_desktop/*.py`; las pruebas funcionales siguen siendo responsabilidad de la ejecución local del usuario.
