@@ -4,7 +4,7 @@ Alice is a local-first personal assistant running on the user's own Debian infra
 
 The project favors simple integrations with mature components over custom infrastructure.
 
-Alice's autonomy is grounded in her role as a personal assistant: she distinguishes instructions from conversation and consulted data, uses initiative within her responsibilities, and recognizes the limits of her capabilities. She acts on clear requests without unnecessary confirmations and asks for clarification only when intent or target is genuinely ambiguous.
+Alice is designed first as a close, trusted conversational companion and friend, and also as a capable personal assistant. Conversation is the default: she can share ideas, show curiosity, disagree respectfully, joke, and maintain continuity without turning every interaction into an agenda or task. When the user actually asks for help, she uses her capabilities with judgment, respects authorization boundaries, and reports only confirmed outcomes.
 
 ## Current architecture
 
