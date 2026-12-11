@@ -45,6 +45,10 @@ class TurnLeaseLost(ConversationStoreError):
     """Raised when a worker no longer owns the request processing lease."""
 
 
+class WorkCapacityReached(ConversationStoreError):
+    """Raised when the global unattended-work limit has been reached."""
+
+
 @dataclass(frozen=True, slots=True)
 class TurnClaim:
     conversation_id: UUID
@@ -619,6 +623,7 @@ class ConversationStore:
         *,
         objective: str,
         constraints: list[str] | None = None,
+        max_active: int = 2,
     ) -> None:
         """Create the single durable work-state row for a claimed request."""
         if claim.lease_token is None or not objective.strip():
@@ -631,8 +636,27 @@ class ConversationStore:
             # New work rows opt into phase planning; older rows remain legacy-compatible.
             "phase_plan_version": 2,
         }
+        if max_active < 1:
+            raise ValueError("max_active must be positive.")
         async with self._pool.connection() as connection:
             async with connection.transaction():
+                # Serialize capacity checks globally without adding a schema object.
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext('alice_work_manager_active_limit'))"
+                )
+                active = await connection.execute(
+                    """
+                    SELECT count(*) AS active_count
+                    FROM alice_chat.conversation_requests AS request
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = request.conversation_id
+                     AND work.request_id = request.request_id
+                    WHERE request.status IN ('processing', 'waiting')
+                    """
+                )
+                active_row = await active.fetchone()
+                if int(active_row["active_count"]) >= max_active:
+                    raise WorkCapacityReached("Alice already has the maximum number of active background works.")
                 request = await connection.execute(
                     """
                     SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
@@ -1019,6 +1043,57 @@ class ConversationStore:
                         claim.lease_token,
                     ),
                 )
+
+    async def count_active_work(self) -> int:
+        """Count globally active or waiting work rows."""
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT count(*) AS active_count
+                FROM alice_chat.conversation_requests AS request
+                JOIN alice_chat.conversation_work AS work
+                  ON work.conversation_id = request.conversation_id
+                 AND work.request_id = request.request_id
+                WHERE request.status IN ('processing', 'waiting')
+                """
+            )
+            row = await cursor.fetchone()
+        return int(row["active_count"]) if row else 0
+
+    async def recent_conversation_work(
+        self, conversation_id: UUID, *, limit: int = 3
+    ) -> list[dict[str, object]]:
+        """Return recent work context for one conversation, including recent completions."""
+        if not 1 <= limit <= 3:
+            raise ValueError("Conversation work context limit must be between 1 and 3.")
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT work.request_id, work.objective, work.work_state,
+                       request.status, work.updated_at
+                FROM alice_chat.conversation_work AS work
+                JOIN alice_chat.conversation_requests AS request
+                  ON request.conversation_id = work.conversation_id
+                 AND request.request_id = work.request_id
+                WHERE work.conversation_id = %s
+                  AND request.status IN ('processing', 'waiting', 'completed')
+                  AND work.updated_at > now() - interval '7 days'
+                ORDER BY work.updated_at DESC
+                LIMIT %s
+                """,
+                (conversation_id, limit),
+            )
+            rows = await cursor.fetchall()
+        return [
+            {
+                "request_id": str(row["request_id"]),
+                "objective": row["objective"],
+                "work_state": row["work_state"],
+                "status": row["status"],
+                "updated_at": row["updated_at"].isoformat(),
+            }
+            for row in rows
+        ]
 
     async def list_active_work(self, *, limit: int = 10) -> list[dict[str, object]]:
         """List active and waiting work across Alice's shared conversations."""
