@@ -1708,15 +1708,16 @@ def _work_generation_prompt(
             + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
             + "\n\nUSER CLARIFICATIONS:\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
-            + "\n\nReturn decision='plan' with 2 to "
+            + "\n\nReturn a PlanOutput object with a phases array containing 2 to "
             + str(min(3, WORK_MAX_PHASES) if strict_plan else WORK_MAX_PHASES)
-            + " small, ordered phases. Use consecutive IDs from 1; every phase must be pending. "
-            "Keep every title to at most 60 characters, every instruction to at most 300 characters, "
-            "and every done_when condition to at most 150 characters. Each field must be a single "
-            "line, concise and concrete. Each done_when must be satisfiable by writing text alone. "
-            "Do not ask to execute, test, or verify anything in the real system; ask for the content "
-            "to be written and complete. Use brief text: a short title and a one-sentence instruction. "
-            "Do not include explanations outside the plan and do not perform any phase in this generation."
+            + " small, ordered phases. Each phase must contain only the required title, instruction, "
+            "and done_when fields; do not include id, status, or summary because Alice assigns those. "
+            "Keep title to at most 60 characters, instruction to at most 300 characters, and "
+            "done_when to at most 150 characters. Each field must be a single line, concise and "
+            "concrete. Each done_when must be satisfiable by writing text alone. Do not ask to execute, "
+            "test, or verify anything in the real system; ask for the content to be written and complete. "
+            "Use brief text: a short title and a one-sentence instruction. Do not include explanations "
+            "outside the plan and do not perform any phase in this generation."
             + (
                 " STRICT RETRY: use no more than 3 phases; each text field must be one short line."
                 if strict_plan else ""
