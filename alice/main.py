@@ -1960,10 +1960,27 @@ async def _run_phase_work_manager(
             )
             await store.fail_work(claim, error_code="work_phase_blocked", failure_message=failure_message)
             return failure_message
-        if decision.decision != "continue":
-            raise WorkGenerationIncomplete("A phase generation returned an incompatible decision.")
-        if not isinstance(decision.phase_done, bool):
-            raise WorkGenerationIncomplete("A planned phase decision omitted phase_done.")
+        if decision.decision != "continue" or not isinstance(decision.phase_done, bool):
+            attempts = state.get("phase_attempts", {})
+            attempts = dict(attempts) if isinstance(attempts, dict) else {}
+            attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
+            await store.save_work_checkpoint(
+                claim,
+                state_updates={"phase_attempts": attempts},
+            )
+            if attempts[str(current.id)] >= WORK_PHASE_MAX_ATTEMPTS:
+                failure_message = (
+                    f"No pude completar la fase {current.id} ({current.title}) tras "
+                    f"{WORK_PHASE_MAX_ATTEMPTS} intentos sin una decisión de fase válida."
+                )
+                await store.fail_work(
+                    claim,
+                    error_code="work_phase_attempts_exhausted",
+                    failure_message=failure_message,
+                )
+                return failure_message
+            decision = None
+            continue
 
         signatures = state.get("phase_signatures", {})
         signatures = dict(signatures) if isinstance(signatures, dict) else {}
