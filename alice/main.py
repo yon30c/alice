@@ -2468,7 +2468,21 @@ async def _run_phase_work_manager(
                     "phase_results": phase_results,
                 },
             )
-            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
+            if agent_used == "light" and attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
+                escalated_phases[str(current.id)] = True
+                await store.save_work_checkpoint(
+                    claim,
+                    state_updates={"phase_agent_escalated": escalated_phases},
+                )
+                logger.warning(
+                    "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
+                    "to_agent=full reason=empty_result",
+                    f"phase:{current.id}",
+                )
+                continue
+            if attempt_number >= (
+                WORK_PHASE_MAX_ATTEMPTS + 1 if phase_escalated else WORK_PHASE_MAX_ATTEMPTS
+            ):
                 failure_message = (
                     f"No pude completar la fase {current.id} ({current.title}) porque "
                     "el campo result llegó vacío tras varios intentos."
