@@ -464,6 +464,9 @@ class AliceDesktop(QMainWindow):
         self.streaming_row: MessageRow | None = None
         self.conversation_items: list[dict[str, object]] = []
         self.visible_progress_sequences: set[int] = set()
+        self.visible_message_sequences: set[int] = set()
+        self.active_background_work: dict[str, PendingTurn] = {}
+        self.progress_poll_interval_ms = 3000
         self.last_seen_sequence = 0
         self.progress_refresh_in_flight = False
         self._settings_dialog: QDialog | None = None
@@ -1207,6 +1210,11 @@ class AliceDesktop(QMainWindow):
             self.stop_audio()
         self.pending_turn = None
         self.waiting_work_turn = None
+        self.active_background_work.clear()
+        self.last_seen_sequence = 0
+        self.visible_message_sequences.clear()
+        self.visible_progress_sequences.clear()
+        self.progress_refresh_timer.stop()
         self.retry_button.setEnabled(False)
         self.conversation_id = str(target_id)
         self.conversation_action = "continue"
@@ -1242,10 +1250,10 @@ class AliceDesktop(QMainWindow):
         threading.Thread(target=work, name="alice-transcript-restore", daemon=True).start()
 
     def start_progress_refresh(self) -> None:
-        """Fetch persisted progress while a long-running chat turn is active."""
+        """Poll persisted work independently of the foreground chat request."""
         if (
             self.closed
-            or not self.busy
+            or (not self.busy and not self.active_background_work)
             or not self.conversation_id
             or self.progress_refresh_in_flight
         ):
@@ -1715,6 +1723,7 @@ class AliceDesktop(QMainWindow):
                             self.last_seen_sequence = max(
                                 self.last_seen_sequence, message["sequence"]
                             )
+                            self.visible_message_sequences.add(message["sequence"])
                             if message.get("message_type") == "assistant_progress":
                                 self.visible_progress_sequences.add(message["sequence"])
                         waiting = next(
@@ -1726,6 +1735,23 @@ class AliceDesktop(QMainWindow):
                             ),
                             None,
                         )
+                        active_work_messages = [
+                            message
+                            for message in value
+                            if message["role"] == "user"
+                            and message["request_has_work"]
+                            and message["request_status"] == "processing"
+                            and message["request_lease_active"]
+                        ]
+                        self.active_background_work = {
+                            message["request_id"]: PendingTurn(
+                                self.conversation_id,
+                                message["request_id"],
+                                "continue",
+                                message["content"],
+                            )
+                            for message in active_work_messages
+                        }
                         active = next(
                             (
                                 message
@@ -1733,6 +1759,7 @@ class AliceDesktop(QMainWindow):
                                 if message["role"] == "user"
                                 and message["request_status"] == "processing"
                                 and message["request_lease_active"]
+                                and not message["request_has_work"]
                             ),
                             None,
                         )
@@ -1768,16 +1795,31 @@ class AliceDesktop(QMainWindow):
                                 "el trabajo se reanudará automáticamente.",
                             )
                             self._show_chat_for_review()
+                        elif self.active_background_work:
+                            self.waiting_work_turn = None
+                            self.pending_turn = None
+                            self.retry_button.setEnabled(False)
+                            self.send_button.setEnabled(True)
+                            self.status.setText("Alice sigue trabajando · puedes continuar conversando")
+                            self.progress_poll_interval_ms = 3000
+                            self.progress_refresh_timer.setInterval(3000)
+                            self.progress_refresh_timer.start()
+                            self.append_message(
+                                "SISTEMA",
+                                "He retomado el seguimiento del trabajo en segundo plano. "
+                                "Puedes seguir conversando mientras Alice lo termina.",
+                            )
+                            self._show_chat_for_review()
                         elif active is not None:
                             self.waiting_work_turn = None
                             self.pending_turn = None
                             self.retry_button.setEnabled(False)
                             self.send_button.setEnabled(False)
-                            self.status.setText("Alice sigue trabajando en el Gateway")
+                            self.status.setText("Alice sigue procesando este turno")
                             self.append_message(
                                 "SISTEMA",
-                                "Este turno sigue activo en Alice. No lo reenvíes; "
-                                "vuelve a seleccionar esta conversación para actualizar su estado.",
+                                "Este turno normal sigue activo en Alice. Espera a que termine "
+                                "antes de enviar otro mensaje.",
                             )
                             self._show_chat_for_review()
                         elif incomplete is not None:
@@ -1900,25 +1942,69 @@ class AliceDesktop(QMainWindow):
                     continue
                 if event == "progress_refresh":
                     self.progress_refresh_in_flight = False
-                    if not self.busy or turn != self.conversation_id:
+                    if turn != self.conversation_id:
                         continue
+                    received_new_message = False
                     for message in value:
                         sequence = message.get("sequence")
                         if isinstance(sequence, int):
                             self.last_seen_sequence = max(self.last_seen_sequence, sequence)
                         if (
-                            message.get("message_type") == "assistant_progress"
+                            message.get("role") == "user"
+                            and message.get("request_has_work")
                             and message.get("request_status") == "processing"
-                            and isinstance(sequence, int)
-                            and sequence not in self.visible_progress_sequences
                         ):
-                            self.visible_progress_sequences.add(sequence)
+                            self.active_background_work[message["request_id"]] = PendingTurn(
+                                self.conversation_id,
+                                message["request_id"],
+                                "continue",
+                                message["content"],
+                            )
+                        if (
+                            message.get("message_type") in ("assistant_progress", "assistant_final")
+                            and isinstance(sequence, int)
+                            and sequence not in self.visible_message_sequences
+                        ):
+                            self.visible_message_sequences.add(sequence)
+                            if message.get("message_type") == "assistant_progress":
+                                self.visible_progress_sequences.add(sequence)
                             self.append_message("ALICE", message["content"])
-                            self.status.setText("Alice está trabajando…")
+                            received_new_message = True
+                            request_id = message.get("request_id")
+                            status = message.get("request_status")
+                            if status == "waiting":
+                                self.waiting_work_turn = self.active_background_work.pop(
+                                    request_id, self.waiting_work_turn
+                                )
+                                self.status.setText("Alice espera tu aclaración")
+                            elif status == "completed":
+                                self.active_background_work.pop(request_id, None)
+                                if (
+                                    self.waiting_work_turn is not None
+                                    and self.waiting_work_turn.request_id == request_id
+                                ):
+                                    self.waiting_work_turn = None
+                                self.status.setText("Trabajo terminado · resultado recibido")
+                            elif status == "failed":
+                                self.active_background_work.pop(request_id, None)
+                                self.status.setText("El trabajo terminó con un error")
+                            else:
+                                self.status.setText("Alice está trabajando…")
+                    if self.active_background_work:
+                        self.progress_poll_interval_ms = (
+                            3000 if received_new_message
+                            else min(15000, int(self.progress_poll_interval_ms * 1.5))
+                        )
+                        self.progress_refresh_timer.setInterval(self.progress_poll_interval_ms)
+                        if not self.progress_refresh_timer.isActive():
+                            self.progress_refresh_timer.start()
+                    elif not self.busy:
+                        self.progress_refresh_timer.stop()
                     continue
                 if self.pending_turn is not turn:
                     continue
-                self.progress_refresh_timer.stop()
+                if event != "success" or value[1] != "processing":
+                    self.progress_refresh_timer.stop()
                 self.progress_refresh_in_flight = False
                 self.busy = False
                 self.chat_cancel = None
@@ -1943,11 +2029,18 @@ class AliceDesktop(QMainWindow):
                             self.waiting_work_turn = turn
                         elif request_status == "completed":
                             self.waiting_work_turn = None
+                        elif request_status == "processing":
+                            self.active_background_work[turn.request_id] = turn
+                            self.progress_poll_interval_ms = 3000
+                            self.progress_refresh_timer.setInterval(3000)
+                            self.progress_refresh_timer.start()
                         self.pending_turn = None
                         self.conversation_action = "continue"
                         self.retry_button.setEnabled(False)
                         self.status.setText(
-                            "Alice espera tu aclaración"
+                            "Alice está trabajando · puedes seguir conversando"
+                            if request_status == "processing"
+                            else "Alice espera tu aclaración"
                             if request_status == "waiting"
                             else "Respuesta recibida"
                         )
@@ -2008,6 +2101,11 @@ class AliceDesktop(QMainWindow):
         self.conversation_action = "create"
         self.pending_turn = None
         self.waiting_work_turn = None
+        self.active_background_work.clear()
+        self.last_seen_sequence = 0
+        self.visible_message_sequences.clear()
+        self.visible_progress_sequences.clear()
+        self.progress_refresh_timer.stop()
         self.conversation_list.clearSelection()
         self.retry_button.setEnabled(False)
         try:
