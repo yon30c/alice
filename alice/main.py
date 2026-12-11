@@ -89,7 +89,9 @@ from alice.work_manager import (
     WorkRoutingDecision,
     WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
-    PhaseWorkGenerationResult,
+    PlanOutput,
+    PhaseOutput,
+    FinalOutput,
 )
 
 _log_level_name = os.getenv("ALICE_LOG_LEVEL", "INFO").strip().upper()
@@ -376,6 +378,15 @@ MEMORY OPERATIONS AND BOUNDARIES
 - You may autonomously manage your own memories and memory storage. This does not authorize administration of the host, unrelated databases, services, credentials, permissions, or infrastructure.
 - Never claim a memory operation succeeded unless its tool result confirms completion.
 """
+    ),
+)
+
+
+_work_agent = Agent(
+    _model,
+    instructions=(
+        "You are Alice's structured work component. Follow the supplied objective and "
+        "return only the requested structured output."
     ),
 )
 
@@ -1325,6 +1336,51 @@ def _log_persistent_agent_usage(
     )
 
 
+def _model_input_tokens_by_request(messages: list[object]) -> list[int]:
+    """Return input-token counts for each model response captured in a run."""
+    return [
+        int(getattr(getattr(message, "usage", None), "input_tokens", 0) or 0)
+        for message in messages
+        if isinstance(message, ModelResponse)
+    ]
+
+
+def _validation_error_details(error: BaseException) -> tuple[tuple[str, str], ...]:
+    """Extract Pydantic error locations and types only; never expose rejected values."""
+    pending: list[object] = [error]
+    seen: set[int] = set()
+    details_found: set[tuple[str, str]] = set()
+    while pending:
+        candidate = pending.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        errors_method = getattr(candidate, "errors", None)
+        if callable(errors_method):
+            try:
+                details = errors_method(include_url=False)
+            except TypeError:
+                try:
+                    details = errors_method()
+                except Exception:
+                    details = []
+            except Exception:
+                details = []
+            if isinstance(details, list):
+                for detail in details:
+                    if not isinstance(detail, dict):
+                        continue
+                    location = detail.get("loc", ())
+                    location_text = ".".join(str(part) for part in location) if isinstance(location, (tuple, list)) else str(location)
+                    error_type = str(detail.get("type", "unknown"))
+                    details_found.add((location_text, error_type))
+        for attribute in ("__cause__", "__context__", "cause", "error"):
+            nested = getattr(candidate, attribute, None)
+            if nested is not None and nested is not candidate:
+                pending.append(nested)
+    return tuple(sorted(details_found))
+
+
 def _last_model_finish_reason(messages: list[object]) -> str | None:
     """Return the finish reason from the last model response in a captured run."""
     for message in reversed(messages):
@@ -1482,38 +1538,42 @@ async def _run_agent_generation(
     prompt: str,
     claim: TurnClaim,
     *,
-    output_type: type[str] | type[WorkGenerationResult],
+    output_type: type[Any],
     request_id: UUID | None,
     max_tokens: int | None = None,
     phase_label: str = "normal",
-) -> str | WorkGenerationResult:
-    """Run one independent agent generation with the existing per-run limits."""
+) -> Any:
+    """Run one bounded generation; planning/finalization use a tool-free agent."""
     usage = RunUsage()
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
+    light_generation = phase_label in {"planning", "finalization"}
+    selected_agent = _work_agent if light_generation else _agent
     agent_output_type = (
         NativeOutput(output_type)
-        if isinstance(output_type, type) and issubclass(output_type, WorkGenerationResult)
+        if isinstance(output_type, type) and issubclass(output_type, BaseModel)
         else output_type
     )
-    # PydanticAI run settings override the model default; normal chat passes no override.
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     try:
         with capture_run_messages() as captured_messages:
             messages = captured_messages
-            result = await asyncio.wait_for(
-                _agent.run(
-                    prompt,
-                    deps=ConversationToolContext(claim.conversation_id, claim.user_sequence),
-                    usage=usage,
-                    usage_limits=UsageLimits(
-                        request_limit=AGENT_REQUEST_LIMIT,
-                        tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
-                    ),
-                    output_type=agent_output_type,
-                    model_settings=run_settings,
+            run_kwargs: dict[str, Any] = {
+                "usage": usage,
+                "usage_limits": UsageLimits(
+                    request_limit=AGENT_REQUEST_LIMIT,
+                    tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
                 ),
+                "output_type": agent_output_type,
+                "model_settings": run_settings,
+            }
+            if not light_generation:
+                run_kwargs["deps"] = ConversationToolContext(
+                    claim.conversation_id, claim.user_sequence
+                )
+            result = await asyncio.wait_for(
+                selected_agent.run(prompt, **run_kwargs),
                 timeout=CHAT_TIMEOUT_SECONDS,
             )
         if _last_model_finish_reason(messages) == "length":
@@ -1535,6 +1595,8 @@ async def _run_agent_generation(
         error.finish_reason = _last_model_finish_reason(messages)
         error.prompt_tokens = usage.input_tokens
         error.output_tokens = usage.output_tokens
+        error.usage_requests = usage.requests
+        error.input_tokens_by_request = _model_input_tokens_by_request(messages)
         if isinstance(error, OutputTokenLimitExceeded):
             error.failure_category = "salida truncada por longitud"
         elif isinstance(error, UsageLimitExceeded):
@@ -1547,20 +1609,21 @@ async def _run_agent_generation(
             error.failure_category = "JSON inválido"
         raise
     except UnexpectedModelBehavior as error:
-        if isinstance(output_type, type) and issubclass(output_type, WorkGenerationResult):
+        if isinstance(output_type, type) and issubclass(output_type, BaseModel):
             termination_reason = type(error).__name__
             incomplete = WorkGenerationIncomplete(
-                "The model did not return a valid structured work result."
+                "The model did not return valid structured output."
             )
             incomplete.phase_label = phase_label
             incomplete.finish_reason = _last_model_finish_reason(messages)
             incomplete.prompt_tokens = usage.input_tokens
             incomplete.output_tokens = usage.output_tokens
-            invalid_fields, has_forbidden_fields = _extract_validation_field_names(error)
-            incomplete.invalid_fields = invalid_fields
-            incomplete.failure_category = (
-                "campo no permitido" if has_forbidden_fields else "JSON inválido"
-            )
+            incomplete.usage_requests = usage.requests
+            incomplete.input_tokens_by_request = _model_input_tokens_by_request(messages)
+            validation_details = _validation_error_details(error)
+            incomplete.validation_errors = validation_details
+            incomplete.invalid_fields = tuple(sorted({loc.split(".")[-1] for loc, _ in validation_details if loc}))
+            incomplete.failure_category = "JSON inválido"
             raise incomplete from error
         raise
     finally:
