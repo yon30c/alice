@@ -1580,9 +1580,12 @@ async def _run_agent_generation(
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
         output = result.output
-        if isinstance(output, (WorkGenerationResult, PhaseOutput)):
+        if isinstance(output, (WorkGenerationResult, PhaseOutput, PlanOutput)):
             output._generation_finish_reason = _last_model_finish_reason(messages)
             output._generation_output_tokens = usage.output_tokens
+        if isinstance(output, (PhaseOutput, PlanOutput)):
+            output._generation_requests = usage.requests
+            output._generation_input_tokens_by_request = _model_input_tokens_by_request(messages)
         return output
     except (
         OutputTokenLimitExceeded,
@@ -1863,8 +1866,7 @@ def _work_finalization_prompt(
             + json.dumps(result_items, ensure_ascii=False, separators=(",", ":"))
             + "\n\nUSER CLARIFICATIONS (latest 3):\n"
             + json.dumps(clarifications, ensure_ascii=False, separators=(",", ":"))
-            + "\n\nAll phases are complete. Return decision='complete', phase_done=true, "
-            "phase_summary='Consolidación final completada', and a clear final_answer that "
+            + "\n\nAll phases are complete. Return only a clear, complete final_answer that "
             "synthesizes the confirmed summaries and stored results. Do not restart the work."
         )
 
@@ -2026,6 +2028,8 @@ async def _run_phase_work_manager(
                         "The plan must contain at least two non-empty phases."
                     )
                     error.failure_category = "JSON inválido"
+                    error.usage_requests = plan_output._generation_requests
+                    error.input_tokens_by_request = plan_output._generation_input_tokens_by_request
                     raise error
                 plan = []
                 for index, phase_output in enumerate(selected_phases, start=1):
@@ -2037,6 +2041,8 @@ async def _run_phase_work_manager(
                             "A planned phase contains an empty required field."
                         )
                         error.failure_category = "campo vacío"
+                        error.usage_requests = plan_output._generation_requests
+                        error.input_tokens_by_request = plan_output._generation_input_tokens_by_request
                         raise error
                     plan.append(
                         WorkPhase(
@@ -2294,8 +2300,11 @@ async def _run_phase_work_manager(
                 phase_output._generation_finish_reason or "unavailable",
                 phase_output._generation_output_tokens
                 if phase_output._generation_output_tokens is not None else "unavailable",
-                "unavailable",
-                "[]",
+                phase_output._generation_requests,
+                json.dumps(
+                    phase_output._generation_input_tokens_by_request,
+                    separators=(",", ":"),
+                ),
             )
             await store.save_work_checkpoint(
                 claim,
