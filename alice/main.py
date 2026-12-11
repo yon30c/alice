@@ -92,7 +92,7 @@ logger = logging.getLogger(__name__)
 
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "mimo-v2.6:latest")
+AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "alice-mimo-v2.6:latest")
 SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", AGENT_MODEL)
 MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "mimo-v2.6:latest")
 EMBEDDING_MODEL = os.getenv("ALICE_EMBEDDING_MODEL", "embeddinggemma-2:740m-q8_0")
