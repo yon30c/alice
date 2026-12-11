@@ -2088,12 +2088,16 @@ async def _run_phase_work_manager(
                         objective,
                         state,
                         planning_failure_category=previous_failure_category,
+                        prompt_budget_tokens=_work_agent_prompt_budget(
+                            max_tokens=WORK_PLAN_MAX_TOKENS, needs_tools=False
+                        ),
                     ),
                     claim,
                     output_type=PlanOutput,
                     request_id=request.request_id,
                     max_tokens=WORK_PLAN_MAX_TOKENS,
                     phase_label="planning",
+                    agent_mode="light",
                 )
                 if not isinstance(plan_output, PlanOutput):
                     raise WorkGenerationIncomplete("The planner returned an invalid plan.")
@@ -2126,6 +2130,7 @@ async def _run_phase_work_manager(
                             title=title,
                             instruction=instruction,
                             done_when=done_when,
+                            needs_tools=phase_output.needs_tools,
                             status="pending",
                         )
                     )
@@ -2195,6 +2200,7 @@ async def _run_phase_work_manager(
                 "phase_results": {},
                 "phase_signatures": {},
                 "phase_failure_categories": {},
+                "phase_agent_escalated": {},
             },
         )
 
@@ -2222,12 +2228,19 @@ async def _run_phase_work_manager(
                     raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
                 await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
                 final_output = await _run_agent_generation(
-                    _work_finalization_prompt(str(work["objective"]), state),
+                    _work_finalization_prompt(
+                        str(work["objective"]),
+                        state,
+                        prompt_budget_tokens=_work_agent_prompt_budget(
+                            max_tokens=WORK_PHASE_MAX_TOKENS, needs_tools=False
+                        ),
+                    ),
                     claim,
                     output_type=FinalOutput,
                     request_id=request.request_id,
                     max_tokens=WORK_PHASE_MAX_TOKENS,
                     phase_label="finalization",
+                    agent_mode="light",
                 )
                 if not isinstance(final_output, FinalOutput) or not final_output.final_answer.strip():
                     raise WorkGenerationIncomplete("The final consolidation returned no answer.")
@@ -2248,12 +2261,22 @@ async def _run_phase_work_manager(
         }
         if isinstance(previous_category, str):
             previous_category = previous_category_map.get(previous_category, previous_category)
+        escalated_phases = state.get("phase_agent_escalated", {})
+        escalated_phases = dict(escalated_phases) if isinstance(escalated_phases, dict) else {}
+        phase_escalated = bool(escalated_phases.get(str(current.id), False))
+        agent_used = "full" if current.needs_tools or phase_escalated else "light"
+        phase_prompt_budget = _work_agent_prompt_budget(
+            max_tokens=WORK_PHASE_MAX_TOKENS,
+            needs_tools=agent_used == "full",
+        )
         phase_prompt = _work_generation_prompt(
             str(work["objective"]),
             state,
             previous_failure_category=(
                 previous_category if isinstance(previous_category, str) else None
             ),
+            needs_tools=current.needs_tools or phase_escalated,
+            prompt_budget_tokens=phase_prompt_budget,
         )
         await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
         try:
@@ -2264,6 +2287,7 @@ async def _run_phase_work_manager(
                 request_id=request.request_id,
                 max_tokens=WORK_PHASE_MAX_TOKENS,
                 phase_label=f"phase:{current.id}",
+                agent_mode=agent_used,
             )
             if not isinstance(phase_output, PhaseOutput):
                 raise WorkGenerationIncomplete("The phase generator returned invalid output.")
