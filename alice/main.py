@@ -1659,6 +1659,10 @@ def _work_finalization_prompt(
         for phase in plan
         if str(phase.id) in results and results[str(phase.id)]
     ]
+    clarifications = work_state.get("clarifications", [])
+    if not isinstance(clarifications, list):
+        clarifications = []
+    clarifications = clarifications[-3:]
 
     def render() -> str:
         return (
@@ -1671,6 +1675,8 @@ def _work_finalization_prompt(
             + "\n".join(summaries)
             + "\n\nSTORED PHASE RESULTS (bounded evidence; do not invent missing details):\n"
             + json.dumps(result_items, ensure_ascii=False, separators=(",", ":"))
+            + "\n\nUSER CLARIFICATIONS (latest 3):\n"
+            + json.dumps(clarifications, ensure_ascii=False, separators=(",", ":"))
             + "\n\nAll phases are complete. Return decision='complete', phase_done=true, "
             "phase_summary='Consolidación final completada', and a clear final_answer that "
             "synthesizes the confirmed summaries and stored results. Do not restart the work."
