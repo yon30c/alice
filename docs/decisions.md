@@ -198,3 +198,21 @@
 **Rollout:** the repository now includes the SQLite policy/plan store, per-item reminder tools, CalDAV reconciliation worker and FastAPI lifespan integration with delivery disabled. Validate on Debian and isolated Nextcloud test collections before adding Telegram outbound notifications; inbound Gateway conversation remains a separate stage.
 
 **Reference:** [Persistent reminder scheduler](scheduler.md).
+
+## ADR-016 — Alice identity in an Ollama Modelfile
+
+**Status:** selected; repository implementation added; Ollama model build and Debian validation pending.
+
+**Decision:** keep Alice's stable conversational identity in the `SYSTEM` block of a derived Ollama model. Build `alice-mimo-v2.6:latest` from the already-installed local `mimo-v2.6:latest` using `models/alice-mimo-v2.6/Modelfile`.
+
+**Identity scope:** role, feminine conversational identity, personality, tone, professional judgment, reasoned opinions, curiosity, initiative, conversational style, and honesty/continuity. The Modelfile does not grant tools, credentials, host access, or permissions.
+
+**Runtime integration:** Ollama's API gives a request's runtime system message precedence over the model's default Modelfile `SYSTEM`. Alice Core therefore reads the `SYSTEM` block from the canonical Modelfile and combines it with application-specific operational instructions. The Modelfile remains the single source of truth for identity; do not maintain a second hard-coded personality prompt.
+
+**Boundary:** tool registration and authorization, Nextcloud action semantics, memory operations, transcript retrieval, untrusted-data rules, context assembly, and Work Manager behavior remain in Alice Core. The Modelfile is not an authorization mechanism.
+
+**Activation:** build the derived model explicitly with `ollama create` after confirming the base exists locally. Change the private `.env` value `ALICE_AGENT_MODEL` only after manual model validation. Keep `ALICE_MEMORY_LLM_MODEL` and the embedding model independent.
+
+**Rollback:** restore `ALICE_AGENT_MODEL=mimo-v2.6:latest` and restart the service under operator control. Do not remove the derived model as part of rollback.
+
+**Reason:** keep Alice's identity consistent across direct Ollama use and Alice Core while preserving the application's operational and security boundaries. Avoid a duplicate prompt definition and keep model activation reversible.
