@@ -2563,7 +2563,8 @@ async def _run_phase_work_manager(
                     state_updates={
                         "assembled_body": assembled_body,
                         "final_synthesis": synthesis,
-                        "final_response_truncated": response_truncated,
+                        "final_response_truncated": False,
+                        "final_response_exceeds_soft_limit": response_truncated,
                     },
                 )
                 await store.complete_turn(claim, final_answer)
