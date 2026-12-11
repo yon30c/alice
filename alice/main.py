@@ -1989,6 +1989,18 @@ async def _run_agent_generation(
             error.failure_category = "JSON inválido"
         raise
     except UnexpectedModelBehavior as error:
+        if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
+            denied_actions = take_denied_background_writes()
+            executed_tool_names = {
+                str(event.get("name"))
+                for event in tool_trace
+                if isinstance(event, dict) and event.get("name")
+            }
+            denied_actions.extend(
+                _background_write_proposals(messages, executed_tool_names)
+            )
+            if denied_actions:
+                raise BackgroundWriteApprovalRequired(denied_actions) from error
         if isinstance(output_type, type) and issubclass(output_type, BaseModel):
             termination_reason = type(error).__name__
             incomplete = WorkGenerationIncomplete(
