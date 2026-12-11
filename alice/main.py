@@ -1996,7 +1996,8 @@ async def _run_phase_work_manager(
             return question
         if decision.decision == "fail":
             failure_message = f"No pude completar la tarea: {decision.failure_reason or 'planificación bloqueada.'}"
-            await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)            return failure_message
+            await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)
+            return failure_message
         if decision.decision != "plan" or decision.plan is None:
             failure_message = (
                 "No pude continuar con la tarea porque falló la planificación: "
