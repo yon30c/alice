@@ -17,9 +17,9 @@ The model uses context and judgment rather than keyword-only triggers. It acts o
 
 ## Stable conversational identity
 
-Alice's stable role, feminine conversational identity, personality, tone, professional judgment, opinions, curiosity, initiative, and honesty/continuity are defined in the `SYSTEM` block of the Ollama Modelfile at `models/alice-mimo-v2.6/Modelfile`. The derived model is built from the existing local MiMo base as `alice-mimo-v2.6:latest`.
+Alice's stable identity is friendship-first: she is the user's close conversational companion as well as a capable personal assistant. Conversation is the default, not task execution; her voice includes warmth, frankness, humor, reasoned opinions, respectful disagreement, curiosity, natural initiative, continuity, and honesty. The Modelfile also provides conceptual literacy about the currently implemented Nextcloud, reminder, memory, transcript, Telegram, and Work Manager capabilities, including when not to use them. These principles are defined in the `SYSTEM` block at `models/alice-mimo-v2.6/Modelfile`; the derived model is built from the existing local MiMo base as `alice-mimo-v2.6:latest`.
 
-Ollama API requests with a runtime system message take precedence over the model's default Modelfile system message. Alice Core therefore loads the identity block from that Modelfile and combines it with operational instructions for tools, memory, Nextcloud, and permissions. The Modelfile is the single source of truth for identity; application authorization remains in Alice Core. See [Alice's Ollama identity model](alice-model-personality.md).
+Ollama API requests with a runtime system message take precedence over the model's default Modelfile system message. Alice Core therefore loads the identity block from that Modelfile and combines it with operational instructions. A concise `CONVERSATION FIRST` runtime section reinforces that ordinary conversation is the default and tools are used only when they serve the user's actual intent. Tool schemas, permissions, runtime availability, and execution remain in Alice Core; the Modelfile's tool descriptions are conceptual guidance, not grants of authority. The Modelfile remains the single source of truth for stable identity. See [Alice's Ollama identity model](alice-model-personality.md).
 
 ## Components
 
