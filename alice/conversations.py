@@ -930,7 +930,7 @@ class ConversationStore:
             "\n\nPara responder y reanudar este trabajo, inicia tu mensaje con:\n"
             f"ACLARACIÓN #{work_id}: <tu respuesta>"
         )
-        display_question = display_question
+        display_question = question.strip()
         if clarification_hint not in display_question:
             display_question += clarification_hint
         async with self._pool.connection() as connection:
