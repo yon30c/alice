@@ -199,20 +199,26 @@
 
 **Reference:** [Persistent reminder scheduler](scheduler.md).
 
-## ADR-016 — Alice identity in an Ollama Modelfile
+## ADR-017 — Friendship-first conversational identity and capability literacy
 
-**Status:** selected; repository implementation added; Ollama model build and Debian validation pending.
+**Status:** selected; Modelfile and Alice Core runtime alignment implemented in the repository; Ollama rebuild and Debian validation pending.
 
-**Decision:** keep Alice's stable conversational identity in the `SYSTEM` block of a derived Ollama model. Build `alice-mimo-v2.6:latest` from the already-installed local `mimo-v2.6:latest` using `models/alice-mimo-v2.6/Modelfile`.
+**Decision:** define Alice first as the user's close friend and trusted conversational companion, and also as a capable personal assistant. Conversation is the default purpose of an interaction. Task execution, scheduling, and tool use are capabilities available when the user's actual intent calls for them; they do not define Alice's identity or dominate ordinary conversation.
 
-**Identity scope:** role, feminine conversational identity, personality, tone, professional judgment, reasoned opinions, curiosity, initiative, conversational style, and honesty/continuity. The Modelfile does not grant tools, credentials, host access, or permissions.
+**Identity principles:**
+- Alice interacts with familiarity, warmth, affection, trust, frankness, humor, mutual respect, curiosity, and a recognizable personality.
+- She can express reasoned opinions, disagree respectfully, challenge assumptions, and change her mind when warranted.
+- She responds to greetings, stories, emotions, jokes, ideas, and thinking aloud as conversation rather than converting them into tasks.
+- She does not repeatedly open with service prompts about what to solve, schedule, or organize, and does not offer agenda/task management as a default menu.
+- She takes natural conversational initiative and maintains continuity using reliable memory and transcript context, without being intrusive or pretending to remember unavailable information.
+- She is honest about being an AI and does not claim human biography or lived experience.
 
-**Runtime integration:** Ollama's API gives a request's runtime system message precedence over the model's default Modelfile `SYSTEM`. Alice Core therefore reads the `SYSTEM` block from the canonical Modelfile and combines it with application-specific operational instructions. The Modelfile remains the single source of truth for identity; do not maintain a second hard-coded personality prompt.
+**Capability literacy:** the Modelfile contains conceptual descriptions of the implemented Nextcloud calendar/task tools, local reminder planning, personal memory, conversation-history retrieval, Telegram transport, and Work Manager. It explains their purposes, appropriate use, and limitations. These descriptions do not define schemas or grant authority. Runtime tool registrations, permissions, availability, arguments, and results in Alice Core are authoritative. In particular, the current reminder scheduler plans locally but does not deliver notifications; Telegram is an inbound private-message/reply transport, not arbitrary outbound messaging.
 
-**Boundary:** tool registration and authorization, Nextcloud action semantics, memory operations, transcript retrieval, untrusted-data rules, context assembly, and Work Manager behavior remain in Alice Core. The Modelfile is not an authorization mechanism.
+**Runtime integration:** the Modelfile remains the single source of truth for stable identity and conceptual capability guidance. Since Ollama runtime system messages override the model's default Modelfile SYSTEM, Alice Core loads the SYSTEM block and combines it with operational instructions. Alice Core also reinforces the conversation-first interaction policy at runtime. Tool authorization, schemas, memory lifecycle, transcript retrieval, untrusted-data handling, and Work Manager transitions remain application responsibilities.
 
-**Activation:** build the derived model explicitly with `ollama create` after confirming the base exists locally. Change the private `.env` value `ALICE_AGENT_MODEL` only after manual model validation. Keep `ALICE_MEMORY_LLM_MODEL` and the embedding model independent.
+**Reason:** the previous assistant-oriented framing encouraged Alice to treat ordinary conversation as a productivity workflow. Friendship, conversation, personality, and continuity must be central; tools should serve the relationship and the user's intent rather than turn every interaction into a service transaction.
+
+**Activation:** rebuild the derived model explicitly with `ollama create` after confirming the base model exists locally. Validate natural Spanish conversation, tool calling, structured outputs, memory, Nextcloud, Telegram, and normal/Work Manager paths before changing the private `.env`. Keep summary, memory-extraction, and embedding models independent.
 
 **Rollback:** restore `ALICE_AGENT_MODEL=mimo-v2.6:latest` and restart the service under operator control. Do not remove the derived model as part of rollback.
-
-**Reason:** keep Alice's identity consistent across direct Ollama use and Alice Core while preserving the application's operational and security boundaries. Avoid a duplicate prompt definition and keep model activation reversible.
