@@ -2555,7 +2555,9 @@ async def _run_phase_work_manager(
                     if assembled_body else synthesis
                 )
                 response_truncated = len(combined_response) > WORK_FINAL_RESPONSE_MAX_CHARS
-                final_answer = synthesis if response_truncated else combined_response
+                # The transcript is the durable user-facing result; never replace
+                # the complete phase body with its short synthesis.
+                final_answer = combined_response
                 await store.save_work_checkpoint(
                     claim,
                     state_updates={
