@@ -14,7 +14,8 @@ Alice's autonomy is grounded in her role as a personal assistant: she distinguis
 | API | FastAPI |
 | Agent/tool integration | PydanticAI |
 | Local inference | Existing Ollama service |
-| Agent model | Configurable; see private server configuration |
+| Agent model | Ollama-derived `alice-mimo-v2.6:latest`, based on the local MiMo model |
+| Stable identity | Ollama Modelfile; Alice Core adds runtime operational instructions |
 | Long-term memory | Mem0 OSS 2.2.1 |
 | Memory LLM | Ollama; currently configured as `mimo-v2.6:latest` |
 | Embeddings | `embeddinggemma-2:740m-q8_0` |
@@ -64,6 +65,7 @@ The implementation and operating contract are documented in [Conversation histor
 ## Repository map
 
 - [Architecture](docs/architecture.md)
+- [Alice identity model and Ollama Modelfile](docs/alice-model-personality.md)
 - [Memory retrieval and lexical reindexing](docs/memory-retrieval.md)
 - [Architecture decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)
