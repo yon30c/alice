@@ -85,6 +85,8 @@ class WorkGenerationResult(BaseModel):
 
         if self.decision in {"continue", "complete"}:
             # Missing phase fields remain valid for pre-phase work records.
+            if self.phase_done is None and self.phase_summary is not None:
+                raise ValueError("phase_summary requires phase_done=true.")
             if self.phase_done is not None:
                 if self.phase_done and not self.phase_summary:
                     raise ValueError("phase_done=true requires a non-empty phase_summary.")
