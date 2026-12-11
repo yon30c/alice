@@ -1085,6 +1085,19 @@ def _require_conversation_store() -> ConversationStore:
     return _conversation_store
 
 
+def _work_transition_context(state: dict[str, object]) -> tuple[str, str]:
+    """Return the current phase label and the agent surface selected for that phase."""
+    plan = _work_phase_plan(state)
+    current = next((phase for phase in plan if phase.status == "in_progress"), None)
+    if current is None:
+        current = next((phase for phase in plan if phase.status == "pending"), None)
+    if current is not None:
+        return f"phase:{current.id}", "full" if current.needs_tools else "light"
+    if state.get("phase_plan_version") in {1, 2}:
+        return "planning", "light"
+    return "legacy", "full"
+
+
 def _background_work_context(items: list[dict[str, object]]) -> str | None:
     """Render at most three compact work summaries for conversational continuity."""
     if not items:
@@ -3345,11 +3358,13 @@ async def _persistent_completion(
                             question,
                             pending_action=[pending_action] if isinstance(pending_action, dict) else [],
                         )
+                        resume_phase_label, resume_agent = _work_transition_context(existing_state)
                         logger.info(
                             "Alice Work Manager transition: request_id=%s state=waiting "
-                            "phase_label=tool-approval agent=unknown input_tokens=0 "
-                            "queue_wait_seconds=%.3f",
+                            "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=%.3f",
                             resumed_claim.request_id,
+                            resume_phase_label,
+                            resume_agent,
                             _last_generation_queue_wait.get(),
                         )
                         resume_worker = False
@@ -3366,10 +3381,13 @@ async def _persistent_completion(
                         clarification=clarification_text,
                         approved_action=approved_action,
                     )
+                    resume_phase_label, resume_agent = _work_transition_context(existing_state)
                     logger.info(
                         "Alice Work Manager transition: request_id=%s state=processing "
-                        "phase_label=resume agent=unknown input_tokens=0 queue_wait_seconds=0.000",
+                        "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=0.000",
                         resumed_claim.request_id,
+                        resume_phase_label,
+                        resume_agent,
                     )
                     content = (
                         "Aclaración recibida. Retomo el trabajo en segundo plano."
