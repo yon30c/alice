@@ -53,6 +53,22 @@ Alice owns canonical conversation history and progressive summaries independentl
 
 The implementation and operating contract are documented in [Conversation history and progressive context](docs/conversation-context.md). The conversation database migration and service configuration have been deployed on Debian; end-to-end client validation and Open WebUI integration hardening remain separate tasks.
 
+## Work Manager
+
+The Work Manager routes genuinely multi-part requests to a durable, phase-based workflow. New work is planned into small ordered phases, executes one phase per bounded model generation, persists phase summaries and bounded results in the existing `conversation_work.work_state` JSONB field, and performs a final consolidation after all phases are complete. Older work records without the phase-plan marker continue through the legacy checkpoint flow.
+
+Configuration (defaults shown):
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `ALICE_WORK_MANAGER_ROUTING_MODE` | `auto` | `auto` lets Alice choose; `work` forces new persistent requests through Work Manager. |
+| `ALICE_WORK_MAX_PHASES` | `6` | Maximum number of phases in a new plan (2–12). |
+| `ALICE_WORK_PHASE_MAX_ATTEMPTS` | `2` | Maximum unfinished generations allowed per phase (1–5). |
+| `ALICE_WORK_PHASE_RESULT_MAX_CHARS` | `4000` | Maximum stored result characters per phase (1–12000). |
+| `ALICE_WORK_PHASE_MAX_TOKENS` | `1024` | Output-token limit for each phase and final consolidation. |
+ 
+Planning generations use a separate fixed output limit of 768 tokens. Normal chat generation limits are unchanged. These values are validated during Alice Core startup; phase plans, attempt counters, summaries and results require no SQL migration.
+
 ## Core safety principles
 
 - Least privilege for tools and external integrations.
