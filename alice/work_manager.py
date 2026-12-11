@@ -1,10 +1,37 @@
-"""Validated output contract for one Alice Work Manager generation."""
+"""Validated output contracts for Alice's routed, phase-based Work Manager."""
 
 from __future__ import annotations
 
+import os
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+WORK_MAX_PHASES = int(os.getenv("ALICE_WORK_MAX_PHASES", "6"))
+
+
+class WorkPhase(BaseModel):
+    """One bounded, independently executable phase in a durable work plan."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=80)
+    instruction: str = Field(min_length=1, max_length=600)
+    done_when: str = Field(min_length=1, max_length=300)
+    status: Literal["pending", "in_progress", "done"] = "pending"
+    summary: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_summary_line(self) -> WorkPhase:
+        if self.summary is not None and ("\n" in self.summary or "\r" in self.summary):
+            raise ValueError("A phase summary must be a single line.")
+        if self.status == "done" and not self.summary:
+            raise ValueError("A completed phase requires a non-empty summary.")
+        if self.status != "done" and self.summary is not None:
+            raise ValueError("Only a completed phase may include a summary.")
+        return self
 
 
 class WorkGenerationResult(BaseModel):
@@ -12,17 +39,39 @@ class WorkGenerationResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    decision: Literal["continue", "ask_user", "complete", "fail"]
+    decision: Literal["plan", "continue", "ask_user", "complete", "fail"]
+    plan: list[WorkPhase] | None = Field(default=None, min_length=2)
     progress: str | None = Field(default=None, max_length=2000)
-    result: str | None = Field(default=None, max_length=2000)
+    result: str | None = Field(default=None, max_length=12000)
     next_step: str | None = Field(default=None, max_length=2000)
     question: str | None = Field(default=None, max_length=2000)
     final_answer: str | None = Field(default=None, max_length=12000)
     failure_reason: str | None = Field(default=None, max_length=2000)
+    phase_done: bool | None = None
+    phase_summary: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def validate_decision_fields(self) -> WorkGenerationResult:
-        """Require the field that makes each decision actionable and coherent."""
+        """Require actionable fields and reject fields belonging to other decisions."""
+        if self.decision == "plan":
+            if self.plan is None or not 2 <= len(self.plan) <= WORK_MAX_PHASES:
+                raise ValueError(
+                    f"decision='plan' requires 2–{WORK_MAX_PHASES} phases."
+                )
+            if [phase.id for phase in self.plan] != list(range(1, len(self.plan) + 1)):
+                raise ValueError("Plan phase IDs must be consecutive, starting at 1.")
+            if any(phase.status != "pending" or phase.summary is not None for phase in self.plan):
+                raise ValueError("Every new plan phase must be pending and have no summary.")
+            forbidden = (
+                "progress", "result", "next_step", "question", "final_answer",
+                "failure_reason", "phase_done", "phase_summary",
+            )
+            self._reject_present(forbidden)
+            return self
+
+        if self.plan is not None:
+            raise ValueError(f"decision={self.decision!r} cannot include a plan.")
+
         required = {
             "continue": "next_step",
             "ask_user": "question",
@@ -34,18 +83,35 @@ class WorkGenerationResult(BaseModel):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"decision={self.decision!r} requires a non-empty {field_name}.")
 
+        if self.decision in {"continue", "complete"}:
+            if not isinstance(self.phase_done, bool):
+                raise ValueError(f"decision={self.decision!r} requires phase_done.")
+            if self.phase_done and not self.phase_summary:
+                raise ValueError("phase_done=true requires a non-empty phase_summary.")
+            if not self.phase_done and self.phase_summary is not None:
+                raise ValueError("phase_summary is only valid when phase_done=true.")
+            if self.decision == "complete" and not self.phase_done:
+                raise ValueError("decision='complete' requires phase_done=true.")
+        elif self.phase_done is not None or self.phase_summary is not None:
+            raise ValueError(f"decision={self.decision!r} cannot include phase completion fields.")
+
         incompatible = {
             "continue": ("question", "final_answer", "failure_reason"),
             "ask_user": ("next_step", "final_answer", "failure_reason"),
             "complete": ("next_step", "question", "failure_reason"),
             "fail": ("next_step", "question", "final_answer"),
         }[self.decision]
-        present = [name for name in incompatible if getattr(self, name) is not None]
+        self._reject_present(incompatible)
+        if self.phase_summary is not None and ("\n" in self.phase_summary or "\r" in self.phase_summary):
+            raise ValueError("A phase summary must be a single line.")
+        return self
+
+    def _reject_present(self, names: tuple[str, ...]) -> None:
+        present = [name for name in names if getattr(self, name) is not None]
         if present:
             raise ValueError(
                 f"decision={self.decision!r} cannot include: {', '.join(sorted(present))}."
             )
-        return self
 
     def incremental_state(self) -> dict[str, Any]:
         """Return only confirmed incremental content, excluding control fields."""
@@ -57,7 +123,6 @@ class WorkGenerationResult(BaseModel):
         if self.next_step:
             state["next_step"] = self.next_step
         return state
-
 
 
 class AgentTurnResult(BaseModel):
@@ -95,10 +160,13 @@ class WorkRoutingDecision(BaseModel):
 WORK_ROUTING_INSTRUCTIONS = """
 Classify the user's current request using the supplied conversation context.
 Return only the routing decision required by the schema; do not perform the task.
-- Choose 'normal' for ordinary conversation, questions, and tasks Alice can reasonably
-  complete in one normal agent turn, including tasks that need existing tools.
-- Choose 'work' only when fulfilling the actual request genuinely requires multiple
-  independent model generations and accumulated checkpoints.
-- Do not choose 'work' merely because the user asks for detail, a list, or a long answer.
+- Choose 'normal' for conversation, simple questions, one-step tasks, or a task that
+  needs only one existing tool/action and one ordinary agent turn.
+- Choose 'work' for genuinely multi-part requests or substantial deliverables that
+  need several bounded generations and accumulated checkpoints: multiple files or
+  sections, research followed by synthesis/writing, auditing several components,
+  or a long plan with distinct stages.
+- Do not choose 'work' merely because the user asks for detail, a list, or a long
+  answer if it can be produced reliably in one normal generation.
 - Do not execute tools, make plans, or provide a user-facing answer in this routing step.
 """
