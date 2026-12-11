@@ -23,6 +23,7 @@ class WorkPhase(BaseModel):
     instruction: str = Field(min_length=1, max_length=300)
     done_when: str = Field(min_length=1, max_length=150)
     needs_tools: bool = False
+    depends_on: list[int] = Field(default_factory=list)
     status: Literal["pending", "in_progress", "done"] = "pending"
     summary: str | None = Field(default=None, max_length=200)
 
@@ -54,6 +55,7 @@ class PlanPhaseOutput(BaseModel):
     instruction: str
     done_when: str
     needs_tools: bool
+    depends_on: list[int] = Field(default_factory=list)
 
 
 class PlanOutput(BaseModel):
@@ -101,11 +103,11 @@ class PhaseOutput(BaseModel):
 
 
 class FinalOutput(BaseModel):
-    """Dedicated final-consolidation contract."""
+    """Dedicated concise synthesis contract; Alice assembles the complete phase body."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    final_answer: str
+    synthesis: str = Field(min_length=1, max_length=2000)
 
 
 class WorkGenerationResult(BaseModel):
