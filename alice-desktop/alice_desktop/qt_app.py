@@ -1789,6 +1789,10 @@ class AliceDesktop(QMainWindow):
                             self.retry_button.setEnabled(False)
                             self.send_button.setEnabled(True)
                             self.status.setText("Alice espera tu aclaración")
+                            if self.active_background_work:
+                                self.progress_poll_interval_ms = 3000
+                                self.progress_refresh_timer.setInterval(3000)
+                                self.progress_refresh_timer.start()
                             self.append_message(
                                 "SISTEMA",
                                 "Alice está esperando una aclaración. Responde aquí y "
