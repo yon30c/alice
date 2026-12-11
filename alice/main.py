@@ -1287,7 +1287,7 @@ def _log_persistent_agent_usage(
         model_rounds.append(
             {
                 "round": len(model_rounds) + 1,
-                "input_tokens": getattr(response_usage, "input_tokens", 0),
+                "prompt_tokens": getattr(response_usage, "input_tokens", 0),
                 "output_tokens": getattr(response_usage, "output_tokens", 0),
                 "finish_reason": str(finish_reason) if finish_reason is not None else None,
             }
@@ -1302,7 +1302,7 @@ def _log_persistent_agent_usage(
         usage.output_tokens,
         usage.requests,
         usage.tool_calls,
-        max((item["input_tokens"] for item in model_rounds), default=0),
+        max((item["prompt_tokens"] for item in model_rounds), default=0),
         termination_reason,
         json.dumps(model_rounds, ensure_ascii=False, separators=(",", ":")),
         len(tool_trace),
@@ -1568,6 +1568,14 @@ def _work_generation_prompt(
         clarifications = work_state.get("clarifications", [])
         if not isinstance(clarifications, list):
             clarifications = []
+        phase_results = work_state.get("phase_results", {})
+        phase_results = phase_results if isinstance(phase_results, dict) else {}
+        current_result = phase_results.get(str(current.id))
+        current_result_section = (
+            "\n\nPREVIOUS RESULT FROM THIS SAME PHASE:\n" + str(current_result)
+            if isinstance(current_result, str) and current_result
+            else ""
+        )
         plan_summary = "\n".join(
             f"{phase.id}. {phase.title} [{phase.status}]" for phase in plan
         )
@@ -1587,6 +1595,7 @@ def _work_generation_prompt(
             + current.instruction
             + "\nDONE WHEN:\n"
             + current.done_when
+            + current_result_section
             + "\n\nUSER CLARIFICATIONS (latest 3):\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
@@ -1676,6 +1685,7 @@ async def _run_legacy_work_manager(
             claim,
             output_type=WorkGenerationResult,
             request_id=request.request_id,
+            phase_label="legacy",
         )
     if not isinstance(initial, WorkGenerationResult):
         raise ConversationStoreError("The agent returned an invalid initial work decision.")
@@ -1746,6 +1756,7 @@ async def _run_legacy_work_manager(
             claim,
             output_type=WorkGenerationResult,
             request_id=request.request_id,
+            phase_label="legacy",
         )
         if not isinstance(next_result, WorkGenerationResult):
             raise ConversationStoreError("The agent returned an invalid work decision.")
