@@ -527,7 +527,9 @@ _work_agent = Agent(
 )
 
 
-register_nextcloud_tools(_agent, _get_nextcloud_service)
+register_nextcloud_tools(
+    _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+)
 
 
 @_agent.tool_plain
@@ -539,6 +541,13 @@ async def configure_reminder(
     offsets_minutes: list[int],
 ) -> dict[str, Any]:
     """Configure local reminders for one exact Nextcloud item; offsets are minutes before its due time."""
+    blocked = deny_background_write(
+        "configure_reminder",
+        {"item_url": item_url, "item_type": item_type, "uid": uid, "offsets_minutes": offsets_minutes},
+        allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
+    )
+    if blocked is not None:
+        return blocked
     if _scheduler_store is None:
         return {"status": "unavailable", "message": "Alice's reminder scheduler is unavailable."}
     try:
@@ -563,6 +572,13 @@ async def disable_reminder(
     uid: str,
 ) -> dict[str, Any]:
     """Disable local reminders for one exact Nextcloud item without changing that item."""
+    blocked = deny_background_write(
+        "disable_reminder",
+        {"item_url": item_url, "item_type": item_type, "uid": uid},
+        allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
+    )
+    if blocked is not None:
+        return blocked
     if _scheduler_store is None:
         return {"status": "unavailable", "message": "Alice's reminder scheduler is unavailable."}
     try:
@@ -590,6 +606,11 @@ def _memory_error(operation: str, error: Exception) -> dict[str, str]:
 @track_tool
 async def remember_memory(text: str) -> dict[str, Any]:
     """Store useful long-term information in Alice's private memory."""
+    blocked = deny_background_write(
+        "remember_memory", {"text": text}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+    )
+    if blocked is not None:
+        return blocked
     if not text.strip() or len(text) > 10000:
         return {"status": "error", "message": "Memory text must contain 1–10000 characters."}
     try:
@@ -695,6 +716,13 @@ async def list_memories(limit: int = 100) -> dict[str, Any]:
 @track_tool
 async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
     """Replace the content of one existing Alice memory by its exact ID."""
+    blocked = deny_background_write(
+        "update_memory",
+        {"memory_id": memory_id, "text": text},
+        allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
+    )
+    if blocked is not None:
+        return blocked
     if not memory_id.strip() or not text.strip() or len(text) > 10000:
         return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
     try:
@@ -708,6 +736,11 @@ async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
 @track_tool
 async def forget_memory(memory_id: str) -> dict[str, Any]:
     """Delete one Alice memory by its exact ID."""
+    blocked = deny_background_write(
+        "forget_memory", {"memory_id": memory_id}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+    )
+    if blocked is not None:
+        return blocked
     if not memory_id.strip():
         return {"status": "error", "message": "A memory ID is required."}
     try:
@@ -721,6 +754,11 @@ async def forget_memory(memory_id: str) -> dict[str, Any]:
 @track_tool
 async def clear_memory() -> dict[str, Any]:
     """Delete all long-term memories belonging to Alice."""
+    blocked = deny_background_write(
+        "clear_memory", {}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+    )
+    if blocked is not None:
+        return blocked
     try:
         result = await _require_memory().delete_all(user_id="alice")
         return {"status": "success", **result}
