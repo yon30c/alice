@@ -84,14 +84,14 @@ class WorkGenerationResult(BaseModel):
             raise ValueError(f"decision={self.decision!r} requires a non-empty {field_name}.")
 
         if self.decision in {"continue", "complete"}:
-            if not isinstance(self.phase_done, bool):
-                raise ValueError(f"decision={self.decision!r} requires phase_done.")
-            if self.phase_done and not self.phase_summary:
-                raise ValueError("phase_done=true requires a non-empty phase_summary.")
-            if not self.phase_done and self.phase_summary is not None:
-                raise ValueError("phase_summary is only valid when phase_done=true.")
-            if self.decision == "complete" and not self.phase_done:
-                raise ValueError("decision='complete' requires phase_done=true.")
+            # Missing phase fields remain valid for pre-phase work records.
+            if self.phase_done is not None:
+                if self.phase_done and not self.phase_summary:
+                    raise ValueError("phase_done=true requires a non-empty phase_summary.")
+                if not self.phase_done and self.phase_summary is not None:
+                    raise ValueError("phase_summary is only valid when phase_done=true.")
+                if self.decision == "complete" and not self.phase_done:
+                    raise ValueError("decision='complete' requires phase_done=true.")
         elif self.phase_done is not None or self.phase_summary is not None:
             raise ValueError(f"decision={self.decision!r} cannot include phase completion fields.")
 
