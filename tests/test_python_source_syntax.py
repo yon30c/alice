@@ -1,36 +1,30 @@
 from __future__ import annotations
 
-import ast
-from pathlib import Path
+import py_compile
+import tempfile
 import unittest
+from pathlib import Path
 
 
 class AlicePythonSourceSyntaxTests(unittest.TestCase):
-    def test_operator_scripts_parse_without_import_side_effects(self) -> None:
+    def test_all_repository_python_sources_compile_without_import_side_effects(self) -> None:
         repository_root = Path(__file__).resolve().parents[1]
-        scripts_root = repository_root / "scripts"
-        scripts = sorted(scripts_root.rglob("*.py"))
-        self.assertTrue(scripts, "Operator script sources must exist")
+        excluded_directories = {".git", ".venv", "venv", "__pycache__"}
+        sources = sorted(
+            path
+            for path in repository_root.rglob("*.py")
+            if not excluded_directories.intersection(path.relative_to(repository_root).parts)
+        )
+        self.assertTrue(sources, "Repository Python source files must exist")
 
-        for source_path in scripts:
-            with self.subTest(path=source_path.relative_to(repository_root)):
-                ast.parse(
-                    source_path.read_text(encoding="utf-8"),
-                    filename=str(source_path),
-                )
-
-    def test_all_alice_modules_parse_without_import_side_effects(self) -> None:
-        repository_root = Path(__file__).resolve().parents[1]
-        package_root = repository_root / "alice"
-        modules = sorted(package_root.rglob("*.py"))
-        self.assertTrue(modules, "Alice package source files must exist")
-
-        for source_path in modules:
-            with self.subTest(path=source_path.relative_to(repository_root)):
-                ast.parse(
-                    source_path.read_text(encoding="utf-8"),
-                    filename=str(source_path),
-                )
+        with tempfile.TemporaryDirectory(prefix="alice-pycompile-") as cache_dir:
+            for index, source_path in enumerate(sources):
+                with self.subTest(path=source_path.relative_to(repository_root)):
+                    py_compile.compile(
+                        str(source_path),
+                        cfile=str(Path(cache_dir) / f"{index}.pyc"),
+                        doraise=True,
+                    )
 
 
 if __name__ == "__main__":
