@@ -1648,6 +1648,7 @@ def _work_generation_prompt(
     *,
     strict_plan: bool = False,
     previous_failure_category: str | None = None,
+    planning_failure_category: str | None = None,
 ) -> str:
     """Build a bounded planning, legacy, or single-phase prompt."""
     if work_state.get("phase_plan_version") not in {1, 2}:
@@ -1709,13 +1710,23 @@ def _work_generation_prompt(
             + " small, ordered phases. Use consecutive IDs from 1; every phase must be pending. "
             "Keep every title to at most 60 characters, every instruction to at most 300 characters, "
             "and every done_when condition to at most 150 characters. Each field must be a single "
-            "line, concise and concrete. Do not include explanations outside the plan and do not "
-            "perform any phase in this generation."
+            "line, concise and concrete. Each done_when must be satisfiable by writing text alone. "
+            "Do not ask to execute, test, or verify anything in the real system; ask for the content "
+            "to be written and complete. Use brief text: a short title and a one-sentence instruction. "
+            "Do not include explanations outside the plan and do not perform any phase in this generation."
             + (
                 " STRICT RETRY: use no more than 3 phases; each text field must be one short line."
                 if strict_plan else ""
             )
         )
+        if planning_failure_category in {
+            "campo vacío", "demasiadas fases", "JSON inválido", "timeout"
+        }:
+            prompt += (
+                "\n\nCategoría del fallo anterior: "
+                + planning_failure_category
+                + ". Corrige únicamente ese problema."
+            )
     else:
         current = next((phase for phase in plan if phase.status == "in_progress"), None)
         if current is None:
@@ -1761,28 +1772,19 @@ def _work_generation_prompt(
             + "\n\nUSER CLARIFICATIONS (latest 3):\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
-            "Return decision='continue' for phase work. Put the complete content produced "
-            "for this phase in result (maximum "
+            "Return the complete text drafted for this phase in the required result field; "
+            "result must contain the full produced content, not merely a progress note or summary. "
+            "The result is capped at "
             + str(WORK_PHASE_RESULT_MAX_CHARS)
-            + " characters); do not leave the produced content only in progress or summary. "
-            "Put phase_summary in one line (maximum 200 characters). Set phase_done=true only "
-            "when the phase is complete AND its content is present in a non-empty result. "
-            "If the phase is not complete, return phase_done=false, the partial content so far "
-            "in result when available, and the next_step needed to finish this same phase. "
-            "Always include next_step for a continue decision. Do not use final_answer or "
-            "question for decision='continue'; question is allowed only with decision='ask_user'. "
-            "Example shape: "
-            '{"decision":"continue","next_step":"...",'
-            '"result":"<phase content>","phase_done":true,'
-            '"phase_summary":"<one-line summary>"}. '
-            "Do not start another phase or repeat completed phases. Do not return "
-            "decision='complete'; final consolidation is a separate generation after every "
-            "phase is done."
+            + " characters. Put phase_summary in one line (maximum 200 characters). "
+            "Set phase_done=true only when the phase is complete AND its content is present "
+            "in a non-empty result. If incomplete, set phase_done=false and include any partial "
+            "content in result. If clarification is essential, put the question in question; "
+            "otherwise question must be null. Do not start another phase or repeat completed phases."
         )
         if previous_failure_category in {
-            "salida truncada por longitud",
-            "campo no permitido",
-            "falta result",
+            "truncado por longitud",
+            "campo vacío",
             "JSON inválido",
             "timeout",
         }:
