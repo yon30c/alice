@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 WORK_MAX_PHASES = int(os.getenv("ALICE_WORK_MAX_PHASES", "6"))
+if not 2 <= WORK_MAX_PHASES <= 12:
+    raise RuntimeError("ALICE_WORK_MAX_PHASES must be between 2 and 12.")
 
 
 class WorkPhase(BaseModel):
