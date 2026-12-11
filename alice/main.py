@@ -1533,6 +1533,7 @@ def _work_generation_prompt(
         return prompt
 
     plan = _work_phase_plan(work_state)
+    current_result_section = ""
     if not plan:
         clarifications = work_state.get("clarifications", [])
         if not isinstance(clarifications, list):
@@ -1607,6 +1608,27 @@ def _work_generation_prompt(
             "is a separate generation after every phase is done."
         )
 
+    # Drop the oldest clarification first, then shorten only this phase's own prior result.
+    rendered_clarifications = json.dumps(
+        clarifications[-3:], ensure_ascii=False, separators=(",", ":")
+    )
+    while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS and len(clarifications) > 1:
+        clarifications = clarifications[-2:]
+        next_clarifications = json.dumps(
+            clarifications, ensure_ascii=False, separators=(",", ":")
+        )
+        prompt = prompt.replace(rendered_clarifications, next_clarifications, 1)
+        rendered_clarifications = next_clarifications
+    if current_result_section and estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+        for result_limit in (2000, 1000, 500, 200):
+            shortened_section = (
+                "\n\nPREVIOUS RESULT FROM THIS SAME PHASE:\n"
+                + str(current_result)[:result_limit]
+            )
+            prompt = prompt.replace(current_result_section, shortened_section, 1)
+            current_result_section = shortened_section
+            if estimate_tokens(prompt) <= AGENT_PROMPT_BUDGET_TOKENS:
+                break
     if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
         raise HTTPException(
             status_code=413,
