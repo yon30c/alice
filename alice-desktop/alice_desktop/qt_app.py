@@ -2044,12 +2044,32 @@ class AliceDesktop(QMainWindow):
                 self.busy = False
                 self.chat_cancel = None
                 if event == "success":
-                    answer, request_status = value
+                    answer, request_status, work_request_id = value
                     had_stream = self.stream_active
                     self.finish_stream(True)
                     if not had_stream:
                         self.append_message("ALICE", answer)
-                    if request_status == "failed":
+                    if work_request_id is not None:
+                        work_turn = PendingTurn(
+                            self.conversation_id,
+                            work_request_id,
+                            "continue",
+                            turn.content,
+                        )
+                        self.active_background_work[work_request_id] = work_turn
+                        self.progress_poll_interval_ms = 3000
+                        self.progress_refresh_timer.setInterval(3000)
+                        self.progress_refresh_timer.start()
+                        self.pending_turn = None
+                        self.conversation_action = "continue"
+                        self.retry_button.setEnabled(False)
+                        self.status.setText(
+                            "Alice espera tu aclaración" if request_status == "waiting"
+                            else "El trabajo terminó; recuperando el resultado"
+                            if request_status in ("completed", "failed")
+                            else "Alice está trabajando · puedes seguir conversando"
+                        )
+                    elif request_status == "failed":
                         retry_turn = self.waiting_work_turn
                         if retry_turn is None or retry_turn.request_id == turn.request_id:
                             retry_turn = turn
@@ -2057,28 +2077,13 @@ class AliceDesktop(QMainWindow):
                         self.waiting_work_turn = None
                         self.retry_button.setEnabled(True)
                         self.status.setText(
-                            "Trabajo detenido · puedes reintentar desde el último checkpoint"
+                            "Turno detenido · puedes reintentar"
                         )
                     else:
-                        if request_status == "waiting" and self.waiting_work_turn is None:
-                            self.waiting_work_turn = turn
-                        elif request_status == "completed":
-                            self.waiting_work_turn = None
-                        elif request_status == "processing":
-                            self.active_background_work[turn.request_id] = turn
-                            self.progress_poll_interval_ms = 3000
-                            self.progress_refresh_timer.setInterval(3000)
-                            self.progress_refresh_timer.start()
                         self.pending_turn = None
                         self.conversation_action = "continue"
                         self.retry_button.setEnabled(False)
-                        self.status.setText(
-                            "Alice está trabajando · puedes seguir conversando"
-                            if request_status == "processing"
-                            else "Alice espera tu aclaración"
-                            if request_status == "waiting"
-                            else "Respuesta recibida"
-                        )
+                        self.status.setText("Respuesta recibida")
                     try:
                         self.settings = save_settings(
                             dict(self.settings, conversation_id=self.conversation_id)
