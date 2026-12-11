@@ -248,6 +248,9 @@ _inference_priority: ContextVar[str | None] = ContextVar(
 _inference_queue_wait: ContextVar[float] = ContextVar(
     "alice_inference_queue_wait", default=0.0
 )
+_last_generation_queue_wait: ContextVar[float] = ContextVar(
+    "alice_last_generation_queue_wait", default=0.0
+)
 
 
 class InferenceBusyError(TimeoutError):
@@ -1804,6 +1807,7 @@ async def _run_agent_generation(
                 ) as waited:
                     queue_wait_seconds = waited
                     result = await generate()
+        _last_generation_queue_wait.set(queue_wait_seconds)
 
         denied_actions = take_denied_background_writes()
         if denied_actions:
@@ -2911,34 +2915,55 @@ async def _execute_background_work(
         name=f"alice-work-lease-{claim.request_id}",
     )
     try:
-        work = await store.get_work(claim.conversation_id, claim.request_id)
-        if work is None:
-            raise ConversationStoreError("The persisted background work state is unavailable.")
-        state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-        phase_managed = state.get("phase_plan_version") in {1, 2}
-        initial: WorkGenerationResult | None = None
-        if not phase_managed:
-            continuation_prompt = _work_generation_prompt(
-                str(work["objective"]), state
-            )
-            if clarification:
-                continuation_prompt += "\n\nUSER CLARIFICATION:\n" + clarification
-            initial = await _run_agent_generation(
-                continuation_prompt,
-                claim,
-                output_type=WorkGenerationResult,
-                request_id=claim.request_id,
-                phase_label="legacy",
-            )
-            if not isinstance(initial, WorkGenerationResult):
-                raise ConversationStoreError("The legacy work generator returned invalid output.")
+        with background_work_scope():
+            try:
+                work = await store.get_work(claim.conversation_id, claim.request_id)
+                if work is None:
+                    raise ConversationStoreError("The persisted background work state is unavailable.")
+                state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+                phase_managed = state.get("phase_plan_version") in {1, 2}
+                initial: WorkGenerationResult | None = None
+                if not phase_managed:
+                    continuation_prompt = _work_generation_prompt(
+                        str(work["objective"]), state
+                    )
+                    if clarification:
+                        continuation_prompt += "\n\nUSER CLARIFICATION:\n" + clarification
+                    initial = await _run_agent_generation(
+                        continuation_prompt,
+                        claim,
+                        output_type=WorkGenerationResult,
+                        request_id=claim.request_id,
+                        phase_label="legacy",
+                    )
+                    if not isinstance(initial, WorkGenerationResult):
+                        raise ConversationStoreError("The legacy work generator returned invalid output.")
 
-        await _run_work_manager(
-            request=request,
-            claim=claim,
-            initial=initial,
-            create_work=False,
-        )
+                await _run_work_manager(
+                    request=request,
+                    claim=claim,
+                    initial=initial,
+                    create_work=False,
+                )
+            except BackgroundWriteApprovalRequired as error:
+                proposal = json.dumps(
+                    error.actions, ensure_ascii=False, indent=2
+                )
+                question = (
+                    "Para continuar necesito que confirmes esta acción con efectos. "
+                    "No la ejecuté porque el trabajo desatendido solo tiene permisos "
+                    "de lectura. Si quieres realizarla, indícalo en la conversación "
+                    "y la atenderé como una acción interactiva.\n\n"
+                    "ACCIÓN PROPUESTA:\n" + proposal
+                )
+                await store.pause_work(claim, question)
+                logger.info(
+                    "Alice Work Manager transition: request_id=%s state=waiting "
+                    "phase_label=tool-approval agent=full input_tokens=0 "
+                    "queue_wait_seconds=%.3f",
+                    claim.request_id,
+                    _last_generation_queue_wait.get(),
+                )
     except asyncio.CancelledError:
         logger.info(
             "Alice background work task stopped during shutdown; persisted lease remains "
@@ -2960,6 +2985,12 @@ async def _execute_background_work(
                     "No pude completar el trabajo por un error interno. "
                     "Conservé los checkpoints confirmados para poder reintentarlo."
                 ),
+            )
+            logger.info(
+                "Alice Work Manager transition: request_id=%s state=failed "
+                "phase_label=worker agent=unknown input_tokens=0 queue_wait_seconds=%.3f",
+                claim.request_id,
+                _last_generation_queue_wait.get(),
             )
         except Exception as persistence_error:
             logger.exception(
