@@ -622,6 +622,8 @@ class ConversationStore:
             "progress": [],
             "results": [],
             "next_step": None,
+            # New work rows opt into phase planning; older rows remain legacy-compatible.
+            "phase_plan_version": 1,
         }
         async with self._pool.connection() as connection:
             async with connection.transaction():
@@ -710,6 +712,7 @@ class ConversationStore:
         result: str | None = None,
         next_step: str | None = None,
         progress_message: str | None = None,
+        state_updates: dict[str, object] | None = None,
     ) -> int | None:
         """Atomically save incremental state and, when useful, its transcript update."""
         if claim.lease_token is None:
@@ -767,6 +770,8 @@ class ConversationStore:
                     state.setdefault("results", []).append(result.strip())
                 if next_step is not None:
                     state["next_step"] = next_step.strip() or None
+                if state_updates:
+                    state.update(state_updates)
                 await connection.execute(
                     """
                     UPDATE alice_chat.conversation_work
