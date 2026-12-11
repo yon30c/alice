@@ -719,3 +719,14 @@ La implementación del Work Manager incorpora selección de agente por fase medi
 El presupuesto del texto de tarea se calcula según el agente seleccionado: contexto configurado menos tokens máximos de salida, margen de seguridad y reserva fija del agente. La reserva predeterminada del agente completo es 5.500 tokens (prompt de sistema y definiciones de herramientas); la del agente ligero es cero. Ambas reservas son configurables y deben calibrarse con el tokenizer de Ollama del servidor. El presupuesto de una fase se comprueba antes de generar y el arranque falla con un mensaje explícito si el contexto no deja al menos 256 tokens de texto para una fase con el agente completo.
 
 Esta selección no modifica los permisos del runtime: `needs_tools` solo elige entre dos superficies de agente ya autorizadas. No concede herramientas nuevas ni eleva permisos.
+
+
+## 46. Dependencias de fase y consolidación acotada
+
+Cada fase puede declarar `depends_on`, una lista de IDs de fases anteriores cuyo contenido necesita realmente. El planificador debe dejarla vacía cuando basta el objetivo y la instrucción propia. Alice sanea las dependencias al crear y leer el plan: elimina IDs inexistentes, repetidos, propios o posteriores. El campo tiene valor predeterminado vacío, por lo que los planes persistidos antes de este contrato siguen siendo válidos. No se requiere migración; los trabajos persistidos sin `phase_plan_version` continúan por el flujo legacy.
+
+El prompt de ejecución incluye únicamente los resúmenes de una línea de las dependencias declaradas. Cuando no hay dependencias, incluye el objetivo, el plan en una línea por fase (título y estado) y la fase actual. No adjunta una sección global de resúmenes completados ni resultados completos de otras fases.
+
+La consolidación final separa contenido de síntesis. Alice ensambla el cuerpo completo concatenando `work_state.phase_results` por ID de fase y usando el título de cada fase como encabezado. El agente ligero recibe solo el objetivo, el plan y los resúmenes de una línea; devuelve exclusivamente `synthesis`, sin acceso a los resultados completos. Alice combina cuerpo y síntesis para la respuesta. Si la combinación supera 12.000 caracteres, devuelve solo la síntesis y conserva el cuerpo completo en `work_state.assembled_body`, junto con `final_synthesis` y el indicador `final_response_truncated`, para recuperación posterior.
+
+Cada generación de fase registra la etiqueta, agente, número de solicitudes, total de `input_tokens`, desglose por solicitud y los IDs de dependencias cuyos resúmenes se incluyeron. Esta separación mantiene la consolidación ligera y evita que el tamaño del contenido producido por las fases consuma el contexto del agente de síntesis.
