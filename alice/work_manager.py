@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-WORK_MAX_PHASES = int(os.getenv("ALICE_WORK_MAX_PHASES", "6"))
+WORK_MAX_PHASES = int(os.getenv("ALICE_WORK_MAX_PHASES", "4"))
 if not 2 <= WORK_MAX_PHASES <= 12:
     raise RuntimeError("ALICE_WORK_MAX_PHASES must be between 2 and 12.")
 
@@ -19,9 +19,9 @@ class WorkPhase(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     id: int = Field(ge=1)
-    title: str = Field(min_length=1, max_length=80)
-    instruction: str = Field(min_length=1, max_length=600)
-    done_when: str = Field(min_length=1, max_length=300)
+    title: str = Field(min_length=1, max_length=60)
+    instruction: str = Field(min_length=1, max_length=300)
+    done_when: str = Field(min_length=1, max_length=150)
     status: Literal["pending", "in_progress", "done"] = "pending"
     summary: str | None = Field(default=None, max_length=200)
 
@@ -34,6 +34,14 @@ class WorkPhase(BaseModel):
         if self.status != "done" and self.summary is not None:
             raise ValueError("Only a completed phase may include a summary.")
         return self
+
+
+class LegacyWorkPhase(WorkPhase):
+    """Read phase records written before the compact phase-plan limits."""
+
+    title: str = Field(min_length=1, max_length=80)
+    instruction: str = Field(min_length=1, max_length=600)
+    done_when: str = Field(min_length=1, max_length=300)
 
 
 class WorkGenerationResult(BaseModel):
