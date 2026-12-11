@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from alice.tool_trace import track_tool
+from alice.tool_permissions import deny_background_write
 
 
 logger = logging.getLogger(__name__)
@@ -609,6 +610,8 @@ class NextcloudService:
 def register_nextcloud_tools(
     agent: Any,
     service_provider: Callable[[], NextcloudService | None],
+    *,
+    allow_write_tools: bool = False,
 ) -> None:
     """Register bounded Nextcloud operations on Alice's existing PydanticAI agent."""
 
@@ -618,6 +621,17 @@ def register_nextcloud_tools(
         default_calendar: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        if method in {
+            "create_event", "update_event", "cancel_event", "delete_event",
+            "create_task", "update_task", "cancel_task", "complete_task", "delete_task",
+        }:
+            blocked = deny_background_write(
+                f"nextcloud.{method}",
+                {"args": list(args), "kwargs": kwargs},
+                allow_write_tools=allow_write_tools,
+            )
+            if blocked is not None:
+                return blocked
         service = service_provider()
         if service is None:
             return {
