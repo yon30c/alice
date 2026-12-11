@@ -94,7 +94,7 @@ class PhaseOutput(BaseModel):
             sanitized["result"] = result[:max_chars]
         summary = sanitized.get("phase_summary")
         if isinstance(summary, str):
-            sanitized["phase_summary"] = summary.splitlines()[0][:200] if summary.splitlines() else ""
+            sanitized["phase_summary"] = " ".join(summary.split())[:200]
         return sanitized
 
 
