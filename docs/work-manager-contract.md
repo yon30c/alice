@@ -766,7 +766,8 @@ El agente completo contiene herramientas de lectura y herramientas con efectos. 
 - Solo lectura: consulta de memoria, listado de memorias, búsqueda de historial, lectura de eventos y tareas de Nextcloud.
 - Con efectos: crear, actualizar, cancelar o borrar eventos/tareas de Nextcloud; completar tareas; escribir, actualizar o borrar memoria; configurar o desactivar recordatorios locales.
 - PydanticAI 2.77.0 permite preparar dinámicamente las herramientas por ejecución. Alice usa `PrepareTools` para ocultar las herramientas con efectos cuando el contexto indica que se trata de trabajo desatendido.
-- Se mantiene además un `ContextVar` de defensa en profundidad. Si una herramienta con efectos llega a invocarse desde el worker, no ejecuta la operación y registra la propuesta; el worker convierte esa situación en `waiting` con la acción propuesta para que el usuario la confirme en la conversación.
+- Se mantiene además un `ContextVar` de defensa en profundidad. Si una herramienta con efectos llega a invocarse desde el worker, no ejecuta la operación y registra la propuesta; el worker convierte esa situación en `waiting`.
+- La pregunta pide responder `CONFIRMO` para autorizar esa acción exacta o `CANCELAR` para descartarla. Tras `CONFIRMO`, PydanticAI expone únicamente la herramienta propuesta y la guardia compara sus argumentos con los aprobados; la autorización se consume después de una única ejecución. Una respuesta ambigua mantiene el trabajo en `waiting`.
 - `ALICE_WORK_ALLOW_WRITE_TOOLS=false` es el valor predeterminado. Cambiarlo a `true` habilita explícitamente las herramientas con efectos durante trabajo desatendido; no se cambia automáticamente por una petición del modelo.
 
 ## 50. Contexto de trabajos y límite global
