@@ -1725,9 +1725,9 @@ def _work_generation_prompt(
             "timeout",
         }:
             prompt += (
-                "\n\nPrevious attempt failure category: "
+                "\n\nCategoría del fallo anterior: "
                 + previous_failure_category
-                + ". Correct this issue in the new output."
+                + ". Corrige este problema en la nueva salida."
             )
 
     # Drop the oldest clarification first, then shorten only this phase's own prior result.
