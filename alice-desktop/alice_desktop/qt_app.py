@@ -2003,7 +2003,10 @@ class AliceDesktop(QMainWindow):
                     continue
                 if self.pending_turn is not turn:
                     continue
-                if event != "success" or value[1] != "processing":
+                if (
+                    not self.active_background_work
+                    and (event != "success" or value[1] != "processing")
+                ):
                     self.progress_refresh_timer.stop()
                 self.progress_refresh_in_flight = False
                 self.busy = False
