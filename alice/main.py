@@ -3290,6 +3290,13 @@ async def _persistent_completion(
                             question,
                             pending_action=[pending_action] if isinstance(pending_action, dict) else [],
                         )
+                        logger.info(
+                            "Alice Work Manager transition: request_id=%s state=waiting "
+                            "phase_label=tool-approval agent=unknown input_tokens=0 "
+                            "queue_wait_seconds=%.3f",
+                            resumed_claim.request_id,
+                            _last_generation_queue_wait.get(),
+                        )
                         resume_worker = False
                         content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
                 if resume_worker:
@@ -3303,6 +3310,11 @@ async def _persistent_completion(
                         claim=resumed_claim,
                         clarification=clarification_text,
                         approved_action=approved_action,
+                    )
+                    logger.info(
+                        "Alice Work Manager transition: request_id=%s state=processing "
+                        "phase_label=resume agent=unknown input_tokens=0 queue_wait_seconds=0.000",
+                        resumed_claim.request_id,
                     )
                     content = (
                         "Aclaración recibida. Retomo el trabajo en segundo plano."
