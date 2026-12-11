@@ -95,6 +95,12 @@ ALICE_AGENT_MODEL=mimo-v2.6:latest
 
 Restart alice.service. Do not delete the derived model during rollback.
 
+## Prompt budget and context sizing
+
+The expanded identity and capability guide materially increase Alice's fixed system prompt. Character-count estimates are not a substitute for the tokenizer used by the installed MiMo/Ollama stack. Before activation, measure the actual token count of the complete fixed prompt (Modelfile identity plus Alice Core operational instructions) and verify that it fits alongside the configured variable conversation budget, output allowance, and safety margin.
+
+The current code defaults to an 8,192-token agent context and reserves 4,096 tokens for the fixed prompt. The new identity may exceed that reserve. Do not assume the defaults remain sufficient, and do not blindly increase context size: measure the real prompt first, then tune the reserve/context configuration and validate memory use on the RTX 3060. This sizing check is a required part of host validation.
+
 ## Validation boundary
 
 Repository work defines the Modelfile, its source-of-truth relationship with Alice Core, and the documented build/activation procedure. The user must build the derived model and verify natural conversation, Spanish tone, tool calls, structured outputs, memory, Nextcloud, Telegram, and normal/Work Manager requests on Debian. Do not describe the model as built, tested, or active until those host-side results are confirmed.
