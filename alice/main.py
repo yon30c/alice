@@ -1916,7 +1916,12 @@ async def _run_phase_work_manager(
                     max_tokens=WORK_PHASE_MAX_TOKENS,
                     phase_label=f"phase:{current.id}",
                 )
-            except (OutputTokenLimitExceeded, WorkGenerationIncomplete):
+            except (
+                OutputTokenLimitExceeded,
+                UsageLimitExceeded,
+                TimeoutError,
+                WorkGenerationIncomplete,
+            ):
                 attempts = state.get("phase_attempts", {})
                 attempts = dict(attempts) if isinstance(attempts, dict) else {}
                 attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
