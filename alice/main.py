@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
@@ -58,6 +59,7 @@ from alice.conversations import (
     SummaryVersion,
     TurnClaim,
     TurnInProgress,
+    WorkCapacityReached,
 )
 from alice.summaries import (
     SUMMARY_CONTEXT_TOKENS,
@@ -82,6 +84,12 @@ from alice.nextcloud import (
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
+from alice.tool_permissions import (
+    background_work_scope,
+    deny_background_write,
+    is_background_work,
+    take_denied_background_writes,
+)
 from alice.work_manager import (
     WORK_MAX_PHASES,
     LegacyWorkPhase,
@@ -114,11 +122,28 @@ MEMORY_HISTORY_PATH = Path(
 )
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 if not 0 < CHAT_TIMEOUT_SECONDS <= 3540:
+    raise RuntimeError("ALICE_CHAT_TIMEOUT_SECONDS must be greater than 0 and at most 3540.")
+INFERENCE_QUEUE_TIMEOUT_SECONDS = float(
+    os.getenv("ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS", "180")
+)
+if not 0 < INFERENCE_QUEUE_TIMEOUT_SECONDS <= 3600:
     raise RuntimeError(
-        "ALICE_CHAT_TIMEOUT_SECONDS must be greater than 0 and at most 3540 "
-        "so persistent request leases retain at least 60 seconds beyond a generation."
+        "ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
     )
-WORK_LEASE_SECONDS = max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60))
+WORK_GENERATION_TIMEOUT_SECONDS = float(
+    os.getenv("ALICE_WORK_GENERATION_TIMEOUT_SECONDS", "300")
+)
+if not 0 < WORK_GENERATION_TIMEOUT_SECONDS <= 3600:
+    raise RuntimeError(
+        "ALICE_WORK_GENERATION_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
+    )
+WORK_LEASE_SECONDS = 300
+WORK_ALLOW_WRITE_TOOLS = os.getenv("ALICE_WORK_ALLOW_WRITE_TOOLS", "false").strip().lower() in {
+    "1", "true", "yes", "on"
+}
+WORK_MAX_ACTIVE = int(os.getenv("ALICE_WORK_MAX_ACTIVE", "2"))
+if not 1 <= WORK_MAX_ACTIVE <= 20:
+    raise RuntimeError("ALICE_WORK_MAX_ACTIVE must be between 1 and 20.")
 WORK_MANAGER_ROUTING_MODE = os.getenv("ALICE_WORK_MANAGER_ROUTING_MODE", "auto").strip().lower()
 if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
     raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto or work.")
@@ -217,7 +242,93 @@ _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 _background_work_tasks: set[asyncio.Task[None]] = set()
-_agent_generation_semaphore = asyncio.Semaphore(1)
+_inference_priority: ContextVar[str | None] = ContextVar(
+    "alice_inference_priority", default=None
+)
+_inference_queue_wait: ContextVar[float] = ContextVar(
+    "alice_inference_queue_wait", default=0.0
+)
+
+
+class InferenceBusyError(TimeoutError):
+    """An interactive turn could not obtain inference capacity in time."""
+
+
+class InferenceGate:
+    """One local inference slot; interactive reservations take precedence over work."""
+
+    def __init__(self) -> None:
+        self._condition = asyncio.Condition()
+        self._busy = False
+        self._interactive_waiters = 0
+
+    @asynccontextmanager
+    async def acquire(
+        self,
+        priority: Literal["INTERACTIVE", "BACKGROUND"],
+        *,
+        request_id: UUID | None,
+        phase_label: str,
+    ) -> AsyncIterator[float]:
+        # Router and answer generation share this context, so work cannot slip
+        # between the two model calls of one interactive turn.
+        if priority == "INTERACTIVE" and _inference_priority.get() == "INTERACTIVE":
+            yield _inference_queue_wait.get()
+            return
+
+        started = time.monotonic()
+        async with self._condition:
+            if priority == "INTERACTIVE":
+                self._interactive_waiters += 1
+                try:
+                    await asyncio.wait_for(
+                        self._condition.wait_for(lambda: not self._busy),
+                        timeout=INFERENCE_QUEUE_TIMEOUT_SECONDS,
+                    )
+                except TimeoutError as error:
+                    waited = time.monotonic() - started
+                    logger.warning(
+                        "Alice inference queue timeout: request_id=%s priority=%s "
+                        "phase_label=%s queue_wait_seconds=%.3f",
+                        str(request_id) if request_id else "-",
+                        priority,
+                        phase_label,
+                        waited,
+                    )
+                    raise InferenceBusyError(
+                        "Alice está ocupada con otra generación. Tu turno no se ejecutó; "
+                        "espera un momento y vuelve a enviarlo."
+                    ) from error
+                finally:
+                    self._interactive_waiters -= 1
+            else:
+                await self._condition.wait_for(
+                    lambda: not self._busy and self._interactive_waiters == 0
+                )
+            self._busy = True
+
+        waited = time.monotonic() - started
+        priority_token = _inference_priority.set(priority)
+        wait_token = _inference_queue_wait.set(waited)
+        logger.info(
+            "Alice inference acquired: request_id=%s priority=%s phase_label=%s "
+            "queue_wait_seconds=%.3f",
+            str(request_id) if request_id else "-",
+            priority,
+            phase_label,
+            waited,
+        )
+        try:
+            yield waited
+        finally:
+            _inference_queue_wait.reset(wait_token)
+            _inference_priority.reset(priority_token)
+            async with self._condition:
+                self._busy = False
+                self._condition.notify_all()
+
+
+_inference_gate = InferenceGate()
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 
 _nextcloud_service: NextcloudService | None = None
