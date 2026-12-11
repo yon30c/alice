@@ -2034,9 +2034,9 @@ async def _run_phase_work_manager(
                     raise error
                 plan = []
                 for index, phase_output in enumerate(selected_phases, start=1):
-                    title = phase_output.title.strip()[:60].strip()
-                    instruction = phase_output.instruction.strip()[:300].strip()
-                    done_when = phase_output.done_when.strip()[:150].strip()
+                    title = " ".join(phase_output.title.split())[:60].strip()
+                    instruction = " ".join(phase_output.instruction.split())[:300].strip()
+                    done_when = " ".join(phase_output.done_when.split())[:150].strip()
                     if not title or not instruction or not done_when:
                         error = WorkGenerationIncomplete(
                             "A planned phase contains an empty required field."
@@ -2166,6 +2166,13 @@ async def _run_phase_work_manager(
         failure_categories = state.get("phase_failure_categories", {})
         failure_categories = dict(failure_categories) if isinstance(failure_categories, dict) else {}
         previous_category = failure_categories.get(str(current.id))
+        previous_category_map = {
+            "salida truncada por longitud": "truncado por longitud",
+            "falta result": "campo vacío",
+            "campo no permitido": "JSON inválido",
+        }
+        if isinstance(previous_category, str):
+            previous_category = previous_category_map.get(previous_category, previous_category)
         phase_prompt = _work_generation_prompt(
             str(work["objective"]),
             state,
