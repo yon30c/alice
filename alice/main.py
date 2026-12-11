@@ -2342,6 +2342,10 @@ async def _run_phase_work_manager(
             error_input_tokens = getattr(error, "input_tokens_by_request", [])
             if not isinstance(error_input_tokens, list):
                 error_input_tokens = []
+            if not error_input_tokens:
+                prompt_tokens = getattr(error, "prompt_tokens", None)
+                if type(prompt_tokens) is int:
+                    error_input_tokens = [prompt_tokens]
             logger.warning(
                 "Alice Work Manager phase attempt failed: phase_label=%s agent=%s attempt=%d "
                 "category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s requests=%s "
