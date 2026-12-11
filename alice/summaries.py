@@ -305,10 +305,11 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                 logger.exception("Could not release timed-out Alice summary job %s.", job.id)
             return True
         except Exception as error:
-            logger.warning(
-                "Alice summary job %s failed (%s); previous summary remains valid.",
+            logger.exception(
+                "Alice summary job %s failed (%s: %s); previous summary remains valid.",
                 job.id,
                 type(error).__name__,
+                error,
             )
             try:
                 await store.fail_summary_job(job, error_code="summary_generation_failed")
