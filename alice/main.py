@@ -251,6 +251,12 @@ _inference_queue_wait: ContextVar[float] = ContextVar(
 _last_generation_queue_wait: ContextVar[float] = ContextVar(
     "alice_last_generation_queue_wait", default=0.0
 )
+_last_generation_agent: ContextVar[str] = ContextVar(
+    "alice_last_generation_agent", default="unknown"
+)
+_last_generation_input_tokens: ContextVar[int] = ContextVar(
+    "alice_last_generation_input_tokens", default=0
+)
 
 
 class InferenceBusyError(TimeoutError):
@@ -1853,6 +1859,8 @@ async def _run_agent_generation(
                     queue_wait_seconds = waited
                     result = await generate()
         _last_generation_queue_wait.set(queue_wait_seconds)
+        _last_generation_agent.set(agent_used)
+        _last_generation_input_tokens.set(usage.input_tokens)
 
         denied_actions = take_denied_background_writes()
         if denied_actions:
@@ -2990,6 +2998,37 @@ async def _execute_background_work(
                     initial=initial,
                     create_work=False,
                 )
+                final_status = await store.get_request_status(
+                    claim.conversation_id, claim.request_id
+                )
+                final_work = await store.get_work(
+                    claim.conversation_id, claim.request_id
+                )
+                final_state = (
+                    final_work["work_state"]
+                    if final_work is not None and isinstance(final_work["work_state"], dict)
+                    else {}
+                )
+                final_plan = _work_phase_plan(final_state)
+                active_phase = next(
+                    (phase for phase in final_plan if phase.status == "in_progress"),
+                    None,
+                )
+                phase_label = (
+                    f"phase:{active_phase.id}" if active_phase is not None
+                    else "finalization" if final_status == "completed"
+                    else "work"
+                )
+                logger.info(
+                    "Alice Work Manager transition: request_id=%s state=%s "
+                    "phase_label=%s agent=%s input_tokens=%d queue_wait_seconds=%.3f",
+                    claim.request_id,
+                    final_status,
+                    phase_label,
+                    _last_generation_agent.get(),
+                    _last_generation_input_tokens.get(),
+                    _last_generation_queue_wait.get(),
+                )
             except BackgroundWriteApprovalRequired as error:
                 proposal = json.dumps(
                     error.actions, ensure_ascii=False, indent=2
@@ -3004,9 +3043,11 @@ async def _execute_background_work(
                 await store.pause_work(claim, question)
                 logger.info(
                     "Alice Work Manager transition: request_id=%s state=waiting "
-                    "phase_label=tool-approval agent=full input_tokens=0 "
+                    "phase_label=tool-approval agent=%s input_tokens=%d "
                     "queue_wait_seconds=%.3f",
                     claim.request_id,
+                    _last_generation_agent.get(),
+                    _last_generation_input_tokens.get(),
                     _last_generation_queue_wait.get(),
                 )
     except asyncio.CancelledError:
