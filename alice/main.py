@@ -124,6 +124,7 @@ if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
     raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto or work.")
 WORK_PHASE_MAX_ATTEMPTS = int(os.getenv("ALICE_WORK_PHASE_MAX_ATTEMPTS", "2"))
 WORK_PHASE_RESULT_MAX_CHARS = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "3000"))
+WORK_FINAL_RESPONSE_MAX_CHARS = 12000
 WORK_PHASE_MAX_TOKENS = int(os.getenv("ALICE_WORK_PHASE_MAX_TOKENS", "1536"))
 WORK_PLAN_MAX_TOKENS = int(os.getenv("ALICE_WORK_PLAN_MAX_TOKENS", "1536"))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
@@ -1673,7 +1674,17 @@ def _work_phase_plan(work_state: dict[str, object]) -> list[WorkPhase | LegacyWo
     if not isinstance(raw_plan, list):
         return []
     phase_model = LegacyWorkPhase if work_state.get("phase_plan_version") == 1 else WorkPhase
-    return [phase_model.model_validate(item) for item in raw_plan]
+    phases = [phase_model.model_validate(item) for item in raw_plan]
+    valid_ids = {phase.id for phase in phases}
+    for phase in phases:
+        phase.depends_on = list(dict.fromkeys(
+            dependency_id
+            for dependency_id in phase.depends_on
+            if type(dependency_id) is int
+            and dependency_id in valid_ids
+            and dependency_id < phase.id
+        ))
+    return phases
 
 
 def _work_agent_prompt_budget(*, max_tokens: int, needs_tools: bool) -> int:
@@ -1769,10 +1780,12 @@ def _work_generation_prompt(
             + "\n\nReturn a PlanOutput object with a phases array containing 2 to "
             + str(WORK_MAX_PHASES)
             + " small, ordered phases. Each phase must contain the required title, instruction, "
-            "done_when, and needs_tools fields; do not include id, status, or summary because Alice assigns those. "
+            "done_when, needs_tools, and depends_on fields; do not include id, status, or summary because Alice assigns those. "
             "Set needs_tools=true only when the phase must read or write external data such as Alice's "
             "memory, conversation history, Nextcloud, or reminders. Set needs_tools=false when drafting "
-            "text alone is sufficient. Keep title to at most 60 characters, instruction to at most 300 "
+            "text alone is sufficient. Set depends_on to earlier 1-based phase IDs only when this phase "
+            "needs the actual content produced by those phases; use [] otherwise. Never reference the "
+            "current phase or a later phase. Keep title to at most 60 characters, instruction to at most 300 "
             "characters, and done_when to at most 150 characters. Each field must be a single line, "
             "concise and concrete. Each done_when must be satisfiable by writing text alone. Do not ask "
             "to execute, test, or verify anything in the real system; ask for the content to be written "
@@ -1793,11 +1806,14 @@ def _work_generation_prompt(
             current = next((phase for phase in plan if phase.status == "pending"), None)
         if current is None:
             raise WorkGenerationIncomplete("The phase plan has no active phase.")
-        summaries = [
-            f"{phase.id}. {phase.summary}"
-            for phase in plan
-            if phase.status == "done" and phase.summary
+        included_dependencies = [
+            phase for phase in plan
+            if phase.id in current.depends_on and phase.status == "done" and phase.summary
         ]
+        dependency_summaries = "\n".join(
+            f"{phase.id}. {phase.title}: {phase.summary}"
+            for phase in included_dependencies
+        )
         clarifications = work_state.get("clarifications", [])
         if not isinstance(clarifications, list):
             clarifications = []
@@ -1812,14 +1828,17 @@ def _work_generation_prompt(
         plan_summary = "\n".join(
             f"{phase.id}. {phase.title} [{phase.status}]" for phase in plan
         )
+        phase_context = (
+            "\n\nDEPENDENCY SUMMARIES:\n"
+            + (dependency_summaries if dependency_summaries else "(no completed dependency summaries)")
+            if current.depends_on
+            else "\n\nPLAN:\n" + plan_summary
+        )
         prompt = (
             _current_local_time_context()
             + "\n\nOBJECTIVE:\n"
             + objective
-            + "\n\nPLAN:\n"
-            + plan_summary
-            + "\n\nCOMPLETED PHASE SUMMARIES:\n"
-            + ("\n".join(summaries) if summaries else "(none)")
+            + phase_context
             + "\n\nCURRENT PHASE "
             + str(current.id)
             + ": "
@@ -1903,68 +1922,37 @@ def _work_finalization_prompt(
     *,
     prompt_budget_tokens: int | None = None,
 ) -> str:
-    """Consolidate phase summaries and bounded stored results after all phases finish."""
+    """Ask the lightweight agent for a brief synthesis of one-line phase summaries only."""
     plan = _work_phase_plan(work_state)
-    raw_results = work_state.get("phase_results", {})
-    results = dict(raw_results) if isinstance(raw_results, dict) else {}
     summaries = [
         f"{phase.id}. {phase.title}: {phase.summary}"
         for phase in plan
-        if phase.status == "done"
+        if phase.status == "done" and phase.summary
     ]
     plan_summary = "\n".join(
         f"{phase.id}. {phase.title} [{phase.status}]" for phase in plan
     )
-    result_items = [
-        {"phase_id": phase.id, "result": str(results[str(phase.id)])}
-        for phase in plan
-        if str(phase.id) in results and results[str(phase.id)]
-    ]
-    clarifications = work_state.get("clarifications", [])
-    if not isinstance(clarifications, list):
-        clarifications = []
-    clarifications = clarifications[-3:]
-
-    def render() -> str:
-        return (
-            _current_local_time_context()
-            + "\n\nOBJECTIVE:\n"
-            + objective
-            + "\n\nCOMPLETED PLAN:\n"
-            + plan_summary
-            + "\n\nPHASE SUMMARIES:\n"
-            + "\n".join(summaries)
-            + "\n\nSTORED PHASE RESULTS (bounded evidence; do not invent missing details):\n"
-            + json.dumps(result_items, ensure_ascii=False, separators=(",", ":"))
-            + "\n\nUSER CLARIFICATIONS (latest 3):\n"
-            + json.dumps(clarifications, ensure_ascii=False, separators=(",", ":"))
-            + "\n\nAll phases are complete. Return only a clear, complete final_answer that "
-            "synthesizes the confirmed summaries and stored results. Do not restart the work."
-        )
-
+    prompt = (
+        _current_local_time_context()
+        + "\n\nOBJECTIVE:\n"
+        + objective
+        + "\n\nCOMPLETED PLAN:\n"
+        + plan_summary
+        + "\n\nONE-LINE PHASE SUMMARIES:\n"
+        + "\n".join(summaries)
+        + "\n\nAll phases are complete. Return only a brief synthesis (not the full work, "
+        "not a phase-by-phase reproduction) grounded exclusively in the one-line summaries. "
+        "Do not use or request the stored phase results. Do not restart the work."
+    )
     effective_prompt_budget = (
         prompt_budget_tokens
         if prompt_budget_tokens is not None
         else AGENT_PROMPT_BUDGET_TOKENS
     )
-    prompt = render()
-    while estimate_tokens(prompt) > effective_prompt_budget:
-        largest = max(
-            (item for item in result_items if len(item["result"]) > 160),
-            key=lambda item: len(item["result"]),
-            default=None,
-        )
-        if largest is None:
-            break
-        largest["result"] = largest["result"][: max(160, len(largest["result"]) // 2)]
-        prompt = render()
-    while estimate_tokens(prompt) > effective_prompt_budget and len(clarifications) > 1:
-        clarifications = clarifications[1:]
-        prompt = render()
     if estimate_tokens(prompt) > effective_prompt_budget:
         raise HTTPException(
             status_code=413,
-            detail="The completed work summaries do not fit the final generation context.",
+            detail="The completed phase summaries do not fit the final synthesis context.",
         )
     return prompt
 
@@ -2131,6 +2119,11 @@ async def _run_phase_work_manager(
                             instruction=instruction,
                             done_when=done_when,
                             needs_tools=phase_output.needs_tools,
+                            depends_on=list(dict.fromkeys(
+                                dependency_id
+                                for dependency_id in phase_output.depends_on
+                                if type(dependency_id) is int and 1 <= dependency_id < index
+                            )),
                             status="pending",
                         )
                     )
@@ -2242,9 +2235,33 @@ async def _run_phase_work_manager(
                     phase_label="finalization",
                     agent_mode="light",
                 )
-                if not isinstance(final_output, FinalOutput) or not final_output.final_answer.strip():
-                    raise WorkGenerationIncomplete("The final consolidation returned no answer.")
-                final_answer = final_output.final_answer
+                if not isinstance(final_output, FinalOutput) or not final_output.synthesis.strip():
+                    raise WorkGenerationIncomplete("The final synthesis returned no answer.")
+                synthesis = final_output.synthesis.strip()
+                phase_results = state.get("phase_results", {})
+                phase_results = phase_results if isinstance(phase_results, dict) else {}
+                body_parts = [
+                    f"## {phase.title}\n\n{str(phase_results[str(phase.id)]).strip()}"
+                    for phase in sorted(plan, key=lambda item: item.id)
+                    if str(phase.id) in phase_results
+                    and isinstance(phase_results[str(phase.id)], str)
+                    and phase_results[str(phase.id)].strip()
+                ]
+                assembled_body = "\n\n".join(body_parts)
+                combined_response = (
+                    assembled_body + "\n\n## Síntesis\n\n" + synthesis
+                    if assembled_body else synthesis
+                )
+                response_truncated = len(combined_response) > WORK_FINAL_RESPONSE_MAX_CHARS
+                final_answer = synthesis if response_truncated else combined_response
+                await store.save_work_checkpoint(
+                    claim,
+                    state_updates={
+                        "assembled_body": assembled_body,
+                        "final_synthesis": synthesis,
+                        "final_response_truncated": response_truncated,
+                    },
+                )
                 await store.complete_turn(claim, final_answer)
                 await _enqueue_summary_if_needed(claim.conversation_id)
                 return final_answer
@@ -2375,16 +2392,23 @@ async def _run_phase_work_manager(
                 return failure_message
             continue
 
+        included_dependency_ids = [
+            phase.id for phase in plan
+            if phase.id in current.depends_on and phase.status == "done" and phase.summary
+        ]
+        phase_input_tokens = sum(phase_output._generation_input_tokens_by_request)
         logger.info(
             "Alice Work Manager phase generation: phase_label=%s agent=%s requests=%d "
-            "input_tokens_by_request=%s",
+            "input_tokens=%d input_tokens_by_request=%s dependencies_included=%s",
             f"phase:{current.id}",
             agent_used,
             phase_output._generation_requests,
+            phase_input_tokens,
             json.dumps(
                 phase_output._generation_input_tokens_by_request,
                 separators=(",", ":"),
             ),
+            json.dumps(included_dependency_ids, separators=(",", ":")),
         )
         if (
             agent_used == "light"
