@@ -623,7 +623,7 @@ class ConversationStore:
             "results": [],
             "next_step": None,
             # New work rows opt into phase planning; older rows remain legacy-compatible.
-            "phase_plan_version": 1,
+            "phase_plan_version": 2,
         }
         async with self._pool.connection() as connection:
             async with connection.transaction():
