@@ -1812,42 +1812,43 @@ async def _run_phase_work_manager(
             pending = next((phase for phase in plan if phase.status == "pending"), None)
             if pending is not None:
                 pending.status = "in_progress"
+                current = pending
                 await store.save_work_checkpoint(
                     claim,
                     state_updates={"plan": [phase.model_dump(mode="json") for phase in plan]},
                 )
                 if decision is None:
                     continue
-
-            if any(phase.status != "done" for phase in plan):
-                raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
-            if decision is None:
-                await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-                final_result = await _run_agent_generation(
-                    _work_finalization_prompt(str(work["objective"]), state),
-                    claim,
-                    output_type=WorkGenerationResult,
-                    request_id=request.request_id,
-                    max_tokens=WORK_PHASE_MAX_TOKENS,
-                    phase_label="finalization",
-                )
             else:
-                final_result = decision
-                decision = None
-            if final_result.decision == "complete":
-                final_answer = final_result.final_answer or ""
-                await store.complete_turn(claim, final_answer)
-                await _enqueue_summary_if_needed(claim.conversation_id)
-                return final_answer
-            if final_result.decision == "ask_user":
-                question = final_result.question or ""
-                await store.pause_work(claim, question)
-                return question
-            if final_result.decision == "fail":
-                failure_message = f"No pude completar la tarea: {final_result.failure_reason or 'falló la consolidación.'}"
-                await store.fail_work(claim, error_code="work_finalization_failed", failure_message=failure_message)
-                return failure_message
-            raise WorkGenerationIncomplete("The final generation did not consolidate the completed phases.")
+                if any(phase.status != "done" for phase in plan):
+                    raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
+                if decision is None:
+                    await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+                    final_result = await _run_agent_generation(
+                        _work_finalization_prompt(str(work["objective"]), state),
+                        claim,
+                        output_type=WorkGenerationResult,
+                        request_id=request.request_id,
+                        max_tokens=WORK_PHASE_MAX_TOKENS,
+                        phase_label="finalization",
+                    )
+                else:
+                    final_result = decision
+                    decision = None
+                if final_result.decision == "complete":
+                    final_answer = final_result.final_answer or ""
+                    await store.complete_turn(claim, final_answer)
+                    await _enqueue_summary_if_needed(claim.conversation_id)
+                    return final_answer
+                if final_result.decision == "ask_user":
+                    question = final_result.question or ""
+                    await store.pause_work(claim, question)
+                    return question
+                if final_result.decision == "fail":
+                    failure_message = f"No pude completar la tarea: {final_result.failure_reason or 'falló la consolidación.'}"
+                    await store.fail_work(claim, error_code="work_finalization_failed", failure_message=failure_message)
+                    return failure_message
+                raise WorkGenerationIncomplete("The final generation did not consolidate the completed phases.")
 
         if decision is None:
             await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
