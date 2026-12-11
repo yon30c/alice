@@ -5,23 +5,36 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Iterator
+from threading import Lock
 
 
 _background_work: ContextVar[bool] = ContextVar("alice_background_work", default=False)
 _denied_actions: ContextVar[list[dict[str, Any]] | None] = ContextVar(
     "alice_background_denied_actions", default=None
 )
+_approved_action: ContextVar[dict[str, Any] | None] = ContextVar(
+    "alice_approved_background_action", default=None
+)
+_approval_lock = Lock()
 
 
 @contextmanager
-def background_work_scope() -> Iterator[None]:
-    """Mark tool calls in this worker task as unattended and collect blocked writes."""
+def background_work_scope(
+    approved_action: dict[str, Any] | None = None,
+) -> Iterator[None]:
+    """Mark a worker task as unattended and optionally grant one exact approved action."""
     background_token: Token[bool] = _background_work.set(True)
     actions: list[dict[str, Any]] = []
     actions_token: Token[list[dict[str, Any]] | None] = _denied_actions.set(actions)
+    approval_state = (
+        {"action": approved_action, "used": False}
+        if approved_action is not None else None
+    )
+    approval_token: Token[dict[str, Any] | None] = _approved_action.set(approval_state)
     try:
         yield
     finally:
+        _approved_action.reset(approval_token)
         _denied_actions.reset(actions_token)
         _background_work.reset(background_token)
 
@@ -39,6 +52,20 @@ def deny_background_write(
     """Record and reject a side-effecting tool call made by unattended work."""
     if not is_background_work() or allow_write_tools:
         return None
+    approval_state = _approved_action.get()
+    if approval_state is not None:
+        expected = approval_state.get("action")
+        if isinstance(expected, dict) and expected.get("tool") == tool_name:
+            expected_arguments = expected.get("arguments")
+            actual_arguments = arguments or {}
+            if isinstance(expected_arguments, dict) and all(
+                actual_arguments.get(key) == value
+                for key, value in expected_arguments.items()
+            ):
+                with _approval_lock:
+                    if not approval_state.get("used"):
+                        approval_state["used"] = True
+                        return None
     actions = _denied_actions.get()
     if actions is not None:
         actions.append(
@@ -54,6 +81,15 @@ def deny_background_write(
             "is restricted to read-only tools. Ask the user to confirm it in chat."
         ),
     }
+
+
+def current_approved_background_write() -> dict[str, Any] | None:
+    """Return the one action approved for this worker, if it has not been consumed."""
+    state = _approved_action.get()
+    if state is None or state.get("used"):
+        return None
+    action = state.get("action")
+    return action if isinstance(action, dict) else None
 
 
 def take_denied_background_writes() -> list[dict[str, Any]]:
