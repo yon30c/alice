@@ -2081,7 +2081,22 @@ async def _run_phase_work_manager(
 
         if decision is None:
             await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-            phase_prompt = _work_generation_prompt(str(work["objective"]), state)
+            attempts = state.get("phase_attempts", {})
+            attempts = dict(attempts) if isinstance(attempts, dict) else {}
+            failure_categories = state.get("phase_failure_categories", {})
+            failure_categories = (
+                dict(failure_categories) if isinstance(failure_categories, dict) else {}
+            )
+            previous_failure_category = failure_categories.get(str(current.id))
+            phase_prompt = _work_generation_prompt(
+                str(work["objective"]),
+                state,
+                previous_failure_category=(
+                    previous_failure_category
+                    if isinstance(previous_failure_category, str)
+                    else None
+                ),
+            )
             try:
                 decision = await _run_agent_generation(
                     phase_prompt,
@@ -2096,15 +2111,39 @@ async def _run_phase_work_manager(
                 UsageLimitExceeded,
                 TimeoutError,
                 WorkGenerationIncomplete,
-            ):
-                attempts = state.get("phase_attempts", {})
-                attempts = dict(attempts) if isinstance(attempts, dict) else {}
-                attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
+            ) as error:
+                attempt_number = int(attempts.get(str(current.id), 0)) + 1
+                attempts[str(current.id)] = attempt_number
+                category = getattr(error, "failure_category", None)
+                if category not in {
+                    "salida truncada por longitud",
+                    "campo no permitido",
+                    "falta result",
+                    "JSON inválido",
+                    "timeout",
+                }:
+                    category = "JSON inválido"
+                failure_categories[str(current.id)] = category
+                invalid_fields = getattr(error, "invalid_fields", ())
+                logger.warning(
+                    "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
+                    "category=%s finish_reason=%s output_tokens=%s invalid_fields=%s",
+                    f"phase:{current.id}",
+                    attempt_number,
+                    category,
+                    getattr(error, "finish_reason", None) or "unavailable",
+                    getattr(error, "output_tokens", None)
+                    if getattr(error, "output_tokens", None) is not None else "unavailable",
+                    ",".join(invalid_fields) if invalid_fields else "none",
+                )
                 await store.save_work_checkpoint(
                     claim,
-                    state_updates={"phase_attempts": attempts},
+                    state_updates={
+                        "phase_attempts": attempts,
+                        "phase_failure_categories": failure_categories,
+                    },
                 )
-                if attempts[str(current.id)] >= WORK_PHASE_MAX_ATTEMPTS:
+                if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
                     failure_message = (
                         f"No pude completar la fase {current.id} ({current.title}) tras "
                         f"{WORK_PHASE_MAX_ATTEMPTS} generaciones incompletas. "
@@ -2153,15 +2192,78 @@ async def _run_phase_work_manager(
         if decision.decision != "continue" or not isinstance(decision.phase_done, bool):
             attempts = state.get("phase_attempts", {})
             attempts = dict(attempts) if isinstance(attempts, dict) else {}
-            attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
+            failure_categories = state.get("phase_failure_categories", {})
+            failure_categories = (
+                dict(failure_categories) if isinstance(failure_categories, dict) else {}
+            )
+            attempt_number = int(attempts.get(str(current.id), 0)) + 1
+            attempts[str(current.id)] = attempt_number
+            category = "JSON inválido"
+            failure_categories[str(current.id)] = category
+            invalid_fields = ("decision", "phase_done")
+            logger.warning(
+                "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
+                "category=%s finish_reason=%s output_tokens=%s invalid_fields=%s",
+                f"phase:{current.id}",
+                attempt_number,
+                category,
+                decision._generation_finish_reason or "unavailable",
+                decision._generation_output_tokens
+                if decision._generation_output_tokens is not None else "unavailable",
+                ",".join(invalid_fields),
+            )
             await store.save_work_checkpoint(
                 claim,
-                state_updates={"phase_attempts": attempts},
+                state_updates={
+                    "phase_attempts": attempts,
+                    "phase_failure_categories": failure_categories,
+                },
             )
-            if attempts[str(current.id)] >= WORK_PHASE_MAX_ATTEMPTS:
+            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
                 failure_message = (
                     f"No pude completar la fase {current.id} ({current.title}) tras "
                     f"{WORK_PHASE_MAX_ATTEMPTS} intentos sin una decisión de fase válida."
+                )
+                await store.fail_work(
+                    claim,
+                    error_code="work_phase_attempts_exhausted",
+                    failure_message=failure_message,
+                )
+                return failure_message
+            decision = None
+            continue
+
+        if decision.phase_done and not decision.result:
+            attempts = state.get("phase_attempts", {})
+            attempts = dict(attempts) if isinstance(attempts, dict) else {}
+            failure_categories = state.get("phase_failure_categories", {})
+            failure_categories = (
+                dict(failure_categories) if isinstance(failure_categories, dict) else {}
+            )
+            attempt_number = int(attempts.get(str(current.id), 0)) + 1
+            attempts[str(current.id)] = attempt_number
+            failure_categories[str(current.id)] = "falta result"
+            logger.warning(
+                "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
+                "category=falta result finish_reason=%s output_tokens=%s invalid_fields=result",
+                f"phase:{current.id}",
+                attempt_number,
+                decision._generation_finish_reason or "unavailable",
+                decision._generation_output_tokens
+                if decision._generation_output_tokens is not None else "unavailable",
+            )
+            await store.save_work_checkpoint(
+                claim,
+                state_updates={
+                    "phase_attempts": attempts,
+                    "phase_failure_categories": failure_categories,
+                },
+            )
+            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
+                failure_message = (
+                    f"No pude completar la fase {current.id} ({current.title}) porque "
+                    f"faltó el contenido en result después de {WORK_PHASE_MAX_ATTEMPTS} intentos. "
+                    "Los checkpoints confirmados se conservaron."
                 )
                 await store.fail_work(
                     claim,
@@ -2199,6 +2301,11 @@ async def _run_phase_work_manager(
         phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
         if decision.result:
             phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
+        failure_categories = state.get("phase_failure_categories", {})
+        failure_categories = (
+            dict(failure_categories) if isinstance(failure_categories, dict) else {}
+        )
+        failure_categories.pop(str(current.id), None)
 
         if decision.phase_done:
             current.status = "done"
@@ -2219,6 +2326,7 @@ async def _run_phase_work_manager(
                 "phase_attempts": attempts,
                 "phase_results": phase_results,
                 "phase_signatures": signatures,
+                "phase_failure_categories": failure_categories,
             },
         )
         if not decision.phase_done and int(attempts[str(current.id)]) >= WORK_PHASE_MAX_ATTEMPTS:
