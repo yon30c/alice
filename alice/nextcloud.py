@@ -621,13 +621,24 @@ def register_nextcloud_tools(
         default_calendar: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        if method in {
-            "create_event", "update_event", "cancel_event", "delete_event",
-            "create_task", "update_task", "cancel_task", "complete_task", "delete_task",
-        }:
+        write_tool_fields = {
+            "create_event": ("create_calendar_event", ("summary", "start", "end", "description", "location")),
+            "update_event": ("update_calendar_event", ("uid", "summary", "start", "end", "description", "location")),
+            "cancel_event": ("cancel_calendar_event", ("uid",)),
+            "delete_event": ("delete_calendar_event", ("uid",)),
+            "create_task": ("create_nextcloud_task", ("summary", "due", "description", "priority")),
+            "update_task": ("update_nextcloud_task", ("uid", "summary", "due", "description", "priority")),
+            "cancel_task": ("cancel_nextcloud_task", ("uid",)),
+            "complete_task": ("complete_nextcloud_task", ("uid",)),
+            "delete_task": ("delete_nextcloud_task", ("uid",)),
+        }
+        if method in write_tool_fields:
+            tool_name, field_names = write_tool_fields[method]
+            action_arguments = dict(zip(field_names, args))
+            action_arguments.update(kwargs)
             blocked = deny_background_write(
-                f"nextcloud.{method}",
-                {"args": list(args), "kwargs": kwargs},
+                tool_name,
+                action_arguments,
                 allow_write_tools=allow_write_tools,
             )
             if blocked is not None:
