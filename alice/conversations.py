@@ -337,7 +337,7 @@ class ConversationStore:
                         fingerprint,
                         lease_token,
                         lease_seconds,
-                        resumes_request_id,
+                        resume_request_id,
                     ),
                 )
                 await connection.execute(
@@ -362,7 +362,7 @@ class ConversationStore:
                     request_id=request_id,
                     lease_token=lease_token,
                     user_sequence=next_sequence,
-                    resumes_request_id=resumes_request_id,
+                    resumes_request_id=resume_request_id,
                 )
 
     async def resume_waiting_work(
