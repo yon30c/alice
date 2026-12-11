@@ -1833,11 +1833,11 @@ def _work_generation_prompt(
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
             + (
-                needs_tools
-                ? "Use Alice's available tools when external data must be read or written. "
-                : "You are running without tools. If external data must be read or written, "
-                  "return question='NEEDS_TOOLS: briefly state the required external operation' "
-                  "so Alice can escalate this phase to the full agent. "
+                "Use Alice's available tools when external data must be read or written. "
+                if needs_tools
+                else "You are running without tools. If external data must be read or written, "
+                     "return question='NEEDS_TOOLS: briefly state the required external operation' "
+                     "so Alice can escalate this phase to the full agent. "
             )
             + "Return the complete text drafted for this phase in the required result field; "
             "result must contain the full produced content, not merely a progress note or summary. "
