@@ -1649,7 +1649,6 @@ def _work_generation_prompt(
     objective: str,
     work_state: dict[str, object],
     *,
-    strict_plan: bool = False,
     previous_failure_category: str | None = None,
     planning_failure_category: str | None = None,
 ) -> str:
@@ -1709,7 +1708,7 @@ def _work_generation_prompt(
             + "\n\nUSER CLARIFICATIONS:\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nReturn a PlanOutput object with a phases array containing 2 to "
-            + str(min(3, WORK_MAX_PHASES) if strict_plan else WORK_MAX_PHASES)
+            + str(WORK_MAX_PHASES)
             + " small, ordered phases. Each phase must contain only the required title, instruction, "
             "and done_when fields; do not include id, status, or summary because Alice assigns those. "
             "Keep title to at most 60 characters, instruction to at most 300 characters, and "
@@ -1718,10 +1717,6 @@ def _work_generation_prompt(
             "test, or verify anything in the real system; ask for the content to be written and complete. "
             "Use brief text: a short title and a one-sentence instruction. Do not include explanations "
             "outside the plan and do not perform any phase in this generation."
-            + (
-                " STRICT RETRY: use no more than 3 phases; each text field must be one short line."
-                if strict_plan else ""
-            )
         )
         if planning_failure_category in {
             "campo vacío", "demasiadas fases", "JSON inválido", "timeout"
@@ -2011,7 +2006,6 @@ async def _run_phase_work_manager(
                     _work_generation_prompt(
                         objective,
                         state,
-                        strict_plan=planning_attempt == 1,
                         planning_failure_category=previous_failure_category,
                     ),
                     claim,
