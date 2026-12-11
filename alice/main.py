@@ -1491,9 +1491,14 @@ async def _run_agent_generation(
     except UnexpectedModelBehavior as error:
         if output_type is WorkGenerationResult:
             termination_reason = type(error).__name__
-            raise WorkGenerationIncomplete(
+            incomplete = WorkGenerationIncomplete(
                 "The model did not return a valid structured work result."
-            ) from error
+            )
+            incomplete.phase_label = phase_label
+            incomplete.finish_reason = _last_model_finish_reason(messages)
+            incomplete.prompt_tokens = usage.input_tokens
+            incomplete.output_tokens = usage.output_tokens
+            raise incomplete from error
         raise
     finally:
         stop_tool_trace(trace_token)
@@ -2321,6 +2326,16 @@ async def _persistent_completion(
             raise
         except TimeoutError as error:
             termination_reason = "TimeoutError"
+            logger.warning(
+                "Alice persistent agent stopped before completing the turn: phase_label=%s "
+                "finish_reason=%s prompt_tokens=%s output_tokens=%s error=TimeoutError.",
+                getattr(error, "phase_label", "normal"),
+                getattr(error, "finish_reason", None) or "unavailable",
+                getattr(error, "prompt_tokens", None)
+                if getattr(error, "prompt_tokens", None) is not None else "unavailable",
+                getattr(error, "output_tokens", None)
+                if getattr(error, "output_tokens", None) is not None else "unavailable",
+            )
             await store.fail_turn(claim, error_code="timeout")
             raise HTTPException(
                 status_code=504,
