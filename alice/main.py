@@ -89,6 +89,7 @@ from alice.work_manager import (
     WorkRoutingDecision,
     WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
+    PhaseWorkGenerationResult,
 )
 
 _log_level_name = os.getenv("ALICE_LOG_LEVEL", "INFO").strip().upper()
@@ -120,8 +121,8 @@ WORK_MANAGER_ROUTING_MODE = os.getenv("ALICE_WORK_MANAGER_ROUTING_MODE", "auto")
 if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
     raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto or work.")
 WORK_PHASE_MAX_ATTEMPTS = int(os.getenv("ALICE_WORK_PHASE_MAX_ATTEMPTS", "2"))
-WORK_PHASE_RESULT_MAX_CHARS = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "4000"))
-WORK_PHASE_MAX_TOKENS = int(os.getenv("ALICE_WORK_PHASE_MAX_TOKENS", "1024"))
+WORK_PHASE_RESULT_MAX_CHARS = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "3000"))
+WORK_PHASE_MAX_TOKENS = int(os.getenv("ALICE_WORK_PHASE_MAX_TOKENS", "1536"))
 WORK_PLAN_MAX_TOKENS = int(os.getenv("ALICE_WORK_PLAN_MAX_TOKENS", "1536"))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
@@ -170,6 +171,12 @@ if not 1 <= WORK_PHASE_MAX_ATTEMPTS <= 5:
     raise RuntimeError("ALICE_WORK_PHASE_MAX_ATTEMPTS must be between 1 and 5.")
 if not 1 <= WORK_PHASE_RESULT_MAX_CHARS <= 12000:
     raise RuntimeError("ALICE_WORK_PHASE_RESULT_MAX_CHARS must be between 1 and 12000.")
+if WORK_PHASE_RESULT_MAX_CHARS > WORK_PHASE_MAX_TOKENS * 3:
+    raise RuntimeError(
+        "ALICE_WORK_PHASE_RESULT_MAX_CHARS must be no greater than "
+        "ALICE_WORK_PHASE_MAX_TOKENS * 3; reduce the result limit or increase "
+        "the phase output-token limit."
+    )
 if not 256 <= WORK_PLAN_MAX_TOKENS <= AGENT_MAX_TOKENS:
     raise RuntimeError(
         "ALICE_WORK_PLAN_MAX_TOKENS must be between 256 and ALICE_AGENT_MAX_TOKENS."
@@ -1359,6 +1366,44 @@ class WorkGenerationIncomplete(RuntimeError):
     """A generation ended without a complete, valid structured result."""
 
 
+def _extract_validation_field_names(error: BaseException) -> tuple[tuple[str, ...], bool]:
+    """Extract only schema field names and whether validation rejected extra fields."""
+    pending: list[object] = [error]
+    seen: set[int] = set()
+    names: set[str] = set()
+    forbidden = False
+    while pending:
+        candidate = pending.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        errors_method = getattr(candidate, "errors", None)
+        if callable(errors_method):
+            try:
+                details = errors_method(include_url=False)
+            except TypeError:
+                try:
+                    details = errors_method()
+                except Exception:
+                    details = []
+            except Exception:
+                details = []
+            if isinstance(details, list):
+                for detail in details:
+                    if not isinstance(detail, dict):
+                        continue
+                    location = detail.get("loc", ())
+                    if isinstance(location, (tuple, list)):
+                        names.update(str(part) for part in location if isinstance(part, str))
+                    if detail.get("type") == "extra_forbidden":
+                        forbidden = True
+        for attribute in ("__cause__", "__context__", "cause", "error"):
+            nested = getattr(candidate, attribute, None)
+            if nested is not None and nested is not candidate:
+                pending.append(nested)
+    return tuple(sorted(names)), forbidden
+
+
 async def _route_persistent_turn(
     prompt: str,
     *,
@@ -1449,8 +1494,8 @@ async def _run_agent_generation(
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
     agent_output_type = (
-        NativeOutput(WorkGenerationResult)
-        if output_type is WorkGenerationResult
+        NativeOutput(output_type)
+        if isinstance(output_type, type) and issubclass(output_type, WorkGenerationResult)
         else output_type
     )
     # PydanticAI run settings override the model default; normal chat passes no override.
@@ -1475,7 +1520,11 @@ async def _run_agent_generation(
         if _last_model_finish_reason(messages) == "length":
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
-        return result.output
+        output = result.output
+        if isinstance(output, WorkGenerationResult):
+            output._generation_finish_reason = _last_model_finish_reason(messages)
+            output._generation_output_tokens = usage.output_tokens
+        return output
     except (
         OutputTokenLimitExceeded,
         UsageLimitExceeded,
@@ -1487,9 +1536,19 @@ async def _run_agent_generation(
         error.finish_reason = _last_model_finish_reason(messages)
         error.prompt_tokens = usage.input_tokens
         error.output_tokens = usage.output_tokens
+        if isinstance(error, OutputTokenLimitExceeded):
+            error.failure_category = "salida truncada por longitud"
+        elif isinstance(error, UsageLimitExceeded):
+            error.failure_category = "salida truncada por longitud"
+        elif isinstance(error, TimeoutError):
+            error.failure_category = "timeout"
+        elif _last_model_finish_reason(messages) == "length":
+            error.failure_category = "salida truncada por longitud"
+        else:
+            error.failure_category = "JSON inválido"
         raise
     except UnexpectedModelBehavior as error:
-        if output_type is WorkGenerationResult:
+        if isinstance(output_type, type) and issubclass(output_type, WorkGenerationResult):
             termination_reason = type(error).__name__
             incomplete = WorkGenerationIncomplete(
                 "The model did not return a valid structured work result."
@@ -1498,6 +1557,11 @@ async def _run_agent_generation(
             incomplete.finish_reason = _last_model_finish_reason(messages)
             incomplete.prompt_tokens = usage.input_tokens
             incomplete.output_tokens = usage.output_tokens
+            invalid_fields, has_forbidden_fields = _extract_validation_field_names(error)
+            incomplete.invalid_fields = invalid_fields
+            incomplete.failure_category = (
+                "campo no permitido" if has_forbidden_fields else "JSON inválido"
+            )
             raise incomplete from error
         raise
     finally:
@@ -1521,6 +1585,7 @@ def _work_generation_prompt(
     work_state: dict[str, object],
     *,
     strict_plan: bool = False,
+    previous_failure_category: str | None = None,
 ) -> str:
     """Build a bounded planning, legacy, or single-phase prompt."""
     if work_state.get("phase_plan_version") not in {1, 2}:
@@ -1634,13 +1699,36 @@ def _work_generation_prompt(
             + "\n\nUSER CLARIFICATIONS (latest 3):\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
-            "Do not start another phase or repeat completed phases. When the DONE WHEN condition "
-            "is satisfied, return decision='continue', next_step='phase completed', "
-            "phase_done=true, and a one-line phase_summary (maximum 200 characters). "
-            "Otherwise return phase_done=false and the next_step needed to finish this same phase. "
-            "Always include next_step for a continue decision. Do not return decision='complete'; final consolidation "
-            "is a separate generation after every phase is done."
+            "Return decision='continue' for phase work. Put the complete content produced "
+            "for this phase in result (maximum "
+            + str(WORK_PHASE_RESULT_MAX_CHARS)
+            + " characters); do not leave the produced content only in progress or summary. "
+            "Put phase_summary in one line (maximum 200 characters). Set phase_done=true only "
+            "when the phase is complete AND its content is present in a non-empty result. "
+            "If the phase is not complete, return phase_done=false, the partial content so far "
+            "in result when available, and the next_step needed to finish this same phase. "
+            "Always include next_step for a continue decision. Do not use final_answer or "
+            "question for decision='continue'; question is allowed only with decision='ask_user'. "
+            "Example shape: "
+            "{\\"decision\\":\\"continue\\",\\"next_step\\":\\"...\\","
+            "\\"result\\":\\"<phase content>\\",\\"phase_done\\":true,"
+            "\\"phase_summary\\":\\"<one-line summary>\\"}. "
+            "Do not start another phase or repeat completed phases. Do not return "
+            "decision='complete'; final consolidation is a separate generation after every "
+            "phase is done."
         )
+        if previous_failure_category in {
+            "salida truncada por longitud",
+            "campo no permitido",
+            "falta result",
+            "JSON inválido",
+            "timeout",
+        }:
+            prompt += (
+                "\\n\\nPrevious attempt failure category: "
+                + previous_failure_category
+                + ". Correct this issue in the new output."
+            )
 
     # Drop the oldest clarification first, then shorten only this phase's own prior result.
     clarifications = clarifications[-3:]
@@ -1998,7 +2086,7 @@ async def _run_phase_work_manager(
                 decision = await _run_agent_generation(
                     phase_prompt,
                     claim,
-                    output_type=WorkGenerationResult,
+                    output_type=PhaseWorkGenerationResult,
                     request_id=request.request_id,
                     max_tokens=WORK_PHASE_MAX_TOKENS,
                     phase_label=f"phase:{current.id}",
