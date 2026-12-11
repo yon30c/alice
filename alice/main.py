@@ -1897,14 +1897,37 @@ async def _run_phase_work_manager(
         if decision is None:
             await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
             phase_prompt = _work_generation_prompt(str(work["objective"]), state)
-            decision = await _run_agent_generation(
-                phase_prompt,
-                claim,
-                output_type=WorkGenerationResult,
-                request_id=request.request_id,
-                max_tokens=WORK_PHASE_MAX_TOKENS,
-                phase_label=f"phase:{current.id}",
-            )
+            try:
+                decision = await _run_agent_generation(
+                    phase_prompt,
+                    claim,
+                    output_type=WorkGenerationResult,
+                    request_id=request.request_id,
+                    max_tokens=WORK_PHASE_MAX_TOKENS,
+                    phase_label=f"phase:{current.id}",
+                )
+            except (OutputTokenLimitExceeded, WorkGenerationIncomplete):
+                attempts = state.get("phase_attempts", {})
+                attempts = dict(attempts) if isinstance(attempts, dict) else {}
+                attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
+                await store.save_work_checkpoint(
+                    claim,
+                    state_updates={"phase_attempts": attempts},
+                )
+                if attempts[str(current.id)] >= WORK_PHASE_MAX_ATTEMPTS:
+                    failure_message = (
+                        f"No pude completar la fase {current.id} ({current.title}) tras "
+                        f"{WORK_PHASE_MAX_ATTEMPTS} generaciones incompletas. "
+                        "Los checkpoints confirmados se conservaron."
+                    )
+                    await store.fail_work(
+                        claim,
+                        error_code="work_phase_attempts_exhausted",
+                        failure_message=failure_message,
+                    )
+                    return failure_message
+                decision = None
+                continue
         if not isinstance(decision, WorkGenerationResult):
             raise ConversationStoreError("The agent returned an invalid phase decision.")
         if decision.decision == "ask_user":
@@ -2095,32 +2118,12 @@ async def _persistent_completion(
                         state_updates={"clarifications": existing_state["clarifications"]},
                     )
 
-                phase_label = "legacy"
-                generation_tokens = None
                 if phase_managed:
-                    plan = _work_phase_plan(existing_state)
-                    if not plan:
-                        phase_label = "planning"
-                        generation_tokens = WORK_PLAN_MAX_TOKENS
-                        continuation_prompt = _work_generation_prompt(
-                            str(existing_work["objective"]), existing_state
-                        )
-                    elif all(phase.status == "done" for phase in plan):
-                        phase_label = "finalization"
-                        generation_tokens = WORK_PHASE_MAX_TOKENS
-                        continuation_prompt = _work_finalization_prompt(
-                            str(existing_work["objective"]), existing_state
-                        )
-                    else:
-                        active_phase = next(
-                            (phase for phase in plan if phase.status == "in_progress"),
-                            next((phase for phase in plan if phase.status == "pending"), None),
-                        )
-                        phase_label = f"phase:{active_phase.id}" if active_phase else "phase:unknown"
-                        generation_tokens = WORK_PHASE_MAX_TOKENS
-                        continuation_prompt = _work_generation_prompt(
-                            str(existing_work["objective"]), existing_state
-                        )
+                    content = await _run_work_manager(
+                        request=request,
+                        claim=resumed_claim,
+                        create_work=False,
+                    )
                 else:
                     continuation_prompt = _work_generation_prompt(
                         str(existing_work["objective"]), existing_state
@@ -2129,23 +2132,21 @@ async def _persistent_completion(
                         continuation_prompt += (
                             "\n\nUSER CLARIFICATION:\n" + request.messages[0].content
                         )
-
-                resumed_result = await _run_agent_generation(
-                    continuation_prompt,
-                    resumed_claim,
-                    output_type=WorkGenerationResult,
-                    request_id=request.request_id,
-                    max_tokens=generation_tokens,
-                    phase_label=phase_label,
-                )
-                if not isinstance(resumed_result, WorkGenerationResult):
-                    raise ConversationStoreError("The agent returned an invalid work decision.")
-                content = await _run_work_manager(
-                    request=request,
-                    claim=resumed_claim,
-                    initial=resumed_result,
-                    create_work=False,
-                )
+                    resumed_result = await _run_agent_generation(
+                        continuation_prompt,
+                        resumed_claim,
+                        output_type=WorkGenerationResult,
+                        request_id=request.request_id,
+                        phase_label="legacy",
+                    )
+                    if not isinstance(resumed_result, WorkGenerationResult):
+                        raise ConversationStoreError("The agent returned an invalid work decision.")
+                    content = await _run_work_manager(
+                        request=request,
+                        claim=resumed_claim,
+                        initial=resumed_result,
+                        create_work=False,
+                    )
             else:
                 if WORK_MANAGER_ROUTING_MODE == "work":
                     routing = WorkRoutingDecision(mode="work")
