@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -1110,7 +1111,10 @@ def _background_work_context(items: list[dict[str, object]]) -> str | None:
     if not items:
         return None
     lines = [
-        "BACKGROUND WORK (recent work in this conversation; use this context to answer status questions without tools):"
+        "BACKGROUND WORK (recent work in this conversation; use this context to answer status and result questions):",
+        "Never resume or modify waiting work merely because it exists. Resume only when the user's message explicitly starts with "
+        "'ACLARACIÓN: <answer>' for the sole waiting work, or 'ACLARACIÓN #<first 8 hex characters of request ID>: <answer>' "
+        "when selecting among several waiting works. Otherwise continue normal conversation and do not resume execution."
     ]
     for item in items[:3]:
         state = item.get("work_state")
@@ -1137,6 +1141,12 @@ def _background_work_context(items: list[dict[str, object]]) -> str | None:
         lines.append(
             f"- #{request_id} [{status}] {objective} — {phase_text}"
         )
+        pending_question = state.get("pending_question")
+        if status == "waiting" and isinstance(pending_question, str) and pending_question.strip():
+            question = " ".join(pending_question.split())
+            if len(question) > 180:
+                question = question[:177].rstrip() + "..."
+            lines.append(f"  Pregunta pendiente: {question}")
     return "\n".join(lines)
 
 
@@ -1254,16 +1264,53 @@ def _persistent_error(error: Exception) -> HTTPException:
     )
 
 
+def _parse_explicit_work_clarification(content: str) -> tuple[str | None, str] | None:
+    """Parse an explicit clarification marker and optional eight-character work ID."""
+    match = re.match(
+        r"^\s*ACLARACI[ÓO]N(?:\s+#?([0-9a-fA-F]{8,32}))?\s*:\s*(.*?)\s*$",
+        content,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if match is None or not match.group(2).strip():
+        return None
+    return (match.group(1).lower() if match.group(1) else None, match.group(2).strip())
+
+
 async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
     store = _require_conversation_store()
     try:
+        content = request.messages[0].content
+        resume_request_id: UUID | None = None
+        explicit_clarification = _parse_explicit_work_clarification(content)
+        if explicit_clarification is not None:
+            requested_work_id, _ = explicit_clarification
+            waiting = await store.waiting_work_items(request.conversation_id)
+            candidates = waiting
+            if requested_work_id is not None:
+                candidates = [
+                    item for item in waiting
+                    if str(item["request_id"]).replace("-", "").lower().startswith(requested_work_id)
+                ]
+            if requested_work_id is None and len(waiting) == 1:
+                candidates = waiting
+            if len(candidates) == 1:
+                resume_request_id = UUID(str(candidates[0]["request_id"]))
+            else:
+                logger.info(
+                    "Alice clarification was not linked: request_id=%s waiting_work_count=%d "
+                    "requested_work_id=%s",
+                    request.request_id,
+                    len(waiting),
+                    requested_work_id or "unspecified",
+                )
         return await store.claim_turn(
             conversation_id=request.conversation_id,
             request_id=request.request_id,
             action=request.conversation_action,
             source="openai-compatible",
             model=request.model,
-            user_content=request.messages[0].content,
+            user_content=content,
+            resume_request_id=resume_request_id,
             lease_seconds=WORK_LEASE_SECONDS,
         )
     except ConversationStoreError as error:
@@ -3322,10 +3369,18 @@ async def _persistent_completion(
         try:
             is_clarification = claim.resumes_request_id is not None
             resumed_claim = claim
-            clarification_text = request.messages[0].content if is_clarification else None
+            parsed_clarification = _parse_explicit_work_clarification(
+                request.messages[0].content
+            )
+            clarification_text = (
+                parsed_clarification[1]
+                if is_clarification and parsed_clarification is not None
+                else request.messages[0].content if is_clarification else None
+            )
             if is_clarification:
                 resumed_claim = await store.resume_waiting_work(
                     claim,
+                    clarification_text=clarification_text,
                     lease_seconds=WORK_LEASE_SECONDS,
                 )
                 claim = resumed_claim
