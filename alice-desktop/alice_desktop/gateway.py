@@ -277,7 +277,9 @@ class GatewayClient:
         if response is not None:
             response.close()
 
-    def complete_stream(self, turn: PendingTurn, on_delta, stop_event) -> tuple[str, str]:
+    def complete_stream(
+        self, turn: PendingTurn, on_delta, stop_event
+    ) -> tuple[str, str, str | None]:
         """Stream one persistent assistant turn and preserve request identity on retry."""
         if len(self.api_key) < 32:
             raise GatewayError("Falta ALICE_API_KEY. Configura el secreto en el entorno de Windows.")
@@ -302,6 +304,7 @@ class GatewayClient:
         response = None
         pieces: list[str] = []
         request_status = "completed"
+        work_request_id: str | None = None
         completed = False
         try:
             try:
@@ -340,6 +343,14 @@ class GatewayClient:
                     status_value = event.get("alice_request_status")
                     if status_value in ("processing", "waiting", "failed", "completed"):
                         request_status = status_value
+                    work_id_value = event.get("alice_work_request_id")
+                    if isinstance(work_id_value, str):
+                        try:
+                            work_request_id = str(uuid.UUID(work_id_value))
+                        except ValueError:
+                            raise GatewayError(
+                                "Alice devolvió un identificador de trabajo no válido."
+                            ) from None
                 if isinstance(event, dict) and "error" in event:
                     raise GatewayError("Alice no pudo completar la respuesta. El turno queda disponible para reintentar.")
                 try:
@@ -356,7 +367,7 @@ class GatewayClient:
             answer = "".join(pieces).strip()
             if not answer:
                 raise GatewayError("Alice devolvió una respuesta vacía.")
-            return answer, request_status
+            return answer, request_status, work_request_id
         except GatewayCancelled:
             raise
         except GatewayError:
