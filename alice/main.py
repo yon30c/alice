@@ -3480,7 +3480,7 @@ async def _persistent_completion(
                             "phase_label=planning agent=light input_tokens=0 "
                             "queue_wait_seconds=%.3f",
                             claim.request_id,
-                            _last_generation_queue_wait.get(),
+                            0.0,
                         )
                         _start_background_work(
                             request=request,
