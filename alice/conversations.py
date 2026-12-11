@@ -1100,6 +1100,10 @@ class ConversationStore:
                  AND request.request_id = work.request_id
                 WHERE work.conversation_id = %s
                   AND request.status IN ('processing', 'waiting', 'completed')
+                  AND (
+                      request.status <> 'processing'
+                      OR request.lease_expires_at > now()
+                  )
                   AND work.updated_at > now() - interval '7 days'
                 ORDER BY work.updated_at DESC
                 LIMIT %s
