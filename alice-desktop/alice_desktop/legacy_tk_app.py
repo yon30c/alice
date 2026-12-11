@@ -36,6 +36,11 @@ class AliceDesktop:
         if not self.conversation_id:
             self.conversation_id = self.client.new_conversation_id()
         self.pending_turn = None
+        self.active_background_work = {}
+        self.last_seen_sequence = 0
+        self.visible_message_sequences = set()
+        self.progress_poll_interval_ms = 3000
+        self.progress_refresh_in_flight = False
         self.busy = False
         self.restoring = bool(self.settings.get("conversation_id"))
         self.closed = False
@@ -364,6 +369,9 @@ class AliceDesktop:
         if self.speaking:
             self.stop_audio()
         self.pending_turn = None
+        self.active_background_work.clear()
+        self.last_seen_sequence = 0
+        self.visible_message_sequences.clear()
         self.retry_button.configure(state="disabled")
         self.conversation_id = target_id
         self.conversation_action = "continue"
@@ -397,6 +405,29 @@ class AliceDesktop:
             except GatewayError as exc:
                 self.events.put(("restore_error", None, str(exc)))
         threading.Thread(target=work, name="alice-transcript-restore", daemon=True).start()
+
+    def start_progress_refresh(self):
+        """Poll background work without holding the foreground chat input."""
+        if (
+            self.closed or not self.active_background_work
+            or self.progress_refresh_in_flight
+        ):
+            return
+        self.progress_refresh_in_flight = True
+        conversation_id = self.conversation_id
+
+        def work():
+            try:
+                messages = self.client.get_transcript(
+                    conversation_id, after_sequence=self.last_seen_sequence,
+                )
+                self.events.put(("progress_refresh", conversation_id, messages))
+            except GatewayError:
+                self.events.put(("progress_refresh", conversation_id, []))
+
+        threading.Thread(
+            target=work, name="alice-work-progress-refresh", daemon=True,
+        ).start()
 
     def ptt_press(self, event=None):
         if self.busy or self.restoring or self.recording or self.speaking or self.pending_turn is not None:
@@ -620,15 +651,70 @@ class AliceDesktop:
                 if event in ("restored", "restore_missing", "restore_error"):
                     self.restoring = False
                     if event == "restored":
+                        self.last_seen_sequence = 0
+                        self.visible_message_sequences.clear()
+                        self.active_background_work.clear()
                         for message in value:
                             role = "TÚ" if message["role"] == "user" else "ALICE"
                             self.append_message(role, message["content"])
+                            self.last_seen_sequence = max(
+                                self.last_seen_sequence, message["sequence"]
+                            )
+                            self.visible_message_sequences.add(message["sequence"])
+                        active_work = [
+                            message for message in value
+                            if message["role"] == "user"
+                            and message["request_has_work"]
+                            and message["request_status"] == "processing"
+                            and message["request_lease_active"]
+                        ]
+                        self.active_background_work = {
+                            message["request_id"]: PendingTurn(
+                                self.conversation_id, message["request_id"],
+                                "continue", message["content"],
+                            )
+                            for message in active_work
+                        }
+                        active_normal = next((
+                            message for message in reversed(value)
+                            if message["role"] == "user"
+                            and message["request_status"] == "processing"
+                            and message["request_lease_active"]
+                            and not message["request_has_work"]
+                        ), None)
                         incomplete = next((
                             message for message in reversed(value)
                             if message["role"] == "user"
-                            and message["request_status"] in ("processing", "failed")
+                            and (
+                                message["request_status"] == "failed"
+                                or (
+                                    message["request_status"] == "processing"
+                                    and not message["request_lease_active"]
+                                )
+                            )
                         ), None)
-                        if incomplete is not None:
+                        if self.active_background_work:
+                            self.pending_turn = None
+                            self.retry_button.configure(state="disabled")
+                            self.send_button.configure(state="normal")
+                            self.status.set("Alice sigue trabajando · puedes conversar")
+                            self.progress_poll_interval_ms = 3000
+                            self.root.after(3000, self.start_progress_refresh)
+                            self.append_message(
+                                "SISTEMA",
+                                "He retomado el seguimiento del trabajo en segundo plano. "
+                                "Puedes seguir conversando mientras termina.",
+                            )
+                        elif active_normal is not None:
+                            self.pending_turn = None
+                            self.retry_button.configure(state="disabled")
+                            self.send_button.configure(state="disabled")
+                            self.status.set("Alice sigue procesando este turno")
+                            self.append_message(
+                                "SISTEMA",
+                                "Este turno normal sigue activo. Espera a que termine antes de enviar otro mensaje.",
+                            )
+                        elif incomplete is not None:
                             self.pending_turn = PendingTurn(
                                 self.conversation_id,
                                 incomplete["request_id"],
@@ -657,6 +743,48 @@ class AliceDesktop:
                     self.send_button.configure(
                         state="disabled" if self.pending_turn is not None else "normal"
                     )
+                    continue
+                if event == "progress_refresh":
+                    self.progress_refresh_in_flight = False
+                    if turn != self.conversation_id:
+                        continue
+                    received_new = False
+                    for message in value:
+                        sequence = message.get("sequence")
+                        if isinstance(sequence, int):
+                            self.last_seen_sequence = max(self.last_seen_sequence, sequence)
+                        if (
+                            message.get("role") == "user"
+                            and message.get("request_has_work")
+                            and message.get("request_status") == "processing"
+                        ):
+                            self.active_background_work[message["request_id"]] = PendingTurn(
+                                self.conversation_id, message["request_id"],
+                                "continue", message["content"],
+                            )
+                        if (
+                            message.get("message_type") in ("assistant_progress", "assistant_final")
+                            and isinstance(sequence, int)
+                            and sequence not in self.visible_message_sequences
+                        ):
+                            self.visible_message_sequences.add(sequence)
+                            self.append_message("ALICE", message["content"])
+                            received_new = True
+                            status = message.get("request_status")
+                            request_id = message.get("request_id")
+                            if status in ("completed", "failed", "waiting"):
+                                self.active_background_work.pop(request_id, None)
+                                self.status.set(
+                                    "Alice espera tu aclaración" if status == "waiting"
+                                    else "El trabajo terminó con un error" if status == "failed"
+                                    else "Trabajo terminado · resultado recibido"
+                                )
+                    if self.active_background_work:
+                        self.progress_poll_interval_ms = (
+                            3000 if received_new
+                            else min(15000, int(self.progress_poll_interval_ms * 1.5))
+                        )
+                        self.root.after(self.progress_poll_interval_ms, self.start_progress_refresh)
                     continue
                 if event == "chat_delta":
                     if self.pending_turn is turn:
@@ -703,7 +831,11 @@ class AliceDesktop:
                     elif event == "speech_stopped":
                         self.status.set("Reproducción detenida")
                     else:
-                        self.status.set("Respuesta recibida")
+                        if request_status != "processing" and request_status != "failed":
+                        self.status.set(
+                            "Alice espera tu aclaración" if request_status == "waiting"
+                            else "Respuesta recibida"
+                        )
                     self.set_core_state("idle")
                     continue
                 if self.pending_turn is not turn:
@@ -711,11 +843,26 @@ class AliceDesktop:
                 self.busy = False
                 self.chat_cancel = None
                 if event == "success":
+                    answer, request_status = value
                     if self.stream_active:
                         self.finish_stream(True)
                     else:
-                        self.append_message("ALICE", value)
-                    self.pending_turn = None
+                        self.append_message("ALICE", answer)
+                    if request_status == "processing":
+                        self.active_background_work[turn.request_id] = turn
+                        self.progress_poll_interval_ms = 3000
+                        self.root.after(3000, self.start_progress_refresh)
+                        self.status.set("Alice está trabajando · puedes seguir conversando")
+                    elif request_status == "failed":
+                        self.pending_turn = turn
+                        self.retry_button.configure(state="normal")
+                        self.status.set("El trabajo terminó con un error · puedes reintentar")
+                    else:
+                        self.pending_turn = None
+                        if request_status == "waiting":
+                            self.status.set("Alice espera tu aclaración")
+                        else:
+                            self.status.set("Respuesta recibida")
                     self.conversation_action = "continue"
                     updated = dict(
                         self.settings, conversation_id=self.conversation_id,
@@ -765,6 +912,9 @@ class AliceDesktop:
         self.conversation_id = self.client.new_conversation_id()
         self.conversation_action = "create"
         self.pending_turn = None
+        self.active_background_work.clear()
+        self.last_seen_sequence = 0
+        self.visible_message_sequences.clear()
         self.conversation_list.selection_clear(0, "end")
         self.retry_button.configure(state="disabled")
         try:
