@@ -154,7 +154,7 @@ class PhaseWorkGenerationResult(WorkGenerationResult):
             return value
         if (
             value.get("decision") == "continue"
-            and not value.get("result")
+            and not (isinstance(value.get("result"), str) and value["result"].strip())
             and isinstance(value.get("final_answer"), str)
             and value["final_answer"].strip()
         ):
