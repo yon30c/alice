@@ -1609,11 +1609,12 @@ def _work_generation_prompt(
         )
 
     # Drop the oldest clarification first, then shorten only this phase's own prior result.
+    clarifications = clarifications[-3:]
     rendered_clarifications = json.dumps(
-        clarifications[-3:], ensure_ascii=False, separators=(",", ":")
+        clarifications, ensure_ascii=False, separators=(",", ":")
     )
     while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS and len(clarifications) > 1:
-        clarifications = clarifications[-2:]
+        clarifications = clarifications[1:]
         next_clarifications = json.dumps(
             clarifications, ensure_ascii=False, separators=(",", ":")
         )
