@@ -1580,7 +1580,7 @@ async def _run_agent_generation(
             termination_reason = "model_finish_reason_length"
             raise WorkGenerationIncomplete("The model output was truncated.")
         output = result.output
-        if isinstance(output, WorkGenerationResult):
+        if isinstance(output, (WorkGenerationResult, PhaseOutput)):
             output._generation_finish_reason = _last_model_finish_reason(messages)
             output._generation_output_tokens = usage.output_tokens
         return output
@@ -1991,90 +1991,119 @@ async def _run_phase_work_manager(
     objective: str,
     initial: WorkGenerationResult | None,
 ) -> str:
-    """Plan once, execute one bounded phase per generation, then consolidate."""
+    """Plan with a small schema, execute dedicated phase outputs, then consolidate."""
     store = _require_conversation_store()
-    decision = initial
     work = await store.get_work(claim.conversation_id, claim.request_id)
     if work is None:
         raise ConversationStoreError("The persisted work state could not be read.")
     state = work["work_state"] if isinstance(work["work_state"], dict) else {}
 
     if not _work_phase_plan(state):
-        if decision is None:
-            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-            for planning_attempt in range(2):
-                try:
-                    decision = await _run_agent_generation(
-                        _work_generation_prompt(
-                            objective, state, strict_plan=planning_attempt == 1
-                        ),
-                        claim,
-                        output_type=WorkGenerationResult,
-                        request_id=request.request_id,
-                        max_tokens=WORK_PLAN_MAX_TOKENS,
-                        phase_label="planning",
+        previous_failure_category: str | None = None
+        plan: list[WorkPhase] | None = None
+        await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+        for planning_attempt in range(2):
+            try:
+                plan_output = await _run_agent_generation(
+                    _work_generation_prompt(
+                        objective,
+                        state,
+                        strict_plan=planning_attempt == 1,
+                        planning_failure_category=previous_failure_category,
+                    ),
+                    claim,
+                    output_type=PlanOutput,
+                    request_id=request.request_id,
+                    max_tokens=WORK_PLAN_MAX_TOKENS,
+                    phase_label="planning",
+                )
+                if not isinstance(plan_output, PlanOutput):
+                    raise WorkGenerationIncomplete("The planner returned an invalid plan.")
+                # Ollama may ignore schema list/length hints; trim before WorkPhase validation.
+                selected_phases = plan_output.phases[:WORK_MAX_PHASES]
+                if len(selected_phases) < 2:
+                    error = WorkGenerationIncomplete(
+                        "The plan must contain at least two non-empty phases."
                     )
-                    if (
-                        planning_attempt == 1
-                        and decision.decision == "plan"
-                        and decision.plan is not None
-                        and len(decision.plan) > 3
-                    ):
-                        raise WorkGenerationIncomplete(
-                            "The strict planning retry returned more than three phases."
+                    error.failure_category = "JSON inválido"
+                    raise error
+                plan = []
+                for index, phase_output in enumerate(selected_phases, start=1):
+                    title = phase_output.title.strip()[:60].strip()
+                    instruction = phase_output.instruction.strip()[:300].strip()
+                    done_when = phase_output.done_when.strip()[:150].strip()
+                    if not title or not instruction or not done_when:
+                        error = WorkGenerationIncomplete(
+                            "A planned phase contains an empty required field."
                         )
-                    break
-                except (
-                    OutputTokenLimitExceeded,
-                    WorkGenerationIncomplete,
-                    UsageLimitExceeded,
-                    TimeoutError,
-                ) as error:
-                    logger.warning(
-                        "Alice Work Manager planning failed: request_id=%s phase_label=planning "
-                        "attempt=%d/2 finish_reason=%s prompt_tokens=%s output_tokens=%s error=%s",
+                        error.failure_category = "campo vacío"
+                        raise error
+                    plan.append(
+                        WorkPhase(
+                            id=index,
+                            title=title,
+                            instruction=instruction,
+                            done_when=done_when,
+                            status="pending",
+                        )
+                    )
+                if len(plan_output.phases) > WORK_MAX_PHASES:
+                    logger.info(
+                        "Alice Work Manager plan sanitized: request_id=%s supplied_phases=%d "
+                        "kept_phases=%d",
                         str(request.request_id),
-                        planning_attempt + 1,
-                        getattr(error, "finish_reason", None) or "unavailable",
-                        getattr(error, "prompt_tokens", None)
-                        if getattr(error, "prompt_tokens", None) is not None else "unavailable",
-                        getattr(error, "output_tokens", None)
-                        if getattr(error, "output_tokens", None) is not None else "unavailable",
-                        type(error).__name__,
+                        len(plan_output.phases),
+                        len(plan),
                     )
-                    if planning_attempt == 1:
-                        failure_message = (
-                            "No pude continuar con la tarea porque falló la planificación "
-                            "del trabajo después de dos generaciones. No se inició ninguna fase; "
-                            "puedes reintentarlo con una descripción más concreta."
-                        )
-                        await store.fail_work(
-                            claim,
-                            error_code="work_plan_failed",
-                            failure_message=failure_message,
-                        )
-                        return failure_message
-                    decision = None
-        if decision.decision == "ask_user":
-            question = decision.question or ""
-            await store.pause_work(claim, question)
-            return question
-        if decision.decision == "fail":
-            failure_message = f"No pude completar la tarea: {decision.failure_reason or 'planificación bloqueada.'}"
-            await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)
-            return failure_message
-        if decision.decision != "plan" or decision.plan is None:
-            failure_message = (
-                "No pude continuar con la tarea porque falló la planificación: "
-                "el modelo no devolvió un plan de fases válido."
-            )
-            await store.fail_work(
-                claim,
-                error_code="work_plan_failed",
-                failure_message=failure_message,
-            )
-            return failure_message
-        plan = [phase.model_copy(deep=True) for phase in decision.plan]
+                break
+            except (
+                OutputTokenLimitExceeded,
+                WorkGenerationIncomplete,
+                UsageLimitExceeded,
+                TimeoutError,
+            ) as error:
+                category = getattr(error, "failure_category", None)
+                if category not in {"campo vacío", "demasiadas fases", "JSON inválido", "timeout"}:
+                    category = "timeout" if isinstance(error, TimeoutError) else "JSON inválido"
+                previous_failure_category = category
+                logger.warning(
+                    "Alice Work Manager planning failed: request_id=%s phase_label=planning "
+                    "attempt=%d/2 category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s "
+                    "requests=%s input_tokens_by_request=%s validation_errors=%s error=%s",
+                    str(request.request_id),
+                    planning_attempt + 1,
+                    category,
+                    getattr(error, "finish_reason", None) or "unavailable",
+                    getattr(error, "prompt_tokens", None)
+                    if getattr(error, "prompt_tokens", None) is not None else "unavailable",
+                    getattr(error, "output_tokens", None)
+                    if getattr(error, "output_tokens", None) is not None else "unavailable",
+                    getattr(error, "usage_requests", "unavailable"),
+                    json.dumps(
+                        getattr(error, "input_tokens_by_request", []),
+                        separators=(",", ":"),
+                    ),
+                    json.dumps(
+                        getattr(error, "validation_errors", []),
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                    type(error).__name__,
+                )
+                if planning_attempt == 1:
+                    failure_message = (
+                        "No pude continuar con la tarea porque falló la planificación "
+                        "después de dos generaciones. No se inició ninguna fase; "
+                        "puedes reintentarlo con una descripción más concreta."
+                    )
+                    await store.fail_work(
+                        claim,
+                        error_code="work_plan_failed",
+                        failure_message=failure_message,
+                    )
+                    return failure_message
+        if not plan:
+            raise ConversationStoreError("The phase planner completed without a plan.")
         plan[0].status = "in_progress"
         await store.save_work_checkpoint(
             claim,
@@ -2083,9 +2112,9 @@ async def _run_phase_work_manager(
                 "phase_attempts": {},
                 "phase_results": {},
                 "phase_signatures": {},
+                "phase_failure_categories": {},
             },
         )
-        decision = None
 
     while True:
         work = await store.get_work(claim.conversation_id, claim.request_id)
@@ -2106,175 +2135,94 @@ async def _run_phase_work_manager(
                     claim,
                     state_updates={"plan": [phase.model_dump(mode="json") for phase in plan]},
                 )
-                if decision is None:
-                    continue
             else:
                 if any(phase.status != "done" for phase in plan):
                     raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
-                if decision is None:
-                    await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-                    final_result = await _run_agent_generation(
-                        _work_finalization_prompt(str(work["objective"]), state),
-                        claim,
-                        output_type=WorkGenerationResult,
-                        request_id=request.request_id,
-                        max_tokens=WORK_PHASE_MAX_TOKENS,
-                        phase_label="finalization",
-                    )
-                else:
-                    final_result = decision
-                    decision = None
-                if final_result.decision == "complete":
-                    if final_result.phase_done is not True or not final_result.phase_summary:
-                        raise WorkGenerationIncomplete(
-                            "The final consolidation omitted its completion fields."
-                        )
-                    final_answer = final_result.final_answer or ""
-                    await store.complete_turn(claim, final_answer)
-                    await _enqueue_summary_if_needed(claim.conversation_id)
-                    return final_answer
-                if final_result.decision == "ask_user":
-                    question = final_result.question or ""
-                    await store.pause_work(claim, question)
-                    return question
-                if final_result.decision == "fail":
-                    failure_message = f"No pude completar la tarea: {final_result.failure_reason or 'falló la consolidación.'}"
-                    await store.fail_work(claim, error_code="work_finalization_failed", failure_message=failure_message)
-                    return failure_message
-                raise WorkGenerationIncomplete("The final generation did not consolidate the completed phases.")
-
-        if decision is None:
-            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-            attempts = state.get("phase_attempts", {})
-            attempts = dict(attempts) if isinstance(attempts, dict) else {}
-            failure_categories = state.get("phase_failure_categories", {})
-            failure_categories = (
-                dict(failure_categories) if isinstance(failure_categories, dict) else {}
-            )
-            previous_failure_category = failure_categories.get(str(current.id))
-            phase_prompt = _work_generation_prompt(
-                str(work["objective"]),
-                state,
-                previous_failure_category=(
-                    previous_failure_category
-                    if isinstance(previous_failure_category, str)
-                    else None
-                ),
-            )
-            try:
-                decision = await _run_agent_generation(
-                    phase_prompt,
+                await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+                final_output = await _run_agent_generation(
+                    _work_finalization_prompt(str(work["objective"]), state),
                     claim,
-                    output_type=PhaseWorkGenerationResult,
+                    output_type=FinalOutput,
                     request_id=request.request_id,
                     max_tokens=WORK_PHASE_MAX_TOKENS,
-                    phase_label=f"phase:{current.id}",
+                    phase_label="finalization",
                 )
-            except (
-                OutputTokenLimitExceeded,
-                UsageLimitExceeded,
-                TimeoutError,
-                WorkGenerationIncomplete,
-            ) as error:
-                attempt_number = int(attempts.get(str(current.id), 0)) + 1
-                attempts[str(current.id)] = attempt_number
-                category = getattr(error, "failure_category", None)
-                if category not in {
-                    "salida truncada por longitud",
-                    "campo no permitido",
-                    "falta result",
-                    "JSON inválido",
-                    "timeout",
-                }:
-                    category = "JSON inválido"
-                failure_categories[str(current.id)] = category
-                invalid_fields = getattr(error, "invalid_fields", ())
-                logger.warning(
-                    "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
-                    "category=%s finish_reason=%s output_tokens=%s invalid_fields=%s",
-                    f"phase:{current.id}",
-                    attempt_number,
-                    category,
-                    getattr(error, "finish_reason", None) or "unavailable",
-                    getattr(error, "output_tokens", None)
-                    if getattr(error, "output_tokens", None) is not None else "unavailable",
-                    ",".join(invalid_fields) if invalid_fields else "none",
-                )
-                await store.save_work_checkpoint(
-                    claim,
-                    state_updates={
-                        "phase_attempts": attempts,
-                        "phase_failure_categories": failure_categories,
-                    },
-                )
-                if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
-                    failure_message = (
-                        f"No pude completar la fase {current.id} ({current.title}) tras "
-                        f"{WORK_PHASE_MAX_ATTEMPTS} generaciones incompletas. "
-                        "Los checkpoints confirmados se conservaron."
-                    )
-                    await store.fail_work(
-                        claim,
-                        error_code="work_phase_attempts_exhausted",
-                        failure_message=failure_message,
-                    )
-                    return failure_message
-                decision = None
-                continue
-        if not isinstance(decision, WorkGenerationResult):
-            raise ConversationStoreError("The agent returned an invalid phase decision.")
-        if decision.decision == "ask_user":
-            phase_results = state.get("phase_results", {})
-            phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
-            if decision.result:
-                phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
-            await store.save_work_checkpoint(
+                if not isinstance(final_output, FinalOutput) or not final_output.final_answer.strip():
+                    raise WorkGenerationIncomplete("The final consolidation returned no answer.")
+                final_answer = final_output.final_answer
+                await store.complete_turn(claim, final_answer)
+                await _enqueue_summary_if_needed(claim.conversation_id)
+                return final_answer
+
+        attempts = state.get("phase_attempts", {})
+        attempts = dict(attempts) if isinstance(attempts, dict) else {}
+        failure_categories = state.get("phase_failure_categories", {})
+        failure_categories = dict(failure_categories) if isinstance(failure_categories, dict) else {}
+        previous_category = failure_categories.get(str(current.id))
+        phase_prompt = _work_generation_prompt(
+            str(work["objective"]),
+            state,
+            previous_failure_category=(
+                previous_category if isinstance(previous_category, str) else None
+            ),
+        )
+        await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+        try:
+            phase_output = await _run_agent_generation(
+                phase_prompt,
                 claim,
-                progress=decision.progress,
-                next_step=decision.next_step,
-                progress_message=decision.progress,
-                state_updates={"phase_results": phase_results},
+                output_type=PhaseOutput,
+                request_id=request.request_id,
+                max_tokens=WORK_PHASE_MAX_TOKENS,
+                phase_label=f"phase:{current.id}",
             )
-            question = decision.question or ""
-            await store.pause_work(claim, question)
-            return question
-        if decision.decision == "fail":
-            failure_message = f"No pude completar la fase {current.id}: {decision.failure_reason or 'impedimento no especificado.'}"
-            phase_results = state.get("phase_results", {})
-            phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
-            if decision.result:
-                phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
-            await store.save_work_checkpoint(
-                claim,
-                progress=decision.progress,
-                next_step=decision.next_step,
-                progress_message=decision.progress,
-                state_updates={"phase_results": phase_results},
-            )
-            await store.fail_work(claim, error_code="work_phase_blocked", failure_message=failure_message)
-            return failure_message
-        if decision.decision != "continue" or not isinstance(decision.phase_done, bool):
-            attempts = state.get("phase_attempts", {})
-            attempts = dict(attempts) if isinstance(attempts, dict) else {}
-            failure_categories = state.get("phase_failure_categories", {})
-            failure_categories = (
-                dict(failure_categories) if isinstance(failure_categories, dict) else {}
-            )
+            if not isinstance(phase_output, PhaseOutput):
+                raise WorkGenerationIncomplete("The phase generator returned invalid output.")
+            if not phase_output.phase_summary.strip():
+                error = WorkGenerationIncomplete("The phase summary is empty.")
+                error.failure_category = "campo vacío"
+                raise error
+        except (
+            OutputTokenLimitExceeded,
+            UsageLimitExceeded,
+            TimeoutError,
+            WorkGenerationIncomplete,
+        ) as error:
             attempt_number = int(attempts.get(str(current.id), 0)) + 1
             attempts[str(current.id)] = attempt_number
-            category = "JSON inválido"
+            category = getattr(error, "failure_category", None)
+            if category not in {
+                "truncado por longitud", "campo vacío", "JSON inválido", "timeout"
+            }:
+                if isinstance(error, TimeoutError):
+                    category = "timeout"
+                elif getattr(error, "failure_category", None) == "salida truncada por longitud":
+                    category = "truncado por longitud"
+                else:
+                    category = "JSON inválido"
             failure_categories[str(current.id)] = category
-            invalid_fields = ("decision", "phase_done")
             logger.warning(
                 "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
-                "category=%s finish_reason=%s output_tokens=%s invalid_fields=%s",
+                "category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s requests=%s "
+                "input_tokens_by_request=%s validation_errors=%s",
                 f"phase:{current.id}",
                 attempt_number,
                 category,
-                decision._generation_finish_reason or "unavailable",
-                decision._generation_output_tokens
-                if decision._generation_output_tokens is not None else "unavailable",
-                ",".join(invalid_fields),
+                getattr(error, "finish_reason", None) or "unavailable",
+                getattr(error, "prompt_tokens", None)
+                if getattr(error, "prompt_tokens", None) is not None else "unavailable",
+                getattr(error, "output_tokens", None)
+                if getattr(error, "output_tokens", None) is not None else "unavailable",
+                getattr(error, "usage_requests", "unavailable"),
+                json.dumps(
+                    getattr(error, "input_tokens_by_request", []),
+                    separators=(",", ":"),
+                ),
+                json.dumps(
+                    getattr(error, "validation_errors", []),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
             )
             await store.save_work_checkpoint(
                 claim,
@@ -2286,47 +2234,7 @@ async def _run_phase_work_manager(
             if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
                 failure_message = (
                     f"No pude completar la fase {current.id} ({current.title}) tras "
-                    f"{WORK_PHASE_MAX_ATTEMPTS} intentos sin una decisión de fase válida."
-                )
-                await store.fail_work(
-                    claim,
-                    error_code="work_phase_attempts_exhausted",
-                    failure_message=failure_message,
-                )
-                return failure_message
-            decision = None
-            continue
-
-        if decision.phase_done and not decision.result:
-            attempts = state.get("phase_attempts", {})
-            attempts = dict(attempts) if isinstance(attempts, dict) else {}
-            failure_categories = state.get("phase_failure_categories", {})
-            failure_categories = (
-                dict(failure_categories) if isinstance(failure_categories, dict) else {}
-            )
-            attempt_number = int(attempts.get(str(current.id), 0)) + 1
-            attempts[str(current.id)] = attempt_number
-            failure_categories[str(current.id)] = "falta result"
-            logger.warning(
-                "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
-                "category=falta result finish_reason=%s output_tokens=%s invalid_fields=result",
-                f"phase:{current.id}",
-                attempt_number,
-                decision._generation_finish_reason or "unavailable",
-                decision._generation_output_tokens
-                if decision._generation_output_tokens is not None else "unavailable",
-            )
-            await store.save_work_checkpoint(
-                claim,
-                state_updates={
-                    "phase_attempts": attempts,
-                    "phase_failure_categories": failure_categories,
-                },
-            )
-            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
-                failure_message = (
-                    f"No pude completar la fase {current.id} ({current.title}) porque "
-                    f"faltó el contenido en result después de {WORK_PHASE_MAX_ATTEMPTS} intentos. "
+                    f"{WORK_PHASE_MAX_ATTEMPTS} generaciones incompletas. "
                     "Los checkpoints confirmados se conservaron."
                 )
                 await store.fail_work(
@@ -2335,23 +2243,92 @@ async def _run_phase_work_manager(
                     failure_message=failure_message,
                 )
                 return failure_message
-            decision = None
+            continue
+
+        # Translate the dedicated output contract into the internal legacy-compatible shape.
+        if phase_output.question and phase_output.question.strip():
+            decision = WorkGenerationResult(
+                decision="ask_user",
+                question=phase_output.question.strip(),
+                result=phase_output.result,
+            )
+        else:
+            decision = WorkGenerationResult(
+                decision="continue",
+                next_step=(
+                    "Fase completada." if phase_output.phase_done
+                    else "Continuar la fase actual."
+                ),
+                result=phase_output.result,
+                phase_done=phase_output.phase_done,
+                phase_summary=phase_output.phase_summary if phase_output.phase_done else None,
+            )
+
+        phase_results = state.get("phase_results", {})
+        phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
+        # Persist even an empty string so a completed phase can never silently lose its result.
+        phase_results[str(current.id)] = phase_output.result[:WORK_PHASE_RESULT_MAX_CHARS]
+
+        if decision.decision == "ask_user":
+            await store.save_work_checkpoint(
+                claim,
+                progress=None,
+                next_step=None,
+                progress_message=None,
+                state_updates={"phase_results": phase_results},
+            )
+            question = decision.question or ""
+            await store.pause_work(claim, question)
+            return question
+
+        if decision.phase_done and not decision.result.strip():
+            attempt_number = int(attempts.get(str(current.id), 0)) + 1
+            attempts[str(current.id)] = attempt_number
+            failure_categories[str(current.id)] = "campo vacío"
+            logger.warning(
+                "Alice Work Manager phase attempt failed: phase_label=%s attempt=%d "
+                "category=campo vacío finish_reason=%s output_tokens=%s requests=%s "
+                "input_tokens_by_request=%s validation_errors=[]",
+                f"phase:{current.id}",
+                attempt_number,
+                phase_output._generation_finish_reason or "unavailable",
+                phase_output._generation_output_tokens
+                if phase_output._generation_output_tokens is not None else "unavailable",
+                "unavailable",
+                "[]",
+            )
+            await store.save_work_checkpoint(
+                claim,
+                state_updates={
+                    "phase_attempts": attempts,
+                    "phase_failure_categories": failure_categories,
+                    "phase_results": phase_results,
+                },
+            )
+            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
+                failure_message = (
+                    f"No pude completar la fase {current.id} ({current.title}) porque "
+                    "el campo result llegó vacío tras varios intentos."
+                )
+                await store.fail_work(
+                    claim,
+                    error_code="work_phase_attempts_exhausted",
+                    failure_message=failure_message,
+                )
+                return failure_message
             continue
 
         signatures = state.get("phase_signatures", {})
         signatures = dict(signatures) if isinstance(signatures, dict) else {}
         signature = {
             "phase_id": current.id,
-            "next_step": decision.next_step,
-            "progress": decision.progress,
             "result": decision.result,
             "phase_done": decision.phase_done,
         }
-        previous_signature = signatures.get(str(current.id))
-        if previous_signature == signature:
+        if signatures.get(str(current.id)) == signature and not decision.phase_done:
             failure_message = (
-                f"Detuve el trabajo porque la fase {current.id} repitió el mismo "
-                "siguiente paso y el mismo progreso/resultado sin avanzar."
+                f"Detuve el trabajo porque la fase {current.id} repitió el mismo resultado "
+                "sin avanzar."
             )
             await store.fail_work(
                 claim, error_code="work_no_progress", failure_message=failure_message
@@ -2359,18 +2336,7 @@ async def _run_phase_work_manager(
             return failure_message
         signatures[str(current.id)] = signature
 
-        attempts = state.get("phase_attempts", {})
-        attempts = dict(attempts) if isinstance(attempts, dict) else {}
-        phase_results = state.get("phase_results", {})
-        phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
-        if decision.result:
-            phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
-        failure_categories = state.get("phase_failure_categories", {})
-        failure_categories = (
-            dict(failure_categories) if isinstance(failure_categories, dict) else {}
-        )
         failure_categories.pop(str(current.id), None)
-
         if decision.phase_done:
             current.status = "done"
             current.summary = decision.phase_summary
@@ -2382,9 +2348,9 @@ async def _run_phase_work_manager(
 
         await store.save_work_checkpoint(
             claim,
-            progress=decision.progress,
+            progress=None,
             next_step=decision.next_step,
-            progress_message=decision.progress,
+            progress_message=decision.phase_summary or None,
             state_updates={
                 "plan": [phase.model_dump(mode="json") for phase in plan],
                 "phase_attempts": attempts,
@@ -2396,14 +2362,12 @@ async def _run_phase_work_manager(
         if not decision.phase_done and int(attempts[str(current.id)]) >= WORK_PHASE_MAX_ATTEMPTS:
             failure_message = (
                 f"No pude completar la fase {current.id} ({current.title}) tras "
-                f"{WORK_PHASE_MAX_ATTEMPTS} intentos. El trabajo quedó detenido con "
-                "los checkpoints confirmados; necesito una instrucción distinta para continuar."
+                f"{WORK_PHASE_MAX_ATTEMPTS} intentos. Los checkpoints confirmados se conservaron."
             )
             await store.fail_work(
                 claim, error_code="work_phase_attempts_exhausted", failure_message=failure_message
             )
             return failure_message
-        decision = None
 
 
 async def _run_work_manager(
