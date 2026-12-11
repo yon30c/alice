@@ -571,7 +571,9 @@ class AliceDesktop:
                     lambda delta: self.events.put(("chat_delta", turn, delta)),
                     self.chat_cancel,
                 )
-                self.events.put(("success", turn, answer))
+                self.events.put((
+                    "success", turn, (*answer, self.client.last_work_request_id)
+                ))
             except GatewayCancelled as exc:
                 self.events.put(("cancelled", turn, str(exc)))
             except GatewayError as exc:
