@@ -1816,20 +1816,24 @@ async def _run_phase_work_manager(
                     claim,
                     state_updates={"plan": [phase.model_dump(mode="json") for phase in plan]},
                 )
-                decision = None
-                continue
+                if decision is None:
+                    continue
 
             if any(phase.status != "done" for phase in plan):
                 raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
-            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-            final_result = await _run_agent_generation(
-                _work_finalization_prompt(str(work["objective"]), state),
-                claim,
-                output_type=WorkGenerationResult,
-                request_id=request.request_id,
-                max_tokens=WORK_PHASE_MAX_TOKENS,
-                phase_label="finalization",
-            )
+            if decision is None:
+                await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+                final_result = await _run_agent_generation(
+                    _work_finalization_prompt(str(work["objective"]), state),
+                    claim,
+                    output_type=WorkGenerationResult,
+                    request_id=request.request_id,
+                    max_tokens=WORK_PHASE_MAX_TOKENS,
+                    phase_label="finalization",
+                )
+            else:
+                final_result = decision
+                decision = None
             if final_result.decision == "complete":
                 final_answer = final_result.final_answer or ""
                 await store.complete_turn(claim, final_answer)
@@ -2016,21 +2020,65 @@ async def _persistent_completion(
                     resumed_claim,
                     lease_seconds=WORK_LEASE_SECONDS,
                 )
-                continuation_prompt = _work_generation_prompt(
-                    str(existing_work["objective"]),
-                    existing_work["work_state"]
+                existing_state = (
+                    dict(existing_work["work_state"])
                     if isinstance(existing_work["work_state"], dict)
-                    else {},
+                    else {}
                 )
-                if is_clarification:
-                    continuation_prompt += (
-                        "\n\nUSER CLARIFICATION:\n" + request.messages[0].content
+                phase_managed = existing_state.get("phase_plan_version") == 1
+                if is_clarification and phase_managed:
+                    clarifications = existing_state.get("clarifications", [])
+                    if not isinstance(clarifications, list):
+                        clarifications = []
+                    clarifications.append(request.messages[0].content)
+                    existing_state["clarifications"] = clarifications[-10:]
+                    await store.save_work_checkpoint(
+                        resumed_claim,
+                        state_updates={"clarifications": existing_state["clarifications"]},
                     )
+
+                phase_label = "legacy"
+                generation_tokens = None
+                if phase_managed:
+                    plan = _work_phase_plan(existing_state)
+                    if not plan:
+                        phase_label = "planning"
+                        generation_tokens = WORK_PLAN_MAX_TOKENS
+                        continuation_prompt = _work_generation_prompt(
+                            str(existing_work["objective"]), existing_state
+                        )
+                    elif all(phase.status == "done" for phase in plan):
+                        phase_label = "finalization"
+                        generation_tokens = WORK_PHASE_MAX_TOKENS
+                        continuation_prompt = _work_finalization_prompt(
+                            str(existing_work["objective"]), existing_state
+                        )
+                    else:
+                        active_phase = next(
+                            (phase for phase in plan if phase.status == "in_progress"),
+                            next((phase for phase in plan if phase.status == "pending"), None),
+                        )
+                        phase_label = f"phase:{active_phase.id}" if active_phase else "phase:unknown"
+                        generation_tokens = WORK_PHASE_MAX_TOKENS
+                        continuation_prompt = _work_generation_prompt(
+                            str(existing_work["objective"]), existing_state
+                        )
+                else:
+                    continuation_prompt = _work_generation_prompt(
+                        str(existing_work["objective"]), existing_state
+                    )
+                    if is_clarification:
+                        continuation_prompt += (
+                            "\n\nUSER CLARIFICATION:\n" + request.messages[0].content
+                        )
+
                 resumed_result = await _run_agent_generation(
                     continuation_prompt,
                     resumed_claim,
                     output_type=WorkGenerationResult,
                     request_id=request.request_id,
+                    max_tokens=generation_tokens,
+                    phase_label=phase_label,
                 )
                 if not isinstance(resumed_result, WorkGenerationResult):
                     raise ConversationStoreError("The agent returned an invalid work decision.")
