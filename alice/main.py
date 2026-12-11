@@ -1725,7 +1725,7 @@ def _work_generation_prompt(
             "timeout",
         }:
             prompt += (
-                "\\n\\nPrevious attempt failure category: "
+                "\n\nPrevious attempt failure category: "
                 + previous_failure_category
                 + ". Correct this issue in the new output."
             )
