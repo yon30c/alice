@@ -83,6 +83,8 @@ from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.work_manager import (
+    WORK_MAX_PHASES,
+    WorkPhase,
     WorkRoutingDecision,
     WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
@@ -111,6 +113,10 @@ WORK_LEASE_SECONDS = max(300, min(3600, int(CHAT_TIMEOUT_SECONDS) + 60))
 WORK_MANAGER_ROUTING_MODE = os.getenv("ALICE_WORK_MANAGER_ROUTING_MODE", "auto").strip().lower()
 if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
     raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto or work.")
+WORK_PHASE_MAX_ATTEMPTS = int(os.getenv("ALICE_WORK_PHASE_MAX_ATTEMPTS", "2"))
+WORK_PHASE_RESULT_MAX_CHARS = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "4000"))
+WORK_PHASE_MAX_TOKENS = int(os.getenv("ALICE_WORK_PHASE_MAX_TOKENS", "1024"))
+WORK_PLAN_MAX_TOKENS = 768
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
 AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
 AGENT_TOOL_CALLS_LIMIT = int(os.getenv("ALICE_AGENT_TOOL_CALLS_LIMIT", "12"))
@@ -151,6 +157,17 @@ if AGENT_CONTEXT_TOKENS < 2048 or AGENT_PROMPT_BUDGET_TOKENS < 256:
     raise RuntimeError(
         "The configured agent context leaves less than 256 tokens for the request prompt; "
         "adjust ALICE_AGENT_CONTEXT_TOKENS, ALICE_AGENT_MAX_TOKENS, or the reserved budgets."
+    )
+if not 2 <= WORK_MAX_PHASES <= 12:
+    raise RuntimeError("ALICE_WORK_MAX_PHASES must be between 2 and 12.")
+if not 1 <= WORK_PHASE_MAX_ATTEMPTS <= 5:
+    raise RuntimeError("ALICE_WORK_PHASE_MAX_ATTEMPTS must be between 1 and 5.")
+if not 1 <= WORK_PHASE_RESULT_MAX_CHARS <= 12000:
+    raise RuntimeError("ALICE_WORK_PHASE_RESULT_MAX_CHARS must be between 1 and 12000.")
+if not 128 <= WORK_PHASE_MAX_TOKENS <= AGENT_CONTEXT_TOKENS:
+    raise RuntimeError(
+        "ALICE_WORK_PHASE_MAX_TOKENS must be at least 128 and no greater than "
+        "ALICE_AGENT_CONTEXT_TOKENS."
     )
 
 
@@ -1259,6 +1276,7 @@ def _log_persistent_agent_usage(
     tool_trace: list[dict[str, Any]],
     request_id: UUID | None,
     termination_reason: str = "completed",
+    phase_label: str = "normal",
 ) -> None:
     model_rounds = []
     for message in messages:
@@ -1275,10 +1293,11 @@ def _log_persistent_agent_usage(
             }
         )
     logger.warning(
-        "Alice persistent agent usage: request_id=%s input_tokens=%d output_tokens=%d "
+        "Alice persistent agent usage: request_id=%s phase=%s input_tokens=%d output_tokens=%d "
         "requests=%d tool_calls=%d max_request_input_tokens=%d termination_reason=%s "
         "model_rounds=%s tools=%s",
         str(request_id) if request_id is not None else "-",
+        phase_label,
         usage.input_tokens,
         usage.output_tokens,
         usage.requests,
@@ -1411,6 +1430,8 @@ async def _run_agent_generation(
     *,
     output_type: type[str] | type[WorkGenerationResult],
     request_id: UUID | None,
+    max_tokens: int | None = None,
+    phase_label: str = "normal",
 ) -> str | WorkGenerationResult:
     """Run one independent agent generation with the existing per-run limits."""
     usage = RunUsage()
@@ -1422,6 +1443,7 @@ async def _run_agent_generation(
         if output_type is WorkGenerationResult
         else output_type
     )
+    run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     try:
         with capture_run_messages() as captured_messages:
             messages = captured_messages
@@ -1435,6 +1457,7 @@ async def _run_agent_generation(
                         tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
                     ),
                     output_type=agent_output_type,
+                    model_settings=run_settings,
                 ),
                 timeout=CHAT_TIMEOUT_SECONDS,
             )
@@ -1455,43 +1478,124 @@ async def _run_agent_generation(
     finally:
         stop_tool_trace(trace_token)
         _log_persistent_agent_usage(
-            usage, messages, tool_trace, request_id, termination_reason
+            usage, messages, tool_trace, request_id, termination_reason, phase_label
         )
+
+
+def _work_phase_plan(work_state: dict[str, object]) -> list[WorkPhase]:
+    """Validate the JSONB phase plan before using it to drive execution."""
+    raw_plan = work_state.get("plan")
+    if not isinstance(raw_plan, list):
+        return []
+    return [WorkPhase.model_validate(item) for item in raw_plan]
 
 
 def _work_generation_prompt(
     objective: str,
     work_state: dict[str, object],
 ) -> str:
-    """Build a compact, time-aware context within the configured prompt budget."""
-    compact_state = dict(work_state)
-    for key, keep in (("progress", 3), ("results", 2), ("clarifications", 3)):
-        value = compact_state.get(key)
-        if isinstance(value, list):
-            compact_state[key] = list(value[-keep:])
+    """Build a bounded planning, legacy, or single-phase prompt."""
+    if work_state.get("phase_plan_version") != 1:
+        compact_state = dict(work_state)
+        for key, keep in (("progress", 3), ("results", 2), ("clarifications", 3)):
+            value = compact_state.get(key)
+            if isinstance(value, list):
+                compact_state[key] = list(value[-keep:])
 
-    def render() -> str:
-        return (
+        def render_legacy() -> str:
+            return (
+                _current_local_time_context()
+                + "\n\nContinue the user's original objective. The state below contains "
+                "confirmed checkpoints; older entries remain persisted but only the latest "
+                "relevant items are included here. Preserve them and make explicit, justified updates.\n\n"
+                f"OBJECTIVE:\n{objective}\n\n"
+                "COMPACT CONFIRMED WORK STATE (JSON):\n"
+                + json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
+                + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
+                "Do not repeat completed work. If an omitted older detail is essential, retrieve "
+                "the relevant conversation history or ask the user; do not invent it."
+            )
+
+        prompt = render_legacy()
+        for key in ("progress", "clarifications", "results"):
+            while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+                value = compact_state.get(key)
+                if not isinstance(value, list) or len(value) <= 1:
+                    break
+                value.pop(0)
+                prompt = render_legacy()
+        if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+            raise HTTPException(
+                status_code=413,
+                detail="The confirmed work state is too large to fit the next generation's context.",
+            )
+        return prompt
+
+    plan = _work_phase_plan(work_state)
+    if not plan:
+        clarifications = work_state.get("clarifications", [])
+        if not isinstance(clarifications, list):
+            clarifications = []
+        constraints = work_state.get("constraints", [])
+        if not isinstance(constraints, list):
+            constraints = []
+        prompt = (
             _current_local_time_context()
-            + "\n\nContinue the user's original objective. The state below contains "
-            "confirmed checkpoints; older entries remain persisted but only the latest "
-            "relevant items are included here. Preserve them and make explicit, justified updates.\n\n"
-            f"OBJECTIVE:\n{objective}\n\n"
-            "COMPACT CONFIRMED WORK STATE (JSON):\n"
-            + json.dumps(compact_state, ensure_ascii=False, separators=(",", ":"))
-            + "\n\nReturn one WorkGenerationResult. Execute the next concrete step now. "
-            "Do not repeat completed work. If an omitted older detail is essential, retrieve "
-            "the relevant conversation history or ask the user; do not invent it."
+            + "\n\nPLAN THE WORK; DO NOT EXECUTE IT YET.\n"
+            + f"OBJECTIVE:\n{objective}\n\n"
+            + "CONFIRMED CONSTRAINTS:\n"
+            + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
+            + "\n\nUSER CLARIFICATIONS:\n"
+            + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
+            + "\n\nReturn decision='plan' with 2 to "
+            + str(WORK_MAX_PHASES)
+            + " small, ordered phases. Use consecutive IDs from 1; every phase must be pending. "
+            "Each phase needs a concise title, a concrete instruction, and an observable done_when "
+            "condition. Do not perform any phase in this generation."
+        )
+    else:
+        current = next((phase for phase in plan if phase.status == "in_progress"), None)
+        if current is None:
+            current = next((phase for phase in plan if phase.status == "pending"), None)
+        if current is None:
+            raise WorkGenerationIncomplete("The phase plan has no active phase.")
+        summaries = [
+            f"{phase.id}. {phase.summary}"
+            for phase in plan
+            if phase.status == "done" and phase.summary
+        ]
+        clarifications = work_state.get("clarifications", [])
+        if not isinstance(clarifications, list):
+            clarifications = []
+        plan_summary = "\n".join(
+            f"{phase.id}. {phase.title} [{phase.status}]" for phase in plan
+        )
+        prompt = (
+            _current_local_time_context()
+            + "\n\nOBJECTIVE:\n"
+            + objective
+            + "\n\nPLAN:\n"
+            + plan_summary
+            + "\n\nCOMPLETED PHASE SUMMARIES:\n"
+            + ("\n".join(summaries) if summaries else "(none)")
+            + "\n\nCURRENT PHASE "
+            + str(current.id)
+            + ": "
+            + current.title
+            + "\nINSTRUCTION:\n"
+            + current.instruction
+            + "\nDONE WHEN:\n"
+            + current.done_when
+            + "\n\nUSER CLARIFICATIONS (latest 3):\n"
+            + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
+            + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
+            "Do not start another phase or repeat completed phases. When the DONE WHEN condition "
+            "is satisfied, return decision='continue', phase_done=true, and a one-line phase_summary "
+            "(maximum 200 characters). Otherwise return phase_done=false and the next_step needed "
+            "to finish this same phase. Do not return decision='complete'; final consolidation "
+            "is a separate generation after every phase is done."
         )
 
-    prompt = render()
-    for key in ("progress", "clarifications", "results"):
-        while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
-            value = compact_state.get(key)
-            if not isinstance(value, list) or len(value) <= 1:
-                break
-            value.pop(0)
-            prompt = render()
     if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
         raise HTTPException(
             status_code=413,
@@ -1500,18 +1604,71 @@ def _work_generation_prompt(
     return prompt
 
 
-async def _run_work_manager(
+def _work_finalization_prompt(
+    objective: str,
+    work_state: dict[str, object],
+) -> str:
+    """Consolidate phase summaries and bounded stored results after all phases finish."""
+    plan = _work_phase_plan(work_state)
+    raw_results = work_state.get("phase_results", {})
+    results = dict(raw_results) if isinstance(raw_results, dict) else {}
+    summaries = [
+        f"{phase.id}. {phase.title}: {phase.summary}"
+        for phase in plan
+        if phase.status == "done"
+    ]
+    plan_summary = "\n".join(
+        f"{phase.id}. {phase.title} [{phase.status}]" for phase in plan
+    )
+    result_items = [
+        {"phase_id": phase.id, "result": str(results[str(phase.id)])}
+        for phase in plan
+        if str(phase.id) in results and results[str(phase.id)]
+    ]
+
+    def render() -> str:
+        return (
+            _current_local_time_context()
+            + "\n\nOBJECTIVE:\n"
+            + objective
+            + "\n\nCOMPLETED PLAN:\n"
+            + plan_summary
+            + "\n\nPHASE SUMMARIES:\n"
+            + "\n".join(summaries)
+            + "\n\nSTORED PHASE RESULTS (bounded evidence; do not invent missing details):\n"
+            + json.dumps(result_items, ensure_ascii=False, separators=(",", ":"))
+            + "\n\nAll phases are complete. Return decision='complete', phase_done=true, "
+            "phase_summary='Consolidación final completada', and a clear final_answer that "
+            "synthesizes the confirmed summaries and stored results. Do not restart the work."
+        )
+
+    prompt = render()
+    while estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+        largest = max(
+            (item for item in result_items if len(item["result"]) > 160),
+            key=lambda item: len(item["result"]),
+            default=None,
+        )
+        if largest is None:
+            break
+        largest["result"] = largest["result"][: max(160, len(largest["result"]) // 2)]
+        prompt = render()
+    if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
+        raise HTTPException(
+            status_code=413,
+            detail="The completed work summaries do not fit the final generation context.",
+        )
+    return prompt
+
+
+async def _run_legacy_work_manager(
     *,
     request: ChatCompletionRequest,
     claim: TurnClaim,
-    initial: WorkGenerationResult | None = None,
-    create_work: bool = True,
+    objective: str,
+    initial: WorkGenerationResult | None,
 ) -> str:
-    """Drive independent generations, creating a work row only for new work."""
-    store = _require_conversation_store()
-    objective = request.messages[0].content.strip()
-    if create_work:
-        await store.create_work(claim, objective=objective)
+    """Keep the original cycle for work rows created before phase planning."""
     if initial is None:
         initial = await _run_agent_generation(
             _work_generation_prompt(objective, {}),
@@ -1525,79 +1682,58 @@ async def _run_work_manager(
 
     while True:
         if decision.decision == "continue":
-            previous_work = await store.get_work(
-                claim.conversation_id,
-                claim.request_id,
+            previous_work = await _require_conversation_store().get_work(
+                claim.conversation_id, claim.request_id
             )
             previous_state = (
                 previous_work["work_state"]
-                if previous_work is not None
-                and isinstance(previous_work["work_state"], dict)
+                if previous_work is not None and isinstance(previous_work["work_state"], dict)
                 else {}
             )
             previous_progress = previous_state.get("progress", [])
             previous_results = previous_state.get("results", [])
-            last_progress = (
-                previous_progress[-1]
-                if isinstance(previous_progress, list) and previous_progress
-                else None
-            )
-            last_result = (
-                previous_results[-1]
-                if isinstance(previous_results, list) and previous_results
-                else None
-            )
+            last_progress = previous_progress[-1] if isinstance(previous_progress, list) and previous_progress else None
+            last_result = previous_results[-1] if isinstance(previous_results, list) and previous_results else None
             repeats_progress = not decision.progress or decision.progress == last_progress
             repeats_result = not decision.result or decision.result == last_result
-            if (
-                decision.next_step == previous_state.get("next_step")
-                and repeats_progress
-                and repeats_result
-            ):
+            if decision.next_step == previous_state.get("next_step") and repeats_progress and repeats_result:
                 failure_message = (
                     "Detuve el trabajo porque la última generación no produjo "
                     "progreso ni un resultado nuevo. Puedes pedirme que lo reorganice."
                 )
-                await store.fail_work(
-                    claim,
-                    error_code="work_no_progress",
-                    failure_message=failure_message,
+                await _require_conversation_store().fail_work(
+                    claim, error_code="work_no_progress", failure_message=failure_message
                 )
                 return failure_message
 
-        await store.save_work_checkpoint(
+        await _require_conversation_store().save_work_checkpoint(
             claim,
             progress=decision.progress,
             result=decision.result,
             next_step=decision.next_step,
             progress_message=decision.progress,
         )
-
         if decision.decision == "complete":
             final_answer = decision.final_answer or ""
-            await store.complete_turn(claim, final_answer)
+            await _require_conversation_store().complete_turn(claim, final_answer)
             await _enqueue_summary_if_needed(claim.conversation_id)
             return final_answer
-
         if decision.decision == "ask_user":
             question = decision.question or ""
-            await store.pause_work(claim, question)
+            await _require_conversation_store().pause_work(claim, question)
             return question
-
         if decision.decision == "fail":
             reason = decision.failure_reason or "Alice encontró un impedimento."
             failure_message = f"No pude completar la tarea: {reason}"
-            await store.fail_work(
-                claim,
-                error_code="work_blocked",
-                failure_message=failure_message,
+            await _require_conversation_store().fail_work(
+                claim, error_code="work_blocked", failure_message=failure_message
             )
             return failure_message
 
-        work = await store.get_work(claim.conversation_id, claim.request_id)
+        work = await _require_conversation_store().get_work(claim.conversation_id, claim.request_id)
         if work is None:
             raise ConversationStoreError("The persisted work state could not be read.")
-        await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+        await _require_conversation_store().renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
         next_prompt = _work_generation_prompt(
             str(work["objective"]),
             work["work_state"] if isinstance(work["work_state"], dict) else {},
@@ -1611,6 +1747,230 @@ async def _run_work_manager(
         if not isinstance(next_result, WorkGenerationResult):
             raise ConversationStoreError("The agent returned an invalid work decision.")
         decision = next_result
+
+
+async def _run_phase_work_manager(
+    *,
+    request: ChatCompletionRequest,
+    claim: TurnClaim,
+    objective: str,
+    initial: WorkGenerationResult | None,
+) -> str:
+    """Plan once, execute one bounded phase per generation, then consolidate."""
+    store = _require_conversation_store()
+    decision = initial
+    work = await store.get_work(claim.conversation_id, claim.request_id)
+    if work is None:
+        raise ConversationStoreError("The persisted work state could not be read.")
+    state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+
+    if not _work_phase_plan(state):
+        if decision is None:
+            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+            decision = await _run_agent_generation(
+                _work_generation_prompt(objective, state),
+                claim,
+                output_type=WorkGenerationResult,
+                request_id=request.request_id,
+                max_tokens=WORK_PLAN_MAX_TOKENS,
+                phase_label="planning",
+            )
+        if decision.decision == "ask_user":
+            question = decision.question or ""
+            await store.pause_work(claim, question)
+            return question
+        if decision.decision == "fail":
+            failure_message = f"No pude completar la tarea: {decision.failure_reason or 'planificación bloqueada.'}"
+            await store.fail_work(claim, error_code="work_plan_blocked", failure_message=failure_message)
+            return failure_message
+        if decision.decision != "plan" or decision.plan is None:
+            raise WorkGenerationIncomplete("The planning generation did not return a valid phase plan.")
+        plan = [phase.model_copy(deep=True) for phase in decision.plan]
+        plan[0].status = "in_progress"
+        await store.save_work_checkpoint(
+            claim,
+            state_updates={
+                "plan": [phase.model_dump(mode="json") for phase in plan],
+                "phase_attempts": {},
+                "phase_results": {},
+                "phase_signatures": {},
+            },
+        )
+        decision = None
+
+    while True:
+        work = await store.get_work(claim.conversation_id, claim.request_id)
+        if work is None:
+            raise ConversationStoreError("The persisted work state could not be read.")
+        state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+        plan = _work_phase_plan(state)
+        if not plan:
+            raise ConversationStoreError("The persisted phase plan is invalid.")
+
+        current = next((phase for phase in plan if phase.status == "in_progress"), None)
+        if current is None:
+            pending = next((phase for phase in plan if phase.status == "pending"), None)
+            if pending is not None:
+                pending.status = "in_progress"
+                await store.save_work_checkpoint(
+                    claim,
+                    state_updates={"plan": [phase.model_dump(mode="json") for phase in plan]},
+                )
+                decision = None
+                continue
+
+            if any(phase.status != "done" for phase in plan):
+                raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
+            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+            final_result = await _run_agent_generation(
+                _work_finalization_prompt(str(work["objective"]), state),
+                claim,
+                output_type=WorkGenerationResult,
+                request_id=request.request_id,
+                max_tokens=WORK_PHASE_MAX_TOKENS,
+                phase_label="finalization",
+            )
+            if final_result.decision == "complete":
+                final_answer = final_result.final_answer or ""
+                await store.complete_turn(claim, final_answer)
+                await _enqueue_summary_if_needed(claim.conversation_id)
+                return final_answer
+            if final_result.decision == "ask_user":
+                question = final_result.question or ""
+                await store.pause_work(claim, question)
+                return question
+            if final_result.decision == "fail":
+                failure_message = f"No pude completar la tarea: {final_result.failure_reason or 'falló la consolidación.'}"
+                await store.fail_work(claim, error_code="work_finalization_failed", failure_message=failure_message)
+                return failure_message
+            raise WorkGenerationIncomplete("The final generation did not consolidate the completed phases.")
+
+        if decision is None:
+            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+            phase_prompt = _work_generation_prompt(str(work["objective"]), state)
+            decision = await _run_agent_generation(
+                phase_prompt,
+                claim,
+                output_type=WorkGenerationResult,
+                request_id=request.request_id,
+                max_tokens=WORK_PHASE_MAX_TOKENS,
+                phase_label=f"phase:{current.id}",
+            )
+        if not isinstance(decision, WorkGenerationResult):
+            raise ConversationStoreError("The agent returned an invalid phase decision.")
+        if decision.decision == "ask_user":
+            await store.save_work_checkpoint(
+                claim,
+                progress=decision.progress,
+                next_step=decision.next_step,
+                progress_message=decision.progress,
+            )
+            question = decision.question or ""
+            await store.pause_work(claim, question)
+            return question
+        if decision.decision == "fail":
+            failure_message = f"No pude completar la fase {current.id}: {decision.failure_reason or 'impedimento no especificado.'}"
+            await store.save_work_checkpoint(
+                claim,
+                progress=decision.progress,
+                next_step=decision.next_step,
+                progress_message=decision.progress,
+            )
+            await store.fail_work(claim, error_code="work_phase_blocked", failure_message=failure_message)
+            return failure_message
+        if decision.decision != "continue":
+            raise WorkGenerationIncomplete("A phase generation returned an incompatible decision.")
+
+        signatures = state.get("phase_signatures", {})
+        signatures = dict(signatures) if isinstance(signatures, dict) else {}
+        signature = {
+            "phase_id": current.id,
+            "next_step": decision.next_step,
+            "progress": decision.progress,
+            "result": decision.result,
+        }
+        previous_signature = signatures.get(str(current.id))
+        if previous_signature == signature:
+            failure_message = (
+                f"Detuve el trabajo porque la fase {current.id} repitió el mismo "
+                "siguiente paso y el mismo progreso/resultado sin avanzar."
+            )
+            await store.fail_work(
+                claim, error_code="work_no_progress", failure_message=failure_message
+            )
+            return failure_message
+        signatures[str(current.id)] = signature
+
+        attempts = state.get("phase_attempts", {})
+        attempts = dict(attempts) if isinstance(attempts, dict) else {}
+        phase_results = state.get("phase_results", {})
+        phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
+        if decision.result:
+            phase_results[str(current.id)] = decision.result[:WORK_PHASE_RESULT_MAX_CHARS]
+
+        if decision.phase_done:
+            current.status = "done"
+            current.summary = decision.phase_summary
+            next_phase = next((phase for phase in plan if phase.status == "pending"), None)
+            if next_phase is not None:
+                next_phase.status = "in_progress"
+        else:
+            attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
+
+        await store.save_work_checkpoint(
+            claim,
+            progress=decision.progress,
+            next_step=decision.next_step,
+            progress_message=decision.progress,
+            state_updates={
+                "plan": [phase.model_dump(mode="json") for phase in plan],
+                "phase_attempts": attempts,
+                "phase_results": phase_results,
+                "phase_signatures": signatures,
+            },
+        )
+        if not decision.phase_done and int(attempts[str(current.id)]) >= WORK_PHASE_MAX_ATTEMPTS:
+            failure_message = (
+                f"No pude completar la fase {current.id} ({current.title}) tras "
+                f"{WORK_PHASE_MAX_ATTEMPTS} intentos. El trabajo quedó detenido con "
+                "los checkpoints confirmados; necesito una instrucción distinta para continuar."
+            )
+            await store.fail_work(
+                claim, error_code="work_phase_attempts_exhausted", failure_message=failure_message
+            )
+            return failure_message
+        decision = None
+
+
+async def _run_work_manager(
+    *,
+    request: ChatCompletionRequest,
+    claim: TurnClaim,
+    initial: WorkGenerationResult | None = None,
+    create_work: bool = True,
+) -> str:
+    """Dispatch new phase-managed work and retain legacy checkpoint compatibility."""
+    store = _require_conversation_store()
+    objective = request.messages[0].content.strip()
+    if create_work:
+        await store.create_work(claim, objective=objective)
+    work = await store.get_work(claim.conversation_id, claim.request_id)
+    if work is None:
+        raise ConversationStoreError("The persisted work state could not be read.")
+    state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+    if state.get("phase_plan_version") == 1:
+        return await _run_phase_work_manager(
+            request=request,
+            claim=claim,
+            objective=str(work["objective"]),
+            initial=initial,
+        )
+    return await _run_legacy_work_manager(
+        request=request,
+        claim=claim,
+        objective=str(work["objective"]),
+        initial=initial,
+    )
 
 
 async def _persistent_completion(
