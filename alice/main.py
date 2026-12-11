@@ -138,7 +138,12 @@ if not 0 < WORK_GENERATION_TIMEOUT_SECONDS <= 3600:
     raise RuntimeError(
         "ALICE_WORK_GENERATION_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
     )
-WORK_LEASE_SECONDS = 300
+WORK_LEASE_SECONDS = 360
+if CHAT_TIMEOUT_SECONDS + INFERENCE_QUEUE_TIMEOUT_SECONDS > WORK_LEASE_SECONDS - 30:
+    raise RuntimeError(
+        "ALICE_CHAT_TIMEOUT_SECONDS plus ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS "
+        "must leave at least 30 seconds within the fixed persistent request lease."
+    )
 WORK_ALLOW_WRITE_TOOLS = os.getenv("ALICE_WORK_ALLOW_WRITE_TOOLS", "false").strip().lower() in {
     "1", "true", "yes", "on"
 }
