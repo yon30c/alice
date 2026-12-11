@@ -2340,6 +2340,10 @@ async def _run_phase_work_manager(
             "phase_done": decision.phase_done,
         }
         if signatures.get(str(current.id)) == signature and not decision.phase_done:
+            await store.save_work_checkpoint(
+                claim,
+                state_updates={"phase_results": phase_results},
+            )
             failure_message = (
                 f"Detuve el trabajo porque la fase {current.id} repitió el mismo resultado "
                 "sin avanzar."
