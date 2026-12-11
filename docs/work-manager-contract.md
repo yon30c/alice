@@ -705,3 +705,17 @@ Cuando Telegram vuelve a recibir ese mismo update, Alice ya no vuelve a ejecutar
 Así se conserva el reintento de transporte sin convertir un error definitivo del modelo en un ciclo de ejecuciones repetidas. No se añade una cola, un outbox ni un sistema nuevo de estados.
 
 Esta corrección está incorporada en el código de `main`; requiere verificación local con MiMo y Telegram. No se han ejecutado pruebas en GitHub, no se ha aplicado la migración 003 y no se ha desplegado ni reiniciado Alice.
+
+## 45. Selección de agente por fase y presupuesto de contexto
+
+La implementación del Work Manager incorpora selección de agente por fase mediante el campo persistido `needs_tools`:
+
+- La planificación devuelve `needs_tools` en cada fase. Alice lo conserva junto con el plan; los registros anteriores que no contienen el campo se interpretan como `false`.
+- Una fase que solo requiere redactar utiliza el agente ligero, con instrucciones de sistema mínimas y sin herramientas.
+- Una fase que necesita leer o escribir memoria, historial, Nextcloud o recordatorios utiliza el agente completo con sus herramientas y dependencias.
+- Si el agente ligero indica que necesita una operación externa, o agota dos intentos sin completar la fase, Alice conserva el estado y escala el siguiente intento al agente completo. La escalada queda persistida por fase.
+- La planificación y la consolidación final continúan usando el agente ligero.
+
+El presupuesto del texto de tarea se calcula según el agente seleccionado: contexto configurado menos tokens máximos de salida, margen de seguridad y reserva fija del agente. La reserva predeterminada del agente completo es 5.500 tokens (prompt de sistema y definiciones de herramientas); la del agente ligero es cero. Ambas reservas son configurables y deben calibrarse con el tokenizer de Ollama del servidor. El presupuesto de una fase se comprueba antes de generar y el arranque falla con un mensaje explícito si el contexto no deja al menos 256 tokens de texto para una fase con el agente completo.
+
+Esta selección no modifica los permisos del runtime: `needs_tools` solo elige entre dos superficies de agente ya autorizadas. No concede herramientas nuevas ni eleva permisos.
