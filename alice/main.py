@@ -35,12 +35,17 @@ from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import (
     Agent,
     ModelResponse,
+    NativeOutput,
     RunContext,
     RunUsage,
     UsageLimits,
     capture_run_messages,
 )
-from pydantic_ai.exceptions import OutputTokenLimitExceeded, UsageLimitExceeded
+from pydantic_ai.exceptions import (
+    OutputTokenLimitExceeded,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
@@ -128,6 +133,11 @@ OUTPUT_TOKEN_LIMIT_MESSAGE = (
     "No pude completar esta respuesta porque el modelo alcanzó su límite de contexto "
     "o generación. Este intento no se guardó como una respuesta completada; puedes "
     "intentarlo de nuevo con una petición más breve."
+)
+WORK_GENERATION_INCOMPLETE_MESSAGE = (
+    "No pude interpretar una generación de Work Manager como un resultado válido. "
+    "La solicitud quedó marcada como fallida y los avances confirmados se conservaron. "
+    "Puedes pedirme que reintente o reorganice el trabajo."
 )
 AGENT_USAGE_LIMIT_MESSAGE = (
     "Detuve esta ejecución para evitar un ciclo excesivo de llamadas al modelo o herramientas. "
@@ -1401,6 +1411,11 @@ async def _run_agent_generation(
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
+    agent_output_type = (
+        NativeOutput(WorkGenerationResult)
+        if output_type is WorkGenerationResult
+        else output_type
+    )
     try:
         with capture_run_messages() as captured_messages:
             messages = captured_messages
@@ -1413,7 +1428,7 @@ async def _run_agent_generation(
                         request_limit=AGENT_REQUEST_LIMIT,
                         tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
                     ),
-                    output_type=output_type,
+                    output_type=agent_output_type,
                 ),
                 timeout=CHAT_TIMEOUT_SECONDS,
             )
@@ -1423,6 +1438,13 @@ async def _run_agent_generation(
         return result.output
     except (OutputTokenLimitExceeded, UsageLimitExceeded, TimeoutError) as error:
         termination_reason = type(error).__name__
+        raise
+    except UnexpectedModelBehavior as error:
+        if output_type is WorkGenerationResult:
+            termination_reason = type(error).__name__
+            raise WorkGenerationIncomplete(
+                "The model did not return a valid structured work result."
+            ) from error
         raise
     finally:
         stop_tool_trace(trace_token)
@@ -1688,9 +1710,15 @@ async def _persistent_completion(
             raise
         except (OutputTokenLimitExceeded, UsageLimitExceeded, WorkGenerationIncomplete) as error:
             termination_reason = type(error).__name__
-            usage_limit_hit = isinstance(error, UsageLimitExceeded)
-            error_code = "agent_usage_limit" if usage_limit_hit else "output_token_limit"
-            content = AGENT_USAGE_LIMIT_MESSAGE if usage_limit_hit else OUTPUT_TOKEN_LIMIT_MESSAGE
+            if isinstance(error, UsageLimitExceeded):
+                error_code = "agent_usage_limit"
+                content = AGENT_USAGE_LIMIT_MESSAGE
+            elif isinstance(error, WorkGenerationIncomplete):
+                error_code = "work_generation_incomplete"
+                content = WORK_GENERATION_INCOMPLETE_MESSAGE
+            else:
+                error_code = "output_token_limit"
+                content = OUTPUT_TOKEN_LIMIT_MESSAGE
             logger.warning(
                 "Alice persistent agent stopped before completing the turn (%s).",
                 type(error).__name__,
