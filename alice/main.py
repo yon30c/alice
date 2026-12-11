@@ -317,6 +317,7 @@ class InferenceGate:
                     ) from error
                 finally:
                     self._interactive_waiters -= 1
+                    self._condition.notify_all()
             else:
                 await self._condition.wait_for(
                     lambda: not self._busy and self._interactive_waiters == 0
