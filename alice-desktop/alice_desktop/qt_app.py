@@ -1763,11 +1763,27 @@ class AliceDesktop(QMainWindow):
                             ),
                             None,
                         )
+                        failed_work = next(
+                            (
+                                message for message in reversed(value)
+                                if message["role"] == "user"
+                                and message["request_has_work"]
+                                and (
+                                    message["request_status"] == "failed"
+                                    or (
+                                        message["request_status"] == "processing"
+                                        and not message["request_lease_active"]
+                                    )
+                                )
+                            ),
+                            None,
+                        )
                         incomplete = next(
                             (
                                 message
                                 for message in reversed(value)
                                 if message["role"] == "user"
+                                and not message["request_has_work"]
                                 and (
                                     message["request_status"] == "failed"
                                     or (
@@ -1824,6 +1840,18 @@ class AliceDesktop(QMainWindow):
                                 "SISTEMA",
                                 "Este turno normal sigue activo en Alice. Espera a que termine "
                                 "antes de enviar otro mensaje.",
+                            )
+                            self._show_chat_for_review()
+                        elif failed_work is not None:
+                            self.waiting_work_turn = None
+                            self.pending_turn = None
+                            self.retry_button.setEnabled(False)
+                            self.send_button.setEnabled(True)
+                            self.status.setText("El trabajo anterior terminó o perdió su lease")
+                            self.append_message(
+                                "SISTEMA",
+                                "El trabajo no está activo. Los checkpoints y el error "
+                                "permanecen en el historial; puedes continuar conversando.",
                             )
                             self._show_chat_for_review()
                         elif incomplete is not None:
