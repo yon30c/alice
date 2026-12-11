@@ -61,7 +61,7 @@ The Work Manager routes genuinely multi-part requests to a durable, phase-based 
 
 Alice Core runs accepted work in a detached background task. The user can continue sending messages in the same conversation while the work proceeds. A global `InferenceGate` serializes Ollama generations but gives interactive turns priority: the router and the answer generation of one turn share a single interactive reservation, so a background phase cannot take the slot between them. Background work yields the slot between bounded generations. An interactive turn waits at most `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS`; if the queue remains occupied, Alice returns `inference_busy` without cancelling the generation already in progress. There is no preemption: a background phase already using inference can hold it until its generation timeout or output-token limit is reached.
 
-The default interactive generation timeout remains `ALICE_CHAT_TIMEOUT_SECONDS=120`. Planning, phase execution and final consolidation use the separate `ALICE_WORK_GENERATION_TIMEOUT_SECONDS=300`. The fixed request/work lease is 360 seconds and is renewed by an independent heartbeat while background work waits for or uses inference. Startup validates that the interactive queue timeout plus chat timeout leaves lease margin.
+The default interactive generation timeout remains `ALICE_CHAT_TIMEOUT_SECONDS=120`. Planning, phase execution and final consolidation use the separate `ALICE_WORK_GENERATION_TIMEOUT_SECONDS=150`. The interactive queue timeout defaults to `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS=240` and must be at least 30 seconds greater than the work-generation timeout, ensuring an interactive turn can wait for a background generation to finish and still acquire inference. The fixed request/work lease is 390 seconds and is renewed by an independent heartbeat while background work waits for or uses inference. Startup validates both the queue/generation margin and that the interactive queue timeout plus chat timeout leaves at least 30 seconds within the lease.
 
 Unattended phases are read-only by default. PydanticAI's `PrepareTools` capability hides side-effecting tools from background generations; a ContextVar guard is retained as defense in depth. If a phase needs a side effect, it pauses in `waiting` and asks the user to reply `CONFIRMO` or `CANCELAR`. A confirmation exposes only the exact proposed tool and arguments for one execution. Set `ALICE_WORK_ALLOW_WRITE_TOOLS=true` only when explicitly authorizing side effects during unattended work. Alice also caps active or waiting work globally; when the cap is reached, the router keeps the turn conversational and explains that existing work must finish first.
 
@@ -76,8 +76,8 @@ Configuration (defaults shown):
 | Variable | Default | Purpose |
 |---|---:|---|
 | `ALICE_WORK_MANAGER_ROUTING_MODE` | `auto` | `auto` lets Alice choose; `work` forces new persistent requests through Work Manager. |
-| `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS` | `180` | Maximum time an interactive turn waits for the priority-aware InferenceGate before returning `inference_busy`. |
-| `ALICE_WORK_GENERATION_TIMEOUT_SECONDS` | `300` | Timeout for each background planning, phase or finalization generation; independent of chat timeout. |
+| `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS` | `240` | Maximum time an interactive turn waits for the priority-aware InferenceGate before returning `inference_busy`; must be at least 30 seconds greater than the work-generation timeout. |
+| `ALICE_WORK_GENERATION_TIMEOUT_SECONDS` | `150` | Timeout for each background planning, phase or finalization generation; independent of chat timeout. |
 | `ALICE_WORK_MAX_ACTIVE` | `2` | Global maximum of processing or waiting background works. |
 | `ALICE_WORK_ALLOW_WRITE_TOOLS` | `false` | Explicitly allow side-effecting tools during unattended work; read-only is the default. |
 | `ALICE_WORK_MAX_PHASES` | `4` | Maximum number of phases in a new plan (2–12). |
