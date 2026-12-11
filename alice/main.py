@@ -1041,10 +1041,46 @@ def _require_conversation_store() -> ConversationStore:
     return _conversation_store
 
 
+def _background_work_context(items: list[dict[str, object]]) -> str | None:
+    """Render at most three compact work summaries for conversational continuity."""
+    if not items:
+        return None
+    lines = [
+        "BACKGROUND WORK (recent work in this conversation; use this context to answer status questions without tools):"
+    ]
+    for item in items[:3]:
+        state = item.get("work_state")
+        state = state if isinstance(state, dict) else {}
+        plan = _work_phase_plan(state)
+        if plan:
+            current = next(
+                (index for index, phase in enumerate(plan, start=1) if phase.status == "in_progress"),
+                None,
+            )
+            if current is None:
+                current = next(
+                    (index for index, phase in enumerate(plan, start=1) if phase.status == "pending"),
+                    len(plan),
+                )
+            phase_text = f"fase {current} de {len(plan)}"
+        else:
+            phase_text = "fase 1 de 1"
+        objective = " ".join(str(item.get("objective", "")).split())
+        if len(objective) > 80:
+            objective = objective[:77].rstrip() + "..."
+        request_id = str(item.get("request_id", ""))[:8]
+        status = str(item.get("status", "processing"))
+        lines.append(
+            f"- #{request_id} [{status}] {objective} — {phase_text}"
+        )
+    return "\n".join(lines)
+
+
 def _persistent_prompt(
     messages: list[Any],
     *,
     summary_content: str | None = None,
+    background_work_content: str | None = None,
     max_tokens: int | None = AGENT_PROMPT_BUDGET_TOKENS,
 ) -> str:
     """Build the variable prompt and enforce its share of the full context budget."""
@@ -1095,6 +1131,8 @@ def _persistent_prompt(
 
     if transcript:
         sections.append("CONVERSATION TRANSCRIPT:\n" + "\n".join(transcript))
+    if background_work_content:
+        sections.append(background_work_content)
     if not sections:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
 
@@ -1279,13 +1317,20 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
             )
 
     summary_content = summary.content if summary else None
-    prompt = _persistent_prompt(
-        messages,
-        summary_content=summary_content,
-        max_tokens=None,
-    )
-    if estimate_tokens(prompt) <= AGENT_PROMPT_BUDGET_TOKENS:
-        return prompt
+    recent_work = await store.recent_conversation_work(conversation_id, limit=3)
+    prompt = ""
+    # Drop the oldest work references first if the extra context would crowd out
+    # the current user message or the saved conversation history.
+    for work_count in range(min(3, len(recent_work)), -1, -1):
+        background_context = _background_work_context(recent_work[:work_count])
+        prompt = _persistent_prompt(
+            messages,
+            summary_content=summary_content,
+            background_work_content=background_context,
+            max_tokens=None,
+        )
+        if estimate_tokens(prompt) <= AGENT_PROMPT_BUDGET_TOKENS:
+            return prompt
 
     summary_tokens = estimate_tokens(summary_content or "")
     current_user_tokens = (
