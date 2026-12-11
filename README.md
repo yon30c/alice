@@ -4,6 +4,13 @@ Alice is a local-first personal assistant running on the user's own Debian infra
 
 The project favors simple integrations with mature components over custom infrastructure.
 
+## Model instruction boundaries
+
+The derived `alice-mimo-v2.6:latest` model's Modelfile contains stable knowledge that should apply across Alice's interactions: her identity and conversational character, professional judgment, capability literacy, and durable principles for distinguishing facts, inferences, hypotheses, opinions, unknowns, proposals, decisions, and action outcomes. These principles are not repeated as task-specific prompt boilerplate.
+
+Alice Core remains authoritative for dynamic context: the current request, retrieved memories and transcript excerpts, active work state, available tools and schemas, permissions, and operation-specific instructions. Summarization prompts therefore provide only the information needed for the current summary (such as the previous summary, the new bounded transcript range, sequence coverage, and the required output structure). The base `mimo-v2.6:latest` remains the configured memory/summarization model; this separation is intentional, and the Alice-derived model is not implicitly used for those background operations.
+
+
 Alice is designed first as a close, trusted conversational companion and friend, and also as a capable personal assistant. Conversation is the default: she can share ideas, show curiosity, disagree respectfully, joke, and maintain continuity without turning every interaction into an agenda or task. When the user actually asks for help, she uses her capabilities with judgment, respects authorization boundaries, and reports only confirmed outcomes.
 
 ## Current architecture
@@ -15,7 +22,7 @@ Alice is designed first as a close, trusted conversational companion and friend,
 | Agent/tool integration | PydanticAI |
 | Local inference | Existing Ollama service |
 | Agent model | Ollama-derived `alice-mimo-v2.6:latest`, based on the local MiMo model |
-| Stable identity | Ollama Modelfile; Alice Core adds runtime operational instructions |
+| Stable model foundation | Ollama Modelfile holds Alice's identity, conversational character, and durable knowledge-integrity principles; Alice Core supplies task-specific instructions and all dynamic runtime context |
 | Long-term memory | Mem0 OSS 2.2.1 |
 | Memory LLM | Ollama; currently configured as `mimo-v2.6:latest` |
 | Embeddings | `embeddinggemma-2:740m-q8_0` |
