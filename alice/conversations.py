@@ -874,8 +874,14 @@ class ConversationStore:
             if cursor.rowcount != 1:
                 raise TurnLeaseLost("The work request lease could not be renewed.")
 
-    async def pause_work(self, claim: TurnClaim, question: str) -> int:
-        """Persist the user's required question and release the request lease."""
+    async def pause_work(
+        self,
+        claim: TurnClaim,
+        question: str,
+        *,
+        pending_action: list[dict[str, object]] | None = None,
+    ) -> int:
+        """Persist a question or proposed action and release the request lease."""
         if claim.lease_token is None or not question.strip():
             raise ValueError("A live claim and non-empty question are required.")
         async with self._pool.connection() as connection:
@@ -918,11 +924,19 @@ class ConversationStore:
                             '{pending_question}',
                             to_jsonb(%s::text),
                             true
-                        ) || jsonb_build_object('next_step', NULL),
+                        ) || jsonb_build_object(
+                            'next_step', NULL,
+                            'pending_write_action', %s::jsonb
+                        ),
                         updated_at = now()
                     WHERE conversation_id = %s AND request_id = %s
                     """,
-                    (question.strip(), claim.conversation_id, claim.request_id),
+                    (
+                        question.strip(),
+                        json.dumps(pending_action, ensure_ascii=False) if pending_action else "null",
+                        claim.conversation_id,
+                        claim.request_id,
+                    ),
                 )
                 next_sequence = int(current["last_sequence"]) + 1
                 await connection.execute(
