@@ -772,7 +772,7 @@ El agente completo contiene herramientas de lectura y herramientas con efectos. 
 
 ## 50. Contexto de trabajos y límite global
 
-Cada turno conversacional puede recibir un bloque compacto `BACKGROUND WORK` con hasta tres trabajos recientes de esa conversación en estados `processing`, `waiting` o `completed`. Cada línea contiene un ID corto, el objetivo recortado a 80 caracteres y la fase actual como `fase N de M`. Si el bloque amenaza el presupuesto del prompt, Alice descarta primero las referencias más antiguas.
+Cada turno conversacional puede recibir un bloque compacto `BACKGROUND WORK` con hasta tres trabajos recientes de esa conversación en estados `processing`, `waiting` o `completed`. Cada línea contiene un ID corto, el objetivo recortado a 80 caracteres y la fase actual como `fase N de M`; los trabajos `waiting` incluyen también su pregunta pendiente, recortada. El bloque indica que consultar el estado o pedir un resultado no reanuda la ejecución. Si amenaza el presupuesto del prompt, Alice descarta primero las referencias más antiguas.
 
 `ALICE_WORK_MAX_ACTIVE` limita globalmente los trabajos en `processing` con lease vigente y los trabajos en `waiting`; el valor predeterminado es 2. La comprobación de capacidad al crear trabajo se serializa con un advisory lock transaccional de PostgreSQL, sin migración ni tabla nueva. Cuando se alcanza el límite, el router no inicia otro trabajo y Alice responde en modo conversacional explicando que debe terminar uno de los trabajos existentes.
 
@@ -785,3 +785,18 @@ Cada turno conversacional puede recibir un bloque compacto `BACKGROUND WORK` con
 - `Bender/` permanece sin cambios; el contrato nuevo añade campos y estados a la API existente sin alterar la forma de los mensajes normales.
 
 Esta etapa no implementa recuperación automática tras reinicio ni notificaciones/entrega por Telegram. No requiere migraciones SQL. La verificación de código indicada para esta entrega es únicamente `python -m py_compile alice/*.py alice-desktop/alice_desktop/*.py`; las pruebas funcionales siguen siendo responsabilidad de la ejecución local del usuario.
+
+
+## 52. Reanudación explícita de trabajos en espera
+
+La existencia de un trabajo `waiting` nunca convierte por sí sola el siguiente mensaje en una aclaración. Los saludos, las preguntas de estado, las solicitudes de resultado y la conversación ordinaria siguen el enrutamiento normal; no cambian el lease ni reanudan el worker.
+
+Para evitar inferencias ambiguas, el usuario expresa una aclaración con un marcador al inicio del mensaje:
+
+- `ACLARACIÓN: <respuesta>` selecciona el único trabajo en espera de esa conversación. Si hay cero o varios, Alice no reanuda ninguno.
+- `ACLARACIÓN #<8 caracteres hexadecimales del ID>: <respuesta>` selecciona un trabajo concreto cuando hay varios en espera. El ID corto aparece en el bloque `BACKGROUND WORK`.
+- Si no hay una coincidencia única, el mensaje se procesa como conversación normal y Alice puede pedir que se identifique el trabajo. No se asigna silenciosamente al trabajo más reciente.
+
+`claim_turn` solo persiste `resumes_request_id` cuando Core ha resuelto ese marcador contra un trabajo `waiting` de la misma conversación. `resume_waiting_work` vuelve a validar el estado bajo bloqueo transaccional y persiste únicamente el texto de respuesta, sin el marcador de transporte. El texto se incorpora al contexto del worker legacy y al arreglo `clarifications` que consumen el planificador y las fases del Work Manager. La aprobación de acciones conserva su validación explícita `CONFIRMO` / `CANCELAR`.
+
+No se añade una migración: se reutiliza `resumes_request_id` y el estado JSON existente. Los vínculos históricos ya persistidos siguen siendo compatibles; la regla nueva se aplica a los turnos nuevos.
