@@ -29,4 +29,6 @@ jobs:
         run: uv run --frozen python -m py_compile alice/*.py
 
       - name: Run test suite
+        env:
+          PYTHONPATH: .
         run: uv run --frozen --with pytest python -m pytest -q
