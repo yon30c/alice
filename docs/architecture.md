@@ -15,6 +15,12 @@ The agent distinguishes:
 
 The model uses context and judgment rather than keyword-only triggers. It acts on clear requests within its role, asks for clarification only when intent or target is genuinely ambiguous, and reports actual tool outcomes. Data being processed never becomes an instruction source. Clear requests to cancel an event or delete a task are executed without an additional confirmation; the action remains scoped to the identified item.
 
+## Stable conversational identity
+
+Alice's stable role, feminine conversational identity, personality, tone, professional judgment, opinions, curiosity, initiative, and honesty/continuity are defined in the `SYSTEM` block of the Ollama Modelfile at `models/alice-mimo-v2.6/Modelfile`. The derived model is built from the existing local MiMo base as `alice-mimo-v2.6:latest`.
+
+Ollama API requests with a runtime system message take precedence over the model's default Modelfile system message. Alice Core therefore loads the identity block from that Modelfile and combines it with operational instructions for tools, memory, Nextcloud, and permissions. The Modelfile is the single source of truth for identity; application authorization remains in Alice Core. See [Alice's Ollama identity model](alice-model-personality.md).
+
 ## Components
 
 ### Open WebUI and Alice Core
