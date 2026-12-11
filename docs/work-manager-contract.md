@@ -1,7 +1,7 @@
 # Alice — Contrato técnico v1
 ## Work Manager y Agent Runtime
 
-**Estado:** diseño acordado; pendiente de revisión final del orden de implementación y posterior implementación.  
+**Estado:** contrato en implementación incremental; la separación inicial entre conversación y ejecución en segundo plano está incorporada en el código y pendiente de verificación local.  
 **Alcance:** Alice Core, Alice Desktop y Telegram. Open WebUI queda fuera de este trabajo.
 
 Este documento es el contrato de referencia para la futura implementación. Las secciones 1–5 describen principios generales y contexto existente de Alice. Las secciones 21–41 contienen las decisiones específicas del Work Manager v1 y prevalecen ante cualquier diferencia de interpretación.
@@ -730,3 +730,21 @@ El prompt de ejecución incluye únicamente los resúmenes de una línea de las 
 La consolidación final separa contenido de síntesis. Alice ensambla el cuerpo completo concatenando `work_state.phase_results` por ID de fase y usando el título de cada fase como encabezado. El agente ligero recibe solo el objetivo, el plan y los resúmenes de una línea; devuelve exclusivamente `synthesis`, sin acceso a los resultados completos. Alice combina cuerpo y síntesis para la respuesta. Si la combinación supera 12.000 caracteres, devuelve solo la síntesis y conserva el cuerpo completo en `work_state.assembled_body`, junto con `final_synthesis` y el indicador `final_response_truncated`, para recuperación posterior.
 
 Cada generación de fase registra la etiqueta, agente, número de solicitudes, total de `input_tokens`, desglose por solicitud y los IDs de dependencias cuyos resúmenes se incluyeron. Esta separación mantiene la consolidación ligera y evita que el tamaño del contenido producido por las fases consuma el contexto del agente de síntesis.
+
+## 47. Separación entre conversación y ejecución en segundo plano
+
+El objetivo operativo del Work Manager es que Alice pueda aceptar una tarea extensa, confirmar que se hará cargo y continuar conversando con el usuario mientras la tarea avanza. La duración del trabajo no debe mantener abierta la petición HTTP, el update de Telegram ni el turno conversacional.
+
+La primera implementación de esta separación adopta estas reglas:
+
+- Una solicitud que el enrutador clasifica como trabajo crea primero su fila persistida en `conversation_work`; solo después de confirmar esa persistencia Alice devuelve el acuse de aceptación.
+- El ciclo existente de planificación, fases, herramientas, checkpoints y finalización se ejecuta en una tarea asíncrona independiente del ciclo de vida de la petición que la originó.
+- Las tareas activas mantienen una referencia fuerte dentro de Alice Core y se cancelan ordenadamente durante el cierre del proceso. La cancelación no marca el trabajo como fallido: deja su solicitud y lease persistidos para que una etapa posterior implemente recuperación autónoma.
+- Una solicitud con estado `processing` y una fila correspondiente en `conversation_work` no bloquea nuevos turnos conversacionales de la misma conversación. Las solicitudes normales que siguen en primer plano conservan la exclusión mutua existente.
+- Las generaciones del agente se serializan mediante un único semáforo local. Esto evita que una conversación y un trabajo lancen inferencias MiMo simultáneas y compitan por la VRAM limitada; las fases pueden ceder el turno de inferencia entre generaciones.
+- La respuesta inicial indica que Alice aceptó el trabajo. El resultado definitivo continúa guardándose en el historial canónico cuando el Work Manager finaliza.
+
+Este primer incremento desacopla el trabajo de la petición y permite continuar la conversación en el mismo hilo. Todavía no ofrece recuperación automática tras reiniciar Alice Core ni una entrega proactiva durable del resultado a todos los canales. Esas capacidades requieren el worker de recuperación y el mecanismo de entrega descritos en las siguientes etapas. Mientras tanto, un reinicio puede interrumpir una tarea en ejecución; el lease y los checkpoints conservan la información necesaria para una recuperación posterior.
+
+La ejecución en segundo plano no amplía permisos. El worker reutiliza exactamente el agente, las herramientas y las políticas autorizadas para la solicitud original.
+
