@@ -205,7 +205,8 @@ class GatewayClient:
                             or role not in ("user", "assistant") or not isinstance(content, str)
                             or not isinstance(request_id, str)
                             or request_status not in ("processing", "waiting", "failed", "completed")
-                            or not isinstance(item.get("request_lease_active"), bool)):
+                            or not isinstance(item.get("request_lease_active"), bool)
+                            or not isinstance(item.get("request_has_work"), bool)):
                         raise ValueError
                     uuid.UUID(request_id)
                     messages.append(item)
@@ -337,7 +338,7 @@ class GatewayClient:
                     continue
                 if isinstance(event, dict):
                     status_value = event.get("alice_request_status")
-                    if status_value in ("completed", "waiting", "failed"):
+                    if status_value in ("processing", "waiting", "failed", "completed"):
                         request_status = status_value
                 if isinstance(event, dict) and "error" in event:
                     raise GatewayError("Alice no pudo completar la respuesta. El turno queda disponible para reintentar.")
