@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from psycopg import AsyncConnection
+from psycopg.rows import dict_row
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,9 @@ async def run_conversation_migrations(database_url: str) -> None:
         )
 
     migration_dir = Path(__file__).resolve().parent.parent / "migrations" / "conversations"
-    async with await AsyncConnection.connect(database_url, autocommit=True) as connection:
+    async with await AsyncConnection.connect(
+        database_url, autocommit=True, row_factory=dict_row
+    ) as connection:
         await connection.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
         try:
             await connection.execute(
