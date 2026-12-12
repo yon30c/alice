@@ -1891,7 +1891,7 @@ async def _route_persistent_turn(
     routing_instructions = WORK_ROUTING_INSTRUCTIONS
     if force_work:
         routing_instructions += (
-            "\\n\\nFORCED WORK MODE: The configuration requires mode='work'. "
+            "\n\nFORCED WORK MODE: The configuration requires mode='work'. "
             "Return mode='work' and a concise, contextual response acknowledging "
             "the exact user request. Do not choose normal or tools."
         )
@@ -1902,7 +1902,7 @@ async def _route_persistent_turn(
                 messages=[
                     {
                         "role": "system",
-                        "content": ALICE_PERSONA + "\\n\\n" + routing_instructions,
+                        "content": ALICE_PERSONA + "\n\n" + routing_instructions,
                     },
                     {"role": "user", "content": prompt},
                 ],
@@ -3733,7 +3733,7 @@ async def _persistent_completion(
                             phase_label="work-escalation-acknowledgement",
                         ):
                             routing = await _route_persistent_turn(
-                                "Solicitud actual del usuario:\\n"
+                                "Solicitud actual del usuario:\n"
                                 + request.messages[0].content,
                                 request_id=request.request_id,
                                 force_work=True,
