@@ -1958,15 +1958,6 @@ async def _route_persistent_turn(
 
     if decision.mode == "tools" and decision.response:
         decision.response = ""
-    logger.info(
-        "Alice request routing: request_id=%s mode=%s reason=%s "
-        "prompt_tokens=%s output_tokens=%s",
-        str(request_id) if request_id is not None else "-",
-        decision.mode,
-        decision.reason,
-        prompt_tokens,
-        output_tokens,
-    )
     return decision
 
 async def _run_agent_generation(
@@ -3642,6 +3633,12 @@ async def _persistent_completion(
                             mode="work",
                         )
 
+                logger.info(
+                    "Alice request routing decision: request_id=%s mode=%s reason=%s",
+                    request.request_id,
+                    routing.mode,
+                    routing.reason,
+                )
                 if routing.mode != "work":
                     try:
                         if not isinstance(normal_result, str) or not normal_result.strip():
