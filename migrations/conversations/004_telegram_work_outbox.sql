@@ -22,7 +22,7 @@ CREATE TABLE alice_chat.telegram_work_outbox (
         FOREIGN KEY (conversation_id, request_id)
         REFERENCES alice_chat.conversation_work (conversation_id, request_id)
         ON DELETE RESTRICT,
-    CONSTRAINT telegram_work_outbox_request_uq UNIQUE (request_id),
+    CONSTRAINT telegram_work_outbox_request_uq UNIQUE (conversation_id, request_id),
     CONSTRAINT telegram_work_outbox_lease_check CHECK (
         (status = 'delivering' AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL)
         OR
