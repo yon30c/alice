@@ -2378,11 +2378,13 @@ def _work_generation_prompt(
                     "Use Alice's read-only tools to consult memory and conversation history "
                     "for relevant project facts before asking the user. Search relevant sources "
                     "first and reuse retrieved context. Ask only if you cannot advance with the "
-                    "supplied context or available read tools. If this phase requires creating, "
-                    "updating, deleting, scheduling, sending, or modifying external data, do not "
-                    "attempt that action; ask for approval only when it is essential. "
-                    if not WORK_ALLOW_WRITE_TOOLS
-                    else "Use Alice's available tools for the explicitly requested external operations. "
+                    "supplied context or available read tools. "
+                    + (
+                        "Do not attempt creating, updating, deleting, scheduling, sending, or "
+                        "modifying external data; request approval only when that side effect is essential. "
+                        if not WORK_ALLOW_WRITE_TOOLS
+                        else "Use write tools only for the explicitly requested external operations. "
+                    )
                 )
                 if needs_tools
                 else "You are running without tools. If external data must be read or written, "
