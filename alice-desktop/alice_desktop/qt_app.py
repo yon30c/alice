@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QFontMetrics,
     QKeySequence,
     QPainter,
+    QPainterPath,
     QPen,
     QRadialGradient,
     QShortcut,
@@ -261,9 +262,10 @@ class VoiceCore(QWidget):
         self.style_key = style
         self.state = "idle"
         self.phase = 0.0
-        self.points: list[tuple[float, float, float, float, int, str]] = []
-        self.setMinimumSize(320, 320)
-        self.setMaximumSize(520, 520)
+        self.points: list[tuple[float, float, float, float, int, str, float]] = []
+        self.setMinimumSize(160, 160)
+        self.setMaximumSize(760, 760)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._build_points()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._advance)
@@ -277,8 +279,17 @@ class VoiceCore(QWidget):
                 shell = 30 + 76 * math.cos(math.pi * u / 2) ** 1.6
                 shell += 8 * math.sin(u * math.pi * 3)
                 x = side * (shell * rng.uniform(0.82, 1.02)) + math.sin(u * math.pi) * 18
+                depth = rng.uniform(-25, 25) * math.sqrt(max(0, 1 - u * u))
                 self.points.append(
-                    (x, u * 143, rng.choice((0.7, 0.9, 1.15)), rng.random() * math.tau, side, "shell")
+                    (
+                        x,
+                        u * 143,
+                        rng.choice((0.7, 0.9, 1.15)),
+                        rng.random() * math.tau,
+                        side,
+                        "shell",
+                        depth,
+                    )
                 )
             for _ in range(45):
                 angle = rng.random() * math.tau
@@ -291,6 +302,7 @@ class VoiceCore(QWidget):
                         rng.random() * math.tau,
                         side,
                         "halo",
+                        rng.uniform(-28, 28),
                     )
                 )
         for _ in range(90):
@@ -304,6 +316,7 @@ class VoiceCore(QWidget):
                     angle,
                     0,
                     "core",
+                    rng.gauss(0, 8),
                 )
             )
 
@@ -329,9 +342,7 @@ class VoiceCore(QWidget):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        scale = min(self.width() / 360, self.height() / 380)
-        painter.translate(self.width() / 2, self.height() / 2)
-        painter.scale(scale, scale)
+        scale = min(self.width() / 320, self.height() / 340)
 
         accent = QColor(COLORS.get(self.style_key, COLORS["resonancia"]))
         secondary = QColor("#a878f4" if self.style_key == "resonancia" else "#527f89")
@@ -342,31 +353,74 @@ class VoiceCore(QWidget):
             "speaking": (4.3, 0.1),
         }.get(self.state, (0.65, 0.025))
         breath = 1 + strength * math.sin(self.phase * speed * 7)
+        turn_speed = {
+            "idle": 0.28,
+            "thinking": 0.18,
+            "listening": 0.22,
+            "speaking": 0.14,
+        }.get(self.state, 0.28)
+        turn = self.phase * turn_speed
+        turn_cos, turn_sin = math.cos(turn), math.sin(turn)
+        focal_length = 1500
 
-        painter.save()
-        painter.rotate(math.sin(self.phase * 0.16) * 2)
+        def project(x: float, y: float, z: float) -> tuple[float, float, float]:
+            rotated_x = x * turn_cos + z * turn_sin
+            rotated_z = -x * turn_sin + z * turn_cos
+            perspective = focal_length / (focal_length - rotated_z)
+            return rotated_x * perspective, y * perspective, rotated_z
+
+        drift_x = math.sin(self.phase * 0.13) * 3.2
+        drift_y = math.sin(self.phase * 0.19 + 1.4) * 2.2
+        painter.translate(self.width() / 2 + drift_x, self.height() / 2 + drift_y)
+        painter.scale(scale * breath, scale * breath)
+
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 35), 1.2))
-        painter.drawEllipse(QRectF(-108, -150, 216, 300))
-        painter.rotate(30)
-        painter.setPen(QPen(QColor(secondary.red(), secondary.green(), secondary.blue(), 32), 1.0))
-        painter.drawEllipse(QRectF(-93, -137, 186, 274))
-        painter.restore()
+        for index, (radius_x, radius_y, color) in enumerate(
+            ((108, 153, accent), (93, 137, secondary))
+        ):
+            tilt = (0.24 if index == 0 else -0.24) + math.sin(self.phase * 0.16) * 0.04
+            path = QPainterPath()
+            for step in range(81):
+                angle = step * math.tau / 80
+                x, y = radius_x * math.cos(angle), radius_y * math.sin(angle)
+                tilted_x = x * math.cos(tilt) - y * math.sin(tilt)
+                tilted_y = x * math.sin(tilt) + y * math.cos(tilt)
+                px, py, _ = project(tilted_x, tilted_y, 0)
+                if step == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            path.closeSubpath()
+            painter.setPen(
+                QPen(QColor(color.red(), color.green(), color.blue(), 34), 1.2)
+            )
+            painter.drawPath(path)
 
-        for x, y, size, particle_phase, side, kind in self.points:
+        projected_points = []
+        for x, y, size, particle_phase, side, kind, z in self.points:
             flutter = math.sin(self.phase * speed * 10 + particle_phase + y * 0.025)
             if kind == "core":
                 angle = self.phase * 0.35
-                px = (x * math.cos(angle) - y * math.sin(angle)) * breath
-                py = (x * math.sin(angle) + y * math.cos(angle)) * breath
-                color = QColor("#ffffff")
+                point_x = x * math.cos(angle) - y * math.sin(angle)
+                point_y = x * math.sin(angle) + y * math.cos(angle)
             else:
-                px = x * breath + flutter * (2 if kind == "shell" else 4)
-                py = y + math.cos(self.phase * speed * 5 + particle_phase) * 2.5
-                color = QColor(accent if side < 0 else secondary)
-                if kind == "halo":
-                    color.setAlpha(90)
-            radius = max(0.55, size * (1.0 if kind == "core" else 1.0))
+                point_x = x + flutter * (2 if kind == "shell" else 4)
+                point_y = y + math.cos(self.phase * speed * 5 + particle_phase) * 2.5
+            px, py, depth = project(point_x, point_y, z)
+            perspective = focal_length / (focal_length - depth)
+            color = QColor(
+                "#ffffff" if kind == "core" else accent if side < 0 else secondary
+            )
+            if kind == "halo":
+                color.setAlpha(90)
+            depth_shade = 0.78 + 0.22 * max(-1, min(1, depth / 150))
+            color.setAlpha(int(color.alpha() * depth_shade))
+            projected_points.append((depth, px, py, size * perspective, color))
+
+        for _, px, py, size, color in sorted(
+            projected_points, key=lambda point: point[0]
+        ):
+            radius = max(0.55, size)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color)
             painter.drawEllipse(QPointF(px, py), radius, radius)
@@ -449,7 +503,7 @@ class AliceDesktop(QMainWindow):
         super().__init__()
         self.setWindowTitle("Alice Desktop")
         self.resize(1240, 820)
-        self.setMinimumSize(980, 680)
+        self.setMinimumSize(700, 500)
 
         self.settings = load_settings()
         self.api_key_from_environment = bool(os.getenv("ALICE_API_KEY"))
