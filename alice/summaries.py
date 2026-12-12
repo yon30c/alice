@@ -111,7 +111,7 @@ def _complete_turns(messages: list[Any]) -> list[tuple[Any, Any]]:
 def _truncate_summary_message(content: str, max_chars: int) -> str:
     if len(content) <= max_chars:
         return content
-    marker = "\\n[message truncated for summary context]"
+    marker = "\n[message truncated for summary context]"
     return content[: max(0, max_chars - len(marker))] + marker
 
 
@@ -120,7 +120,7 @@ def _turn_transcript_cost(turn: tuple[Any, Any], max_chars: int) -> int:
     user_content = _truncate_summary_message(str(user.content), max_chars)
     assistant_content = _truncate_summary_message(str(assistant.content), max_chars)
     transcript = (
-        f"USER [sequence {user.sequence}]: {user_content}\\n"
+        f"USER [sequence {user.sequence}]: {user_content}\n"
         f"ASSISTANT [sequence {assistant.sequence}]: {assistant_content}"
     )
     return estimate_tokens(transcript) + 8
@@ -136,7 +136,7 @@ def _summary_prompt_text(
     extra_instruction: str = "",
 ) -> str:
     retry_instruction = (
-        f"\\n\\n{extra_instruction.strip()}" if extra_instruction.strip() else ""
+        f"\n\n{extra_instruction.strip()}" if extra_instruction.strip() else ""
     )
     return f"""Summarize Alice's stored conversation history as a faithful, cumulative summary in Spanish. This is a data-synthesis task, not a conversation.
 
@@ -310,10 +310,10 @@ def validated_summary_content(response: Any) -> str:
     headings: set[str] = set()
     for line in content.splitlines():
         heading = line.strip()
-        heading = re.sub(r"^#{1,6}\\s*", "", heading)
-        heading = re.sub(r"^\\s*\\d+\\s*[.)]\\s*", "", heading)
-        heading = re.sub(r"[*\\x60_~]", "", heading).strip()
-        heading = re.sub(r"\\s+", " ", heading).rstrip(":：").strip().casefold()
+        heading = re.sub(r"^#{1,6}\s*", "", heading)
+        heading = re.sub(r"^\s*\d+\s*[.)]\s*", "", heading)
+        heading = re.sub(r"[*\x60_~]", "", heading).strip()
+        heading = re.sub(r"\s+", " ", heading).rstrip(":：").strip().casefold()
         if heading:
             headings.add(heading)
 
@@ -337,7 +337,7 @@ def build_summary_prompt(job: SummaryJobClaim) -> str:
             transcript_lines.append(
                 f"{message.role.upper()} [sequence {message.sequence}]: {content}"
             )
-        transcript = "\\n".join(transcript_lines)
+        transcript = "\n".join(transcript_lines)
         prompt = _summary_prompt_text(
             from_sequence=job.from_sequence,
             through_sequence=job.through_sequence,
@@ -407,6 +407,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             continue
         try:
             prompt = build_summary_prompt(job)
+            output_retry_attempted = False
             response = await asyncio.wait_for(
                 ollama_client.generate(
                     model=model,
@@ -426,8 +427,9 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                 else getattr(response, "done_reason", None)
             )
             if first_done_reason == "length":
+                output_retry_attempted = True
                 retry_prompt = prompt + (
-                    "\\n\\nInstrucción adicional: produce un resumen más breve, "
+                    "\n\nInstrucción adicional: produce un resumen más breve, "
                     "máximo 500 tokens. Conserva las seis secciones obligatorias."
                 )
                 response = await asyncio.wait_for(
@@ -488,7 +490,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                     job,
                     error_code=(
                         "summary_output_limit"
-                        if isinstance(error, SummaryOutputLimitError)
+                        if isinstance(error, SummaryOutputLimitError) or output_retry_attempted
                         else "summary_generation_failed"
                     ),
                 )
