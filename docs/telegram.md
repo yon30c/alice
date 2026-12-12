@@ -21,19 +21,19 @@ Never commit, print, paste into chat, or log the bot token. The HTTP client deli
 
 ## Database migration
 
-Telegram reuses the existing alice_conversations PostgreSQL database and alice_chat_app role. It stores only the next Telegram update offset in alice_chat.telegram_state; the canonical transcript stays in the existing conversations/messages tables.
+Alice applies conversation migrations 001–004 automatically at startup when
+`ALICE_CONVERSATIONS_AUTO_MIGRATE=true`. Configure both
+`ALICE_CONVERSATIONS_DATABASE_URL` (runtime `alice_chat_app` login) and
+`ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL` (separate schema-owner login)
+in the private service environment. The migration runner records checksums,
+uses a PostgreSQL advisory lock, and baselines complete migrations already
+present in an existing database. It stops on partial schemas or changed
+applied migration files. Never point either URL at `alice_memory`.
 
-After confirming migration 001 is already applied, apply migration 002 manually as the PostgreSQL migration owner:
-
-~~~bash
-sudo -u postgres psql \
-  --dbname=alice_conversations \
-  --set=ON_ERROR_STOP=1 \
-  --file=migrations/conversations/002_telegram_state.sql
-~~~
-
-Application startup never runs migrations. Do not apply this migration to alice_memory.
-
+See [Conversation database migrations](../migrations/conversations/README.md)
+for database-role provisioning and upgrade behavior. Telegram polling starts
+only after the complete conversation schema, including migration 002 and the
+durable work outbox in migration 004, has been verified.
 ## Conversation identity and retries
 
 A private Telegram chat maps deterministically to one Alice conversation UUID. Each Telegram update maps to a deterministic request UUID. Alice uses the existing persistent chat path, including transcript storage, progressive summaries, Mem0 memory, Nextcloud tools, and the same PydanticAI agent.
