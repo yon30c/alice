@@ -3656,7 +3656,7 @@ async def _persistent_completion(
                 )
                 if routing.mode != "work":
                     try:
-                        if not isinstance(normal_result, str) or not normal_result.strip():
+                        if normal_result is None:
                             normal_result = await _run_agent_generation(
                                 agent_prompt,
                                 resumed_claim,
