@@ -1903,7 +1903,7 @@ async def _route_persistent_turn(
                 options={
                     "temperature": 0,
                     "num_ctx": AGENT_CONTEXT_TOKENS,
-                    "num_predict": min(AGENT_MAX_TOKENS, 512),
+                    "num_predict": AGENT_MAX_TOKENS,
                 },
             ),
             timeout=CHAT_TIMEOUT_SECONDS,
