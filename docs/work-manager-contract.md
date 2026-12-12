@@ -810,3 +810,18 @@ _execute_background_work limpia al entrar los ContextVar de prioridad y espera d
 La prueba funcional reportada por el usuario el 11 de diciembre de 2026 confirmó que Telegram acepta una tarea extensa, entrega su resultado final y divide una respuesta larga en varios mensajes. En esa misma prueba, Alice no respondió a otro mensaje enviado mientras el trabajo seguía activo. La revisión del código identificó el posible escape de prioridad descrito arriba y este aislamiento lo corrige en el repositorio. El cambio todavía requiere actualización y verificación local; no se afirma que el problema de respuesta durante el trabajo esté resuelto hasta probarlo en Telegram.
 
 La limitación restante del transporte es distinta: TelegramPoller procesa y entrega cada update de forma secuencial, y no solicita el siguiente lote hasta terminar el update actual. El inicio de un trabajo debe terminar rápidamente porque el worker es independiente; un mensaje conversacional posterior puede esperar a que termine la generación de Ollama que ya estaba en curso. No existe preemption de una generación activa.
+
+
+## 45. Checkpointed steps within a phase
+
+The phase executor now treats each model generation as one bounded work step. The structured phase output includes a required one-line `step_summary` for every generation and a `phase_summary` only when `phase_done=true`.
+
+After a valid generation, Alice:
+- Persists the step summary under `phase_step_summaries`, keyed by phase ID.
+- Appends the useful step result to the phase's persisted result, subject to the existing configured result cap.
+- Starts the next generation with the objective, current phase instructions, and up to the latest eight compact step summaries.
+- Does not include the previous generation's full result or internal reasoning in the next prompt.
+
+If the output was truncated, the retry instruction explicitly narrows the next generation to one smaller, independently verifiable action. The truncated output itself is never checkpointed. Existing phase plans remain readable; older work-state records without `phase_step_summaries` start with an empty step history.
+
+This is an incremental refinement of the existing phase workflow, not a new worker or database table. It preserves the existing phase-level completion, dependency, authorization, and final-assembly behavior. The persisted full phase result remains available for final delivery while only compact summaries are carried into subsequent model context.
