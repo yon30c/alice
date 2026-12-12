@@ -20,7 +20,7 @@ Cliente de escritorio PySide6 para Alice. La interfaz y la captura/reproducción
 
 ## Configuración
 
-La URL del Gateway y la API key Bearer se configuran desde **Ajustes** dentro de la aplicación. El lanzador no solicita datos ni intenta conectarse antes de abrir la interfaz. El botón **Probar conexión** verifica la dirección, la autenticación Bearer y el almacenamiento persistente de conversaciones. La URL se guarda en preferencias; la API key solo permanece en memoria durante la sesión y nunca se escribe en disco. Como alternativa avanzada, se aceptan las variables de entorno `ALICE_GATEWAY_URL` y `ALICE_API_KEY`.
+La URL del Gateway y la API key Bearer se configuran desde **Ajustes** dentro de la aplicación. El lanzador no solicita datos ni intenta conectarse antes de abrir la interfaz. El botón **Probar conexión** verifica la dirección, la autenticación Bearer y el almacenamiento persistente de conversaciones. La URL se guarda en preferencias; en Windows, la API key se cifra mediante DPAPI y se guarda separada de `settings.json`, ligada a la cuenta de usuario actual. La variable de entorno `ALICE_API_KEY`, cuando está definida, tiene prioridad y desactiva la edición de la clave en la interfaz; `ALICE_GATEWAY_URL` también conserva prioridad sobre la URL guardada.
 
 Las preferencias locales contienen ajustes visuales, la visibilidad del chat, la URL del Gateway, el interruptor de lectura en voz alta, índices de dispositivos de audio y el UUID de la conversación activa. No contienen transcripciones, mensajes, audio ni secretos.
 
@@ -37,9 +37,9 @@ Requisitos: Windows 10/11 de 64 bits, Python 3.13 de 64 bits instalado desde pyt
 
    El preparador crea `.venv` local e instala PySide6 y `sounddevice`. No modifica Python global ni instala nada en Debian.
 3. Inicia Alice con doble clic en `Iniciar Alice.cmd`.
-4. Alice abre directamente, sin pedir URL ni API key en PowerShell. En la ventana, entra en **Ajustes**, introduce la URL del Gateway y la API key, y pulsa **Probar conexión**. Cuando el resultado sea correcto, pulsa **Guardar conexión y preferencias**. La URL se conservará para próximos inicios; la API key solo vivirá en memoria hasta cerrar Alice.
+4. Alice abre directamente, sin pedir URL ni API key en PowerShell. En la ventana, entra en **Ajustes**, introduce la URL del Gateway y la API key, y pulsa **Probar conexión**. Cuando el resultado sea correcto, pulsa **Guardar preferencias**. La URL se conservará para próximos inicios y, en Windows, la API key quedará protegida con DPAPI.
 
-El lanzador no solicita ni recibe credenciales. Si la clave ya se introdujo en Ajustes durante esta sesión, el campo puede dejarse vacío para conservarla en memoria. El secreto no se escribe en `settings.json`, scripts ni repositorio.
+El lanzador no solicita ni recibe credenciales. Si ya existe una clave protegida, el campo puede dejarse vacío para conservarla. La clave nunca se escribe en `settings.json`, scripts ni repositorio. La protección DPAPI está ligada al perfil de Windows: para migrar a otra cuenta o equipo, configura de nuevo la API key.
 
 Para iniciar desde una terminal sin el script interactivo, con el entorno preparado y ambas variables definidas, ejecuta `python -m alice_desktop` desde esta carpeta. El paquete aún no incluye un ejecutable autónomo `.exe`; el lanzador utiliza el Python 3.13 instalado en Windows.
 
