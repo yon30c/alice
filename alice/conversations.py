@@ -614,6 +614,38 @@ class ConversationStore:
                     """,
                     (next_sequence, claim.conversation_id),
                 )
+                delivery_target = await connection.execute(
+                    """
+                    SELECT conversation.source, work.work_state
+                    FROM alice_chat.conversations AS conversation
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = conversation.id
+                    WHERE conversation.id = %s AND work.request_id = %s
+                    """,
+                    (claim.conversation_id, claim.request_id),
+                )
+                delivery_row = await delivery_target.fetchone()
+                if delivery_row is not None and delivery_row["source"] == "telegram":
+                    work_state = delivery_row["work_state"]
+                    chat_id = work_state.get("telegram_chat_id") if isinstance(work_state, dict) else None
+                    if isinstance(chat_id, int) and not isinstance(chat_id, bool) and chat_id > 0:
+                        await connection.execute(
+                            """
+                            INSERT INTO alice_chat.telegram_work_outbox (
+                                id, conversation_id, request_id, chat_id, content
+                            )
+                            VALUES (%s, %s, %s, %s, %s)
+                            ON CONFLICT (request_id) DO NOTHING
+                            """,
+                            (
+                                uuid4(),
+                                claim.conversation_id,
+                                claim.request_id,
+                                chat_id,
+                                assistant_content.strip(),
+                            ),
+                        )
+
                 updated = await connection.execute(
                     """
                     UPDATE alice_chat.conversation_requests
@@ -645,6 +677,10 @@ class ConversationStore:
         """Create the single durable work-state row for a claimed request."""
         if claim.lease_token is None or not objective.strip():
             raise ValueError("A live claim and non-empty objective are required.")
+        if telegram_chat_id is not None and (
+            isinstance(telegram_chat_id, bool) or telegram_chat_id <= 0
+        ):
+            raise ValueError("Telegram chat ID must be a positive integer.")
         state = {
             "constraints": [item.strip() for item in (constraints or []) if item.strip()],
             "progress": [],
@@ -653,6 +689,8 @@ class ConversationStore:
             # New work rows opt into phase planning; older rows remain legacy-compatible.
             "phase_plan_version": 2,
         }
+        if telegram_chat_id is not None:
+            state["telegram_chat_id"] = telegram_chat_id
         if max_active < 1:
             raise ValueError("max_active must be positive.")
         async with self._pool.connection() as connection:
@@ -717,6 +755,7 @@ class ConversationStore:
         *,
         objective: str,
         acknowledgement: str,
+        telegram_chat_id: int | None = None,
         constraints: list[str] | None = None,
         max_active: int = 2,
     ) -> None:
@@ -1356,6 +1395,110 @@ class ConversationStore:
                 """,
                 (conversation_id, source),
             )
+
+    async def claim_telegram_work_delivery(
+        self,
+        *,
+        lease_seconds: int = 90,
+    ) -> dict[str, object] | None:
+        """Claim one pending or expired Telegram delivery with a fresh lease token."""
+        if not 30 <= lease_seconds <= 600:
+            raise ValueError("Telegram delivery lease must be between 30 and 600 seconds.")
+        lease_token = uuid4()
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                cursor = await connection.execute(
+                    """
+                    WITH candidate AS (
+                        SELECT id
+                        FROM alice_chat.telegram_work_outbox
+                        WHERE (
+                            status = 'pending' AND available_at <= now()
+                        ) OR (
+                            status = 'delivering' AND lease_expires_at <= now()
+                        )
+                        ORDER BY created_at
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT 1
+                    )
+                    UPDATE alice_chat.telegram_work_outbox AS outbox
+                    SET status = 'delivering',
+                        attempts = attempts + 1,
+                        lease_token = %s,
+                        lease_expires_at = now() + (%s * interval '1 second'),
+                        updated_at = now()
+                    FROM candidate
+                    WHERE outbox.id = candidate.id
+                    RETURNING outbox.id, outbox.chat_id, outbox.content,
+                              outbox.lease_token
+                    """,
+                    (lease_token, lease_seconds),
+                )
+                row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": str(row["id"]),
+            "chat_id": int(row["chat_id"]),
+            "content": row["content"],
+            "lease_token": str(row["lease_token"]),
+        }
+
+    async def complete_telegram_work_delivery(
+        self,
+        delivery_id: UUID,
+        lease_token: UUID,
+    ) -> None:
+        """Mark an outbox item delivered only while holding its current lease."""
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                UPDATE alice_chat.telegram_work_outbox
+                SET status = 'delivered',
+                    lease_token = NULL,
+                    lease_expires_at = NULL,
+                    delivered_at = now(),
+                    last_error = NULL,
+                    updated_at = now()
+                WHERE id = %s
+                  AND status = 'delivering'
+                  AND lease_token = %s
+                  AND lease_expires_at > now()
+                """,
+                (delivery_id, lease_token),
+            )
+        if cursor.rowcount != 1:
+            raise ConversationStoreError("Telegram delivery lease was lost before acknowledgement.")
+
+    async def retry_telegram_work_delivery(
+        self,
+        delivery_id: UUID,
+        lease_token: UUID,
+        *,
+        error_code: str,
+        retry_seconds: int = 30,
+    ) -> None:
+        """Release a failed delivery for a later retry without losing its payload."""
+        if not 5 <= retry_seconds <= 3600:
+            raise ValueError("Telegram delivery retry delay must be between 5 and 3600 seconds.")
+        async with self._pool.connection() as connection:
+            cursor = await connection.execute(
+                """
+                UPDATE alice_chat.telegram_work_outbox
+                SET status = 'pending',
+                    lease_token = NULL,
+                    lease_expires_at = NULL,
+                    available_at = now() + (%s * interval '1 second'),
+                    last_error = %s,
+                    updated_at = now()
+                WHERE id = %s
+                  AND status = 'delivering'
+                  AND lease_token = %s
+                """,
+                (retry_seconds, error_code[:64] or "telegram_delivery_error", delivery_id, lease_token),
+            )
+        if cursor.rowcount != 1:
+            raise ConversationStoreError("Telegram delivery lease was lost before retry scheduling.")
 
     async def get_telegram_offset(self) -> int:
         """Read or initialize the durable next-update offset for Telegram."""
