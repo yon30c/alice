@@ -1976,6 +1976,14 @@ async def _run_agent_generation(
     generation_timeout = (
         WORK_GENERATION_TIMEOUT_SECONDS if is_background_work() else CHAT_TIMEOUT_SECONDS
     )
+    if interactive_tools_only:
+        prompt += (
+            "\n\nINTERACTIVE TOOL TURN: This request was routed for one read-only "
+            "calendar lookup covering no more than seven consecutive days. Call "
+            "list_calendar_events exactly once using the precise requested interval. "
+            "Do not answer from assumptions or use any other tool. If the target or "
+            "date range cannot be determined reliably, ask the user instead."
+        )
     try:
         with capture_run_messages() as captured_messages:
             messages = captured_messages
