@@ -7,7 +7,8 @@ Cliente de escritorio PySide6 para Alice. La interfaz y la captura/reproducción
 - Chat persistente conectado al Gateway.
 - Restauración paginada del transcript y recuperación idempotente de turnos incompletos.
 - Tema oscuro, acentos personalizables y una interfaz de chat centrada en la conversación.
-- Vista principal de voz con núcleo animado; el chat se puede mostrar/ocultar y recuerda la preferencia.
+- El núcleo es el centro visual de la vista principal y permanece visible con el chat abierto. El chat aparece en un panel lateral translúcido que evita cubrir el núcleo.
+- La vista de voz prioriza el núcleo ampliado; los controles de micrófono y estado están en la cabecera. Los ajustes viven en una pestaña de la ventana principal.
 - Solo los mensajes del usuario se muestran en burbujas; las respuestas de Alice quedan sin caja y aprovechan el ancho disponible.
 - Panel de conversaciones, reloj local y navegación por el índice canónico del Gateway.
 - Contrato de voz definido en [Gateway audio contract](../docs/audio-gateway-contract.md).
@@ -20,7 +21,7 @@ Cliente de escritorio PySide6 para Alice. La interfaz y la captura/reproducción
 
 ## Configuración
 
-La URL del Gateway y la API key Bearer se configuran desde **Ajustes** dentro de la aplicación. El lanzador no solicita datos ni intenta conectarse antes de abrir la interfaz. El botón **Probar conexión** verifica la dirección, la autenticación Bearer y el almacenamiento persistente de conversaciones. La URL se guarda en preferencias; la API key solo permanece en memoria durante la sesión y nunca se escribe en disco. Como alternativa avanzada, se aceptan las variables de entorno `ALICE_GATEWAY_URL` y `ALICE_API_KEY`.
+La URL del Gateway y la API key Bearer se configuran desde la pestaña **Ajustes** de la ventana principal. Alice abre directamente en la vista principal, sin mostrar un diálogo de configuración. **Probar conexión** verifica la dirección, la autenticación Bearer y el almacenamiento persistente de conversaciones; **Guardar conexión** conserva las preferencias y guarda la API key cifrada mediante Windows DPAPI, ligada a la cuenta actual. La clave cifrada se guarda en `gateway-api-key.dpapi`, separada de `settings.json`; nunca se escribe como texto plano. Como alternativa avanzada, `ALICE_GATEWAY_URL` y `ALICE_API_KEY` siguen teniendo prioridad.
 
 Las preferencias locales contienen ajustes visuales, la visibilidad del chat, la URL del Gateway, el interruptor de lectura en voz alta, índices de dispositivos de audio y el UUID de la conversación activa. No contienen transcripciones, mensajes, audio ni secretos.
 

@@ -10,12 +10,13 @@ import threading
 from collections import deque
 from datetime import datetime
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QFontMetrics,
     QKeySequence,
     QPainter,
+    QPainterPath,
     QPen,
     QRadialGradient,
     QShortcut,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -37,6 +39,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -57,7 +60,14 @@ from .gateway import (
     GatewayError,
     PendingTurn,
 )
-from .preferences import DEFAULTS, TTS_VOICES, load_settings, save_settings
+from .preferences import (
+    DEFAULTS,
+    TTS_VOICES,
+    load_api_key,
+    load_settings,
+    save_api_key,
+    save_settings,
+)
 
 
 COLORS = {
@@ -90,10 +100,27 @@ def stylesheet(style: str) -> str:
             border-radius: 14px;
         }}
         QWidget#chatPanel {{
-            background: {BG};
+            background: rgba(23, 27, 35, 224);
+            border: 1px solid rgba(105, 121, 142, 110);
+            border-radius: 14px;
         }}
         QWidget#voicePanel {{
             background: {BG};
+        }}
+        QTabWidget::pane {{
+            border: 0;
+            background: {BG};
+        }}
+        QTabBar::tab {{
+            color: {MUTED};
+            background: {SURFACE};
+            padding: 8px 18px;
+            border: 0;
+        }}
+        QTabBar::tab:selected {{
+            color: {TEXT};
+            background: {BG};
+            border-bottom: 2px solid {accent};
         }}
         QLabel#brand {{
             font-size: 17pt;
@@ -144,9 +171,9 @@ def stylesheet(style: str) -> str:
             color: #101319;
             background: {accent};
             border: 0;
-            border-radius: 15px;
-            padding: 14px 24px;
-            font-size: 11pt;
+            border-radius: 11px;
+            padding: 3px;
+            font-size: 13pt;
             font-weight: 700;
         }}
         QPushButton#voiceRecord:hover {{ background: {accent}; }}
@@ -184,7 +211,7 @@ def stylesheet(style: str) -> str:
         }}
         QListWidget::item:hover {{ background: #252b35; }}
         QListWidget::item:selected {{ background: #2a3542; color: {TEXT}; }}
-        QScrollArea {{ background: {BG}; border: 0; }}
+        QScrollArea {{ background: transparent; border: 0; }}
         QScrollBar:vertical {{
             width: 9px;
             background: transparent;
@@ -238,9 +265,10 @@ class VoiceCore(QWidget):
         self.style_key = style
         self.state = "idle"
         self.phase = 0.0
-        self.points: list[tuple[float, float, float, float, int, str]] = []
-        self.setMinimumSize(320, 320)
-        self.setMaximumSize(520, 520)
+        self.points: list[tuple[float, float, float, float, int, str, float]] = []
+        self.setMinimumSize(160, 160)
+        self.setMaximumSize(760, 760)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._build_points()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._advance)
@@ -254,8 +282,17 @@ class VoiceCore(QWidget):
                 shell = 30 + 76 * math.cos(math.pi * u / 2) ** 1.6
                 shell += 8 * math.sin(u * math.pi * 3)
                 x = side * (shell * rng.uniform(0.82, 1.02)) + math.sin(u * math.pi) * 18
+                depth = rng.uniform(-25, 25) * math.sqrt(max(0, 1 - u * u))
                 self.points.append(
-                    (x, u * 143, rng.choice((0.7, 0.9, 1.15)), rng.random() * math.tau, side, "shell")
+                    (
+                        x,
+                        u * 143,
+                        rng.choice((0.7, 0.9, 1.15)),
+                        rng.random() * math.tau,
+                        side,
+                        "shell",
+                        depth,
+                    )
                 )
             for _ in range(45):
                 angle = rng.random() * math.tau
@@ -268,6 +305,7 @@ class VoiceCore(QWidget):
                         rng.random() * math.tau,
                         side,
                         "halo",
+                        rng.uniform(-28, 28),
                     )
                 )
         for _ in range(90):
@@ -281,6 +319,7 @@ class VoiceCore(QWidget):
                     angle,
                     0,
                     "core",
+                    rng.gauss(0, 8),
                 )
             )
 
@@ -306,9 +345,7 @@ class VoiceCore(QWidget):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        scale = min(self.width() / 360, self.height() / 380)
-        painter.translate(self.width() / 2, self.height() / 2)
-        painter.scale(scale, scale)
+        scale = min(self.width() / 320, self.height() / 340)
 
         accent = QColor(COLORS.get(self.style_key, COLORS["resonancia"]))
         secondary = QColor("#a878f4" if self.style_key == "resonancia" else "#527f89")
@@ -319,31 +356,74 @@ class VoiceCore(QWidget):
             "speaking": (4.3, 0.1),
         }.get(self.state, (0.65, 0.025))
         breath = 1 + strength * math.sin(self.phase * speed * 7)
+        turn_speed = {
+            "idle": 0.28,
+            "thinking": 0.18,
+            "listening": 0.22,
+            "speaking": 0.14,
+        }.get(self.state, 0.28)
+        turn = self.phase * turn_speed
+        turn_cos, turn_sin = math.cos(turn), math.sin(turn)
+        focal_length = 1500
 
-        painter.save()
-        painter.rotate(math.sin(self.phase * 0.16) * 2)
+        def project(x: float, y: float, z: float) -> tuple[float, float, float]:
+            rotated_x = x * turn_cos + z * turn_sin
+            rotated_z = -x * turn_sin + z * turn_cos
+            perspective = focal_length / (focal_length - rotated_z)
+            return rotated_x * perspective, y * perspective, rotated_z
+
+        drift_x = math.sin(self.phase * 0.13) * 3.2
+        drift_y = math.sin(self.phase * 0.19 + 1.4) * 2.2
+        painter.translate(self.width() / 2 + drift_x, self.height() / 2 + drift_y)
+        painter.scale(scale * breath, scale * breath)
+
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 35), 1.2))
-        painter.drawEllipse(QRectF(-108, -150, 216, 300))
-        painter.rotate(30)
-        painter.setPen(QPen(QColor(secondary.red(), secondary.green(), secondary.blue(), 32), 1.0))
-        painter.drawEllipse(QRectF(-93, -137, 186, 274))
-        painter.restore()
+        for index, (radius_x, radius_y, color) in enumerate(
+            ((108, 153, accent), (93, 137, secondary))
+        ):
+            tilt = (0.24 if index == 0 else -0.24) + math.sin(self.phase * 0.16) * 0.04
+            path = QPainterPath()
+            for step in range(81):
+                angle = step * math.tau / 80
+                x, y = radius_x * math.cos(angle), radius_y * math.sin(angle)
+                tilted_x = x * math.cos(tilt) - y * math.sin(tilt)
+                tilted_y = x * math.sin(tilt) + y * math.cos(tilt)
+                px, py, _ = project(tilted_x, tilted_y, 0)
+                if step == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            path.closeSubpath()
+            painter.setPen(
+                QPen(QColor(color.red(), color.green(), color.blue(), 34), 1.2)
+            )
+            painter.drawPath(path)
 
-        for x, y, size, particle_phase, side, kind in self.points:
+        projected_points = []
+        for x, y, size, particle_phase, side, kind, z in self.points:
             flutter = math.sin(self.phase * speed * 10 + particle_phase + y * 0.025)
             if kind == "core":
                 angle = self.phase * 0.35
-                px = (x * math.cos(angle) - y * math.sin(angle)) * breath
-                py = (x * math.sin(angle) + y * math.cos(angle)) * breath
-                color = QColor("#ffffff")
+                point_x = x * math.cos(angle) - y * math.sin(angle)
+                point_y = x * math.sin(angle) + y * math.cos(angle)
             else:
-                px = x * breath + flutter * (2 if kind == "shell" else 4)
-                py = y + math.cos(self.phase * speed * 5 + particle_phase) * 2.5
-                color = QColor(accent if side < 0 else secondary)
-                if kind == "halo":
-                    color.setAlpha(90)
-            radius = max(0.55, size * (1.0 if kind == "core" else 1.0))
+                point_x = x + flutter * (2 if kind == "shell" else 4)
+                point_y = y + math.cos(self.phase * speed * 5 + particle_phase) * 2.5
+            px, py, depth = project(point_x, point_y, z)
+            perspective = focal_length / (focal_length - depth)
+            color = QColor(
+                "#ffffff" if kind == "core" else accent if side < 0 else secondary
+            )
+            if kind == "halo":
+                color.setAlpha(90)
+            depth_shade = 0.78 + 0.22 * max(-1, min(1, depth / 150))
+            color.setAlpha(int(color.alpha() * depth_shade))
+            projected_points.append((depth, px, py, size * perspective, color))
+
+        for _, px, py, size, color in sorted(
+            projected_points, key=lambda point: point[0]
+        ):
+            radius = max(0.55, size)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color)
             painter.drawEllipse(QPointF(px, py), radius, radius)
@@ -412,7 +492,7 @@ class MessageRow(QWidget):
                 default=0,
             )
             text_width = max(text_width, len(self.text_label.text()) * 7)
-            bubble_width = min(width, max(260, text_width + 54))
+            bubble_width = min(width, max(min(260, width), text_width + 54))
             self.bubble.setFixedWidth(bubble_width)
         else:
             self.text_label.setMaximumWidth(width)
@@ -426,15 +506,24 @@ class AliceDesktop(QMainWindow):
         super().__init__()
         self.setWindowTitle("Alice Desktop")
         self.resize(1240, 820)
-        self.setMinimumSize(980, 680)
+        self.setMinimumSize(700, 500)
 
         self.settings = load_settings()
+        self.api_key_from_environment = bool(os.getenv("ALICE_API_KEY"))
+        self.credential_error: str | None = None
+        api_key = os.getenv("ALICE_API_KEY", "")
+        if not api_key:
+            try:
+                api_key = load_api_key()
+            except (OSError, ValueError) as error:
+                self.credential_error = str(error)
         self.client = GatewayClient(
             base_url=os.getenv("ALICE_GATEWAY_URL") or self.settings.get("gateway_url"),
-            api_key=os.getenv("ALICE_API_KEY", ""),
+            api_key=api_key,
         )
         self.conversation_id = self.settings.get("conversation_id")
         self.chat_visible = bool(self.settings.get("chat_visible", False))
+        self.showing_conversations = False
         self.conversation_action = "continue" if self.conversation_id else "create"
         if not self.conversation_id:
             self.conversation_id = self.client.new_conversation_id()
@@ -466,8 +555,6 @@ class AliceDesktop(QMainWindow):
         self.visible_progress_sequences: set[int] = set()
         self.last_seen_sequence = 0
         self.progress_refresh_in_flight = False
-        self._settings_dialog: QDialog | None = None
-
         self._build_ui()
         self._set_topmost(bool(self.settings.get("topmost", False)))
         self._apply_accent()
@@ -496,9 +583,12 @@ class AliceDesktop(QMainWindow):
         self.refresh_conversations()
         if not self.restoring:
             QTimer.singleShot(0, self._sync_voice_listener)
-        if len(self.client.api_key) < 32:
-            self.status.setText("Configura la URL y la API key en Ajustes")
-            QTimer.singleShot(250, self.open_settings)
+        if self.credential_error:
+            self.status.setText(
+                "No pude leer la API key protegida · revisa la pestaña Ajustes"
+            )
+        elif len(self.client.api_key) < 32:
+            self.status.setText("Configura la URL y API key en la pestaña Ajustes")
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -519,6 +609,18 @@ class AliceDesktop(QMainWindow):
         self.status.setObjectName("status")
         self.state_label = QLabel("●  EN ESPERA")
         self.state_label.setObjectName("state")
+        self.voice_button = QPushButton("◉")
+        self.voice_button.setObjectName("voiceRecord")
+        self.voice_button.setFixedSize(40, 40)
+        self.voice_button.setToolTip("Pausar o activar el micrófono")
+        self.voice_button.clicked.connect(self.toggle_voice_capture)
+        self.voice_stop_button = QPushButton("■")
+        self.voice_stop_button.setObjectName("interrupt")
+        self.voice_stop_button.setFixedSize(40, 40)
+        self.voice_stop_button.setEnabled(False)
+        self.voice_stop_button.setVisible(False)
+        self.voice_stop_button.setToolTip("Interrumpir voz")
+        self.voice_stop_button.clicked.connect(self.stop_audio)
         self.clock = QLabel("--:--")
         self.clock.setObjectName("muted")
         self.new_chat_button = QPushButton("＋  Nueva conversación")
@@ -536,6 +638,12 @@ class AliceDesktop(QMainWindow):
 
             menu = QMenu(self)
             self.more_button.setMenu(menu)
+        menu.addAction("Nueva conversación", self.new_chat)
+        self.sidebar_menu_action = menu.addAction(
+            "Mostrar/ocultar conversaciones", self.toggle_conversation_sidebar
+        )
+        menu.addAction("Ajustes", self.open_settings)
+        menu.addSeparator()
         menu.addAction("Apariencia", self.open_appearance)
         menu.addAction("Actualizar conversaciones", self.refresh_conversations)
         menu.addAction("Acerca de Alice Desktop", self.show_about)
@@ -546,6 +654,8 @@ class AliceDesktop(QMainWindow):
         header_layout.addWidget(self.brand)
         header_layout.addSpacing(10)
         header_layout.addWidget(self.state_label)
+        header_layout.addWidget(self.voice_button)
+        header_layout.addWidget(self.voice_stop_button)
         header_layout.addWidget(self.status, 1)
         header_layout.addWidget(self.clock)
         header_layout.addWidget(self.chat_toggle_button)
@@ -555,6 +665,9 @@ class AliceDesktop(QMainWindow):
         root_layout.addWidget(header)
 
         self.chat_content = QWidget()
+        self.chat_content.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
+        )
         content = QHBoxLayout(self.chat_content)
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(15)
@@ -610,8 +723,8 @@ class AliceDesktop(QMainWindow):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.messages_host = QWidget()
         self.messages_host.setObjectName("messagesHost")
-        self.messages_host.setStyleSheet(f"background: {BG};")
-        self.scroll.viewport().setStyleSheet(f"background: {BG};")
+        self.messages_host.setStyleSheet("background: transparent;")
+        self.scroll.viewport().setStyleSheet("background: transparent;")
         self.messages_layout = QVBoxLayout(self.messages_host)
         self.messages_layout.setContentsMargins(4, 8, 8, 12)
         self.messages_layout.setSpacing(10)
@@ -631,7 +744,9 @@ class AliceDesktop(QMainWindow):
         self.input.setFixedHeight(94)
         self.input.setTabChangesFocus(False)
         composer_layout.addWidget(self.input)
-        actions = QHBoxLayout()
+        actions = QGridLayout()
+        self.actions_layout = actions
+        actions.setSpacing(6)
         self.mic_button = QPushButton("◉  Hablar con Alice")
         self.mic_button.setObjectName("record")
         self.mic_button.setToolTip(
@@ -648,11 +763,11 @@ class AliceDesktop(QMainWindow):
         self.send_button = QPushButton("Enviar  →")
         self.send_button.setObjectName("primary")
         self.send_button.clicked.connect(self.send)
-        actions.addWidget(self.mic_button)
-        actions.addWidget(self.retry_button)
-        actions.addWidget(self.stop_audio_button)
-        actions.addStretch(1)
-        actions.addWidget(self.send_button)
+        actions.addWidget(self.mic_button, 0, 0)
+        actions.addWidget(self.retry_button, 0, 1)
+        actions.addWidget(self.stop_audio_button, 0, 2)
+        actions.setColumnStretch(3, 1)
+        actions.addWidget(self.send_button, 0, 4)
         composer_layout.addLayout(actions)
         chat_layout.addWidget(composer_frame)
         content.addWidget(chat_panel, 1)
@@ -660,53 +775,32 @@ class AliceDesktop(QMainWindow):
         self.voice_panel = QWidget()
         self.voice_panel.setObjectName("voicePanel")
         voice_layout = QVBoxLayout(self.voice_panel)
-        voice_layout.setContentsMargins(0, 0, 0, 12)
-        voice_layout.addStretch(1)
-        voice_card = QWidget()
-        voice_card.setMaximumWidth(620)
-        voice_card_layout = QVBoxLayout(voice_card)
-        voice_card_layout.setContentsMargins(24, 16, 24, 16)
-        voice_card_layout.setSpacing(10)
-        voice_title = QLabel("Alice")
-        voice_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        voice_title.setStyleSheet("font-size: 23pt; font-weight: 700;")
-        voice_subtitle = QLabel("Tu asistente personal")
-        voice_subtitle.setObjectName("muted")
-        voice_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        voice_layout.setContentsMargins(0, 0, 0, 0)
         self.voice_core = VoiceCore(self.settings.get("core_style", "resonancia"))
-        self.voice_hint = QLabel("El micrófono se activa automáticamente en esta vista")
-        self.voice_hint.setObjectName("muted")
-        self.voice_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.voice_state_label = QLabel("●  EN ESPERA")
-        self.voice_state_label.setObjectName("state")
-        self.voice_state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.voice_button = QPushButton("◉  Hablar con Alice")
-        self.voice_button.setObjectName("voiceRecord")
-        self.voice_button.setMinimumHeight(56)
-        self.voice_button.setMinimumWidth(280)
-        self.voice_button.setToolTip(
-            "El micrófono permanece activo en esta vista. Pulsa para pausarlo."
-        )
-        self.voice_button.clicked.connect(self.toggle_voice_capture)
-        self.voice_stop_button = QPushButton("Interrumpir")
-        self.voice_stop_button.setObjectName("interrupt")
-        self.voice_stop_button.setEnabled(False)
-        self.voice_stop_button.clicked.connect(self.stop_audio)
-        voice_card_layout.addWidget(voice_title)
-        voice_card_layout.addWidget(voice_subtitle)
-        voice_card_layout.addWidget(self.voice_core, 1, Qt.AlignmentFlag.AlignCenter)
-        voice_card_layout.addWidget(self.voice_state_label, 0, Qt.AlignmentFlag.AlignCenter)
-        voice_card_layout.addWidget(self.voice_hint)
-        voice_card_layout.addWidget(self.voice_button, 0, Qt.AlignmentFlag.AlignCenter)
-        voice_card_layout.addWidget(self.voice_stop_button, 0, Qt.AlignmentFlag.AlignCenter)
-        voice_layout.addWidget(voice_card, 0, Qt.AlignmentFlag.AlignCenter)
+        voice_layout.addStretch(1)
+        voice_layout.addWidget(self.voice_core, 0, Qt.AlignmentFlag.AlignCenter)
         voice_layout.addStretch(1)
 
-        root_layout.addWidget(self.chat_content, 1)
-        root_layout.addWidget(self.voice_panel, 1)
-        self.setCentralWidget(root)
+        self.main_content = QWidget()
+        main_layout = QGridLayout(self.main_content)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+        main_layout.addWidget(self.voice_panel, 0, 0)
+        main_layout.addWidget(
+            self.chat_content, 0, 0, Qt.AlignmentFlag.AlignRight
+        )
+        root_layout.addWidget(self.main_content, 1)
+
+        self.home_page = root
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.home_page, "Alice")
+        self.settings_page = self._build_settings_tab()
+        self.tabs.addTab(self.settings_page, "Ajustes")
+        self.tabs.currentChanged.connect(self._main_tab_changed)
+        self.setCentralWidget(self.tabs)
         self.setStyleSheet(stylesheet(self.settings.get("core_style", "resonancia")))
         self._apply_chat_visibility()
+        self._update_responsive_layout()
 
     def _wire_shortcuts(self) -> None:
         self.escape_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -726,24 +820,103 @@ class AliceDesktop(QMainWindow):
         self.setStyleSheet(stylesheet(self.settings.get("core_style", "resonancia")))
         accent = COLORS.get(self.settings.get("core_style"), COLORS["resonancia"])
         self.state_label.setStyleSheet(f"color: {accent}; font-weight: 600;")
-        if hasattr(self, "voice_state_label"):
-            self.voice_state_label.setStyleSheet(f"color: {accent}; font-weight: 600;")
         if hasattr(self, "voice_core"):
             self.voice_core.set_style(self.settings.get("core_style", "resonancia"))
 
     def _apply_chat_visibility(self) -> None:
         self.chat_content.setVisible(self.chat_visible)
-        self.voice_panel.setVisible(not self.chat_visible)
+        self.voice_panel.setVisible(True)
         self.chat_toggle_button.setText(
             "Ocultar chat" if self.chat_visible else "Mostrar chat"
         )
-        self.voice_core.set_active(not self.chat_visible)
+        self.voice_core.set_active(True)
+        self._update_responsive_layout()
+        QTimer.singleShot(0, self._resize_message_rows)
+
+    def _voice_view_active(self) -> bool:
+        return self.tabs.currentWidget() is self.home_page and not self.chat_visible
+
+    def _main_tab_changed(self, _index: int) -> None:
+        if self.tabs.currentWidget() is self.settings_page and self.recording:
+            self.cancel_voice_capture()
+        self._sync_voice_listener()
+
+    def _update_responsive_layout(self) -> None:
+        if not hasattr(self, "main_content"):
+            return
+
+        width, height = self.width(), self.height()
+        available_width = self.main_content.width() or max(0, width - 44)
+        available_height = self.main_content.height() or max(0, height - 100)
+        chat_width = min(440, max(240, int(available_width * 0.30)))
+        self.chat_content.setFixedWidth(chat_width)
+        self.chat_content.setVisible(self.chat_visible)
+        self.sidebar.setFixedWidth(min(258, max(180, chat_width - 15)))
+        self.sidebar.setVisible(self.showing_conversations)
+        self.chat_panel.setVisible(not self.showing_conversations)
+        self.sidebar_menu_action.setEnabled(self.chat_visible)
+
+        sidebar_space = (
+            self.sidebar.width() + 15 if self.showing_conversations else 0
+        )
+        panel_width = chat_width - sidebar_space
+        core_width_limit = (
+            available_width - 2 * chat_width - 28
+            if self.chat_visible
+            else available_width - 32
+        )
+        core_size = max(
+            160,
+            min(760, core_width_limit, available_height - 32),
+        )
+        self.voice_core.setFixedSize(core_size, core_size)
+
+        for column in range(5):
+            self.actions_layout.setColumnStretch(column, 0)
+        if panel_width < 300:
+            self.actions_layout.addWidget(self.mic_button, 0, 0, 1, 3)
+            self.actions_layout.addWidget(self.retry_button, 1, 0, 1, 3)
+            self.actions_layout.addWidget(self.stop_audio_button, 2, 0, 1, 2)
+            self.actions_layout.addWidget(self.send_button, 2, 2)
+        elif panel_width < 500:
+            self.actions_layout.addWidget(self.mic_button, 0, 0, 1, 2)
+            self.actions_layout.addWidget(self.retry_button, 0, 2)
+            self.actions_layout.addWidget(self.stop_audio_button, 1, 0, 1, 2)
+            self.actions_layout.addWidget(self.send_button, 1, 2)
+        else:
+            self.actions_layout.addWidget(self.mic_button, 0, 0)
+            self.actions_layout.addWidget(self.retry_button, 0, 1)
+            self.actions_layout.addWidget(self.stop_audio_button, 0, 2)
+            self.actions_layout.setColumnStretch(3, 1)
+            self.actions_layout.addWidget(self.send_button, 0, 4)
+
+        self.restore_notice.setVisible(panel_width >= 320)
+        self.status.setVisible(width >= 990)
+        self.state_label.setVisible(width >= 900)
+        self.clock.setVisible(width >= 760)
+        self.new_chat_button.setVisible(width >= 920)
+        self.voice_button.setToolTip(
+            "Pausar o activar el micrófono"
+            if self._voice_view_active()
+            else "Iniciar o cancelar una grabación"
+        )
+        self.chat_toggle_button.setText(
+            ("Chat" if width < 780 else "Ocultar chat")
+            if self.chat_visible
+            else ("Chat" if width < 780 else "Mostrar chat")
+        )
+
+    def toggle_conversation_sidebar(self) -> None:
+        self.showing_conversations = not self.showing_conversations
+        self._update_responsive_layout()
+        QTimer.singleShot(0, self._resize_message_rows)
 
     def _set_stop_control(self, enabled: bool, text: str = "Interrumpir") -> None:
         self.stop_audio_button.setText(text)
         self.stop_audio_button.setEnabled(enabled)
-        self.voice_stop_button.setText(text)
+        self.voice_stop_button.setToolTip(text)
         self.voice_stop_button.setEnabled(enabled)
+        self.voice_stop_button.setVisible(enabled)
 
     def toggle_chat_visibility(self) -> None:
         visible = not self.chat_visible
@@ -773,7 +946,7 @@ class AliceDesktop(QMainWindow):
         viewport_width = self.scroll.viewport().width()
         if viewport_width <= 0:
             return 760
-        return max(300, min(900, int(viewport_width * 0.88)))
+        return max(120, min(900, int(viewport_width * 0.88)))
 
     def _resize_message_rows(self) -> None:
         if not hasattr(self, "messages_layout"):
@@ -786,6 +959,7 @@ class AliceDesktop(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._update_responsive_layout()
         if hasattr(self, "messages_layout"):
             QTimer.singleShot(0, self._resize_message_rows)
 
@@ -818,7 +992,7 @@ class AliceDesktop(QMainWindow):
                 widget.deleteLater()
 
     def set_core_state(self, state: str) -> None:
-        if state == "idle" and self.voice_listener_active and not self.chat_visible:
+        if state == "idle" and self.voice_listener_active and self._voice_view_active():
             state = "listening"
         labels = {
             "idle": "●  EN ESPERA",
@@ -828,23 +1002,14 @@ class AliceDesktop(QMainWindow):
         }
         label = labels.get(state, labels["idle"])
         self.state_label.setText(label)
-        if hasattr(self, "voice_state_label"):
-            self.voice_state_label.setText(label)
-            self.voice_hint.setText(
-                {
-                    "idle": "Micrófono pausado · pulsa para activarlo",
-                    "thinking": "Alice está pensando…",
-                    "listening": "Micrófono activo · habla cuando quieras",
-                    "speaking": "Alice está hablando…",
-                }.get(state, "Pulsa para hablar")
-            )
         if hasattr(self, "voice_core"):
             self.voice_core.set_state(state)
 
     def _set_recording_presentation(self, text: str, recording: bool = False) -> None:
+        self.mic_button.setText(text)
+        self.mic_button.setProperty("recording", recording)
+        self.voice_button.setProperty("recording", recording)
         for button in (self.mic_button, self.voice_button):
-            button.setText(text)
-            button.setProperty("recording", recording)
             button.style().unpolish(button)
             button.style().polish(button)
 
@@ -856,19 +1021,15 @@ class AliceDesktop(QMainWindow):
                 )
             else:
                 self._set_recording_presentation("◉  Hablar con Alice")
+            self.voice_button.setToolTip("Iniciar o cancelar una grabación")
             return
         if self.voice_listener_active:
-            text = (
-                "Te escucho…"
-                if self.voice_utterance_active
-                else "Micrófono activo · pausar"
-            )
-            self._set_recording_presentation(text, True)
+            self._set_recording_presentation("Micrófono activo · pausar", True)
             self.voice_button.setToolTip(
                 "El micrófono está activo. Pulsa para pausarlo."
             )
         elif self.voice_listening_enabled:
-            self._set_recording_presentation("Activando micrófono…")
+            self._set_recording_presentation("Activar micrófono")
             self.voice_button.setToolTip("Pulsa para volver a intentar activar el micrófono.")
         else:
             self._set_recording_presentation("Activar micrófono")
@@ -885,7 +1046,7 @@ class AliceDesktop(QMainWindow):
     def _sync_voice_listener(self) -> None:
         should_run = (
             not self.closed
-            and not self.chat_visible
+            and self._voice_view_active()
             and self.voice_listening_enabled
             and not self.restoring
             and not self.recording
@@ -994,19 +1155,29 @@ class AliceDesktop(QMainWindow):
             "Alice Desktop\nCliente local para el Gateway de Alice.",
         )
 
-    def open_settings(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Ajustes · Alice Desktop")
-        dialog.setMinimumWidth(520)
-        dialog.setModal(True)
-        self._settings_dialog = dialog
-        layout = QVBoxLayout(dialog)
+    def _build_settings_tab(self) -> QWidget:
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(22, 18, 22, 18)
+        page_layout.setSpacing(12)
         title = QLabel("Conexión y preferencias")
         title.setStyleSheet("font-size: 17pt; font-weight: 700;")
-        layout.addWidget(title)
-        description = QLabel("La API key se conserva solo en memoria durante esta sesión.")
+        page_layout.addWidget(title)
+        description = QLabel(
+            "La API key se guarda cifrada con Windows y solo se puede descifrar "
+            "desde esta cuenta de usuario."
+        )
         description.setObjectName("muted")
-        layout.addWidget(description)
+        description.setWordWrap(True)
+        page_layout.addWidget(description)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        form = QWidget()
+        layout = QVBoxLayout(form)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
         url_label = QLabel("URL del Gateway")
         gateway_url = QLineEdit(self.client.base_url)
@@ -1017,7 +1188,16 @@ class AliceDesktop(QMainWindow):
         api_label = QLabel("API key")
         api_key = QLineEdit()
         api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        api_key.setPlaceholderText("Pega aquí la clave Bearer")
+        api_key.setPlaceholderText(
+            "Configurada por ALICE_API_KEY"
+            if self.api_key_from_environment
+            else (
+                "Guardada con cifrado de Windows; déjala en blanco para conservarla"
+                if self.client.api_key
+                else "Pega aquí la clave Bearer"
+            )
+        )
+        api_key.setEnabled(not self.api_key_from_environment)
         layout.addWidget(api_label)
         layout.addWidget(api_key)
 
@@ -1085,22 +1265,31 @@ class AliceDesktop(QMainWindow):
         audio_note.setWordWrap(True)
         layout.addWidget(audio_note)
 
-        connection_status = QLabel("Introduce los datos y prueba la conexión.")
+        connection_status = QLabel(
+            "Introduce la URL y API key para conectar."
+            if len(self.client.api_key) < 32
+            else "Configuración lista para probar la conexión."
+        )
         connection_status.setObjectName("muted")
         connection_status.setWordWrap(True)
         layout.addWidget(connection_status)
         self.connection_settings_status = connection_status
+        scroll.setWidget(form)
+        page_layout.addWidget(scroll, 1)
 
         buttons = QHBoxLayout()
         test_button = QPushButton("Probar conexión")
-        save_button = QPushButton("Guardar preferencias")
+        save_button = QPushButton("Guardar conexión")
         save_button.setObjectName("primary")
-        close_button = QPushButton("Cerrar")
+        return_page = QPushButton("Volver a Alice")
+        return_page.clicked.connect(
+            lambda: self.tabs.setCurrentWidget(self.home_page)
+        )
         buttons.addWidget(test_button)
         buttons.addStretch(1)
-        buttons.addWidget(close_button)
+        buttons.addWidget(return_page)
         buttons.addWidget(save_button)
-        layout.addLayout(buttons)
+        page_layout.addLayout(buttons)
         self.connection_settings_test_button = test_button
 
         def build_candidate() -> GatewayClient:
@@ -1147,20 +1336,29 @@ class AliceDesktop(QMainWindow):
                     output_device=resolve_device(output_box),
                 )
                 saved = save_settings(updated)
+                if not self.api_key_from_environment:
+                    save_api_key(candidate.api_key)
             except (GatewayError, OSError, ValueError) as error:
-                QMessageBox.critical(dialog, "Ajustes", str(error))
+                QMessageBox.critical(self, "Ajustes", str(error))
                 return
             self.settings = saved
             self.client = candidate
+            self.credential_error = None
+            api_key.clear()
+            api_key.setPlaceholderText(
+                "Guardada con cifrado de Windows; déjala en blanco para conservarla"
+            )
             self._set_topmost(bool(self.settings["topmost"]))
             connection_status.setText("Preferencias guardadas. Comprobando conexión…")
             test_connection(candidate)
+            self._sync_voice_listener()
 
         test_button.clicked.connect(lambda: test_connection())
         save_button.clicked.connect(save)
-        close_button.clicked.connect(dialog.accept)
-        dialog.finished.connect(lambda _result: setattr(self, "_settings_dialog", None))
-        dialog.exec()
+        return page
+
+    def open_settings(self) -> None:
+        self.tabs.setCurrentWidget(self.settings_page)
 
     def refresh_conversations(self) -> None:
         self.conversation_list_status.setText("Actualizando…")
@@ -1634,11 +1832,7 @@ class AliceDesktop(QMainWindow):
                         self.set_core_state("idle")
                     self._start_next_voice_transcription()
                     self._submit_next_voice_transcript()
-                    if (
-                        not self.closed
-                        and not self.chat_visible
-                        and self.voice_listening_enabled
-                    ):
+                    if self._voice_view_active() and self.voice_listening_enabled:
                         QTimer.singleShot(50, self._sync_voice_listener)
                     continue
                 if event == "voice_transcribed":
@@ -1661,9 +1855,8 @@ class AliceDesktop(QMainWindow):
                     self._submit_next_voice_transcript()
                     continue
                 if event in ("connection_test_ok", "connection_test_error"):
-                    if self._settings_dialog is not None:
-                        self.connection_settings_status.setText(value)
-                        self.connection_settings_test_button.setEnabled(True)
+                    self.connection_settings_status.setText(value)
+                    self.connection_settings_test_button.setEnabled(True)
                     if event == "connection_test_ok":
                         self.client = turn
                         self.status.setText("Conexión con Alice correcta")
