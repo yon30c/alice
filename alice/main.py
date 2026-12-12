@@ -3619,8 +3619,23 @@ async def _persistent_completion(
                                 agent_prompt,
                                 request_id=request.request_id,
                             )
-                        if routing.mode == "normal" and routing.response.strip():
-                            normal_result = routing.response
+                            if routing.mode == "normal":
+                                normal_result = routing.response
+                                if not normal_result.strip():
+                                    normal_result = await _run_agent_generation(
+                                        agent_prompt,
+                                        resumed_claim,
+                                        output_type=str,
+                                        request_id=request.request_id,
+                                    )
+                            elif routing.mode == "tools":
+                                normal_result = await _run_agent_generation(
+                                    agent_prompt,
+                                    resumed_claim,
+                                    output_type=str,
+                                    request_id=request.request_id,
+                                    interactive_tools_only=True,
+                                )
                     except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
                         logger.warning(
                             "Alice Work Manager escalation: request_id=%s cause=%s "
