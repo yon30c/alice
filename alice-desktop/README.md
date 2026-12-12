@@ -7,6 +7,7 @@ Cliente de escritorio PySide6 para Alice. La interfaz y la captura/reproducción
 - Chat persistente conectado al Gateway.
 - Restauración paginada del transcript y recuperación idempotente de turnos incompletos.
 - Tema oscuro, acentos personalizables y una interfaz de chat centrada en la conversación.
+- Pestañas separadas **Alice** y **Ajustes**; la pestaña de ajustes reúne conexión, voz, dispositivos de audio y preferencias.
 - Vista principal de voz con núcleo animado; el chat se puede mostrar/ocultar y recuerda la preferencia.
 - Solo los mensajes del usuario se muestran en burbujas; las respuestas de Alice quedan sin caja y aprovechan el ancho disponible.
 - Panel de conversaciones, reloj local y navegación por el índice canónico del Gateway.
