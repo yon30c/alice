@@ -20,7 +20,7 @@ CREATE DATABASE alice_conversations OWNER postgres;
 REVOKE ALL ON DATABASE alice_conversations FROM PUBLIC;
 GRANT CONNECT ON DATABASE alice_conversations TO alice_chat_app, alice_migrator;
 GRANT CREATE ON DATABASE alice_conversations TO alice_migrator;
-GRANT CREATE ON SCHEMA public TO alice_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO alice_migrator;
 ```
 
 Set passwords interactively with `\\password alice_chat_app` and
@@ -32,7 +32,7 @@ objects, so those objects are owned by `alice_migrator`. For an existing
 database whose schema was created by another role, grant the migration login
 the required schema/table ownership or use the existing schema-owner login.
 For an existing database with 001–003 already applied, migration 004 additionally
-requires CREATE on `alice_chat` and REFERENCES on
+requires USAGE and CREATE on `alice_chat` plus REFERENCES on
 `alice_chat.conversation_work`. Do not grant these privileges to
 `alice_chat_app`.
 
