@@ -711,6 +711,122 @@ class ConversationStore:
                     ),
                 )
 
+    async def start_work(
+        self,
+        claim: TurnClaim,
+        *,
+        objective: str,
+        acknowledgement: str,
+        constraints: list[str] | None = None,
+        max_active: int = 2,
+    ) -> None:
+        """Atomically create durable work state and its initial assistant progress message."""
+        if claim.lease_token is None or not objective.strip() or not acknowledgement.strip():
+            raise ValueError("A live claim, objective, and acknowledgement are required.")
+        state = {
+            "constraints": [item.strip() for item in (constraints or []) if item.strip()],
+            "progress": [],
+            "results": [],
+            "next_step": None,
+            # New work rows opt into phase planning; older rows remain legacy-compatible.
+            "phase_plan_version": 2,
+        }
+        if max_active < 1:
+            raise ValueError("max_active must be positive.")
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                # Serialize capacity checks globally without adding a schema object.
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext('alice_work_manager_active_limit'))"
+                )
+                active = await connection.execute(
+                    """
+                    SELECT count(*) AS active_count
+                    FROM alice_chat.conversation_requests AS request
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = request.conversation_id
+                     AND work.request_id = request.request_id
+                    WHERE request.status = 'waiting'
+                       OR (
+                           request.status = 'processing'
+                           AND request.lease_expires_at > now()
+                       )
+                    """
+                )
+                active_row = await active.fetchone()
+                if int(active_row["active_count"]) >= max_active:
+                    raise WorkCapacityReached("Alice already has the maximum number of active background works.")
+                request = await connection.execute(
+                    """
+                    SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
+                    FROM alice_chat.conversation_requests
+                    WHERE conversation_id = %s AND request_id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id, claim.request_id),
+                )
+                row = await request.fetchone()
+                if (
+                    row is None
+                    or row["status"] != "processing"
+                    or row["lease_token"] != claim.lease_token
+                    or not row["lease_active"]
+                ):
+                    raise TurnLeaseLost("The work request lease is no longer owned.")
+                conversation = await connection.execute(
+                    """
+                    SELECT last_sequence
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id,),
+                )
+                conversation_row = await conversation.fetchone()
+                if conversation_row is None:
+                    raise ConversationNotFound(str(claim.conversation_id))
+                next_sequence = int(conversation_row["last_sequence"]) + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.messages (
+                        id, conversation_id, request_id, sequence,
+                        role, message_type, content
+                    )
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
+                    """,
+                    (
+                        uuid4(),
+                        claim.conversation_id,
+                        claim.request_id,
+                        next_sequence,
+                        acknowledgement.strip(),
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversations
+                    SET last_sequence = %s, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (next_sequence, claim.conversation_id),
+                )
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.conversation_work (
+                        conversation_id, request_id, objective, work_state
+                    )
+                    VALUES (%s, %s, %s, %s::jsonb)
+                    ON CONFLICT (conversation_id, request_id) DO NOTHING
+                    """,
+                    (
+                        claim.conversation_id,
+                        claim.request_id,
+                        objective.strip(),
+                        json.dumps(state, ensure_ascii=False),
+                    ),
+                )
+
+
     async def get_request_status(
         self,
         conversation_id: UUID,
