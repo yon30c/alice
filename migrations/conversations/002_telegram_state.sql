@@ -1,5 +1,5 @@
 -- Telegram long-polling state for Alice's existing conversation database.
--- Apply manually after migration 001; never run automatically at application startup.
+-- Applied automatically by Alice's startup migration runner after migration 001.
 BEGIN;
 
 CREATE TABLE alice_chat.telegram_state (
