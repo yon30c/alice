@@ -3573,9 +3573,15 @@ async def _recover_background_work_loop(store: ConversationStore) -> None:
     """Reclaim expired persisted work and resume it through the existing Work Manager."""
     while True:
         try:
-            recovered = await store.claim_expired_work(
-                limit=10,
-                lease_seconds=WORK_LEASE_SECONDS,
+            active_work = await store.count_active_work()
+            recovery_capacity = max(0, WORK_MAX_ACTIVE - active_work)
+            recovered = (
+                await store.claim_expired_work(
+                    limit=min(10, recovery_capacity),
+                    lease_seconds=WORK_LEASE_SECONDS,
+                )
+                if recovery_capacity
+                else []
             )
             for item in recovered:
                 request = ChatCompletionRequest(
