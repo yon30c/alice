@@ -82,6 +82,14 @@ class StoredMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class RecoveredWorkClaim:
+    claim: TurnClaim
+    objective: str
+    user_content: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
 class SummaryVersion:
     conversation_id: UUID
     version: int
@@ -1277,6 +1285,86 @@ class ConversationStore:
                         claim.lease_token,
                     ),
                 )
+
+    async def claim_expired_work(
+        self,
+        *,
+        limit: int = 10,
+        lease_seconds: int = 300,
+    ) -> list[RecoveredWorkClaim]:
+        """Atomically fence and reclaim expired background work for this process."""
+        if not 1 <= limit <= 50 or not 30 <= lease_seconds <= 3600:
+            raise ValueError("Invalid recovery batch or lease duration.")
+        recovered: list[RecoveredWorkClaim] = []
+        async with self._pool.connection() as connection:
+            async with connection.transaction():
+                cursor = await connection.execute(
+                    """
+                    WITH candidates AS (
+                        SELECT request.conversation_id, request.request_id
+                        FROM alice_chat.conversation_requests AS request
+                        JOIN alice_chat.conversation_work AS work
+                          ON work.conversation_id = request.conversation_id
+                         AND work.request_id = request.request_id
+                        WHERE request.status = 'processing'
+                          AND request.lease_expires_at <= now()
+                        ORDER BY request.lease_expires_at, request.updated_at
+                        LIMIT %s
+                        FOR UPDATE OF request SKIP LOCKED
+                    ),
+                    reclaimed AS (
+                        UPDATE alice_chat.conversation_requests AS request
+                        SET lease_token = gen_random_uuid(),
+                            lease_expires_at = now() + (%s * interval '1 second'),
+                            attempt_count = attempt_count + 1,
+                            error_code = NULL,
+                            updated_at = now()
+                        FROM candidates
+                        WHERE request.conversation_id = candidates.conversation_id
+                          AND request.request_id = candidates.request_id
+                          AND request.status = 'processing'
+                          AND request.lease_expires_at <= now()
+                        RETURNING request.conversation_id, request.request_id,
+                                  request.lease_token
+                    )
+                    SELECT
+                        reclaimed.conversation_id,
+                        reclaimed.request_id,
+                        reclaimed.lease_token,
+                        user_message.sequence AS user_sequence,
+                        user_message.content AS user_content,
+                        work.objective,
+                        conversation.source
+                    FROM reclaimed
+                    JOIN alice_chat.messages AS user_message
+                      ON user_message.conversation_id = reclaimed.conversation_id
+                     AND user_message.request_id = reclaimed.request_id
+                     AND user_message.message_type = 'user'
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = reclaimed.conversation_id
+                     AND work.request_id = reclaimed.request_id
+                    JOIN alice_chat.conversations AS conversation
+                      ON conversation.id = reclaimed.conversation_id
+                    ORDER BY user_message.sequence
+                    """,
+                    (limit, lease_seconds),
+                )
+                rows = await cursor.fetchall()
+                for row in rows:
+                    recovered.append(
+                        RecoveredWorkClaim(
+                            claim=TurnClaim(
+                                conversation_id=row["conversation_id"],
+                                request_id=row["request_id"],
+                                lease_token=row["lease_token"],
+                                user_sequence=int(row["user_sequence"]),
+                            ),
+                            objective=row["objective"],
+                            user_content=row["user_content"],
+                            source=row["source"],
+                        )
+                    )
+        return recovered
 
     async def count_active_work(self) -> int:
         """Count globally active or waiting work rows."""
