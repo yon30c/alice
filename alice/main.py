@@ -3772,9 +3772,14 @@ async def _persistent_completion(
                     await _enqueue_summary_if_needed(claim.conversation_id)
                 else:
                     try:
-                        await store.create_work(
+                        if not routing.response.strip():
+                            raise ConversationStoreError(
+                                "The Work Manager acknowledgement was empty; work was not accepted."
+                            )
+                        await store.start_work(
                             resumed_claim,
                             objective=request.messages[0].content,
+                            acknowledgement=routing.response,
                             max_active=WORK_MAX_ACTIVE,
                         )
                     except WorkCapacityReached:
