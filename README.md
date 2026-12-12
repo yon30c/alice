@@ -82,7 +82,7 @@ Configuration (defaults shown):
 
 | Variable | Default | Purpose |
 |---|---:|---|
-| `ALICE_WORK_MANAGER_ROUTING_MODE` | `auto` | `auto` lets Alice choose; `work` forces new persistent requests through Work Manager. |
+| `ALICE_WORK_MANAGER_ROUTING_MODE` | `auto` | `auto` lets the router choose `normal`, `tools`, or `work`; `work` forces new persistent requests through Work Manager; `normal` disables Work Manager and always uses the normal agent. |
 | `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS` | `240` | Maximum time an interactive turn waits for the priority-aware InferenceGate before returning `inference_busy`; must be at least 30 seconds greater than the work-generation timeout. |
 | `ALICE_WORK_GENERATION_TIMEOUT_SECONDS` | `150` | Timeout for each background planning, phase or finalization generation; independent of chat timeout. |
 | `ALICE_WORK_MAX_ACTIVE` | `2` | Global maximum of processing or waiting background works. |
@@ -95,6 +95,10 @@ Configuration (defaults shown):
 | `ALICE_WORK_FULL_AGENT_FIXED_PROMPT_TOKENS` | `5500` | Context reserve for the full agent's system prompt and tool definitions; calibrate with Ollama's tokenizer. |
 | `ALICE_WORK_LIGHT_AGENT_FIXED_PROMPT_TOKENS` | `0` | Context reserve for the tool-free Work Manager agent. |
 | `ALICE_LOG_LEVEL` | `INFO` | Python logging level applied to Alice Core (for example `DEBUG`, `INFO`, `WARNING`). |
+
+The router returns a short `reason` (at most 160 characters) before `mode`, and logs both without logging the user message. `normal` handles conversation and supplied context; `tools` runs the full agent with side-effecting tools hidden and a bounded `ALICE_TOOLS_MODE_MAX_CALLS` limit (default 4); `work` starts durable background execution. If the router output is empty or fails schema validation, Alice falls back to the normal agent. Output-token or usage-limit exhaustion during routing or a normal/tools turn escalates the same objective to Work Manager when capacity permits. `normal` in `ALICE_WORK_MANAGER_ROUTING_MODE` bypasses routing and disables Work Manager.
+
+Each phase prompt includes the current conversation summary, capped at approximately 1,200 estimated tokens and fitted inside the existing phase prompt budget. Summary-job transcripts cap each message at `ALICE_SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS` characters (default 3,000) before sending it to the summarizer, preventing oversized final assistant results from exceeding its input context. Summary failure logs include the number of messages and estimated tokens in the processed range; fixed `RuntimeError` messages are included for diagnosis.
 
 Planning generations use a configurable output limit, separate from phase/finalization generations. Normal chat generation limits are unchanged. New plans contain at most four compact phases; previously persisted phase plans remain readable with their original field limits. For phase prompt budgeting, Alice subtracts the selected agent's fixed context cost (system prompt plus tool definitions) before fitting phase text: the full-agent reserve defaults to 5,500 tokens and the tool-free light-agent reserve defaults to zero. These are configurable estimates and should be calibrated with the Ollama tokenizer on the host. Alice validates at startup that `ALICE_WORK_PHASE_MAX_TOKENS`, the safety reserve and the full-agent fixed reserve leave at least 256 tokens for phase text; otherwise startup fails with a configuration error. These values are validated during Alice Core startup; phase plans, tool requirements, escalation flags, attempt counters, summaries and results require no SQL migration.
 
