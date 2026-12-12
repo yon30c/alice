@@ -235,23 +235,26 @@ class AgentTurnResult(BaseModel):
 
 
 class WorkRoutingDecision(BaseModel):
-    """Small, tool-free decision made before normal agent tools can run."""
+    """Choose the execution path and produce the user-facing turn in the same generation."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     mode: Literal["normal", "work"]
+    response: str = Field(default="", max_length=12000)
 
 
 WORK_ROUTING_INSTRUCTIONS = """
 Classify the user's current request using the supplied conversation context.
-Return only the routing decision required by the schema; do not perform the task.
-- Choose 'normal' for conversation, simple questions, one-step tasks, or a task that
-  needs only one existing tool/action and one ordinary agent turn.
-- Choose 'work' for genuinely multi-part requests or substantial deliverables that
-  need several bounded generations and accumulated checkpoints: multiple files or
-  sections, research followed by synthesis/writing, auditing several components,
-  or a long plan with distinct stages.
-- Do not choose 'work' merely because the user asks for detail, a list, or a long
-  answer if it can be produced reliably in one normal generation.
-- Do not execute tools, make plans, or provide a user-facing answer in this routing step.
+Return the routing decision and the corresponding user-facing response in one generation.
+- Choose 'normal' for conversation and requests that can be answered without tools or
+  extended background execution. In this case, response must be Alice's complete answer.
+- Choose 'work' when the request needs tools, external data, side effects, multiple steps,
+  multiple deliverables, or substantial work that should run independently. In this case,
+  response must be a brief, natural acknowledgement in Alice's voice. Say what you will
+  take care of when useful, but never imply the work is already complete.
+- Do not route a request to normal merely because it needs only one tool call. Until an
+  explicitly approved interactive-tool path is implemented, tool use belongs in Work Manager.
+- Do not expose this routing process or return JSON/code as the user-facing response.
+- Use the supplied conversation context and Alice's identity/personality. Answer naturally
+  in the user's language. Do not invent tool results or claim to have accessed anything.
 """
