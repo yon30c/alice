@@ -943,6 +943,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     process_message=_process_telegram_message,
                     get_offset=store.get_telegram_offset,
                     set_offset=store.set_telegram_offset,
+                    claim_work_delivery=store.claim_telegram_work_delivery,
+                    complete_work_delivery=_complete_telegram_work_delivery,
+                    retry_work_delivery=_retry_telegram_work_delivery,
                     transcribe_audio=transcribe_telegram_audio,
                     synthesize_voice=synthesize_telegram_voice,
                 )
@@ -1092,6 +1095,24 @@ def encode_sse(payload: dict[str, object] | str) -> str:
     """Encode one Server-Sent Event data frame."""
     data = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     return f"data: {data}\n\n"
+
+
+async def _claim_telegram_work_delivery() -> dict[str, object] | None:
+    return await _require_conversation_store().claim_telegram_work_delivery()
+
+
+async def _complete_telegram_work_delivery(delivery_id: str, lease_token: str) -> None:
+    await _require_conversation_store().complete_telegram_work_delivery(
+        UUID(delivery_id), UUID(lease_token)
+    )
+
+
+async def _retry_telegram_work_delivery(
+    delivery_id: str, lease_token: str, error_code: str
+) -> None:
+    await _require_conversation_store().retry_telegram_work_delivery(
+        UUID(delivery_id), UUID(lease_token), error_code=error_code
+    )
 
 
 def _require_conversation_store() -> ConversationStore:
