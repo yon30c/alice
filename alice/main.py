@@ -1866,7 +1866,10 @@ async def _route_persistent_turn(
                 client.chat(
                     model=AGENT_MODEL,
                     messages=[
-                        {"role": "system", "content": WORK_ROUTING_INSTRUCTIONS},
+                        {
+                            "role": "system",
+                            "content": ALICE_PERSONA + "\n\n" + WORK_ROUTING_INSTRUCTIONS,
+                        },
                         {"role": "user", "content": prompt},
                     ],
                     format=WorkRoutingDecision.model_json_schema(),
@@ -3500,12 +3503,7 @@ async def _persistent_completion(
                             request_id=request.request_id,
                         )
                         if routing.mode == "normal":
-                            normal_result = await _run_agent_generation(
-                                agent_prompt,
-                                resumed_claim,
-                                output_type=str,
-                                request_id=request.request_id,
-                            )
+                            normal_result = routing.response or None
 
                 if routing.mode == "normal":
                     if normal_result is None:
@@ -3558,8 +3556,8 @@ async def _persistent_completion(
                             request=request,
                             claim=resumed_claim,
                         )
-                        content = (
-                            "Estoy trabajando en ello. Cuando termine, te entregaré los resultados."
+                        content = routing.response or (
+                            "Voy a ocuparme de ello y te compartiré el resultado cuando termine."
                         )
         except InferenceBusyError:
             await store.fail_turn(claim, error_code="inference_busy")
