@@ -1,7 +1,6 @@
 -- Alice conversation persistence, migration 001.
--- Run only after provisioning the separate alice_conversations database and
--- the least-privilege alice_chat_app role. Execute as a migration owner with
--- CREATE privileges in this database; do not run automatically at app startup.
+-- Applied in order by Alice's startup migration runner using the dedicated
+-- schema-owner connection, after database and login-role provisioning.
 BEGIN;
 
 CREATE SCHEMA alice_chat;
