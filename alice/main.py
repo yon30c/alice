@@ -2408,7 +2408,9 @@ def _work_generation_prompt(
             "Si falta un dato opcional, asume un valor razonable y declara la suposición en result. "
             "Complete exactly one bounded, independently checkpointable step in this generation. "
             "Return that step's useful output in result and a concise one-line step_summary "
-            "(maximum 200 characters) describing only what this generation completed. "
+            "(maximum 200 characters) describing only what this generation completed. If you "
+            "must ask the user before completing a step, set step_summary=null and do not claim "
+            "that work was completed. "
             "Do not reproduce previous step outputs; their summaries are supplied as checkpoints. "
             "The result is capped at "
             + str(WORK_PHASE_RESULT_MAX_CHARS)
@@ -2900,7 +2902,7 @@ async def _run_phase_work_manager(
             )
             if not isinstance(phase_output, PhaseOutput):
                 raise WorkGenerationIncomplete("The phase generator returned invalid output.")
-            if not phase_output.step_summary.strip():
+            if not phase_output.question and not phase_output.step_summary:
                 error = WorkGenerationIncomplete("The step summary is empty.")
                 error.failure_category = "campo vacío"
                 error.finish_reason = phase_output._generation_finish_reason
@@ -3100,7 +3102,7 @@ async def _run_phase_work_manager(
         )
         completed_steps = phase_step_summaries.get(str(current.id), [])
         completed_steps = list(completed_steps) if isinstance(completed_steps, list) else []
-        if phase_output.step_summary and (
+        if not phase_output.question and phase_output.step_summary and (
             not completed_steps or completed_steps[-1] != phase_output.step_summary
         ):
             completed_steps.append(phase_output.step_summary[:200])
