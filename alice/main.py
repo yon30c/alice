@@ -2455,7 +2455,7 @@ def _work_generation_prompt(
         if prompt_budget_tokens is not None
         else AGENT_PROMPT_BUDGET_TOKENS
     )
-    # Drop the oldest clarification first, then shorten only this phase's own prior result.
+    # Drop the oldest clarification first, then shorten compact step checkpoints if needed.
     clarifications = clarifications[-3:]
     rendered_clarifications = json.dumps(
         clarifications, ensure_ascii=False, separators=(",", ":")
