@@ -160,8 +160,11 @@ WORK_MAX_ACTIVE = int(os.getenv("ALICE_WORK_MAX_ACTIVE", "2"))
 if not 1 <= WORK_MAX_ACTIVE <= 20:
     raise RuntimeError("ALICE_WORK_MAX_ACTIVE must be between 1 and 20.")
 WORK_MANAGER_ROUTING_MODE = os.getenv("ALICE_WORK_MANAGER_ROUTING_MODE", "auto").strip().lower()
-if WORK_MANAGER_ROUTING_MODE not in {"auto", "work"}:
-    raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto or work.")
+if WORK_MANAGER_ROUTING_MODE not in {"auto", "work", "normal"}:
+    raise RuntimeError("ALICE_WORK_MANAGER_ROUTING_MODE must be auto, work, or normal.")
+TOOLS_MODE_MAX_CALLS = int(os.getenv("ALICE_TOOLS_MODE_MAX_CALLS", "4"))
+if not 1 <= TOOLS_MODE_MAX_CALLS <= 20:
+    raise RuntimeError("ALICE_TOOLS_MODE_MAX_CALLS must be between 1 and 20.")
 WORK_PHASE_MAX_ATTEMPTS = int(os.getenv("ALICE_WORK_PHASE_MAX_ATTEMPTS", "2"))
 WORK_PHASE_RESULT_MAX_CHARS = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "3000"))
 WORK_FINAL_RESPONSE_MAX_CHARS = 12000
@@ -448,7 +451,7 @@ async def _prepare_agent_tools(
 ) -> list[Any]:
     """Apply the narrow interactive allowlist and background write policy."""
     if ctx.deps.interactive_tools_only:
-        return [tool for tool in tool_defs if tool.name in _INTERACTIVE_TOOL_NAMES]
+        return [tool for tool in tool_defs if tool.name not in _SIDE_EFFECT_TOOL_NAMES]
     if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
         approved = current_approved_background_write()
         approved_tool = approved.get("tool") if isinstance(approved, dict) else None
@@ -1869,25 +1872,25 @@ async def _route_persistent_turn(
     client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
     try:
         response = await asyncio.wait_for(
-                client.chat(
-                    model=AGENT_MODEL,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": ALICE_PERSONA + "\n\n" + WORK_ROUTING_INSTRUCTIONS,
-                        },
-                        {"role": "user", "content": prompt},
-                    ],
-                    format=WorkRoutingDecision.model_json_schema(),
-                    think=False,
-                    options={
-                        "temperature": 0,
-                        "num_ctx": AGENT_CONTEXT_TOKENS,
-                        "num_predict": AGENT_MAX_TOKENS,
+            client.chat(
+                model=AGENT_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": ALICE_PERSONA + "\n\n" + WORK_ROUTING_INSTRUCTIONS,
                     },
-                ),
-                timeout=CHAT_TIMEOUT_SECONDS,
-            )
+                    {"role": "user", "content": prompt},
+                ],
+                format=WorkRoutingDecision.model_json_schema(),
+                think=False,
+                options={
+                    "temperature": 0,
+                    "num_ctx": AGENT_CONTEXT_TOKENS,
+                    "num_predict": min(AGENT_MAX_TOKENS, 512),
+                },
+            ),
+            timeout=CHAT_TIMEOUT_SECONDS,
+        )
     except Exception:
         logger.exception(
             "Alice request routing call failed: request_id=%s",
@@ -1912,36 +1915,41 @@ async def _route_persistent_turn(
 
     if not isinstance(content, str) or not content.strip():
         logger.warning(
-            "Alice request routing returned empty content: request_id=%s",
+            "Alice request routing returned empty content; falling back to normal agent: request_id=%s",
             str(request_id) if request_id is not None else "-",
         )
-        raise WorkGenerationIncomplete("The routing step returned no structured decision.")
+        return WorkRoutingDecision(
+            reason="El router devolvió una salida vacía; usar agente normal.",
+            mode="normal",
+            response="",
+        )
     try:
         decision = WorkRoutingDecision.model_validate_json(content)
     except Exception as error:
         logger.warning(
-            "Alice request routing returned invalid structured output: "
-            "request_id=%s error_type=%s error=%s",
+            "Alice request routing schema validation failed; falling back to normal agent: "
+            "request_id=%s error_type=%s",
             str(request_id) if request_id is not None else "-",
             type(error).__name__,
-            str(error),
         )
-        raise WorkGenerationIncomplete("The routing step returned an invalid decision.") from error
+        return WorkRoutingDecision(
+            reason="El esquema del router no fue válido; usar agente normal.",
+            mode="normal",
+            response="",
+        )
 
-    if decision.mode != "interactive_tool" and not decision.response:
-        raise WorkGenerationIncomplete("The routing step returned no user-facing response.")
-    if decision.mode == "interactive_tool" and decision.response:
-        raise WorkGenerationIncomplete("Interactive tool routing must not include a response.")
-
+    if decision.mode == "tools" and decision.response:
+        decision.response = ""
     logger.info(
-        "Alice request routing: request_id=%s mode=%s prompt_tokens=%s output_tokens=%s",
+        "Alice request routing: request_id=%s mode=%s reason=%s "
+        "prompt_tokens=%s output_tokens=%s",
         str(request_id) if request_id is not None else "-",
         decision.mode,
+        decision.reason,
         prompt_tokens,
         output_tokens,
     )
     return decision
-
 
 async def _run_agent_generation(
     prompt: str,
@@ -1978,11 +1986,14 @@ async def _run_agent_generation(
     )
     if interactive_tools_only:
         prompt += (
-            "\n\nINTERACTIVE TOOL TURN: This request was routed for one read-only "
-            "calendar lookup covering no more than seven consecutive days. Call "
-            "list_calendar_events exactly once using the precise requested interval. "
-            "Do not answer from assumptions or use any other tool. If the target or "
-            "date range cannot be determined reliably, ask the user instead."
+            "\n\nTOOLS MODE: Use only read-only tools. Side-effecting tools are "
+            "unavailable. Make no more than "
+            + str(TOOLS_MODE_MAX_CALLS)
+            + " tool calls, reuse returned data, and then answer the user's current request. "
+            "Calendar special case: if the request is solely one calendar lookup covering "
+            "no more than seven consecutive days, call list_calendar_events exactly once "
+            "with that precise interval and do not call any other tool. If a read is not "
+            "necessary, answer directly without tools."
         )
     try:
         with capture_run_messages() as captured_messages:
@@ -1991,7 +2002,10 @@ async def _run_agent_generation(
                 "usage": usage,
                 "usage_limits": UsageLimits(
                     request_limit=AGENT_REQUEST_LIMIT,
-                    tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
+                    tool_calls_limit=(
+                        TOOLS_MODE_MAX_CALLS if interactive_tools_only
+                        else AGENT_TOOL_CALLS_LIMIT
+                    ),
                 ),
                 "output_type": agent_output_type,
                 "model_settings": run_settings,
