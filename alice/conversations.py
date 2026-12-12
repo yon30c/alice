@@ -756,6 +756,18 @@ class ConversationStore:
                 active_row = await active.fetchone()
                 if int(active_row["active_count"]) >= max_active:
                     raise WorkCapacityReached("Alice already has the maximum number of active background works.")
+                conversation = await connection.execute(
+                    """
+                    SELECT last_sequence
+                    FROM alice_chat.conversations
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (claim.conversation_id,),
+                )
+                conversation_row = await conversation.fetchone()
+                if conversation_row is None:
+                    raise ConversationNotFound(str(claim.conversation_id))
                 request = await connection.execute(
                     """
                     SELECT status, lease_token, (lease_expires_at > now()) AS lease_active
@@ -773,18 +785,6 @@ class ConversationStore:
                     or not row["lease_active"]
                 ):
                     raise TurnLeaseLost("The work request lease is no longer owned.")
-                conversation = await connection.execute(
-                    """
-                    SELECT last_sequence
-                    FROM alice_chat.conversations
-                    WHERE id = %s
-                    FOR UPDATE
-                    """,
-                    (claim.conversation_id,),
-                )
-                conversation_row = await conversation.fetchone()
-                if conversation_row is None:
-                    raise ConversationNotFound(str(claim.conversation_id))
                 next_sequence = int(conversation_row["last_sequence"]) + 1
                 await connection.execute(
                     """
