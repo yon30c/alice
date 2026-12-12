@@ -31,7 +31,7 @@ Alice is designed first as a close, trusted conversational companion and friend,
 | Tool authorization | Alice Policy Gateway |
 | Speech recognition | faster-whisper on CUDA through the authenticated Gateway |
 | Speech synthesis | Phonon 0.8.1 CUDA CLI through the authenticated Gateway; five selectable Spanish voices |
-| Messaging | Private Telegram text and voice transport through the same persistent Alice Core agent |
+| Messaging | Private Telegram text and voice transport through the same persistent Alice Core agent; durable outbox delivery for completed background work |
 | Calendar and tasks | Existing Nextcloud through CalDAV; Alice Core tools for events and VTODO tasks |
 
 Memory is integrated directly into Alice through one shared `AliceAsyncMemory` adapter over Mem0 OSS 2.2.1. The adapter keeps Mem0's add/update lifecycle while providing language-neutral lexical indexing and hybrid semantic/keyword retrieval. There is no separate Mem0 server, Memory Gateway, graph database or additional vector database.
