@@ -221,11 +221,11 @@ class AgentTurnResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_mode_fields(self) -> AgentTurnResult:
-        if self.mode == "normal":
+        if self.mode in {"normal", "tools"}:
             if not self.normal_answer:
-                raise ValueError("mode='normal' requires a non-empty normal_answer.")
+                raise ValueError(f"mode={self.mode!r} requires a non-empty normal_answer.")
             if self.work is not None:
-                raise ValueError("mode='normal' cannot include work output.")
+                raise ValueError(f"mode={self.mode!r} cannot include work output.")
         else:
             if self.work is None:
                 raise ValueError("mode='work' requires a structured work decision.")
