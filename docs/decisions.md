@@ -226,12 +226,14 @@
 
 ## ADR-018 — Single-generation conversation routing
 
-**Status:** first implementation slice committed; local runtime validation pending.
+**Status:** first implementation increment committed; local runtime validation pending.
 
 **Decision:** for persistent chat turns, combine the routing decision and the immediate user-facing response in one bounded Ollama generation. The router receives Alice's canonical Modelfile identity together with the routing instructions. A normal turn returns its complete conversational answer; a background-work turn returns a brief, contextual acknowledgement that does not claim completion.
 
+A single read-only `list_calendar_events` call covering no more than seven consecutive days is the only interactive-tool route. PydanticAI's tool preparation filters the agent's available tools to that explicit allowlist for the turn. Every other tool-dependent request goes to Work Manager. Writes and side effects are never interactive.
+
 **Reason:** the previous flow generated a routing decision and then generated the ordinary answer in a second model call. Removing that second call from the normal path reduces avoidable latency and keeps the router aligned with Alice's conversational identity.
 
-**Boundary:** this first slice routes tool-dependent requests to Work Manager. The small, explicitly allowlisted read-only interactive-tool path remains the next implementation increment; no tool is made interactive by assumption. The forced `ALICE_WORK_MANAGER_ROUTING_MODE=work` override remains an operator override.
+**Boundary:** interactive calendar requests still require a separate tool-enabled model generation after routing. Progressive spoken preambles and true token/audio streaming are not part of this increment. The forced `ALICE_WORK_MANAGER_ROUTING_MODE=work` override remains an operator override.
 
 **Validation:** repository changes are not considered runtime-tested until the user updates and validates Alice on Debian. No tests or deployment are performed through GitHub.
