@@ -3190,6 +3190,7 @@ async def _run_phase_work_manager(
                     state_updates={
                         "phase_attempts": attempts,
                         "phase_results": phase_results,
+                        "phase_step_summaries": phase_step_summaries,
                         "phase_agent_escalated": escalated_phases,
                     },
                 )
@@ -3201,7 +3202,10 @@ async def _run_phase_work_manager(
                 continue
             await store.save_work_checkpoint(
                 claim,
-                state_updates={"phase_results": phase_results},
+                state_updates={
+                    "phase_results": phase_results,
+                    "phase_step_summaries": phase_step_summaries,
+                },
             )
             failure_message = (
                 f"Detuve el trabajo porque la fase {current.id} repitió el mismo resultado "
@@ -3232,6 +3236,7 @@ async def _run_phase_work_manager(
                 "plan": [phase.model_dump(mode="json") for phase in plan],
                 "phase_attempts": attempts,
                 "phase_results": phase_results,
+                "phase_step_summaries": phase_step_summaries,
                 "phase_signatures": signatures,
                 "phase_failure_categories": failure_categories,
                 "notes_for_user": notes_for_user,
