@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -485,7 +486,6 @@ class AliceDesktop(QMainWindow):
         self.progress_poll_interval_ms = 3000
         self.last_seen_sequence = 0
         self.progress_refresh_in_flight = False
-        self._settings_dialog: QDialog | None = None
 
         self._build_ui()
         self._set_topmost(bool(self.settings.get("topmost", False)))
@@ -725,7 +725,13 @@ class AliceDesktop(QMainWindow):
 
         root_layout.addWidget(self.chat_content, 1)
         root_layout.addWidget(self.voice_panel, 1)
-        self.setCentralWidget(root)
+        self.home_page = root
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.home_page, "Alice")
+        self.settings_page = self._build_settings_tab()
+        self.tabs.addTab(self.settings_page, "Ajustes")
+        self.tabs.currentChanged.connect(self._main_tab_changed)
+        self.setCentralWidget(self.tabs)
         self.setStyleSheet(stylesheet(self.settings.get("core_style", "resonancia")))
         self._apply_chat_visibility()
 
@@ -765,6 +771,12 @@ class AliceDesktop(QMainWindow):
         self.stop_audio_button.setEnabled(enabled)
         self.voice_stop_button.setText(text)
         self.voice_stop_button.setEnabled(enabled)
+
+    def _main_tab_changed(self, _index: int) -> None:
+        if self.tabs.currentWidget() is self.home_page:
+            self._sync_voice_listener()
+        elif self.voice_listener_stop is not None:
+            self.voice_listener_stop.set()
 
     def toggle_chat_visibility(self) -> None:
         visible = not self.chat_visible
@@ -1015,22 +1027,29 @@ class AliceDesktop(QMainWindow):
             "Alice Desktop\nCliente local para el Gateway de Alice.",
         )
 
-    def open_settings(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Ajustes · Alice Desktop")
-        dialog.setMinimumWidth(520)
-        dialog.setModal(True)
-        self._settings_dialog = dialog
-        layout = QVBoxLayout(dialog)
+    def _build_settings_tab(self) -> QWidget:
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(22, 18, 22, 18)
+        page_layout.setSpacing(12)
         title = QLabel("Conexión y preferencias")
         title.setStyleSheet("font-size: 17pt; font-weight: 700;")
-        layout.addWidget(title)
+        page_layout.addWidget(title)
         description = QLabel(
-            "La API key se guarda cifrada con Windows DPAPI y queda ligada a esta cuenta. "
-            "También puedes usar ALICE_API_KEY como variable de entorno."
+            "La API key se guarda cifrada con Windows y solo se puede descifrar "
+            "desde esta cuenta de usuario."
         )
         description.setObjectName("muted")
-        layout.addWidget(description)
+        description.setWordWrap(True)
+        page_layout.addWidget(description)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        form = QWidget()
+        layout = QVBoxLayout(form)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
         url_label = QLabel("URL del Gateway")
         gateway_url = QLineEdit(self.client.base_url)
@@ -1118,22 +1137,31 @@ class AliceDesktop(QMainWindow):
         audio_note.setWordWrap(True)
         layout.addWidget(audio_note)
 
-        connection_status = QLabel("Introduce los datos y prueba la conexión.")
+        connection_status = QLabel(
+            "Introduce la URL y API key para conectar."
+            if len(self.client.api_key) < 32
+            else "Configuración lista para probar la conexión."
+        )
         connection_status.setObjectName("muted")
         connection_status.setWordWrap(True)
         layout.addWidget(connection_status)
         self.connection_settings_status = connection_status
+        scroll.setWidget(form)
+        page_layout.addWidget(scroll, 1)
 
         buttons = QHBoxLayout()
         test_button = QPushButton("Probar conexión")
-        save_button = QPushButton("Guardar preferencias")
+        save_button = QPushButton("Guardar conexión")
         save_button.setObjectName("primary")
-        close_button = QPushButton("Cerrar")
+        return_page = QPushButton("Volver a Alice")
+        return_page.clicked.connect(
+            lambda: self.tabs.setCurrentWidget(self.home_page)
+        )
         buttons.addWidget(test_button)
         buttons.addStretch(1)
-        buttons.addWidget(close_button)
+        buttons.addWidget(return_page)
         buttons.addWidget(save_button)
-        layout.addLayout(buttons)
+        page_layout.addLayout(buttons)
         self.connection_settings_test_button = test_button
 
         def build_candidate() -> GatewayClient:
@@ -1179,11 +1207,11 @@ class AliceDesktop(QMainWindow):
                     input_device=resolve_device(input_box),
                     output_device=resolve_device(output_box),
                 )
+                saved = save_settings(updated)
                 if not self.api_key_from_environment:
                     save_api_key(candidate.api_key)
-                saved = save_settings(updated)
             except (GatewayError, OSError, ValueError) as error:
-                QMessageBox.critical(dialog, "Ajustes", str(error))
+                QMessageBox.critical(self, "Ajustes", str(error))
                 return
             self.settings = saved
             self.client = candidate
@@ -1195,12 +1223,14 @@ class AliceDesktop(QMainWindow):
             self._set_topmost(bool(self.settings["topmost"]))
             connection_status.setText("Preferencias guardadas. Comprobando conexión…")
             test_connection(candidate)
+            self._sync_voice_listener()
 
         test_button.clicked.connect(lambda: test_connection())
         save_button.clicked.connect(save)
-        close_button.clicked.connect(dialog.accept)
-        dialog.finished.connect(lambda _result: setattr(self, "_settings_dialog", None))
-        dialog.exec()
+        return page
+
+    def open_settings(self) -> None:
+        self.tabs.setCurrentWidget(self.settings_page)
 
     def refresh_conversations(self) -> None:
         self.conversation_list_status.setText("Actualizando…")
