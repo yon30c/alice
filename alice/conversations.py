@@ -635,7 +635,7 @@ class ConversationStore:
                                 id, conversation_id, request_id, chat_id, content
                             )
                             VALUES (%s, %s, %s, %s, %s)
-                            ON CONFLICT (request_id) DO NOTHING
+                            ON CONFLICT (conversation_id, request_id) DO NOTHING
                             """,
                             (
                                 uuid4(),
