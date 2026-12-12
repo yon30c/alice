@@ -3011,7 +3011,7 @@ async def _run_phase_work_manager(
 
         # A completed result wins over a simultaneous question; retain that question as a note.
         question_text = (
-            phase_output.question.strip()
+            phase_output.question.strip()[:2000]
             if isinstance(phase_output.question, str) and phase_output.question.strip()
             else None
         )
@@ -3648,7 +3648,7 @@ async def _persistent_completion(
                             routing_stage,
                         )
                         routing = WorkRoutingDecision(
-                            reason="El router agotó su límite de generación; escalar a Work Manager.",
+                            reason=f"El turno {routing_stage} agotó su límite de generación; escalar a Work Manager.",
                             mode="work",
                         )
 
