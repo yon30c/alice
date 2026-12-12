@@ -145,7 +145,16 @@ class TelegramPoller:
         logger.info("Alice Telegram private-message polling started.")
         while True:
             try:
-                await self._deliver_pending_work()
+                try:
+                    await self._deliver_pending_work()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    # Outbox schema or storage outages must not disable inbound Telegram chat.
+                    logger.warning(
+                        "Telegram work-result outbox is temporarily unavailable (%s).",
+                        type(error).__name__,
+                    )
                 response = await asyncio.to_thread(
                     self._api_call,
                     "getUpdates",
