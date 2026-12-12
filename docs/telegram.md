@@ -53,8 +53,8 @@ The `/status`, `/trabajos`, and `/estado` commands list Work Manager tasks acros
 - Telegram uses `ALICE_PHONON_DEFAULT_VOICE` (Danae by default). Set it to one of the configured Phonon voice IDs to change the default. This environment setting is not yet synchronized with the per-client persistent voice preference used by Alice Desktop.
 - Outgoing plain-text responses are split into chunks of at most 4000 characters.
 - The poller retries transient transport or inference errors and is cancelled with the FastAPI lifespan. Alice Core converts a model output-token-limit failure into a stored assistant notice, so Telegram delivers the notice and acknowledges the update instead of retrying the same permanently failing generation.
-- If the conversation database is unavailable or migration 002 is missing, Telegram polling does not start; ordinary Alice API startup behavior is unchanged.
+- If the conversation database is unavailable or automatic schema migration/verification fails, Telegram polling does not start; ordinary stateless API behavior remains available.
 - Repository changes do not imply the service has been restarted or Telegram audio has been tested end to end. The user runs host validation and tests on Debian.
 
 
-After applying the migration and deploying the repository update, restart Alice and inspect journalctl -u alice.service. Then send a short text message and a voice note (under 60 seconds) to @AlicePersonalAgentBot. Confirm that each produces a text reply and that the voice note also produces an audio reply. Confirm the persistent conversation appears in GET /v1/conversations. Do not send the bot token as a test message.
+After configuring both database URLs and deploying the repository update, restart Alice and inspect journalctl -u alice.service for the migration summary and schema verification. Then send a short text message and a voice note (under 60 seconds) to @AlicePersonalAgentBot. Confirm that each produces a text reply and that the voice note also produces an audio reply. Confirm the persistent conversation appears in GET /v1/conversations. Do not send the bot token as a test message.
