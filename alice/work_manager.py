@@ -215,7 +215,7 @@ class AgentTurnResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    mode: Literal["normal", "interactive_tool", "work"]
+    mode: Literal["normal", "tools", "work"]
     normal_answer: str | None = Field(default=None, max_length=12000)
     work: WorkGenerationResult | None = None
 
@@ -235,28 +235,40 @@ class AgentTurnResult(BaseModel):
 
 
 class WorkRoutingDecision(BaseModel):
-    """Choose the execution path and produce the user-facing turn in the same generation."""
+    """Choose an execution path and explain the classification briefly."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    mode: Literal["normal", "interactive_tool", "work"]
+    reason: str = Field(min_length=1, max_length=160)
+    mode: Literal["normal", "tools", "work"]
     response: str = Field(default="", max_length=12000)
 
 
 WORK_ROUTING_INSTRUCTIONS = """
-Classify the user's current request using the supplied conversation context.
-Return the routing decision and the corresponding user-facing response in one generation.
-- Choose 'normal' for conversation and requests that can be answered without tools or
-  extended background execution. In this case, response must be Alice's complete answer.
-- Choose 'interactive_tool' only when the request needs exactly one read-only
-  list_calendar_events call covering no more than seven consecutive calendar days.
-  In this case, response must be empty; the application will run the restricted agent.
-- Choose 'work' for every other tool-dependent request, including writes, external actions,
-  multiple tool calls, unbounded retrieval, multiple steps, or substantial deliverables.
-  In this case, response must be a brief, natural acknowledgement in Alice's voice.
-- Never choose interactive_tool just because a tool is available; the request must clearly
-  need that one calendar read.
-- Do not expose this routing process or return JSON/code as the user-facing response.
-- Use the supplied conversation context and Alice's identity/personality. Answer naturally
-  in the user's language. Do not invent tool results or claim to have accessed anything.
+Classify the user's CURRENT REQUEST, not the general topic of the conversation.
+Return exactly the structured routing decision. The JSON fields must be ordered:
+reason (at most 160 characters), mode, response.
+- 'normal': conversation and questions answerable with the context already supplied.
+  response is Alice's complete, natural answer.
+- 'tools': the request needs a small number of read-only lookups in memory, conversation
+  history, calendar, or tasks. response must be empty; Alice will run the read-only agent.
+  The agent may make at most ALICE_TOOLS_MODE_MAX_CALLS tool calls.
+- 'work': a long deliverable with multiple parts/generations, writes, external actions,
+  or an explicit request to work in phases or in the background. response is a brief,
+  natural acknowledgement; it may be empty.
+When unsure between 'tools' and 'work', choose 'tools'. Tool dependence alone is NOT
+a reason to choose 'work'. Do not classify the whole conversation topic; classify only
+what the user is asking now.
+Calendar special case: a request consisting solely of one read-only list_calendar_events
+lookup covering no more than seven consecutive days is 'tools'; Alice will enforce
+exactly one calendar call for that case.
+Examples:
+- normal: "¿Qué opinas de esta idea?"
+- normal: "Explícame la diferencia entre estos dos conceptos."
+- tools: "¿Qué acordamos la semana pasada sobre Atlas?"
+- tools: "¿Qué eventos tengo mañana?"
+- work: "Prepara una guía completa dividida en varias secciones."
+- work: "Investiga esto por fases y continúa en segundo plano."
+Do not expose routing or return JSON/code as response text. Use Alice's identity and
+the user's language. Never invent tool results or claim to have accessed anything.
 """
