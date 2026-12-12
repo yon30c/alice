@@ -2977,8 +2977,9 @@ async def _run_phase_work_manager(
         if (
             agent_used == "light"
             and phase_output.question
-            and phase_output.question.strip().startswith("NEEDS_TOOLS:")
+            and not phase_output.phase_done
         ):
+            question_requires_tools = phase_output.question.strip().startswith("NEEDS_TOOLS:")
             attempts[str(current.id)] = max(
                 int(attempts.get(str(current.id), 0)) + 1,
                 WORK_PHASE_MAX_ATTEMPTS,
@@ -2994,8 +2995,9 @@ async def _run_phase_work_manager(
             )
             logger.warning(
                 "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
-                "to_agent=full reason=tool_required requests=%d input_tokens_by_request=%s",
+                "to_agent=full reason=%s requests=%d input_tokens_by_request=%s",
                 f"phase:{current.id}",
+                "tool_required" if question_requires_tools else "light_agent_question",
                 phase_output._generation_requests,
                 json.dumps(
                     phase_output._generation_input_tokens_by_request,
@@ -3004,29 +3006,49 @@ async def _run_phase_work_manager(
             )
             continue
 
-        # Translate the dedicated output contract into the internal legacy-compatible shape.
-        if phase_output.question and phase_output.question.strip():
+        # A completed result wins over a simultaneous question; retain that question as a note.
+        question_text = (
+            phase_output.question.strip()
+            if isinstance(phase_output.question, str) and phase_output.question.strip()
+            else None
+        )
+        phase_result_content = phase_output.result
+        notes_for_user = state.get("notes_for_user", [])
+        notes_for_user = list(notes_for_user) if isinstance(notes_for_user, list) else []
+        if phase_output.phase_done and phase_output.result.strip():
+            if question_text:
+                phase_result_content = (
+                    phase_result_content.rstrip()
+                    + "\\n\\nNota para el usuario: "
+                    + question_text
+                )
+                if question_text not in notes_for_user:
+                    notes_for_user.append(question_text)
+            decision = WorkGenerationResult(
+                decision="continue",
+                next_step="Fase completada.",
+                result=phase_result_content,
+                phase_done=True,
+                phase_summary=phase_output.phase_summary,
+            )
+        elif question_text:
             decision = WorkGenerationResult(
                 decision="ask_user",
-                question=phase_output.question.strip(),
-                result=phase_output.result,
+                question=question_text,
+                result=phase_result_content,
             )
         else:
             decision = WorkGenerationResult(
                 decision="continue",
-                next_step=(
-                    "Fase completada." if phase_output.phase_done
-                    else "Continuar la fase actual."
-                ),
-                result=phase_output.result,
-                phase_done=phase_output.phase_done,
-                phase_summary=phase_output.phase_summary if phase_output.phase_done else None,
+                next_step="Continuar la fase actual.",
+                result=phase_result_content,
+                phase_done=False,
             )
 
         phase_results = state.get("phase_results", {})
         phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
         # Persist even an empty string so a completed phase can never silently lose its result.
-        phase_results[str(current.id)] = phase_output.result[:WORK_PHASE_RESULT_MAX_CHARS]
+        phase_results[str(current.id)] = phase_result_content[:WORK_PHASE_RESULT_MAX_CHARS]
 
         if decision.phase_done and not decision.result.strip():
             attempt_number = int(attempts.get(str(current.id), 0)) + 1
@@ -3084,12 +3106,22 @@ async def _run_phase_work_manager(
             continue
 
         if decision.decision == "ask_user":
+            signatures = state.get("phase_signatures", {})
+            signatures = dict(signatures) if isinstance(signatures, dict) else {}
+            signatures[str(current.id)] = {
+                "phase_id": current.id,
+                "result": decision.result,
+                "phase_done": decision.phase_done,
+            }
             await store.save_work_checkpoint(
                 claim,
                 progress=None,
                 next_step=None,
                 progress_message=None,
-                state_updates={"phase_results": phase_results},
+                state_updates={
+                    "phase_results": phase_results,
+                    "phase_signatures": signatures,
+                },
             )
             question = decision.question or ""
             await store.pause_work(claim, question)
@@ -3155,6 +3187,7 @@ async def _run_phase_work_manager(
                 "phase_results": phase_results,
                 "phase_signatures": signatures,
                 "phase_failure_categories": failure_categories,
+                "notes_for_user": notes_for_user,
             },
         )
         if (
