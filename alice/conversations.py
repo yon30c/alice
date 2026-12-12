@@ -1307,6 +1307,10 @@ class ConversationStore:
                         JOIN alice_chat.conversation_work AS work
                           ON work.conversation_id = request.conversation_id
                          AND work.request_id = request.request_id
+                        JOIN alice_chat.messages AS user_message
+                          ON user_message.conversation_id = request.conversation_id
+                         AND user_message.request_id = request.request_id
+                         AND user_message.message_type = 'user'
                         WHERE request.status = 'processing'
                           AND request.lease_expires_at <= now()
                         ORDER BY request.lease_expires_at, request.updated_at
