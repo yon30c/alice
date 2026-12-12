@@ -2338,12 +2338,17 @@ def _work_generation_prompt(
         clarifications = work_state.get("clarifications", [])
         if not isinstance(clarifications, list):
             clarifications = []
-        phase_results = work_state.get("phase_results", {})
-        phase_results = phase_results if isinstance(phase_results, dict) else {}
-        current_result = phase_results.get(str(current.id))
+        phase_step_summaries = work_state.get("phase_step_summaries", {})
+        phase_step_summaries = (
+            phase_step_summaries if isinstance(phase_step_summaries, dict) else {}
+        )
+        current_steps = phase_step_summaries.get(str(current.id), [])
+        if not isinstance(current_steps, list):
+            current_steps = []
         current_result_section = (
-            "\n\nPREVIOUS RESULT FROM THIS SAME PHASE:\n" + str(current_result)
-            if isinstance(current_result, str) and current_result
+            "\n\nCONFIRMED STEPS IN THIS PHASE (compact checkpoints):\n"
+            + json.dumps(current_steps[-8:], ensure_ascii=False, separators=(",", ":"))
+            if current_steps
             else ""
         )
         plan_summary = "\n".join(
@@ -2393,14 +2398,16 @@ def _work_generation_prompt(
             )
             + "Pregunta solo si no puedes avanzar ni con el contexto ni con las herramientas. "
             "Si falta un dato opcional, asume un valor razonable y declara la suposición en result. "
-            "Return the complete text drafted for this phase in the required result field; "
-            "result must contain the full produced content, not merely a progress note or summary. "
+            "Complete exactly one bounded, independently checkpointable step in this generation. "
+            "Return that step's useful output in result and a concise one-line step_summary "
+            "(maximum 200 characters) describing only what this generation completed. "
+            "Do not reproduce previous step outputs; their summaries are supplied as checkpoints. "
             "The result is capped at "
             + str(WORK_PHASE_RESULT_MAX_CHARS)
-            + " characters. Put phase_summary in one line (maximum 200 characters). "
-            "Set phase_done=true only when the phase is complete AND its content is present "
-            "in a non-empty result. If incomplete, set phase_done=false and include any partial "
-            "content in result. If clarification is essential, put the question in question; "
+            + " characters per step. Set phase_done=true only when the entire phase is complete; "
+            "then provide phase_summary in one line (maximum 200 characters). Otherwise set "
+            "phase_done=false and omit phase_summary so the next generation can continue with a "
+            "fresh context. If clarification is essential, put the question in question; "
             "otherwise question must be null. Do not start another phase or repeat completed phases."
         )
         if any(
@@ -2421,7 +2428,15 @@ def _work_generation_prompt(
             prompt += (
                 "\n\nCategoría del fallo anterior: "
                 + previous_failure_category
-                + ". Corrige este problema en la nueva salida."
+                + ". Corrige este problema en la nueva salida. "
+                + (
+                    "La generación anterior excedió la salida: reduce el alcance a una sola "
+                    "acción pequeña y verificable; no intentes terminar toda la fase en esta "
+                    "generación. Guarda un checkpoint breve y deja el resto para generaciones "
+                    "posteriores."
+                    if previous_failure_category == "truncado por longitud"
+                    else "Mantén esta generación limitada a un único paso pequeño y verificable."
+                )
             )
 
     # The caller supplies a budget that already reserves the selected agent's fixed context.
@@ -2455,10 +2470,14 @@ def _work_generation_prompt(
             if estimate_tokens(prompt) <= effective_prompt_budget:
                 break
     if current_result_section and estimate_tokens(prompt) > effective_prompt_budget:
-        for result_limit in (2000, 1000, 500, 200):
+        for summary_limit in (1200, 600, 300, 120):
+            compact_steps = current_steps[-4:]
+            rendered_steps = json.dumps(
+                compact_steps, ensure_ascii=False, separators=(",", ":")
+            )[:summary_limit]
             shortened_section = (
-                "\n\nPREVIOUS RESULT FROM THIS SAME PHASE:\n"
-                + str(current_result)[:result_limit]
+                "\n\nCONFIRMED STEPS IN THIS PHASE (compact checkpoints):\n"
+                + rendered_steps
             )
             prompt = prompt.replace(current_result_section, shortened_section, 1)
             current_result_section = shortened_section
@@ -3051,8 +3070,31 @@ async def _run_phase_work_manager(
 
         phase_results = state.get("phase_results", {})
         phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
-        # Persist even an empty string so a completed phase can never silently lose its result.
-        phase_results[str(current.id)] = phase_result_content[:WORK_PHASE_RESULT_MAX_CHARS]
+        previous_phase_result = phase_results.get(str(current.id), "")
+        if not isinstance(previous_phase_result, str):
+            previous_phase_result = ""
+        if phase_result_content.strip():
+            combined_phase_result = (
+                previous_phase_result.rstrip() + "\n\n" + phase_result_content.strip()
+                if previous_phase_result else phase_result_content.strip()
+            )
+            phase_results[str(current.id)] = combined_phase_result[
+                :WORK_PHASE_RESULT_MAX_CHARS
+            ]
+        elif str(current.id) not in phase_results:
+            phase_results[str(current.id)] = ""
+
+        phase_step_summaries = state.get("phase_step_summaries", {})
+        phase_step_summaries = (
+            dict(phase_step_summaries) if isinstance(phase_step_summaries, dict) else {}
+        )
+        completed_steps = phase_step_summaries.get(str(current.id), [])
+        completed_steps = list(completed_steps) if isinstance(completed_steps, list) else []
+        if phase_output.step_summary and (
+            not completed_steps or completed_steps[-1] != phase_output.step_summary
+        ):
+            completed_steps.append(phase_output.step_summary[:200])
+        phase_step_summaries[str(current.id)] = completed_steps
 
         if decision.phase_done and not decision.result.strip():
             attempt_number = int(attempts.get(str(current.id), 0)) + 1
@@ -3124,6 +3166,7 @@ async def _run_phase_work_manager(
                 progress_message=None,
                 state_updates={
                     "phase_results": phase_results,
+                    "phase_step_summaries": phase_step_summaries,
                     "phase_signatures": signatures,
                 },
             )
