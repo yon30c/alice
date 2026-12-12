@@ -430,7 +430,6 @@ class ConversationToolContext:
     interactive_tools_only: bool = False
 
 
-_INTERACTIVE_TOOL_NAMES = frozenset({"list_calendar_events"})
 
 
 _SIDE_EFFECT_TOOL_NAMES = frozenset(
@@ -449,7 +448,7 @@ async def _prepare_agent_tools(
     ctx: RunContext[ConversationToolContext],
     tool_defs: list[Any],
 ) -> list[Any]:
-    """Apply the narrow interactive allowlist and background write policy."""
+    """Expose only read-only tools for interactive tools-mode turns and enforce background writes."""
     if ctx.deps.interactive_tools_only:
         return [tool for tool in tool_defs if tool.name not in _SIDE_EFFECT_TOOL_NAMES]
     if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
