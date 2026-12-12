@@ -1097,10 +1097,6 @@ def encode_sse(payload: dict[str, object] | str) -> str:
     return f"data: {data}\n\n"
 
 
-async def _claim_telegram_work_delivery() -> dict[str, object] | None:
-    return await _require_conversation_store().claim_telegram_work_delivery()
-
-
 async def _complete_telegram_work_delivery(delivery_id: str, lease_token: str) -> None:
     await _require_conversation_store().complete_telegram_work_delivery(
         UUID(delivery_id), UUID(lease_token)
