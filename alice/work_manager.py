@@ -262,8 +262,6 @@ class WorkRoutingDecision(BaseModel):
     def validate_work_response(self) -> WorkRoutingDecision:
         if self.mode == "work" and not self.response.strip():
             raise ValueError("mode='work' requires a non-empty contextual response.")
-        if self.mode == "tools" and self.response:
-            raise ValueError("mode='tools' requires an empty response.")
         return self
 
 
