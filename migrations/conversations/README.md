@@ -138,3 +138,22 @@ ORDER BY conname;
 For an existing installation, the expected precondition is that 001 and 002 are present, while 003's `message_type`, `resumes_request_id`, and `conversation_work` additions are absent. Take and verify a PostgreSQL backup before applying 003. If the schema is partially migrated or differs from that precondition, stop and inspect it; do not rerun 003 or manually patch it by guesswork.
 
 For a fresh installation, apply in this order: 001, 002, then 003. For an existing installation with 001 and 002 already applied, apply only 003 after the preflight and backup. In both cases, run the application only after the migration has completed successfully and the service role can read/write the new table and columns. These are instructions only; no migration has been applied by this repository change.
+
+
+## Migration 004: durable Telegram work-result outbox
+
+Apply `004_telegram_work_outbox.sql` manually after migrations 001, 002, and 003.
+Do not edit or rerun an already-applied migration. The new table stores one durable
+result per background work request, keyed uniquely by `request_id`. Completion
+of a Telegram-origin work request inserts its final response into the outbox in
+the same transaction that stores `assistant_final` and marks the request
+completed.
+
+The Telegram poller claims outbox rows with a time-limited lease, sends the text
+to the originating private chat, and marks the row delivered only after Telegram
+accepts every message chunk. Failed or expired deliveries become eligible for
+retry. This is at-least-once delivery: Telegram's `sendMessage` API has no
+idempotency key, so a process crash after Telegram accepts a message but before
+the database acknowledgement can cause that message to be sent again. The
+unique request constraint prevents duplicate outbox records, not that unavoidable
+network acknowledgement window.
