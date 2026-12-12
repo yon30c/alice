@@ -1274,9 +1274,9 @@ class AliceDesktop(QMainWindow):
                     input_device=resolve_device(input_box),
                     output_device=resolve_device(output_box),
                 )
-                saved = save_settings(updated)
                 if not self.api_key_from_environment:
                     save_api_key(candidate.api_key)
+                saved = save_settings(updated)
             except (GatewayError, OSError, ValueError) as error:
                 QMessageBox.critical(self, "Ajustes", str(error))
                 return
