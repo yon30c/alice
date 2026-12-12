@@ -2450,6 +2450,18 @@ def _work_generation_prompt(
         )
         prompt = prompt.replace(rendered_clarifications, next_clarifications, 1)
         rendered_clarifications = next_clarifications
+    if conversation_context_section and estimate_tokens(prompt) > effective_prompt_budget:
+        for context_limit in (2700, 1800, 900, 300, 0):
+            context_text = conversation_context or ""
+            shortened_context = context_text[:context_limit] if context_limit else ""
+            shortened_section = (
+                "\\n\\nCONVERSATION CONTEXT (current saved summary):\\n"
+                + (shortened_context or "(summary omitted to preserve the phase token budget)")
+            )
+            prompt = prompt.replace(conversation_context_section, shortened_section, 1)
+            conversation_context_section = shortened_section
+            if estimate_tokens(prompt) <= effective_prompt_budget:
+                break
     if current_result_section and estimate_tokens(prompt) > effective_prompt_budget:
         for result_limit in (2000, 1000, 500, 200):
             shortened_section = (
@@ -3575,7 +3587,12 @@ async def _persistent_completion(
                 active_work_count = await store.count_active_work()
                 capacity_available = active_work_count < WORK_MAX_ACTIVE
                 normal_result: Any = None
-                if not capacity_available:
+                if WORK_MANAGER_ROUTING_MODE == "normal":
+                    routing = WorkRoutingDecision(
+                        reason="Work Manager desactivado por configuración.",
+                        mode="normal",
+                    )
+                elif not capacity_available:
                     agent_prompt += (
                         "\n\nBACKGROUND WORK CAPACITY: Alice already has "
                         + str(active_work_count)
@@ -3584,45 +3601,74 @@ async def _persistent_completion(
                         + "). Do not start another work item. Explain this limit briefly "
                         "and offer to continue with ordinary conversation."
                     )
-                    routing = WorkRoutingDecision(mode="normal")
+                    routing = WorkRoutingDecision(
+                        reason="La capacidad de trabajos en segundo plano está completa.",
+                        mode="normal",
+                    )
                 elif WORK_MANAGER_ROUTING_MODE == "work":
-                    routing = WorkRoutingDecision(mode="work")
+                    routing = WorkRoutingDecision(
+                        reason="Work Manager forzado por configuración.",
+                        mode="work",
+                    )
                     logger.info(
-                        "Alice request routing forced by configuration: "
-                        "request_id=%s mode=work",
+                        "Alice request routing: request_id=%s mode=%s reason=%s",
                         request.request_id,
+                        routing.mode,
+                        routing.reason,
                     )
                 else:
-                    # Keep one interactive reservation across routing and the normal
-                    # answer; a background phase cannot take the slot between them.
-                    async with _inference_gate.acquire(
-                        "INTERACTIVE",
-                        request_id=request.request_id,
-                        phase_label="routing+interactive-turn",
-                    ):
-                        routing = await _route_persistent_turn(
-                            agent_prompt,
+                    try:
+                        # Keep one interactive reservation across routing and answer generation.
+                        async with _inference_gate.acquire(
+                            "INTERACTIVE",
                             request_id=request.request_id,
-                        )
-                        if routing.mode == "normal":
+                            phase_label="routing+interactive-turn",
+                        ):
+                            routing = await _route_persistent_turn(
+                                agent_prompt,
+                                request_id=request.request_id,
+                            )
+                        if routing.mode == "normal" and routing.response.strip():
                             normal_result = routing.response
-                        elif routing.mode == "interactive_tool":
+                    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
+                        logger.warning(
+                            "Alice Work Manager escalation: request_id=%s cause=%s "
+                            "reason=router_generation_limit",
+                            request.request_id,
+                            type(error).__name__,
+                        )
+                        routing = WorkRoutingDecision(
+                            reason="El router agotó su límite de generación; escalar a Work Manager.",
+                            mode="work",
+                        )
+
+                if routing.mode != "work":
+                    try:
+                        if not isinstance(normal_result, str) or not normal_result.strip():
                             normal_result = await _run_agent_generation(
                                 agent_prompt,
                                 resumed_claim,
                                 output_type=str,
                                 request_id=request.request_id,
-                                interactive_tools_only=True,
+                                interactive_tools_only=(routing.mode == "tools"),
                             )
+                    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
+                        if WORK_MANAGER_ROUTING_MODE == "auto" and capacity_available:
+                            logger.warning(
+                                "Alice Work Manager escalation: request_id=%s cause=%s "
+                                "reason=interactive_turn_generation_limit mode=%s",
+                                request.request_id,
+                                type(error).__name__,
+                                routing.mode,
+                            )
+                            routing = WorkRoutingDecision(
+                                reason="El turno interactivo agotó su límite; continuar en Work Manager.",
+                                mode="work",
+                            )
+                        else:
+                            raise
 
                 if routing.mode != "work":
-                    if normal_result is None:
-                        normal_result = await _run_agent_generation(
-                            agent_prompt,
-                            resumed_claim,
-                            output_type=str,
-                            request_id=request.request_id,
-                        )
                     if not isinstance(normal_result, str) or not normal_result.strip():
                         raise ConversationStoreError("The agent returned an empty normal answer.")
                     content = normal_result
@@ -3658,9 +3704,8 @@ async def _persistent_completion(
                         logger.info(
                             "Alice Work Manager transition: request_id=%s state=processing "
                             "phase_label=planning agent=light input_tokens=0 "
-                            "queue_wait_seconds=%.3f",
+                            "queue_wait_seconds=0.000",
                             claim.request_id,
-                            0.0,
                         )
                         _start_background_work(
                             request=request,
