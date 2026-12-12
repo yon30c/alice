@@ -222,3 +222,16 @@
 **Activation:** rebuild the derived model explicitly with `ollama create` after confirming the base model exists locally. Validate natural Spanish conversation, tool calling, structured outputs, memory, Nextcloud, Telegram, and normal/Work Manager paths before changing the private `.env`. Keep summary, memory-extraction, and embedding models independent.
 
 **Rollback:** restore `ALICE_AGENT_MODEL=mimo-v2.6:latest` and restart the service under operator control. Do not remove the derived model as part of rollback.
+
+
+## ADR-018 — Single-generation conversation routing
+
+**Status:** first implementation slice committed; local runtime validation pending.
+
+**Decision:** for persistent chat turns, combine the routing decision and the immediate user-facing response in one bounded Ollama generation. The router receives Alice's canonical Modelfile identity together with the routing instructions. A normal turn returns its complete conversational answer; a background-work turn returns a brief, contextual acknowledgement that does not claim completion.
+
+**Reason:** the previous flow generated a routing decision and then generated the ordinary answer in a second model call. Removing that second call from the normal path reduces avoidable latency and keeps the router aligned with Alice's conversational identity.
+
+**Boundary:** this first slice routes tool-dependent requests to Work Manager. The small, explicitly allowlisted read-only interactive-tool path remains the next implementation increment; no tool is made interactive by assumption. The forced `ALICE_WORK_MANAGER_ROUTING_MODE=work` override remains an operator override.
+
+**Validation:** repository changes are not considered runtime-tested until the user updates and validates Alice on Debian. No tests or deployment are performed through GitHub.
