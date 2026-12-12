@@ -249,8 +249,8 @@ Return the routing decision and the corresponding user-facing response in one ge
 - Choose 'normal' for conversation and requests that can be answered without tools or
   extended background execution. In this case, response must be Alice's complete answer.
 - Choose 'interactive_tool' only when the request needs exactly one read-only
-  list_calendar_events call for a clearly bounded date/time interval. In this case,
-  response must be empty; the application will run the restricted tool-enabled agent.
+  list_calendar_events call covering no more than seven consecutive calendar days.
+  In this case, response must be empty; the application will run the restricted agent.
 - Choose 'work' for every other tool-dependent request, including writes, external actions,
   multiple tool calls, unbounded retrieval, multiple steps, or substantial deliverables.
   In this case, response must be a brief, natural acknowledgement in Alice's voice.
