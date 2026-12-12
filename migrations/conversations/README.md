@@ -4,7 +4,10 @@
 
 Conversation persistence uses the existing PostgreSQL server but a separate database, `alice_conversations`, and a dedicated non-superuser login role, `alice_chat_app`. Mem0 remains isolated in its existing `alice_memory` database and `alice_app` role.
 
-These files are operator-run migrations. Alice application startup must never create databases, roles, schemas, or run schema migrations automatically.
+Database and login-role provisioning remain operator-managed. Once those exist,
+Alice applies SQL migrations 001–004 automatically at startup using a dedicated
+schema-owner connection. The runtime `alice_chat_app` role remains least-privilege
+and is never granted DDL ownership.
 
 Do not put real passwords or connection strings in this repository. Do not apply these migrations to the Mem0 database.
 
@@ -70,6 +73,33 @@ The generated search vector uses PostgreSQL's `simple` text configuration to avo
 ## Connection configuration (future application setting)
 
 The application setting is `ALICE_CONVERSATIONS_DATABASE_URL`, pointing to the existing local PostgreSQL service and the `alice_conversations` database. It is optional: when unset or unavailable, legacy stateless chat remains available and persistent requests return HTTP 503. Store it only in the private server environment file, never commit it. The application opens a bounded async pool at startup and closes it at shutdown; it does not provision the database or run migrations.
+
+## Automatic migration configuration
+
+Set these private environment variables:
+
+```dotenv
+ALICE_CONVERSATIONS_AUTO_MIGRATE=true
+ALICE_CONVERSATIONS_DATABASE_URL=postgresql://alice_chat_app:...@127.0.0.1:5432/alice_conversations
+ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL=postgresql://alice_migrator:...@127.0.0.1:5432/alice_conversations
+```
+
+Provision `alice_chat_app` as the runtime login and `alice_migrator` as a
+separate login used only by startup migrations. The migration login needs
+CREATE on the database and CREATE on the `public` schema for the migration
+history table, and ownership/DDL rights over the `alice_chat` objects it
+migrates. Do not grant those privileges to `alice_chat_app`. Store both
+connection strings only in the private service environment file.
+
+The runner takes a database advisory lock, applies migrations in numeric order,
+and writes a SHA-256 checksum record atomically with each migration. Existing
+databases without a migration-history table are baselined only when the full
+schema signature for that migration is present. A partial signature or a
+checksum mismatch stops startup rather than guessing or rerunning destructive
+DDL. For a fresh database, 001–004 are applied in order. For an existing
+database, already-present 001–003 are baselined and only missing 004 is applied.
+Set `ALICE_CONVERSATIONS_AUTO_MIGRATE=false` only for deliberate maintenance
+or manual migration operation; in that mode Alice does not attempt schema changes.
 
 ## Operational requirements before activation
 
@@ -137,12 +167,12 @@ ORDER BY conname;
 
 For an existing installation, the expected precondition is that 001 and 002 are present, while 003's `message_type`, `resumes_request_id`, and `conversation_work` additions are absent. Take and verify a PostgreSQL backup before applying 003. If the schema is partially migrated or differs from that precondition, stop and inspect it; do not rerun 003 or manually patch it by guesswork.
 
-For a fresh installation, apply in this order: 001, 002, then 003. For an existing installation with 001 and 002 already applied, apply only 003 after the preflight and backup. In both cases, run the application only after the migration has completed successfully and the service role can read/write the new table and columns. These are instructions only; no migration has been applied by this repository change.
+For a fresh installation, apply in this order: 001, 002, then 003. For an existing installation with 001 and 002 already applied, apply only 003 after the preflight and backup. In both cases, run the application only after the migration has completed successfully and the service role can read/write the new table and columns. The migration runner records applied versions and checksums; repository presence alone is not evidence that a server has applied them.
 
 
 ## Migration 004: durable Telegram work-result outbox
 
-Apply `004_telegram_work_outbox.sql` manually after migrations 001, 002, and 003.
+Alice applies `004_telegram_work_outbox.sql` automatically after migrations 001, 002, and 003 when automatic migrations are enabled.
 Do not edit or rerun an already-applied migration. The new table stores one durable
 result per background work request, keyed uniquely by `request_id`. Completion
 of a Telegram-origin work request inserts its final response into the outbox in
