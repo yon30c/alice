@@ -83,6 +83,7 @@ Configuration (defaults shown):
 | Variable | Default | Purpose |
 |---|---:|---|
 | `ALICE_WORK_MANAGER_ROUTING_MODE` | `auto` | `auto` lets the router choose `normal`, `tools`, or `work`; `work` forces new persistent requests through Work Manager; `normal` disables Work Manager and always uses the normal agent. |
+| `ALICE_TOOLS_MODE_MAX_CALLS` | `4` | Maximum read-only tool calls in `tools` mode. |
 | `ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS` | `240` | Maximum time an interactive turn waits for the priority-aware InferenceGate before returning `inference_busy`; must be at least 30 seconds greater than the work-generation timeout. |
 | `ALICE_WORK_GENERATION_TIMEOUT_SECONDS` | `150` | Timeout for each background planning, phase or finalization generation; independent of chat timeout. |
 | `ALICE_WORK_MAX_ACTIVE` | `2` | Global maximum of processing or waiting background works. |
