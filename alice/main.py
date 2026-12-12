@@ -1877,7 +1877,7 @@ async def _route_persistent_turn(
                     options={
                         "temperature": 0,
                         "num_ctx": AGENT_CONTEXT_TOKENS,
-                        "num_predict": 128,
+                        "num_predict": AGENT_MAX_TOKENS,
                     },
                 ),
                 timeout=CHAT_TIMEOUT_SECONDS,
@@ -1921,6 +1921,9 @@ async def _route_persistent_turn(
             str(error),
         )
         raise WorkGenerationIncomplete("The routing step returned an invalid decision.") from error
+
+    if not decision.response:
+        raise WorkGenerationIncomplete("The routing step returned no user-facing response.")
 
     logger.info(
         "Alice request routing: request_id=%s mode=%s prompt_tokens=%s output_tokens=%s",
