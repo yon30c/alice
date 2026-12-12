@@ -825,3 +825,27 @@ After a valid generation, Alice:
 If the output was truncated, the retry instruction explicitly narrows the next generation to one smaller, independently verifiable action. The truncated output itself is never checkpointed. Existing phase plans remain readable; older work-state records without `phase_step_summaries` start with an empty step history.
 
 This is an incremental refinement of the existing phase workflow, not a new worker or database table. It preserves the existing phase-level completion, dependency, authorization, and final-assembly behavior. The persisted full phase result remains available for final delivery while only compact summaries are carried into subsequent model context.
+
+
+## 46. Durable Telegram delivery of completed work
+
+Telegram-origin background work stores its originating private chat ID in the
+existing `conversation_work.work_state`. When the worker commits
+`assistant_final` and changes the request to `completed`, the same PostgreSQL
+transaction inserts one result into `alice_chat.telegram_work_outbox`. The
+composite `(conversation_id, request_id)` uniqueness constraint prevents
+duplicate outbox rows for the same work.
+
+The Telegram poller claims pending rows with a lease, sends the complete final
+text (split into Telegram-sized chunks where necessary), and marks the row
+`delivered` only after Telegram accepts all chunks. Failed deliveries are
+returned to the pending state with a retry delay; expired delivery leases can
+also be reclaimed. The outbox is introduced by the additive migration
+`004_telegram_work_outbox.sql`, which must be applied manually after 001–003.
+
+This is durable at-least-once delivery, not exactly-once delivery. Telegram's
+`sendMessage` method has no idempotency key, so a crash after Telegram accepts
+a message but before Alice commits the delivered acknowledgement can result in
+a duplicate on retry. The unique outbox row prevents duplicate scheduling but
+cannot eliminate that external acknowledgement window. Desktop continues to
+retrieve the final result from the canonical conversation transcript.
