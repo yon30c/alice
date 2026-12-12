@@ -1,4 +1,4 @@
-"""Local desktop preferences: visual choices and the active server conversation ID."""
+"""Local desktop preferences and Windows-protected Gateway credentials."""
 import ctypes
 import json
 import os
@@ -164,7 +164,7 @@ def load_settings():
 
 
 def save_settings(settings):
-    """Persist only visual preferences and a conversation UUID, never chat text, audio, or secrets."""
+    """Persist non-secret desktop preferences; never store chat text, audio, or credentials."""
     safe = {
         "avatar_mode": "abstract",
         "core_style": settings.get("core_style", DEFAULTS["core_style"]),
