@@ -57,7 +57,14 @@ from .gateway import (
     GatewayError,
     PendingTurn,
 )
-from .preferences import DEFAULTS, TTS_VOICES, load_settings, save_settings
+from .preferences import (
+    DEFAULTS,
+    TTS_VOICES,
+    load_api_key,
+    load_settings,
+    save_api_key,
+    save_settings,
+)
 
 
 COLORS = {
@@ -429,9 +436,17 @@ class AliceDesktop(QMainWindow):
         self.setMinimumSize(980, 680)
 
         self.settings = load_settings()
+        self.api_key_from_environment = bool(os.getenv("ALICE_API_KEY"))
+        self.credential_error: str | None = None
+        api_key = os.getenv("ALICE_API_KEY", "")
+        if not api_key:
+            try:
+                api_key = load_api_key()
+            except (OSError, ValueError) as error:
+                self.credential_error = str(error)
         self.client = GatewayClient(
             base_url=os.getenv("ALICE_GATEWAY_URL") or self.settings.get("gateway_url"),
-            api_key=os.getenv("ALICE_API_KEY", ""),
+            api_key=api_key,
         )
         self.conversation_id = self.settings.get("conversation_id")
         self.chat_visible = bool(self.settings.get("chat_visible", False))
@@ -500,7 +515,9 @@ class AliceDesktop(QMainWindow):
         self.refresh_conversations()
         if not self.restoring:
             QTimer.singleShot(0, self._sync_voice_listener)
-        if len(self.client.api_key) < 32:
+        if self.credential_error:
+            self.status.setText("No pude leer la API key protegida · revisa Ajustes")
+        elif len(self.client.api_key) < 32:
             self.status.setText("Configura la URL y la API key en Ajustes")
             QTimer.singleShot(250, self.open_settings)
 
@@ -1008,7 +1025,10 @@ class AliceDesktop(QMainWindow):
         title = QLabel("Conexión y preferencias")
         title.setStyleSheet("font-size: 17pt; font-weight: 700;")
         layout.addWidget(title)
-        description = QLabel("La API key se conserva solo en memoria durante esta sesión.")
+        description = QLabel(
+            "La API key se guarda cifrada con Windows DPAPI y queda ligada a esta cuenta. "
+            "También puedes usar ALICE_API_KEY como variable de entorno."
+        )
         description.setObjectName("muted")
         layout.addWidget(description)
 
@@ -1021,7 +1041,16 @@ class AliceDesktop(QMainWindow):
         api_label = QLabel("API key")
         api_key = QLineEdit()
         api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        api_key.setPlaceholderText("Pega aquí la clave Bearer")
+        api_key.setPlaceholderText(
+            "Configurada por ALICE_API_KEY"
+            if self.api_key_from_environment
+            else (
+                "Guardada con cifrado de Windows; déjala en blanco para conservarla"
+                if self.client.api_key
+                else "Pega aquí la clave Bearer"
+            )
+        )
+        api_key.setEnabled(not self.api_key_from_environment)
         layout.addWidget(api_label)
         layout.addWidget(api_key)
 
@@ -1150,12 +1179,19 @@ class AliceDesktop(QMainWindow):
                     input_device=resolve_device(input_box),
                     output_device=resolve_device(output_box),
                 )
+                if not self.api_key_from_environment:
+                    save_api_key(candidate.api_key)
                 saved = save_settings(updated)
             except (GatewayError, OSError, ValueError) as error:
                 QMessageBox.critical(dialog, "Ajustes", str(error))
                 return
             self.settings = saved
             self.client = candidate
+            self.credential_error = None
+            api_key.clear()
+            api_key.setPlaceholderText(
+                "Guardada con cifrado de Windows; déjala en blanco para conservarla"
+            )
             self._set_topmost(bool(self.settings["topmost"]))
             connection_status.setText("Preferencias guardadas. Comprobando conexión…")
             test_connection(candidate)
