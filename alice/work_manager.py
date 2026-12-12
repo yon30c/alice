@@ -215,7 +215,7 @@ class AgentTurnResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    mode: Literal["normal", "work"]
+    mode: Literal["normal", "interactive_tool", "work"]
     normal_answer: str | None = Field(default=None, max_length=12000)
     work: WorkGenerationResult | None = None
 
@@ -248,12 +248,14 @@ Classify the user's current request using the supplied conversation context.
 Return the routing decision and the corresponding user-facing response in one generation.
 - Choose 'normal' for conversation and requests that can be answered without tools or
   extended background execution. In this case, response must be Alice's complete answer.
-- Choose 'work' when the request needs tools, external data, side effects, multiple steps,
-  multiple deliverables, or substantial work that should run independently. In this case,
-  response must be a brief, natural acknowledgement in Alice's voice. Say what you will
-  take care of when useful, but never imply the work is already complete.
-- Do not route a request to normal merely because it needs only one tool call. Until an
-  explicitly approved interactive-tool path is implemented, tool use belongs in Work Manager.
+- Choose 'interactive_tool' only when the request needs exactly one read-only
+  list_calendar_events call for a clearly bounded date/time interval. In this case,
+  response must be empty; the application will run the restricted tool-enabled agent.
+- Choose 'work' for every other tool-dependent request, including writes, external actions,
+  multiple tool calls, unbounded retrieval, multiple steps, or substantial deliverables.
+  In this case, response must be a brief, natural acknowledgement in Alice's voice.
+- Never choose interactive_tool just because a tool is available; the request must clearly
+  need that one calendar read.
 - Do not expose this routing process or return JSON/code as the user-facing response.
 - Use the supplied conversation context and Alice's identity/personality. Answer naturally
   in the user's language. Do not invent tool results or claim to have accessed anything.
