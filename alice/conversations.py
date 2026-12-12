@@ -762,6 +762,10 @@ class ConversationStore:
         """Atomically create durable work state and its initial assistant progress message."""
         if claim.lease_token is None or not objective.strip() or not acknowledgement.strip():
             raise ValueError("A live claim, objective, and acknowledgement are required.")
+        if telegram_chat_id is not None and (
+            isinstance(telegram_chat_id, bool) or telegram_chat_id <= 0
+        ):
+            raise ValueError("Telegram chat ID must be a positive integer.")
         state = {
             "constraints": [item.strip() for item in (constraints or []) if item.strip()],
             "progress": [],
@@ -770,6 +774,8 @@ class ConversationStore:
             # New work rows opt into phase planning; older rows remain legacy-compatible.
             "phase_plan_version": 2,
         }
+        if telegram_chat_id is not None:
+            state["telegram_chat_id"] = telegram_chat_id
         if max_active < 1:
             raise ValueError("max_active must be positive.")
         async with self._pool.connection() as connection:
