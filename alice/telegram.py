@@ -86,6 +86,9 @@ def split_telegram_message(text: str, limit: int = MAX_OUTBOUND_TEXT) -> list[st
 ProcessMessage = Callable[[int, int, str], Awaitable[str]]
 GetOffset = Callable[[], Awaitable[int]]
 SetOffset = Callable[[int], Awaitable[None]]
+ClaimWorkDelivery = Callable[[], Awaitable[dict[str, Any] | None]]
+CompleteWorkDelivery = Callable[[str, str], Awaitable[None]]
+RetryWorkDelivery = Callable[[str, str, str], Awaitable[None]]
 TranscribeAudio = Callable[[bytes], Awaitable[str]]
 SynthesizeVoice = Callable[[str], Awaitable[bytes]]
 
@@ -101,6 +104,9 @@ class TelegramPoller:
         process_message: ProcessMessage,
         get_offset: GetOffset,
         set_offset: SetOffset,
+        claim_work_delivery: ClaimWorkDelivery | None = None,
+        complete_work_delivery: CompleteWorkDelivery | None = None,
+        retry_work_delivery: RetryWorkDelivery | None = None,
         transcribe_audio: TranscribeAudio | None = None,
         synthesize_voice: SynthesizeVoice | None = None,
     ) -> None:
@@ -113,6 +119,15 @@ class TelegramPoller:
         self._process_message = process_message
         self._get_offset = get_offset
         self._set_offset = set_offset
+        self._claim_work_delivery = claim_work_delivery
+        self._complete_work_delivery = complete_work_delivery
+        self._retry_work_delivery = retry_work_delivery
+        if any(callback is not None for callback in (
+            claim_work_delivery, complete_work_delivery, retry_work_delivery
+        )) and not all(callback is not None for callback in (
+            claim_work_delivery, complete_work_delivery, retry_work_delivery
+        )):
+            raise ValueError("All Telegram work delivery callbacks must be configured together.")
         self._transcribe_audio = transcribe_audio
         self._synthesize_voice = synthesize_voice
 
@@ -130,6 +145,7 @@ class TelegramPoller:
         logger.info("Alice Telegram private-message polling started.")
         while True:
             try:
+                await self._deliver_pending_work()
                 response = await asyncio.to_thread(
                     self._api_call,
                     "getUpdates",
@@ -172,6 +188,59 @@ class TelegramPoller:
                     type(error).__name__,
                 )
                 await asyncio.sleep(5)
+
+    async def _deliver_pending_work(self, *, limit: int = 10) -> None:
+        """Deliver durable completed-work messages and acknowledge only after Telegram accepts them."""
+        if self._claim_work_delivery is None:
+            return
+        for _ in range(limit):
+            delivery = await self._claim_work_delivery()
+            if delivery is None:
+                return
+            delivery_id = delivery.get("id")
+            lease_token = delivery.get("lease_token")
+            chat_id = delivery.get("chat_id")
+            content = delivery.get("content")
+            if (
+                not isinstance(delivery_id, str)
+                or not isinstance(lease_token, str)
+                or not isinstance(chat_id, int)
+                or isinstance(chat_id, bool)
+                or not isinstance(content, str)
+                or not content.strip()
+            ):
+                logger.error("Telegram outbox returned an invalid delivery record.")
+                if isinstance(delivery_id, str) and isinstance(lease_token, str):
+                    await self._retry_work_delivery(delivery_id, lease_token, "invalid_outbox_record")
+                continue
+            try:
+                for chunk in split_telegram_message(content):
+                    await self._send_message(chat_id, chunk)
+                await self._complete_work_delivery(delivery_id, lease_token)
+                logger.info("Telegram background result delivered: delivery_id=%s", delivery_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                logger.warning(
+                    "Telegram background result delivery failed: delivery_id=%s error=%s",
+                    delivery_id,
+                    type(error).__name__,
+                )
+                await self._retry_work_delivery(
+                    delivery_id, lease_token, type(error).__name__
+                )
+
+    async def _complete_work_delivery(self, delivery_id: str, lease_token: str) -> None:
+        if self._complete_work_delivery is None:
+            raise TelegramAPIError("Telegram outbox acknowledgement is not configured.")
+        await self._complete_work_delivery(delivery_id, lease_token)
+
+    async def _retry_work_delivery(
+        self, delivery_id: str, lease_token: str, error_code: str
+    ) -> None:
+        if self._retry_work_delivery is None:
+            raise TelegramAPIError("Telegram outbox retry handling is not configured.")
+        await self._retry_work_delivery(delivery_id, lease_token, error_code)
 
     async def _handle_update(self, update: dict[str, Any]) -> None:
         message = update.get("message")
