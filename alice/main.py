@@ -1884,9 +1884,17 @@ async def _route_persistent_turn(
     prompt: str,
     *,
     request_id: UUID | None,
+    force_work: bool = False,
 ) -> WorkRoutingDecision:
-    """Make a bounded routing decision without exposing the agent's tools."""
+    """Make a bounded routing decision and model-authored acknowledgement."""
     client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
+    routing_instructions = WORK_ROUTING_INSTRUCTIONS
+    if force_work:
+        routing_instructions += (
+            "\\n\\nFORCED WORK MODE: The configuration requires mode='work'. "
+            "Return mode='work' and a concise, contextual response acknowledging "
+            "the exact user request. Do not choose normal or tools."
+        )
     try:
         response = await asyncio.wait_for(
             client.chat(
@@ -1894,7 +1902,7 @@ async def _route_persistent_turn(
                 messages=[
                     {
                         "role": "system",
-                        "content": ALICE_PERSONA + "\n\n" + WORK_ROUTING_INSTRUCTIONS,
+                        "content": ALICE_PERSONA + "\\n\\n" + routing_instructions,
                     },
                     {"role": "user", "content": prompt},
                 ],
@@ -3658,10 +3666,21 @@ async def _persistent_completion(
                         mode="normal",
                     )
                 elif WORK_MANAGER_ROUTING_MODE == "work":
-                    routing = WorkRoutingDecision(
-                        reason="Work Manager forzado por configuración.",
-                        mode="work",
-                    )
+                    routing_stage = "forced_work_acknowledgement"
+                    async with _inference_gate.acquire(
+                        "INTERACTIVE",
+                        request_id=request.request_id,
+                        phase_label="forced-work-routing",
+                    ):
+                        routing = await _route_persistent_turn(
+                            agent_prompt,
+                            request_id=request.request_id,
+                            force_work=True,
+                        )
+                    if routing.mode != "work" or not routing.response.strip():
+                        raise ConversationStoreError(
+                            "The forced Work Manager router did not produce a valid acknowledgement."
+                        )
                     logger.info(
                         "Alice request routing: request_id=%s mode=%s reason=%s",
                         request.request_id,
@@ -3788,9 +3807,11 @@ async def _persistent_completion(
                             request=request,
                             claim=resumed_claim,
                         )
-                        content = routing.response or (
-                            "Voy a ocuparme de ello y te compartiré el resultado cuando termine."
-                        )
+                        content = routing.response
+                        if not content.strip():
+                            raise ConversationStoreError(
+                                "The Work Manager acknowledgement was empty; no background work was accepted."
+                            )
         except InferenceBusyError:
             await store.fail_turn(claim, error_code="inference_busy")
             return _completion_response(
