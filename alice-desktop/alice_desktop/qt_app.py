@@ -103,6 +103,21 @@ def stylesheet(style: str) -> str:
         QWidget#voicePanel {{
             background: {BG};
         }}
+        QTabWidget::pane {{
+            border: 0;
+            background: {BG};
+        }}
+        QTabBar::tab {{
+            color: {MUTED};
+            background: {SURFACE};
+            padding: 8px 18px;
+            border: 0;
+        }}
+        QTabBar::tab:selected {{
+            color: {TEXT};
+            background: {BG};
+            border-bottom: 2px solid {accent};
+        }}
         QLabel#brand {{
             font-size: 17pt;
             font-weight: 700;
@@ -773,10 +788,7 @@ class AliceDesktop(QMainWindow):
         self.voice_stop_button.setEnabled(enabled)
 
     def _main_tab_changed(self, _index: int) -> None:
-        if self.tabs.currentWidget() is self.home_page:
-            self._sync_voice_listener()
-        elif self.voice_listener_stop is not None:
-            self.voice_listener_stop.set()
+        self._sync_voice_listener()
 
     def toggle_chat_visibility(self) -> None:
         visible = not self.chat_visible
@@ -922,6 +934,7 @@ class AliceDesktop(QMainWindow):
             and self.voice_listening_enabled
             and not self.restoring
             and not self.recording
+            and (not hasattr(self, "tabs") or self.tabs.currentWidget() is self.home_page)
             and len(self.client.api_key) >= 32
         )
         if not should_run:
@@ -1739,9 +1752,8 @@ class AliceDesktop(QMainWindow):
                     self._submit_next_voice_transcript()
                     continue
                 if event in ("connection_test_ok", "connection_test_error"):
-                    if self._settings_dialog is not None:
-                        self.connection_settings_status.setText(value)
-                        self.connection_settings_test_button.setEnabled(True)
+                    self.connection_settings_status.setText(value)
+                    self.connection_settings_test_button.setEnabled(True)
                     if event == "connection_test_ok":
                         self.client = turn
                         self.status.setText("Conexión con Alice correcta")
