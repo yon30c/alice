@@ -1242,8 +1242,17 @@ class ConversationStore:
             )
 
     async def get_telegram_offset(self) -> int:
-        """Read the durable next-update offset for the Telegram poller."""
+        """Read or initialize the durable next-update offset for Telegram."""
         async with self._pool.connection() as connection:
+            # A full state reset intentionally removes this singleton row. Start
+            # from offset zero so Telegram can deliver any still-pending updates.
+            await connection.execute(
+                """
+                INSERT INTO alice_chat.telegram_state (singleton, next_update_offset)
+                VALUES (1, 0)
+                ON CONFLICT (singleton) DO NOTHING
+                """
+            )
             cursor = await connection.execute(
                 """
                 SELECT next_update_offset
@@ -1253,7 +1262,7 @@ class ConversationStore:
             )
             row = await cursor.fetchone()
         if row is None:
-            raise ConversationStoreError("Telegram polling state is not initialized.")
+            raise ConversationStoreError("Telegram polling state could not be initialized.")
         return int(row["next_update_offset"])
 
     async def set_telegram_offset(self, next_update_offset: int) -> None:
