@@ -204,9 +204,10 @@ def build_summary_prompt(job: SummaryJobClaim) -> str:
         message_type = getattr(message, "message_type", None)
         if message_type == "assistant_final" or len(content) > SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS:
             if len(content) > SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS:
+                truncation_marker = "\n[message truncated for summary context]"
                 content = (
-                    content[:SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS]
-                    + "\n[message truncated for summary context]"
+                    content[: max(0, SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS - len(truncation_marker))]
+                    + truncation_marker
                 )
         transcript_lines.append(
             f"{message.role.upper()} [sequence {message.sequence}]: {content}"
