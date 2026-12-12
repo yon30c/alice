@@ -1,5 +1,5 @@
 -- Alice durable Telegram delivery for completed background work.
--- Run manually against alice_conversations after migrations 001, 002, and 003.
+-- Applied automatically after migrations 001, 002, and 003.
 BEGIN;
 
 CREATE TABLE alice_chat.telegram_work_outbox (
