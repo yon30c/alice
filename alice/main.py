@@ -1512,6 +1512,24 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
     )
 
 
+async def _phase_conversation_context(conversation_id: UUID) -> str:
+    """Return the latest saved conversation summary, bounded to about 1,200 tokens."""
+    summary = await _require_conversation_store().latest_summary(conversation_id)
+    content = summary.content.strip() if summary is not None else ""
+    if not content:
+        return "No saved conversation summary is available."
+    if estimate_tokens(content) > 1200:
+        low, high = 0, len(content)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if estimate_tokens(content[:middle]) <= 1200:
+                low = middle
+            else:
+                high = middle - 1
+        content = content[:low].rstrip() + "\n[summary truncated to fit phase context]"
+    return content
+
+
 async def _enqueue_summary_if_needed(conversation_id: UUID) -> None:
     """Queue summary work after a completed turn without affecting chat success."""
     try:
@@ -2224,6 +2242,7 @@ def _work_generation_prompt(
     previous_failure_category: str | None = None,
     planning_failure_category: str | None = None,
     needs_tools: bool = False,
+    conversation_context: str | None = None,
     prompt_budget_tokens: int | None = None,
 ) -> str:
     """Build a bounded planning, legacy, or single-phase prompt."""
@@ -2266,6 +2285,10 @@ def _work_generation_prompt(
 
     plan = _work_phase_plan(work_state)
     current_result_section = ""
+    conversation_context_section = (
+        "\n\nCONVERSATION CONTEXT (current saved summary):\n"
+        + (conversation_context or "No saved conversation summary is available.")
+    )
     if not plan:
         clarifications = work_state.get("clarifications", [])
         if not isinstance(clarifications, list):
@@ -2276,8 +2299,9 @@ def _work_generation_prompt(
         prompt = (
             _current_local_time_context()
             + "\n\nPLAN THE WORK; DO NOT EXECUTE IT YET.\n"
-            + f"OBJECTIVE:\n{objective}\n\n"
-            + "CONFIRMED CONSTRAINTS:\n"
+            + f"OBJECTIVE:\n{objective}"
+            + conversation_context_section
+            + "\n\nCONFIRMED CONSTRAINTS:\n"
             + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
             + "\n\nUSER CLARIFICATIONS:\n"
             + json.dumps(clarifications[-3:], ensure_ascii=False, separators=(",", ":"))
@@ -2285,9 +2309,12 @@ def _work_generation_prompt(
             + str(WORK_MAX_PHASES)
             + " small, ordered phases. Each phase must contain the required title, instruction, "
             "done_when, needs_tools, and depends_on fields; do not include id, status, or summary because Alice assigns those. "
-            "Set needs_tools=true only when the phase must read or write external data such as Alice's "
-            "memory, conversation history, Nextcloud, or reminders. Set needs_tools=false when drafting "
-            "text alone is sufficient. Set depends_on to earlier 1-based phase IDs only when this phase "
+            "Set needs_tools=true when a phase must read external data such as Alice's memory or "
+            "conversation history, including prior project context, decisions, or configuration. "
+            "If drafting depends on existing project context, create an explicit needs_tools=true "
+            "phase to retrieve that context before drafting; do not ask the user for information "
+            "that memory or history can supply. Set needs_tools=false when drafting from the supplied "
+            "objective and context alone is sufficient. Set depends_on to earlier 1-based phase IDs only when this phase "
             "needs the actual content produced by those phases; use [] otherwise. Never reference the "
             "current phase or a later phase. Keep title to at most 60 characters, instruction to at most 300 "
             "characters, and done_when to at most 150 characters. Each field must be a single line, "
@@ -2342,6 +2369,7 @@ def _work_generation_prompt(
             _current_local_time_context()
             + "\n\nOBJECTIVE:\n"
             + objective
+            + conversation_context_section
             + phase_context
             + "\n\nCURRENT PHASE "
             + str(current.id)
@@ -2357,10 +2385,12 @@ def _work_generation_prompt(
             + "\n\nExecute only this phase. Be concise and preserve confirmed facts. "
             + (
                 (
-                    "Use Alice's read-only tools for external reads. If this phase requires "
-                    "creating, updating, deleting, scheduling, sending, or modifying external "
-                    "data, do not attempt that action; return a concise question describing "
-                    "the proposed action so the user can confirm it in the conversation. "
+                    "Use Alice's read-only tools to consult memory and conversation history "
+                    "for relevant project facts before asking the user. Search relevant sources "
+                    "first and reuse retrieved context. Ask only if you cannot advance with the "
+                    "supplied context or available read tools. If this phase requires creating, "
+                    "updating, deleting, scheduling, sending, or modifying external data, do not "
+                    "attempt that action; ask for approval only when it is essential. "
                     if not WORK_ALLOW_WRITE_TOOLS
                     else "Use Alice's available tools for the explicitly requested external operations. "
                 )
@@ -2369,7 +2399,9 @@ def _work_generation_prompt(
                      "return question='NEEDS_TOOLS: briefly state the required external operation' "
                      "so Alice can escalate this phase to the full agent. "
             )
-            + "Return the complete text drafted for this phase in the required result field; "
+            + "Ask a question only when you cannot advance using supplied context or available tools. "
+            "If a missing detail is optional, assume a reasonable value and state that assumption "
+            "in result. Return the complete text drafted for this phase in the required result field; "
             "result must contain the full produced content, not merely a progress note or summary. "
             "The result is capped at "
             + str(WORK_PHASE_RESULT_MAX_CHARS)
@@ -2596,6 +2628,7 @@ async def _run_phase_work_manager(
                         objective,
                         state,
                         planning_failure_category=previous_failure_category,
+                        conversation_context=await _phase_conversation_context(claim.conversation_id),
                         prompt_budget_tokens=_work_agent_prompt_budget(
                             max_tokens=WORK_PLAN_MAX_TOKENS, needs_tools=False
                         ),
@@ -2816,6 +2849,7 @@ async def _run_phase_work_manager(
                 previous_category if isinstance(previous_category, str) else None
             ),
             needs_tools=current.needs_tools or phase_escalated,
+            conversation_context=await _phase_conversation_context(claim.conversation_id),
             prompt_budget_tokens=phase_prompt_budget,
         )
         included_dependency_ids = [
