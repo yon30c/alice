@@ -1,5 +1,5 @@
 -- Alice Work Manager, migration 003.
--- Run manually against alice_conversations after migrations 001 and 002.
+-- Applied automatically by Alice's startup migration runner after migrations 001 and 002.
 -- This migration changes the canonical transcript/request schema; it is never
 -- applied automatically by application startup.
 BEGIN;
