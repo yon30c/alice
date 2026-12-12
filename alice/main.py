@@ -134,7 +134,7 @@ if not 0 < INFERENCE_QUEUE_TIMEOUT_SECONDS <= 3600:
         "ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
     )
 WORK_GENERATION_TIMEOUT_SECONDS = float(
-    os.getenv("ALICE_WORK_GENERATION_TIMEOUT_SECONDS", "150")
+    os.getenv("ALICE_WORK_GENERATION_TIMEOUT_SECONDS", "75")
 )
 if not 0 < WORK_GENERATION_TIMEOUT_SECONDS <= 3600:
     raise RuntimeError(
@@ -3727,10 +3727,21 @@ async def _persistent_completion(
                             type(error).__name__,
                             routing_stage,
                         )
-                        routing = WorkRoutingDecision(
-                            reason=f"El turno {routing_stage} agotó su límite de generación; escalar a Work Manager.",
-                            mode="work",
-                        )
+                        async with _inference_gate.acquire(
+                            "INTERACTIVE",
+                            request_id=request.request_id,
+                            phase_label="work-escalation-acknowledgement",
+                        ):
+                            routing = await _route_persistent_turn(
+                                "Solicitud actual del usuario:\\n"
+                                + request.messages[0].content,
+                                request_id=request.request_id,
+                                force_work=True,
+                            )
+                        if routing.mode != "work" or not routing.response.strip():
+                            raise ConversationStoreError(
+                                "The Work Manager escalation did not produce a valid acknowledgement."
+                            )
 
                 logger.info(
                     "Alice request routing decision: request_id=%s mode=%s reason=%s",
