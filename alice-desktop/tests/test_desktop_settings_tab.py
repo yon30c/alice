@@ -32,6 +32,8 @@ class DesktopSettingsTabTests(unittest.TestCase):
                 return_value=dict(DEFAULTS),
             ),
             patch("alice_desktop.qt_app.GatewayClient", return_value=client),
+            patch("alice_desktop.qt_app.load_api_key", return_value=""),
+            patch("alice_desktop.qt_app.list_audio_devices", return_value=[]),
             patch.object(AliceDesktop, "refresh_conversations"),
             patch.object(AliceDesktop, "_sync_voice_listener"),
         ):
