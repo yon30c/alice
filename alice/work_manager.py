@@ -110,10 +110,10 @@ class PhaseOutput(BaseModel):
             raise ValueError("A completed phase requires a non-empty phase_summary.")
         if not self.phase_done and self.phase_summary is not None:
             raise ValueError("phase_summary is only valid when phase_done=true.")
-        if not waiting_for_user and not (self.step_summary and self.step_summary.strip()):
+        if (self.phase_done or not waiting_for_user) and not (
+            self.step_summary and self.step_summary.strip()
+        ):
             raise ValueError("A completed work step requires a non-empty step_summary.")
-        if waiting_for_user and self.phase_done:
-            raise ValueError("A phase cannot be complete while asking the user a question.")
         return self
 
 
