@@ -52,6 +52,7 @@ from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.capabilities import PrepareTools
 
+from alice.migrations import MigrationError, run_conversation_migrations
 from alice.conversations import (
     ConversationAlreadyExists,
     ConversationNotFound,
@@ -259,6 +260,7 @@ if WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS < 256:
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
+_work_recovery_task: asyncio.Task[None] | None = None
 _background_work_tasks: set[asyncio.Task[None]] = set()
 _inference_priority: ContextVar[str | None] = ContextVar(
     "alice_inference_priority", default=None
@@ -358,6 +360,12 @@ class InferenceGate:
 
 _inference_gate = InferenceGate()
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
+CONVERSATIONS_MIGRATION_DATABASE_URL = os.getenv(
+    "ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL", ""
+)
+CONVERSATIONS_AUTO_MIGRATE = os.getenv(
+    "ALICE_CONVERSATIONS_AUTO_MIGRATE", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
 
 _nextcloud_service: NextcloudService | None = None
 _scheduler_store: SchedulerStore | None = None
@@ -832,7 +840,7 @@ async def clear_memory() -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
-    global _memory, _conversation_store, _summary_worker_task, _nextcloud_service
+    global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service
     global _scheduler_store, _scheduler_worker_task, _telegram_worker_task
     _memory = None
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
@@ -889,6 +897,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     _conversation_store = None
     _summary_worker_task = None
+    _work_recovery_task = None
     try:
         if not await asyncio.to_thread(_ollama_model_is_installed, EMBEDDING_MODEL):
             raise RuntimeError(f"Required Ollama embedding model is not installed: {EMBEDDING_MODEL}")
@@ -906,6 +915,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if CONVERSATIONS_DATABASE_URL:
         store = ConversationStore(CONVERSATIONS_DATABASE_URL)
         try:
+            if CONVERSATIONS_AUTO_MIGRATE:
+                if not CONVERSATIONS_MIGRATION_DATABASE_URL:
+                    raise MigrationError(
+                        "Set ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL to a dedicated "
+                        "schema-owner connection before enabling automatic migrations."
+                    )
+                await run_conversation_migrations(CONVERSATIONS_MIGRATION_DATABASE_URL)
             await store.open()
         except Exception as error:
             logger.error(
@@ -919,6 +935,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _summary_worker_task = asyncio.create_task(
                 summary_worker(store, summary_client, SUMMARY_MODEL),
                 name="alice-conversation-summary-worker",
+            )
+            _work_recovery_task = asyncio.create_task(
+                _recover_background_work_loop(store),
+                name="alice-work-recovery",
             )
             logger.info(
                 "Alice conversation database pool and summary worker initialized "
@@ -968,6 +988,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _telegram_worker_task.cancel()
             await asyncio.gather(_telegram_worker_task, return_exceptions=True)
             _telegram_worker_task = None
+        if _work_recovery_task is not None:
+            _work_recovery_task.cancel()
+            await asyncio.gather(_work_recovery_task, return_exceptions=True)
+            _work_recovery_task = None
         if _background_work_tasks:
             background_tasks = tuple(_background_work_tasks)
             for task in background_tasks:
@@ -3543,6 +3567,34 @@ def _start_background_work(
     )
     _background_work_tasks.add(task)
     task.add_done_callback(_background_work_tasks.discard)
+
+
+async def _recover_background_work_loop(store: ConversationStore) -> None:
+    """Reclaim expired persisted work and resume it through the existing Work Manager."""
+    while True:
+        try:
+            recovered = await store.claim_expired_work(
+                limit=10,
+                lease_seconds=WORK_LEASE_SECONDS,
+            )
+            for item in recovered:
+                request = ChatCompletionRequest(
+                    messages=[ChatMessage(role="user", content=item.user_content)]
+                )
+                _start_background_work(request=request, claim=item.claim)
+                logger.info(
+                    "Alice recovered persisted work: request_id=%s source=%s",
+                    item.claim.request_id,
+                    item.source,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "Alice background work recovery scan failed (%s).",
+                type(error).__name__,
+            )
+        await asyncio.sleep(10)
 
 
 async def _persistent_completion(
