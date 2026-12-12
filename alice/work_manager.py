@@ -258,6 +258,14 @@ class WorkRoutingDecision(BaseModel):
     mode: Literal["normal", "tools", "work"]
     response: str = Field(default="", max_length=12000)
 
+    @model_validator(mode="after")
+    def validate_work_response(self) -> WorkRoutingDecision:
+        if self.mode == "work" and not self.response.strip():
+            raise ValueError("mode='work' requires a non-empty contextual response.")
+        if self.mode == "tools" and self.response:
+            raise ValueError("mode='tools' requires an empty response.")
+        return self
+
 
 WORK_ROUTING_INSTRUCTIONS = """
 Classify the user's CURRENT REQUEST, not the general topic of the conversation.
@@ -269,8 +277,10 @@ reason (at most 160 characters), mode, response.
   history, calendar, or tasks. response must be empty; Alice will run the read-only agent.
   The agent may make at most ALICE_TOOLS_MODE_MAX_CALLS tool calls.
 - 'work': a long deliverable with multiple parts/generations, writes, external actions,
-  or an explicit request to work in phases or in the background. response is a brief,
-  natural acknowledgement; it may be empty.
+  or an explicit request to work in phases or in the background. response is REQUIRED:
+  write a brief, natural acknowledgement that recognizes the user's specific request
+  and relevant context. Do not use a generic canned sentence. Do not expose JSON,
+  routing labels, or implementation details.
 When unsure between 'tools' and 'work', choose 'tools'. Tool dependence alone is NOT
 a reason to choose 'work'. Do not classify the whole conversation topic; classify only
 what the user is asking now.
