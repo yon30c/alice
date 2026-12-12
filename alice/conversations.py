@@ -158,6 +158,7 @@ class ConversationStore:
                 "conversation_summaries",
                 "summary_jobs",
                 "conversation_work",
+                "telegram_work_outbox",
             ):
                 await connection.execute(
                     f"SELECT 1 FROM alice_chat.{table} LIMIT 0"
