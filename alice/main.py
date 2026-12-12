@@ -33,7 +33,7 @@ from alice.audio import (
 )
 from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from pydantic_ai import (
     Agent,
     ModelResponse,
@@ -1030,6 +1030,8 @@ class ChatMessage(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
+    _telegram_chat_id: int | None = PrivateAttr(default=None)
+
     model: str = APP_MODEL_ID
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     stream: bool = False
@@ -1610,6 +1612,7 @@ async def _process_telegram_message(
         conversation_action="continue",
         request_id=request_id,
     )
+    request._telegram_chat_id = chat_id
     response = await create_chat_completion(request)
     if not isinstance(response, dict):
         raise RuntimeError("Alice returned an unexpected Telegram response type.")
@@ -3791,6 +3794,7 @@ async def _persistent_completion(
                             resumed_claim,
                             objective=request.messages[0].content,
                             acknowledgement=routing.response,
+                            telegram_chat_id=request._telegram_chat_id,
                             max_active=WORK_MAX_ACTIVE,
                         )
                     except WorkCapacityReached:
