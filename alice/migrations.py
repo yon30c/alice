@@ -38,6 +38,7 @@ async def _schema_state(connection: AsyncConnection) -> dict[str, bool]:
     cursor = await connection.execute(
         """
         SELECT
+            to_regclass('alice_chat') IS NOT NULL AS schema_exists,
             to_regclass('alice_chat.conversations') IS NOT NULL AS conversations,
             to_regclass('alice_chat.conversation_requests') IS NOT NULL AS requests,
             to_regclass('alice_chat.messages') IS NOT NULL AS messages,
@@ -76,7 +77,10 @@ def _migration_present(version: str, state: dict[str, bool]) -> tuple[bool, bool
     groups = signatures[version]
     keys = groups[0]
     present = [state[key] for key in keys]
-    return all(present), any(present)
+    partial = any(present)
+    if version == "001_initial_schema.sql":
+        partial = partial or state["schema_exists"]
+    return all(present), partial
 
 
 async def run_conversation_migrations(database_url: str) -> None:
