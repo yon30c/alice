@@ -2390,9 +2390,9 @@ def _work_generation_prompt(
                      "return question='NEEDS_TOOLS: briefly state the required external operation' "
                      "so Alice can escalate this phase to the full agent. "
             )
-            + "Ask a question only when you cannot advance using supplied context or available tools. "
-            "If a missing detail is optional, assume a reasonable value and state that assumption "
-            "in result. Return the complete text drafted for this phase in the required result field; "
+            + "Pregunta solo si no puedes avanzar ni con el contexto ni con las herramientas. "
+            "Si falta un dato opcional, asume un valor razonable y declara la suposición en result. "
+            "Return the complete text drafted for this phase in the required result field; "
             "result must contain the full produced content, not merely a progress note or summary. "
             "The result is capped at "
             + str(WORK_PHASE_RESULT_MAX_CHARS)
@@ -3608,6 +3608,7 @@ async def _persistent_completion(
                         routing.reason,
                     )
                 else:
+                    routing_stage = "router"
                     try:
                         # Keep one interactive reservation across routing and answer generation.
                         async with _inference_gate.acquire(
@@ -3622,6 +3623,7 @@ async def _persistent_completion(
                             if routing.mode == "normal":
                                 normal_result = routing.response
                                 if not normal_result.strip():
+                                    routing_stage = "normal"
                                     normal_result = await _run_agent_generation(
                                         agent_prompt,
                                         resumed_claim,
@@ -3629,6 +3631,7 @@ async def _persistent_completion(
                                         request_id=request.request_id,
                                     )
                             elif routing.mode == "tools":
+                                routing_stage = "tools"
                                 normal_result = await _run_agent_generation(
                                     agent_prompt,
                                     resumed_claim,
@@ -3639,9 +3642,10 @@ async def _persistent_completion(
                     except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
                         logger.warning(
                             "Alice Work Manager escalation: request_id=%s cause=%s "
-                            "reason=router_generation_limit",
+                            "reason=%s_generation_limit",
                             request.request_id,
                             type(error).__name__,
+                            routing_stage,
                         )
                         routing = WorkRoutingDecision(
                             reason="El router agotó su límite de generación; escalar a Work Manager.",
