@@ -271,10 +271,20 @@ SUMMARY TO COMPACT:
 async def process_one_summary(store: ConversationStore, ollama_client: Any, model: str) -> bool:
     job_ids = await store.pending_summary_job_ids(limit=10)
     for job_id in job_ids:
-        job = await store.claim_summary_job(
-            job_id,
-            lease_seconds=max(90, int(SUMMARY_TIMEOUT_SECONDS) + 60),
-        )
+        try:
+            job = await store.claim_summary_job(
+                job_id,
+                lease_seconds=max(90, int(SUMMARY_TIMEOUT_SECONDS) + 60),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "Alice summary job claim %s failed (%s); trying the next candidate.",
+                job_id,
+                type(error).__name__,
+            )
+            continue
         if job is None:
             continue
         try:
@@ -341,14 +351,33 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
 
 
 async def summary_worker(store: ConversationStore, ollama_client: Any, model: str) -> None:
-    """Poll the durable queue; unfinished jobs survive process restarts."""
+    """Poll the durable queue; back off after consecutive iteration failures."""
+    consecutive_failures = 0
     while True:
         try:
             did_work = await process_one_summary(store, ollama_client, model)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.exception("Alice summary worker iteration failed; it will retry.")
+        except Exception as error:
+            consecutive_failures += 1
+            if consecutive_failures == 1:
+                logger.exception(
+                    "Alice summary worker iteration failed; entering exponential backoff."
+                )
+            else:
+                logger.warning(
+                    "Alice summary worker iteration still failing "
+                    "(consecutive failures: %d; exception: %s).",
+                    consecutive_failures,
+                    type(error).__name__,
+                )
             did_work = False
-        if not did_work:
-            await asyncio.sleep(SUMMARY_POLL_SECONDS)
+            delay = min(60, 2 ** min(consecutive_failures, 6))
+        else:
+            if did_work:
+                consecutive_failures = 0
+                continue
+            if consecutive_failures:
+                consecutive_failures = 0
+            delay = SUMMARY_POLL_SECONDS
+        await asyncio.sleep(delay)
