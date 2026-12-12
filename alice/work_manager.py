@@ -77,7 +77,7 @@ class PhaseOutput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     result: str
-    step_summary: str = Field(min_length=1, max_length=200)
+    step_summary: str | None = Field(default=None, max_length=200)
     phase_summary: str | None = Field(default=None, max_length=200)
     phase_done: bool
     question: str | None
@@ -105,10 +105,15 @@ class PhaseOutput(BaseModel):
 
     @model_validator(mode="after")
     def validate_phase_completion(self) -> PhaseOutput:
+        waiting_for_user = bool(self.question and self.question.strip())
         if self.phase_done and not self.phase_summary:
             raise ValueError("A completed phase requires a non-empty phase_summary.")
         if not self.phase_done and self.phase_summary is not None:
             raise ValueError("phase_summary is only valid when phase_done=true.")
+        if not waiting_for_user and not (self.step_summary and self.step_summary.strip()):
+            raise ValueError("A completed work step requires a non-empty step_summary.")
+        if waiting_for_user and self.phase_done:
+            raise ValueError("A phase cannot be complete while asking the user a question.")
         return self
 
 
