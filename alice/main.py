@@ -2345,6 +2345,14 @@ def _work_generation_prompt(
         current_steps = phase_step_summaries.get(str(current.id), [])
         if not isinstance(current_steps, list):
             current_steps = []
+        if not current_steps:
+            legacy_phase_results = work_state.get("phase_results", {})
+            if isinstance(legacy_phase_results, dict):
+                legacy_result = legacy_phase_results.get(str(current.id))
+                if isinstance(legacy_result, str) and legacy_result.strip():
+                    current_steps = [
+                        "Legacy confirmed checkpoint: " + legacy_result.strip()[:300]
+                    ]
         current_result_section = (
             "\n\nCONFIRMED STEPS IN THIS PHASE (compact checkpoints):\n"
             + json.dumps(current_steps[-8:], ensure_ascii=False, separators=(",", ":"))
@@ -3073,7 +3081,9 @@ async def _run_phase_work_manager(
         previous_phase_result = phase_results.get(str(current.id), "")
         if not isinstance(previous_phase_result, str):
             previous_phase_result = ""
-        if phase_result_content.strip():
+        if phase_result_content.strip() and not (
+            previous_phase_result.rstrip().endswith(phase_result_content.strip())
+        ):
             combined_phase_result = (
                 previous_phase_result.rstrip() + "\n\n" + phase_result_content.strip()
                 if previous_phase_result else phase_result_content.strip()
