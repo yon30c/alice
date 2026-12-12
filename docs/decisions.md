@@ -230,9 +230,9 @@
 
 **Decision:** for persistent chat turns, combine the routing decision and the immediate user-facing response in one bounded Ollama generation. The router receives Alice's canonical Modelfile identity together with the routing instructions. A normal turn returns its complete conversational answer; a background-work turn returns a brief, contextual acknowledgement that does not claim completion.
 
-A single read-only `list_calendar_events` call covering no more than seven consecutive days is the only interactive-tool route. PydanticAI's tool preparation filters the agent's available tools to that explicit allowlist for the turn. Every other tool-dependent request goes to Work Manager. Writes and side effects are never interactive.
+The routing schema must represent all three modes named by the instructions: `normal`, `interactive_tool`, and `work`. A single read-only `list_calendar_events` call covering no more than seven consecutive days is the only interactive-tool route. PydanticAI's tool preparation filters the agent's available tools to that explicit allowlist for the turn. Every other tool-dependent request goes to Work Manager. Writes and side effects are never interactive.
 
-**Reason:** the previous flow generated a routing decision and then generated the ordinary answer in a second model call. Removing that second call from the normal path reduces avoidable latency and keeps the router aligned with Alice's conversational identity.
+**Reason:** the previous flow generated a routing decision and then generated the ordinary answer in a second model call. Removing that second call from the normal path reduces avoidable latency and keeps the router aligned with Alice's conversational identity. Keeping the structured schema synchronized with the routing instructions prevents a valid route from being excluded by constrained generation.
 
 **Boundary:** interactive calendar requests still require a separate tool-enabled model generation after routing. Progressive spoken preambles and true token/audio streaming are not part of this increment. The forced `ALICE_WORK_MANAGER_ROUTING_MODE=work` override remains an operator override.
 
