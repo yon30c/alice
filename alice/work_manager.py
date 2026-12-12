@@ -72,12 +72,13 @@ class PlanOutput(BaseModel):
 
 
 class PhaseOutput(BaseModel):
-    """Dedicated phase-generation contract with mandatory content fields."""
+    """One independently checkpointed work step inside a planned phase."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     result: str
-    phase_summary: str
+    step_summary: str = Field(min_length=1, max_length=200)
+    phase_summary: str | None = Field(default=None, max_length=200)
     phase_done: bool
     question: str | None
 
@@ -96,10 +97,19 @@ class PhaseOutput(BaseModel):
         if isinstance(result, str):
             max_chars = int(os.getenv("ALICE_WORK_PHASE_RESULT_MAX_CHARS", "3000"))
             sanitized["result"] = result[:max_chars]
-        summary = sanitized.get("phase_summary")
-        if isinstance(summary, str):
-            sanitized["phase_summary"] = " ".join(summary.split())[:200]
+        for field_name in ("step_summary", "phase_summary"):
+            summary = sanitized.get(field_name)
+            if isinstance(summary, str):
+                sanitized[field_name] = " ".join(summary.split())[:200]
         return sanitized
+
+    @model_validator(mode="after")
+    def validate_phase_completion(self) -> PhaseOutput:
+        if self.phase_done and not self.phase_summary:
+            raise ValueError("A completed phase requires a non-empty phase_summary.")
+        if not self.phase_done and self.phase_summary is not None:
+            raise ValueError("phase_summary is only valid when phase_done=true.")
+        return self
 
 
 class FinalOutput(BaseModel):
