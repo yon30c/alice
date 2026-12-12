@@ -239,7 +239,7 @@ class WorkRoutingDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    mode: Literal["normal", "work"]
+    mode: Literal["normal", "interactive_tool", "work"]
     response: str = Field(default="", max_length=12000)
 
 
