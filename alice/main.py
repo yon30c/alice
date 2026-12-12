@@ -2455,7 +2455,7 @@ def _work_generation_prompt(
             context_text = conversation_context or ""
             shortened_context = context_text[:context_limit] if context_limit else ""
             shortened_section = (
-                "\\n\\nCONVERSATION CONTEXT (current saved summary):\\n"
+                "\n\nCONVERSATION CONTEXT (current saved summary):\n"
                 + (shortened_context or "(summary omitted to preserve the phase token budget)")
             )
             prompt = prompt.replace(conversation_context_section, shortened_section, 1)
@@ -3031,7 +3031,7 @@ async def _run_phase_work_manager(
             if question_text:
                 phase_result_content = (
                     phase_result_content.rstrip()
-                    + "\\n\\nNota para el usuario: "
+                    + "\n\nNota para el usuario: "
                     + question_text
                 )
                 if question_text not in notes_for_user:
