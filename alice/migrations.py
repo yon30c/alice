@@ -27,8 +27,8 @@ class MigrationError(RuntimeError):
 
 def _migration_sql(path: Path) -> str:
     sql = path.read_text(encoding="utf-8").strip()
-    sql = re.sub(r"^\\s*BEGIN\\s*;\\s*$", "", sql, flags=re.IGNORECASE | re.MULTILINE)
-    sql = re.sub(r"^\\s*COMMIT\\s*;\\s*$", "", sql, flags=re.IGNORECASE | re.MULTILINE)
+    sql = re.sub(r"^\s*BEGIN\s*;\s*$", "", sql, flags=re.IGNORECASE | re.MULTILINE)
+    sql = re.sub(r"^\s*COMMIT\s*;\s*$", "", sql, flags=re.IGNORECASE | re.MULTILINE)
     if not sql:
         raise MigrationError(f"Migration is empty: {path.name}")
     return sql
