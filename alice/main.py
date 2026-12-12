@@ -3102,7 +3102,7 @@ async def _run_phase_work_manager(
         )
         completed_steps = phase_step_summaries.get(str(current.id), [])
         completed_steps = list(completed_steps) if isinstance(completed_steps, list) else []
-        if not phase_output.question and phase_output.step_summary and (
+        if (not phase_output.question or phase_output.phase_done) and phase_output.step_summary and (
             not completed_steps or completed_steps[-1] != phase_output.step_summary
         ):
             completed_steps.append(phase_output.step_summary[:200])
