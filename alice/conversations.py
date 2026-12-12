@@ -1424,8 +1424,8 @@ class ConversationStore:
                             status = 'delivering' AND lease_expires_at <= now()
                         )
                         ORDER BY created_at
-                        FOR UPDATE SKIP LOCKED
                         LIMIT 1
+                        FOR UPDATE SKIP LOCKED
                     )
                     UPDATE alice_chat.telegram_work_outbox AS outbox
                     SET status = 'delivering',
