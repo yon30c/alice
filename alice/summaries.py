@@ -406,8 +406,8 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
         if job is None:
             continue
         try:
-            prompt = build_summary_prompt(job)
             output_retry_attempted = False
+            prompt = build_summary_prompt(job)
             response = await asyncio.wait_for(
                 ollama_client.generate(
                     model=model,
