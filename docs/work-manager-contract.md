@@ -841,7 +841,8 @@ text (split into Telegram-sized chunks where necessary), and marks the row
 `delivered` only after Telegram accepts all chunks. Failed deliveries are
 returned to the pending state with a retry delay; expired delivery leases can
 also be reclaimed. The outbox is introduced by the additive migration
-`004_telegram_work_outbox.sql`, which must be applied manually after 001–003.
+`004_telegram_work_outbox.sql`, which Alice applies automatically after 001–003
+when automatic conversation migrations are enabled.
 
 This is durable at-least-once delivery, not exactly-once delivery. Telegram's
 `sendMessage` method has no idempotency key, so a crash after Telegram accepts
@@ -849,3 +850,30 @@ a message but before Alice commits the delivered acknowledgement can result in
 a duplicate on retry. The unique outbox row prevents duplicate scheduling but
 cannot eliminate that external acknowledgement window. Desktop continues to
 retrieve the final result from the canonical conversation transcript.
+
+
+## 47. Restart recovery for background work
+
+At startup and every ten seconds thereafter, the recovery loop atomically claims
+only Work Manager requests still marked `processing` whose request lease has
+expired. The claim rotates the lease token and extends its expiry in the same
+transaction, fencing any previous worker from checkpoint, completion or failure
+writes. `FOR UPDATE SKIP LOCKED` allows multiple Alice processes to scan safely.
+
+Recovery reconstructs the original user input and re-enters the existing
+background Work Manager. Phase plans, completed phase results, dependency
+summaries, approvals and checkpoints remain in `conversation_work.work_state`;
+the phase runner skips phases already marked complete. Requests in `waiting`
+(for user clarification) and completed requests are not reclaimed.
+
+## 48. Automatic conversation migrations
+
+When `ALICE_CONVERSATIONS_AUTO_MIGRATE=true` (the default), startup runs the
+ordered SQL migrations 001–004 using
+`ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL`. This must be a separate
+schema-owner connection; the runtime `alice_chat_app` login remains
+least-privilege. The runner takes a PostgreSQL advisory lock, applies each
+migration and records its checksum in `public.alice_schema_migrations` in the
+same transaction. It refuses checksum changes and partially migrated schemas.
+For databases migrated before this runner existed, it recognizes complete
+schema signatures and baselines those versions without rerunning their SQL.
