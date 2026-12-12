@@ -2027,6 +2027,20 @@ class ConversationStore:
                     )
         except UniqueViolation:
             logger.warning("Alice summary job claim conflicted with an active job.")
+            async with self._pool.connection() as connection:
+                async with connection.transaction():
+                    await connection.execute(
+                        """
+                        UPDATE alice_chat.summary_jobs
+                        SET status = 'failed',
+                            lease_token = NULL,
+                            lease_expires_at = NULL,
+                            error_code = 'superseded',
+                            updated_at = now()
+                        WHERE id = %s
+                        """,
+                        (job_id,),
+                    )
             return None
 
     async def complete_summary_job(self, claim: SummaryJobClaim, content: str) -> int:
