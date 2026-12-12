@@ -2892,8 +2892,8 @@ async def _run_phase_work_manager(
             )
             if not isinstance(phase_output, PhaseOutput):
                 raise WorkGenerationIncomplete("The phase generator returned invalid output.")
-            if not phase_output.phase_summary.strip():
-                error = WorkGenerationIncomplete("The phase summary is empty.")
+            if not phase_output.step_summary.strip():
+                error = WorkGenerationIncomplete("The step summary is empty.")
                 error.failure_category = "campo vacío"
                 error.finish_reason = phase_output._generation_finish_reason
                 error.output_tokens = phase_output._generation_output_tokens
