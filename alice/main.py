@@ -424,6 +424,10 @@ class ConversationToolContext:
     current_sequence: int | None = None
     background_work: bool = False
     approved_write_action: dict[str, Any] | None = None
+    interactive_tools_only: bool = False
+
+
+_INTERACTIVE_TOOL_NAMES = frozenset({"list_calendar_events"})
 
 
 _SIDE_EFFECT_TOOL_NAMES = frozenset(
@@ -442,7 +446,9 @@ async def _prepare_agent_tools(
     ctx: RunContext[ConversationToolContext],
     tool_defs: list[Any],
 ) -> list[Any]:
-    """Hide side-effecting tools from unattended generations in PydanticAI itself."""
+    """Apply the narrow interactive allowlist and background write policy."""
+    if ctx.deps.interactive_tools_only:
+        return [tool for tool in tool_defs if tool.name in _INTERACTIVE_TOOL_NAMES]
     if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
         approved = current_approved_background_write()
         approved_tool = approved.get("tool") if isinstance(approved, dict) else None
@@ -1922,8 +1928,10 @@ async def _route_persistent_turn(
         )
         raise WorkGenerationIncomplete("The routing step returned an invalid decision.") from error
 
-    if not decision.response:
+    if decision.mode != "interactive_tool" and not decision.response:
         raise WorkGenerationIncomplete("The routing step returned no user-facing response.")
+    if decision.mode == "interactive_tool" and decision.response:
+        raise WorkGenerationIncomplete("Interactive tool routing must not include a response.")
 
     logger.info(
         "Alice request routing: request_id=%s mode=%s prompt_tokens=%s output_tokens=%s",
@@ -1944,6 +1952,7 @@ async def _run_agent_generation(
     max_tokens: int | None = None,
     phase_label: str = "normal",
     agent_mode: Literal["light", "full"] | None = None,
+    interactive_tools_only: bool = False,
 ) -> Any:
     """Run one bounded generation with an explicitly selected tool/persona surface."""
     usage = RunUsage()
@@ -1988,6 +1997,7 @@ async def _run_agent_generation(
                     claim.user_sequence,
                     background_work=is_background_work(),
                     approved_write_action=approved_action,
+                    interactive_tools_only=interactive_tools_only,
                 )
                 if approved_action is not None:
                     prompt += (
@@ -3506,9 +3516,17 @@ async def _persistent_completion(
                             request_id=request.request_id,
                         )
                         if routing.mode == "normal":
-                            normal_result = routing.response or None
+                            normal_result = routing.response
+                        elif routing.mode == "interactive_tool":
+                            normal_result = await _run_agent_generation(
+                                agent_prompt,
+                                resumed_claim,
+                                output_type=str,
+                                request_id=request.request_id,
+                                interactive_tools_only=True,
+                            )
 
-                if routing.mode == "normal":
+                if routing.mode != "work":
                     if normal_result is None:
                         normal_result = await _run_agent_generation(
                             agent_prompt,
