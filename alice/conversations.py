@@ -8,14 +8,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+
+
+logger = logging.getLogger(__name__)
 
 
 ConversationAction = Literal["create", "continue"]
@@ -1728,9 +1733,28 @@ class ConversationStore:
                     (conversation_id, from_sequence, through_sequence),
                 )
                 existing = await existing_cursor.fetchone()
+                if existing is not None and existing["status"] == "completed":
+                    return False
+
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.summary_jobs
+                    SET status = 'failed',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        error_code = 'superseded',
+                        updated_at = now()
+                    WHERE conversation_id = %s
+                      AND status = 'failed'
+                      AND (%s::uuid IS NULL OR id <> %s)
+                    """,
+                    (
+                        conversation_id,
+                        existing["id"] if existing is not None else None,
+                        existing["id"] if existing is not None else None,
+                    ),
+                )
                 if existing is not None:
-                    if existing["status"] == "completed":
-                        return False
                     await connection.execute(
                         """
                         UPDATE alice_chat.summary_jobs
@@ -1778,8 +1802,15 @@ class ConversationStore:
                    OR (
                        status = 'failed'
                        AND (error_code IS NULL OR error_code NOT IN (
-                           'stale_summary_base', 'invalid_summary_range'
+                           'stale_summary_base', 'invalid_summary_range', 'superseded'
                        ))
+                       AND NOT EXISTS (
+                           SELECT 1
+                           FROM alice_chat.summary_jobs AS active_job
+                           WHERE active_job.conversation_id = summary_jobs.conversation_id
+                             AND active_job.id <> summary_jobs.id
+                             AND active_job.status IN ('pending', 'running')
+                       )
                        AND updated_at <= now() - make_interval(
                            secs => LEAST(300, power(2, LEAST(attempt_count, 8))::integer)
                        )
@@ -1802,171 +1833,201 @@ class ConversationStore:
         """Acquire a durable summary job after locking conversation then job."""
         if not 30 <= lease_seconds <= 3600:
             raise ValueError("Summary lease must be between 30 and 3600 seconds.")
-        async with self._pool.connection() as connection:
-            async with connection.transaction():
-                lookup = await connection.execute(
-                    "SELECT conversation_id FROM alice_chat.summary_jobs WHERE id = %s",
-                    (job_id,),
-                )
-                reference = await lookup.fetchone()
-                if reference is None:
-                    return None
-                conversation_id = reference["conversation_id"]
-
-                conversation_cursor = await connection.execute(
-                    """
-                    SELECT id
-                    FROM alice_chat.conversations
-                    WHERE id = %s
-                    FOR UPDATE
-                    """,
-                    (conversation_id,),
-                )
-                if await conversation_cursor.fetchone() is None:
-                    raise ConversationNotFound(str(conversation_id))
-
-                job_cursor = await connection.execute(
-                    """
-                    SELECT id, conversation_id, base_summary_version,
-                           from_sequence, through_sequence, status,
-                           lease_token, (lease_expires_at > now()) AS lease_active
-                    FROM alice_chat.summary_jobs
-                    WHERE id = %s
-                    FOR UPDATE
-                    """,
-                    (job_id,),
-                )
-                job = await job_cursor.fetchone()
-                if job is None or job["status"] == "completed":
-                    return None
-                if job["status"] == "running" and job["lease_active"]:
-                    return None
-
-                summary_cursor = await connection.execute(
-                    """
-                    SELECT version, covers_through_sequence, content
-                    FROM alice_chat.conversation_summaries
-                    WHERE conversation_id = %s
-                    ORDER BY version DESC
-                    LIMIT 1
-                    """,
-                    (conversation_id,),
-                )
-                summary = await summary_cursor.fetchone()
-                current_version = int(summary["version"]) if summary else None
-                current_coverage = int(summary["covers_through_sequence"]) if summary else 0
-                if (
-                    job["base_summary_version"] != current_version
-                    or int(job["from_sequence"]) != current_coverage + 1
-                ):
-                    await connection.execute(
+        try:
+            async with self._pool.connection() as connection:
+                async with connection.transaction():
+                    lookup = await connection.execute(
+                        "SELECT conversation_id FROM alice_chat.summary_jobs WHERE id = %s",
+                        (job_id,),
+                    )
+                    reference = await lookup.fetchone()
+                    if reference is None:
+                        return None
+                    conversation_id = reference["conversation_id"]
+    
+                    conversation_cursor = await connection.execute(
                         """
-                        UPDATE alice_chat.summary_jobs
-                        SET status = 'failed',
-                            lease_token = NULL,
-                            lease_expires_at = NULL,
-                            error_code = 'stale_summary_base',
-                            updated_at = now()
+                        SELECT id
+                        FROM alice_chat.conversations
                         WHERE id = %s
+                        FOR UPDATE
+                        """,
+                        (conversation_id,),
+                    )
+                    if await conversation_cursor.fetchone() is None:
+                        raise ConversationNotFound(str(conversation_id))
+    
+                    job_cursor = await connection.execute(
+                        """
+                        SELECT id, conversation_id, base_summary_version,
+                               from_sequence, through_sequence, status,
+                               lease_token, (lease_expires_at > now()) AS lease_active
+                        FROM alice_chat.summary_jobs
+                        WHERE id = %s
+                        FOR UPDATE
                         """,
                         (job_id,),
                     )
-                    return None
-
-                messages_cursor = await connection.execute(
-                    """
-                    SELECT message.sequence, message.request_id, message.role,
-                           message.message_type, message.content, message.created_at
-                    FROM alice_chat.messages AS message
-                    JOIN alice_chat.conversation_requests AS request
-                      ON request.conversation_id = message.conversation_id
-                     AND request.request_id = message.request_id
-                    WHERE message.conversation_id = %s
-                      AND message.sequence BETWEEN %s AND %s
-                      AND message.message_type <> 'assistant_progress'
-                      AND request.status = 'completed'
-                    ORDER BY message.sequence ASC
-                    """,
-                    (conversation_id, job["from_sequence"], job["through_sequence"]),
-                )
-                rows = await messages_cursor.fetchall()
-                expected_cursor = await connection.execute(
-                    """
-                    SELECT count(*) AS message_count
-                    FROM alice_chat.messages AS message
-                    JOIN alice_chat.conversation_requests AS request
-                      ON request.conversation_id = message.conversation_id
-                     AND request.request_id = message.request_id
-                    WHERE message.conversation_id = %s
-                      AND message.sequence BETWEEN %s AND %s
-                      AND message.message_type <> 'assistant_progress'
-                      AND request.status = 'completed'
-                    """,
-                    (conversation_id, job["from_sequence"], job["through_sequence"]),
-                )
-                expected_count = int((await expected_cursor.fetchone())["message_count"])
-                grouped_roles: dict[UUID, set[str]] = {}
-                for message in rows:
-                    grouped_roles.setdefault(message["request_id"], set()).add(
-                        message["role"]
+                    job = await job_cursor.fetchone()
+                    if job is None or job["status"] == "completed":
+                        return None
+                    if job["status"] == "running" and job["lease_active"]:
+                        return None
+    
+                    active_cursor = await connection.execute(
+                        """
+                        SELECT id
+                        FROM alice_chat.summary_jobs
+                        WHERE conversation_id = %s
+                          AND id <> %s
+                          AND status IN ('pending', 'running')
+                        LIMIT 1
+                        """,
+                        (conversation_id, job_id),
                     )
-                if (
-                    len(rows) != expected_count
-                    or not rows
-                    or rows[-1]["role"] != "assistant"
-                    or any(roles != {"user", "assistant"} for roles in grouped_roles.values())
-                ):
+                    if await active_cursor.fetchone() is not None:
+                        await connection.execute(
+                            """
+                            UPDATE alice_chat.summary_jobs
+                            SET status = 'failed',
+                                lease_token = NULL,
+                                lease_expires_at = NULL,
+                                error_code = 'superseded',
+                                updated_at = now()
+                            WHERE id = %s
+                            """,
+                            (job_id,),
+                        )
+                        return None
+    
+                    summary_cursor = await connection.execute(
+                        """
+                        SELECT version, covers_through_sequence, content
+                        FROM alice_chat.conversation_summaries
+                        WHERE conversation_id = %s
+                        ORDER BY version DESC
+                        LIMIT 1
+                        """,
+                        (conversation_id,),
+                    )
+                    summary = await summary_cursor.fetchone()
+                    current_version = int(summary["version"]) if summary else None
+                    current_coverage = int(summary["covers_through_sequence"]) if summary else 0
+                    if (
+                        job["base_summary_version"] != current_version
+                        or int(job["from_sequence"]) != current_coverage + 1
+                    ):
+                        await connection.execute(
+                            """
+                            UPDATE alice_chat.summary_jobs
+                            SET status = 'failed',
+                                lease_token = NULL,
+                                lease_expires_at = NULL,
+                                error_code = 'stale_summary_base',
+                                updated_at = now()
+                            WHERE id = %s
+                            """,
+                            (job_id,),
+                        )
+                        return None
+    
+                    messages_cursor = await connection.execute(
+                        """
+                        SELECT message.sequence, message.request_id, message.role,
+                               message.message_type, message.content, message.created_at
+                        FROM alice_chat.messages AS message
+                        JOIN alice_chat.conversation_requests AS request
+                          ON request.conversation_id = message.conversation_id
+                         AND request.request_id = message.request_id
+                        WHERE message.conversation_id = %s
+                          AND message.sequence BETWEEN %s AND %s
+                          AND message.message_type <> 'assistant_progress'
+                          AND request.status = 'completed'
+                        ORDER BY message.sequence ASC
+                        """,
+                        (conversation_id, job["from_sequence"], job["through_sequence"]),
+                    )
+                    rows = await messages_cursor.fetchall()
+                    expected_cursor = await connection.execute(
+                        """
+                        SELECT count(*) AS message_count
+                        FROM alice_chat.messages AS message
+                        JOIN alice_chat.conversation_requests AS request
+                          ON request.conversation_id = message.conversation_id
+                         AND request.request_id = message.request_id
+                        WHERE message.conversation_id = %s
+                          AND message.sequence BETWEEN %s AND %s
+                          AND message.message_type <> 'assistant_progress'
+                          AND request.status = 'completed'
+                        """,
+                        (conversation_id, job["from_sequence"], job["through_sequence"]),
+                    )
+                    expected_count = int((await expected_cursor.fetchone())["message_count"])
+                    grouped_roles: dict[UUID, set[str]] = {}
+                    for message in rows:
+                        grouped_roles.setdefault(message["request_id"], set()).add(
+                            message["role"]
+                        )
+                    if (
+                        len(rows) != expected_count
+                        or not rows
+                        or rows[-1]["role"] != "assistant"
+                        or any(roles != {"user", "assistant"} for roles in grouped_roles.values())
+                    ):
+                        await connection.execute(
+                            """
+                            UPDATE alice_chat.summary_jobs
+                            SET status = 'failed',
+                                lease_token = NULL,
+                                lease_expires_at = NULL,
+                                error_code = 'invalid_summary_range',
+                                updated_at = now()
+                            WHERE id = %s
+                            """,
+                            (job_id,),
+                        )
+                        return None
+    
+                    lease_token = uuid4()
                     await connection.execute(
                         """
                         UPDATE alice_chat.summary_jobs
-                        SET status = 'failed',
-                            lease_token = NULL,
-                            lease_expires_at = NULL,
-                            error_code = 'invalid_summary_range',
+                        SET status = 'running',
+                            attempt_count = attempt_count + 1,
+                            lease_token = %s,
+                            lease_expires_at = now() + (%s * interval '1 second'),
+                            error_code = NULL,
+                            completed_at = NULL,
                             updated_at = now()
                         WHERE id = %s
                         """,
-                        (job_id,),
+                        (lease_token, lease_seconds, job_id),
                     )
-                    return None
-
-                lease_token = uuid4()
-                await connection.execute(
-                    """
-                    UPDATE alice_chat.summary_jobs
-                    SET status = 'running',
-                        attempt_count = attempt_count + 1,
-                        lease_token = %s,
-                        lease_expires_at = now() + (%s * interval '1 second'),
-                        error_code = NULL,
-                        completed_at = NULL,
-                        updated_at = now()
-                    WHERE id = %s
-                    """,
-                    (lease_token, lease_seconds, job_id),
-                )
-                stored_messages = tuple(
-                    StoredMessage(
-                        sequence=int(row["sequence"]),
-                        role=row["role"],
-                        content=row["content"],
-                        created_at=row["created_at"],
-                        request_id=row["request_id"],
-                        message_type=row["message_type"],
+                    stored_messages = tuple(
+                        StoredMessage(
+                            sequence=int(row["sequence"]),
+                            role=row["role"],
+                            content=row["content"],
+                            created_at=row["created_at"],
+                            request_id=row["request_id"],
+                            message_type=row["message_type"],
+                        )
+                        for row in rows
                     )
-                    for row in rows
-                )
-                return SummaryJobClaim(
-                    id=job_id,
-                    conversation_id=conversation_id,
-                    base_summary_version=current_version,
-                    base_covers_through=current_coverage,
-                    base_summary=summary["content"] if summary else None,
-                    from_sequence=int(job["from_sequence"]),
-                    through_sequence=int(job["through_sequence"]),
-                    lease_token=lease_token,
-                    messages=stored_messages,
-                )
+                    return SummaryJobClaim(
+                        id=job_id,
+                        conversation_id=conversation_id,
+                        base_summary_version=current_version,
+                        base_covers_through=current_coverage,
+                        base_summary=summary["content"] if summary else None,
+                        from_sequence=int(job["from_sequence"]),
+                        through_sequence=int(job["through_sequence"]),
+                        lease_token=lease_token,
+                        messages=stored_messages,
+                    )
+        except UniqueViolation:
+            logger.warning("Alice summary job claim conflicted with an active job.")
+            return None
 
     async def complete_summary_job(self, claim: SummaryJobClaim, content: str) -> int:
         """Atomically append a new summary version and complete its durable job."""
