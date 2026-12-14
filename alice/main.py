@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -155,7 +156,7 @@ WORK_LEASE_SECONDS = 390
 # shorter Work Manager lease, which controls background-work recovery.
 REQUEST_LEASE_SECONDS = max(
     WORK_LEASE_SECONDS,
-    int(2 * CHAT_TIMEOUT_SECONDS + INFERENCE_QUEUE_TIMEOUT_SECONDS + 30.999),
+    math.ceil(2 * CHAT_TIMEOUT_SECONDS + INFERENCE_QUEUE_TIMEOUT_SECONDS + 30),
 )
 WORK_ALLOW_WRITE_TOOLS = os.getenv("ALICE_WORK_ALLOW_WRITE_TOOLS", "false").strip().lower() in {
     "1", "true", "yes", "on"
