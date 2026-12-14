@@ -9,9 +9,7 @@ import asyncio
 import logging
 import os
 import re
-import tempfile
 import threading
-import wave
 from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
@@ -29,10 +27,6 @@ MAX_UPLOAD_BYTES = int(os.getenv("ALICE_STT_MAX_UPLOAD_BYTES", str(10 * 1024 * 1
 MAX_AUDIO_SECONDS = float(os.getenv("ALICE_STT_MAX_SECONDS", "60"))
 MAX_TTS_CHARACTERS = int(os.getenv("ALICE_TTS_MAX_CHARACTERS", "4000"))
 STT_MODEL_PATH = os.getenv("ALICE_WHISPER_MODEL_PATH", "").strip()
-PHONON_BINARY = os.getenv(
-    "ALICE_PHONON_BIN",
-    "/srv/alice/tmp/src/phonon-cuda-compat/target/release/ptts",
-).strip()
 PHONON_MODEL = os.getenv("ALICE_PHONON_MODEL", "hf://gradium/phonon-40m-es").strip()
 PHONON_VOICE_CATALOG = os.getenv(
     "ALICE_PHONON_VOICE_CATALOG",
@@ -54,6 +48,8 @@ _router = APIRouter()
 _model_lock = threading.Lock()
 _gpu_gate = threading.BoundedSemaphore(1)
 _whisper: Any | None = None
+_phonon: Any | None = None
+_phonon_model_lock = threading.Lock()
 
 
 class SpeechRequest(BaseModel):
@@ -192,95 +188,95 @@ async def transcribe_audio(request: Request) -> dict[str, Any]:
         raise _service_unavailable("Speech recognition is not ready on the GPU.") from error
 
 
-async def _stop_phonon_process(
-    process: asyncio.subprocess.Process,
-    communication: asyncio.Task,
-) -> None:
-    if process.returncode is None:
-        process.terminate()
+def _load_phonon() -> Any:
+    """Load one persistent Phonon instance on CUDA."""
+    global _phonon
+    if _phonon is not None:
+        return _phonon
+
+    with _phonon_model_lock:
+        if _phonon is not None:
+            return _phonon
+
+        phonon_hf_home = os.getenv("ALICE_PHONON_HF_HOME", "").strip()
+        if phonon_hf_home:
+            os.environ["HF_HOME"] = str(Path(phonon_hf_home).expanduser())
+        # Phonon must use the assets already cached on this machine.
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
         try:
-            await asyncio.wait_for(process.wait(), timeout=2.0)
-        except asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
-    if not communication.done():
-        try:
-            await asyncio.wait_for(communication, timeout=2.0)
-        except asyncio.TimeoutError:
-            communication.cancel()
+            import ptts
+        except ImportError as error:
+            raise RuntimeError("The persistent Phonon Python binding is unavailable.") from error
+
+        ptts.set_num_threads(max(1, int(os.getenv("ALICE_PHONON_THREADS", "4"))))
+        model = ptts.TTS(
+            model=PHONON_MODEL,
+            device="cuda",
+            lang="es",
+            voice_catalog=PHONON_VOICE_CATALOG,
+        )
+        if model.device != "cuda":
+            raise RuntimeError("Phonon did not initialize on CUDA.")
+        _phonon = model
+        logger.info(
+            "Alice Phonon initialized on CUDA (model=%s, sample_rate=%s).",
+            PHONON_MODEL,
+            model.sample_rate,
+        )
+        return model
+
+
+def _synthesize_phonon_sync(text: str, voice: str) -> bytes:
+    """Generate PCM16 with the resident model; the stream closes but the model stays loaded."""
+    import numpy as np
+
+    model = _load_phonon()
+    chunks: list[Any] = []
+    total_samples = 0
+    with model.stream(text, voice=voice) as stream:
+        for chunk in stream:
+            samples = np.asarray(chunk, dtype=np.float32).reshape(-1)
+            total_samples += samples.size
+            if total_samples * 2 > MAX_TTS_OUTPUT_BYTES:
+                raise RuntimeError("Phonon output exceeds the configured size limit.")
+            chunks.append(samples)
+
+    if not chunks:
+        raise RuntimeError("Phonon returned an empty audio stream.")
+    samples = np.concatenate(chunks)
+    pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+    if not pcm or len(pcm) > MAX_TTS_OUTPUT_BYTES:
+        raise RuntimeError("Phonon PCM output is empty or too large.")
+    return pcm
 
 
 async def _synthesize_phonon(text: str, voice: str, request: Request | None) -> bytes:
-    binary = Path(PHONON_BINARY).expanduser()
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError("The configured Phonon executable is missing or not executable.")
+    worker = asyncio.create_task(
+        asyncio.to_thread(_synthesize_phonon_sync, text, voice)
+    )
+    try:
+        async with asyncio.timeout(PHONON_TIMEOUT_SECONDS):
+            while not worker.done():
+                if request is not None and await request.is_disconnected():
+                    raise asyncio.CancelledError
+                try:
+                    await asyncio.wait_for(asyncio.shield(worker), timeout=0.1)
+                except asyncio.TimeoutError:
+                    pass
+            return worker.result()
+    except BaseException:
+        # Python cannot stop a running worker thread. Keep the GPU reserved until
+        # generation has actually finished, even if the client disconnects or times out.
+        if not worker.done():
+            await asyncio.shield(worker)
+        raise
 
-    with tempfile.TemporaryDirectory(prefix="alice-phonon-") as temporary_dir:
-        output = Path(temporary_dir) / "speech.wav"
-        environment = os.environ.copy()
-        phonon_hf_home = os.getenv("ALICE_PHONON_HF_HOME", "").strip()
-        if phonon_hf_home:
-            environment["HF_HOME"] = str(Path(phonon_hf_home).expanduser())
-        environment["HF_HUB_OFFLINE"] = "1"
-        environment["TRANSFORMERS_OFFLINE"] = "1"
-        process = await asyncio.create_subprocess_exec(
-            str(binary),
-            "--model", PHONON_MODEL,
-            "--voice", voice,
-            "--voice-catalog", PHONON_VOICE_CATALOG,
-            "--lang", "es",
-            "--device", "cuda",
-            "--output", str(output),
-            text,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-            env=environment,
-        )
-        communication = asyncio.create_task(process.communicate())
-        try:
-            async with asyncio.timeout(PHONON_TIMEOUT_SECONDS):
-                while not communication.done():
-                    if request is not None and await request.is_disconnected():
-                        raise asyncio.CancelledError
-                    try:
-                        await asyncio.wait_for(asyncio.shield(communication), timeout=0.1)
-                    except asyncio.TimeoutError:
-                        pass
-                _stdout, stderr = communication.result()
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            await _stop_phonon_process(process, communication)
-            raise
 
-        if process.returncode != 0:
-            diagnostic = stderr.decode("utf-8", errors="replace").strip()
-            if diagnostic:
-                # Keep diagnostics bounded; never log the child environment or credentials.
-                diagnostic = re.sub(r"\s+", " ", diagnostic)[-2000:]
-                logger.warning(
-                    "Phonon exited with status %s; stderr: %s",
-                    process.returncode,
-                    diagnostic,
-                )
-            else:
-                logger.warning("Phonon exited with status %s without stderr output.", process.returncode)
-            raise RuntimeError("Phonon synthesis failed.")
-        if not output.is_file() or output.stat().st_size > MAX_TTS_OUTPUT_BYTES:
-            raise RuntimeError("Phonon output is missing or exceeds the configured size limit.")
-
-        try:
-            with wave.open(str(output), "rb") as wav:
-                if (wav.getcomptype() != "NONE" or wav.getnchannels() != 1
-                        or wav.getsampwidth() != 2 or wav.getframerate() != 24000):
-                    raise ValueError("Phonon returned an unexpected WAV format.")
-                frames = wav.getnframes()
-                if frames <= 0:
-                    raise ValueError("Phonon returned an empty WAV.")
-                pcm = wav.readframes(frames)
-        except (wave.Error, EOFError) as error:
-            raise ValueError("Phonon returned an invalid WAV file.") from error
-        if not pcm or len(pcm) > MAX_TTS_OUTPUT_BYTES:
-            raise ValueError("Phonon PCM output is empty or too large.")
-        return pcm
+async def initialize_audio_runtime() -> None:
+    """Load Phonon during Alice startup so its model remains resident on the GPU."""
+    await asyncio.to_thread(_load_phonon)
 
 
 def _pcm_chunks(payload: bytes) -> Iterator[bytes]:
@@ -392,9 +388,10 @@ async def synthesize_telegram_voice(text: str, voice: str | None = None) -> byte
         _gpu_gate.release()
 
 def shutdown_audio_runtime() -> None:
-    """Release the lazy STT model reference during application shutdown."""
-    global _whisper
+    """Release the resident Phonon and lazy STT model references at shutdown."""
+    global _whisper, _phonon
     _whisper = None
+    _phonon = None
 
 
 router = _router
