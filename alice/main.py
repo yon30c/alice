@@ -847,9 +847,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         await initialize_audio_runtime()
     except Exception as error:
-        logger.warning(
-            "Alice Phonon could not initialize at startup (%s); speech synthesis will retry on demand.",
+        logger.exception(
+            "Alice Phonon could not initialize at startup (%s: %s); speech synthesis will retry on demand.",
             type(error).__name__,
+            error,
         )
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
     if _nextcloud_service.config.read_enabled or _nextcloud_service.config.write_enabled:
