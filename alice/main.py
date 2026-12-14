@@ -150,11 +150,13 @@ if INFERENCE_QUEUE_TIMEOUT_SECONDS < WORK_GENERATION_TIMEOUT_SECONDS + 30:
         f"work generation: {WORK_GENERATION_TIMEOUT_SECONDS:g}s)."
     )
 WORK_LEASE_SECONDS = 390
-if CHAT_TIMEOUT_SECONDS + INFERENCE_QUEUE_TIMEOUT_SECONDS > WORK_LEASE_SECONDS - 30:
-    raise RuntimeError(
-        "ALICE_CHAT_TIMEOUT_SECONDS plus ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS "
-        "must leave at least 30 seconds within the fixed persistent request lease."
-    )
+# Persistent chat turns can run the router and then the interactive agent while
+# holding one inference reservation. Keep their request lease separate from the
+# shorter Work Manager lease, which controls background-work recovery.
+REQUEST_LEASE_SECONDS = max(
+    WORK_LEASE_SECONDS,
+    int(2 * CHAT_TIMEOUT_SECONDS + INFERENCE_QUEUE_TIMEOUT_SECONDS + 30.999),
+)
 WORK_ALLOW_WRITE_TOOLS = os.getenv("ALICE_WORK_ALLOW_WRITE_TOOLS", "false").strip().lower() in {
     "1", "true", "yes", "on"
 }
@@ -1371,7 +1373,7 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
             model=request.model,
             user_content=content,
             resume_request_id=resume_request_id,
-            lease_seconds=WORK_LEASE_SECONDS,
+            lease_seconds=REQUEST_LEASE_SECONDS,
         )
     except ConversationStoreError as error:
         raise _persistent_error(error) from error
