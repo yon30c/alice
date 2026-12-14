@@ -1,7 +1,7 @@
 """GPU-only remote speech services for Alice Gateway.
 
-Models are loaded lazily from local assets. This module never downloads weights
-and never falls back to CPU.
+Phonon stays resident on CUDA for synthesis; Whisper loads lazily from local
+assets. Audio inference never falls back to CPU.
 """
 from __future__ import annotations
 
