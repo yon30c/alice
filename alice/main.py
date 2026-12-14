@@ -27,6 +27,7 @@ from fastapi.responses import StreamingResponse
 
 from alice.audio import (
     router as audio_router,
+    initialize_audio_runtime,
     shutdown_audio_runtime,
     synthesize_telegram_voice,
     transcribe_telegram_audio,
@@ -843,6 +844,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service
     global _scheduler_store, _scheduler_worker_task, _telegram_worker_task
     _memory = None
+    try:
+        await initialize_audio_runtime()
+    except Exception as error:
+        logger.warning(
+            "Alice Phonon could not initialize at startup (%s); speech synthesis will retry on demand.",
+            type(error).__name__,
+        )
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
     if _nextcloud_service.config.read_enabled or _nextcloud_service.config.write_enabled:
         try:
