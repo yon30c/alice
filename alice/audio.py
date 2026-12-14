@@ -1,4 +1,4 @@
-"""GPU-only remote speech services for Alice Gateway.
+""""GPU-only remote speech services for Alice Gateway.
 
 Phonon stays resident on CUDA for synthesis; Whisper loads lazily from local
 assets. Audio inference never falls back to CPU.
@@ -134,6 +134,7 @@ def _decode_audio(payload: bytes) -> tuple[Any, float]:
     except av.error.FFmpegError as error:
         raise ValueError("The uploaded audio could not be decoded.") from error
 
+
 def _transcribe(payload: bytes, language: str) -> dict[str, Any]:
     audio, duration = _decode_audio(payload)
     model = _load_whisper()
@@ -217,11 +218,13 @@ def _load_phonon() -> Any:
             lang="es",
             voice_catalog=PHONON_VOICE_CATALOG,
         )
-        if model.device != "cuda":
-            raise RuntimeError("Phonon did not initialize on CUDA.")
+        device = str(model.device)
+        if "cuda" not in device.lower():
+            raise RuntimeError(f"Phonon did not initialize on CUDA (reported device: {device}).")
         _phonon = model
         logger.info(
-            "Alice Phonon initialized on CUDA (model=%s, sample_rate=%s).",
+            "Alice Phonon initialized on %s (model=%s, sample_rate=%s).",
+            device,
             PHONON_MODEL,
             model.sample_rate,
         )
@@ -386,6 +389,7 @@ async def synthesize_telegram_voice(text: str, voice: str | None = None) -> byte
         return await asyncio.to_thread(_encode_ogg_opus, pcm)
     finally:
         _gpu_gate.release()
+
 
 def shutdown_audio_runtime() -> None:
     """Release the resident Phonon and lazy STT model references at shutdown."""
