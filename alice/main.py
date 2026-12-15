@@ -1170,96 +1170,22 @@ async def _run_legacy_work_manager(
     objective: str,
     initial: WorkGenerationResult | None,
 ) -> str:
-    """Keep the original cycle for work rows created before phase planning."""
-    if initial is None:
-        initial = await _run_agent_generation(
-            _work_generation_prompt(
-                objective,
-                {},
-                time_context=_current_local_time_context(),
-            ),
-            claim,
-            output_type=WorkGenerationResult,
-            request_id=request.request_id,
-            phase_label="legacy",
-        )
-    if not isinstance(initial, WorkGenerationResult):
-        raise ConversationStoreError("The agent returned an invalid initial work decision.")
-    decision = initial
-
-    while True:
-        if decision.decision == "plan":
-            raise WorkGenerationIncomplete("Legacy work cannot switch to phase planning implicitly.")
-        if decision.decision == "continue":
-            previous_work = await _require_conversation_store().get_work(
-                claim.conversation_id, claim.request_id
-            )
-            previous_state = (
-                previous_work["work_state"]
-                if previous_work is not None and isinstance(previous_work["work_state"], dict)
-                else {}
-            )
-            previous_progress = previous_state.get("progress", [])
-            previous_results = previous_state.get("results", [])
-            last_progress = previous_progress[-1] if isinstance(previous_progress, list) and previous_progress else None
-            last_result = previous_results[-1] if isinstance(previous_results, list) and previous_results else None
-            repeats_progress = not decision.progress or decision.progress == last_progress
-            repeats_result = not decision.result or decision.result == last_result
-            if decision.next_step == previous_state.get("next_step") and repeats_progress and repeats_result:
-                failure_message = (
-                    "Detuve el trabajo porque la última generación no produjo "
-                    "progreso ni un resultado nuevo. Puedes pedirme que lo reorganice."
-                )
-                await _require_conversation_store().fail_work(
-                    claim, error_code="work_no_progress", failure_message=failure_message
-                )
-                return failure_message
-
-        await _require_conversation_store().save_work_checkpoint(
-            claim,
-            progress=decision.progress,
-            result=decision.result[:2000] if decision.result else None,
-            next_step=decision.next_step,
-            progress_message=decision.progress,
-        )
-        if decision.decision == "complete":
-            final_answer = decision.final_answer or ""
-            await _require_conversation_store().complete_turn(claim, final_answer)
-            await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
-            return final_answer
-        if decision.decision == "ask_user":
-            question = decision.question or ""
-            await _require_conversation_store().pause_work(claim, question)
-            return question
-        if decision.decision == "fail":
-            reason = decision.failure_reason or "Alice encontró un impedimento."
-            failure_message = f"No pude completar la tarea: {reason}"
-            await _require_conversation_store().fail_work(
-                claim, error_code="work_blocked", failure_message=failure_message
-            )
-            return failure_message
-
-        work = await _require_conversation_store().get_work(claim.conversation_id, claim.request_id)
-        if work is None:
-            raise ConversationStoreError("The persisted work state could not be read.")
-        await _require_conversation_store().renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-        next_prompt = _work_generation_prompt(
-            str(work["objective"]),
-            work["work_state"] if isinstance(work["work_state"], dict) else {},
-            time_context=_current_local_time_context(),
-        )
-        next_result = await _run_agent_generation(
-            next_prompt,
-            claim,
-            output_type=WorkGenerationResult,
-            request_id=request.request_id,
-            phase_label="legacy",
-        )
-        if not isinstance(next_result, WorkGenerationResult):
-            raise ConversationStoreError("The agent returned an invalid work decision.")
-        if next_result.decision == "plan":
-            raise WorkGenerationIncomplete("Legacy work cannot switch to phase planning implicitly.")
-        decision = next_result
+    """Inject application dependencies into the legacy Work executor."""
+    return await run_legacy_work_manager(
+        store=_require_conversation_store(),
+        request=request,
+        claim=claim,
+        objective=objective,
+        initial=initial,
+        run_agent_generation=_run_agent_generation,
+        work_generation_prompt=_work_generation_prompt,
+        current_local_time_context=_current_local_time_context,
+        generation_result_type=WorkGenerationResult,
+        incomplete_error_type=WorkGenerationIncomplete,
+        state_error_type=ConversationStoreError,
+        enqueue_summary=enqueue_summary_if_needed,
+        lease_seconds=WORK_LEASE_SECONDS,
+    )
 
 
 async def _run_phase_work_manager(
