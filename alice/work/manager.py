@@ -7,9 +7,9 @@ from typing import Any, Awaitable, Callable
 from uuid import UUID
 
 from alice.work.execution import (
+    BackgroundWriteApprovalRequired,
     SIDE_EFFECT_TOOL_NAMES,
     _background_write_proposals,
-    BackgroundWriteApprovalRequired,
     build_write_approval_question,
     execute_background_work,
     run_legacy_work_manager,
@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 # Alice Work is intentionally dormant. Keep its implementation available without
 # allowing startup, routing, or request handling to activate it accidentally.
 WORK_ENABLED = False
+
 
 async def dispatch_work_manager(
     *,
