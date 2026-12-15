@@ -2,21 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any, Awaitable, Callable
 from uuid import UUID
 
-from ollama import AsyncClient as OllamaAsyncClient
-
-from alice.config import (
-    OLLAMA_BASE_URL,
-    AGENT_MODEL,
-    CHAT_TIMEOUT_SECONDS,
-    AGENT_CONTEXT_TOKENS,
-    AGENT_MAX_TOKENS,
-)
 from alice.work.execution import (
     BackgroundWriteApprovalRequired,
     build_write_approval_question,
@@ -24,7 +14,7 @@ from alice.work.execution import (
     run_legacy_work_manager,
 )
 from alice.work.routing import _route_persistent_turn
-from alice.work.models import WorkRoutingDecision, WORK_ROUTING_INSTRUCTIONS
+from alice.work.models import WorkRoutingDecision
 
 logger = logging.getLogger(__name__)
 
