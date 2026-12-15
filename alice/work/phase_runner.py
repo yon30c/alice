@@ -38,7 +38,7 @@ from alice.work.prompts import (
     _work_finalization_prompt,
 )
 from alice.work.results import assemble_phase_response
-from alice.work.phase_results import build_phase_decision
+from alice.work.phase_results import build_phase_decision, update_phase_progress
 from alice.work.phase_errors import (
     classify_phase_failure,
     normalize_phase_failure_category,
@@ -393,35 +393,13 @@ async def run_phase_work_manager(
             phase_output, state
         )
 
-        phase_results = state.get("phase_results", {})
-        phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
-        previous_phase_result = phase_results.get(str(current.id), "")
-        if not isinstance(previous_phase_result, str):
-            previous_phase_result = ""
-        if phase_result_content.strip() and not (
-            previous_phase_result.rstrip().endswith(phase_result_content.strip())
-        ):
-            combined_phase_result = (
-                previous_phase_result.rstrip() + "\n\n" + phase_result_content.strip()
-                if previous_phase_result else phase_result_content.strip()
-            )
-            phase_results[str(current.id)] = combined_phase_result[
-                :WORK_PHASE_RESULT_MAX_CHARS
-            ]
-        elif str(current.id) not in phase_results:
-            phase_results[str(current.id)] = ""
-
-        phase_step_summaries = state.get("phase_step_summaries", {})
-        phase_step_summaries = (
-            dict(phase_step_summaries) if isinstance(phase_step_summaries, dict) else {}
+        phase_results, phase_step_summaries = update_phase_progress(
+            state,
+            current.id,
+            phase_output,
+            phase_result_content,
+            max_result_chars=WORK_PHASE_RESULT_MAX_CHARS,
         )
-        completed_steps = phase_step_summaries.get(str(current.id), [])
-        completed_steps = list(completed_steps) if isinstance(completed_steps, list) else []
-        if (not phase_output.question or phase_output.phase_done) and phase_output.step_summary and (
-            not completed_steps or completed_steps[-1] != phase_output.step_summary
-        ):
-            completed_steps.append(phase_output.step_summary[:200])
-        phase_step_summaries[str(current.id)] = completed_steps
 
         if decision.phase_done and not decision.result.strip():
             attempt_number = int(attempts.get(str(current.id), 0)) + 1
