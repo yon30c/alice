@@ -1,7 +1,8 @@
 """Background Work Manager lifecycle helpers.
 
-The module owns task retention and durable-work recovery polling. Execution
-itself remains in main.py, where the application runtime dependencies live.
+The module owns detached-task retention, durable-work recovery polling, and
+Work-specific startup/shutdown. Execution remains behind app callbacks so the
+runtime dependencies stay in main.py.
 """
 
 from __future__ import annotations
