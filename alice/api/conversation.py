@@ -172,6 +172,33 @@ async def complete_persistent_turn(
     await enqueue_summary(store, claim.conversation_id)
 
 
+async def run_normal_persistent_turn(
+    *,
+    prompt: str,
+    claim: Any,
+    request_id: UUID | None,
+    store: Any,
+    run_generation: Callable[..., Awaitable[Any]],
+    enqueue_summary: Callable[..., Awaitable[Any]],
+) -> str:
+    """Generate and persist one ordinary conversational turn."""
+    content = await run_generation(
+        prompt,
+        claim,
+        output_type=str,
+        request_id=request_id,
+    )
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("The agent returned an empty normal answer.")
+    await complete_persistent_turn(
+        store=store,
+        claim=claim,
+        content=content,
+        enqueue_summary=enqueue_summary,
+    )
+    return content
+
+
 def _parse_explicit_work_clarification(content: str) -> tuple[str | None, str] | None:
     """Parse an explicit clarification marker and optional eight-character work ID."""
     match = re.match(
