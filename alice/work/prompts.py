@@ -17,7 +17,7 @@ from alice.config import (
     WORK_PHASE_RESULT_MAX_CHARS,
 )
 from alice.summaries import estimate_tokens
-from alice.work_manager import (
+from alice.work.models import (
     LegacyWorkPhase,
     WorkGenerationIncomplete,
     WorkPhase,
