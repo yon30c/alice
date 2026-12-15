@@ -478,6 +478,7 @@ __all__ = [
     "dispatch_work_manager",
     "decide_persistent_turn",
     "accept_persistent_work",
+    "process_persistent_work_turn",
     "build_write_approval_question",
     "execute_background_work",
     "run_legacy_work_manager",
@@ -633,6 +634,82 @@ async def decide_persistent_turn(
                 raise
 
     return routing, normal_result
+
+async def process_persistent_work_turn(
+    *,
+    store: Any,
+    request: Any,
+    claim: Any,
+    work_claim: Any,
+    agent_prompt: str,
+    max_active: int,
+    routing_mode: str,
+    persona: str,
+    inference_gate: Any,
+    route_turn: Callable[..., Awaitable[WorkRoutingDecision]],
+    run_agent_generation: Callable[..., Awaitable[Any]],
+    complete_turn: Callable[..., Awaitable[Any]],
+    enqueue_summary: Callable[..., Awaitable[Any]],
+    start_background_work: Callable[..., Any],
+    output_limit_errors: tuple[type[Exception], ...],
+    capacity_error_type: type[Exception],
+    store_error_type: type[Exception],
+    logger: Any,
+) -> str:
+    """Route one persistent turn and persist either its normal answer or Work acceptance."""
+    active_work_count = await store.count_active_work()
+    capacity_available = active_work_count < max_active
+    if not capacity_available:
+        agent_prompt += (
+            "\n\nBACKGROUND WORK CAPACITY: Alice already has "
+            + str(active_work_count)
+            + " active or waiting background works (limit "
+            + str(max_active)
+            + "). Do not start another work item. Explain this limit briefly "
+            "and offer to continue with ordinary conversation."
+        )
+
+    routing, normal_result = await decide_persistent_turn(
+        agent_prompt=agent_prompt,
+        user_content=request.messages[0].content,
+        request_id=request.request_id,
+        claim=work_claim,
+        routing_mode=routing_mode,
+        capacity_available=capacity_available,
+        persona=persona,
+        inference_gate=inference_gate,
+        route_turn=route_turn,
+        run_agent_generation=run_agent_generation,
+        output_limit_errors=output_limit_errors,
+        store_error_type=store_error_type,
+        logger=logger,
+    )
+    if routing.mode != "work":
+        if not isinstance(normal_result, str) or not normal_result.strip():
+            raise store_error_type("The agent returned an empty normal answer.")
+        await complete_turn(
+            store=store,
+            claim=claim,
+            content=normal_result,
+            enqueue_summary=enqueue_summary,
+        )
+        return normal_result
+
+    return await accept_persistent_work(
+        store=store,
+        request=request,
+        claim=work_claim,
+        acknowledgement=routing.response,
+        agent_prompt=agent_prompt,
+        max_active=max_active,
+        run_agent_generation=run_agent_generation,
+        start_background_work=start_background_work,
+        enqueue_summary=enqueue_summary,
+        capacity_error_type=capacity_error_type,
+        store_error_type=store_error_type,
+        logger=logger,
+    )
+
 
 async def accept_persistent_work(
     *,
