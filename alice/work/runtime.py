@@ -1,0 +1,81 @@
+"""Background Work Manager lifecycle helpers.
+
+The module owns task retention and durable-work recovery polling. Execution
+itself remains in main.py, where the application runtime dependencies live.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
+
+def is_explicit_work_approval(value: str | None) -> bool:
+    """Require an unambiguous confirmation token for a proposed side effect."""
+    normalized = (value or "").strip().casefold().strip(" .,!¡¿?;:")
+    return normalized in {"confirmo", "confirmo la accion", "confirmo la acción"}
+
+
+def start_background_work_task(
+    *,
+    task_set: set[asyncio.Task[Any]],
+    execute: Callable[..., Any],
+    request: Any,
+    claim: Any,
+    clarification: str | None = None,
+    approved_action: dict[str, Any] | None = None,
+) -> asyncio.Task[Any]:
+    """Create and retain a detached worker until its coroutine finishes."""
+    task = asyncio.create_task(
+        execute(
+            request=request,
+            claim=claim,
+            clarification=clarification,
+            approved_action=approved_action,
+        ),
+        name=f"alice-work-{claim.request_id}",
+    )
+    task_set.add(task)
+    task.add_done_callback(task_set.discard)
+    return task
+
+
+async def recover_background_work_loop(
+    store: Any,
+    *,
+    max_active: int,
+    lease_seconds: int,
+    start_work: Callable[..., Any],
+    make_request: Callable[[str], Any],
+    logger: Any,
+) -> None:
+    """Reclaim expired persisted work and resume it through the app callback."""
+    while True:
+        try:
+            active_work = await store.count_active_work()
+            recovery_capacity = max(0, max_active - active_work)
+            recovered = (
+                await store.claim_expired_work(
+                    limit=min(10, recovery_capacity),
+                    lease_seconds=lease_seconds,
+                )
+                if recovery_capacity
+                else []
+            )
+            for item in recovered:
+                request = make_request(item.user_content)
+                start_work(request=request, claim=item.claim)
+                logger.info(
+                    "Alice recovered persisted work: request_id=%s source=%s",
+                    item.claim.request_id,
+                    item.source,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "Alice background work recovery scan failed (%s).",
+                type(error).__name__,
+            )
+        await asyncio.sleep(10)
