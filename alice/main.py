@@ -95,7 +95,13 @@ from alice.api.conversation import (
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
-from alice.work.manager import WORK_ENABLED
+from alice.work.manager import (
+    WORK_ENABLED,
+    SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
+    BackgroundWriteApprovalRequired,
+    _background_write_proposals,
+    _route_persistent_turn,
+)
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
 from alice.memory_tools import register_memory_tools
@@ -272,18 +278,6 @@ class ConversationToolContext:
     interactive_tools_only: bool = False
 
 
-
-
-_SIDE_EFFECT_TOOL_NAMES = frozenset(
-    {
-        "configure_reminder", "disable_reminder",
-        "remember_memory", "update_memory", "forget_memory", "clear_memory",
-        "create_calendar_event", "update_calendar_event",
-        "cancel_calendar_event", "delete_calendar_event",
-        "create_nextcloud_task", "update_nextcloud_task",
-        "cancel_nextcloud_task", "complete_nextcloud_task", "delete_nextcloud_task",
-    }
-)
 
 
 async def _prepare_agent_tools(
@@ -904,41 +898,6 @@ def _current_local_time_context() -> str:
     )
 
 
-class BackgroundWriteApprovalRequired(RuntimeError):
-    """A work phase proposed a side effect that requires the user's confirmation."""
-
-    def __init__(self, actions: list[dict[str, Any]]) -> None:
-        self.actions = actions
-        super().__init__("A background phase proposed a side-effecting tool call.")
-
-
-def _background_write_proposals(
-    messages: list[object], executed_tool_names: set[str]
-) -> list[dict[str, Any]]:
-    """Detect hidden write-tool attempts that never reached a registered tool."""
-    proposals: list[dict[str, Any]] = []
-    for message in messages:
-        for part in getattr(message, "parts", ()):
-            tool_name = getattr(part, "tool_name", None)
-            if (
-                tool_name not in _SIDE_EFFECT_TOOL_NAMES
-                or tool_name in executed_tool_names
-            ):
-                continue
-            arguments = getattr(part, "args", None)
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments)
-                except json.JSONDecodeError:
-                    arguments = {"raw": arguments}
-            proposals.append(
-                {
-                    "tool": tool_name,
-                    "arguments": arguments if isinstance(arguments, dict) else {},
-                }
-            )
-    return proposals
-
 
 def _extract_validation_field_names(error: BaseException) -> tuple[tuple[str, ...], bool]:
     """Extract only schema field names and whether validation rejected extra fields."""
@@ -978,92 +937,6 @@ def _extract_validation_field_names(error: BaseException) -> tuple[tuple[str, ..
     return tuple(sorted(names)), forbidden
 
 
-async def _route_persistent_turn(
-    prompt: str,
-    *,
-    request_id: UUID | None,
-    force_work: bool = False,
-) -> WorkRoutingDecision:
-    """Make a bounded routing decision and model-authored acknowledgement."""
-    client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
-    routing_instructions = WORK_ROUTING_INSTRUCTIONS
-    if force_work:
-        routing_instructions += (
-            "\n\nFORCED WORK MODE: The configuration requires mode='work'. "
-            "Return mode='work' and a concise, contextual response acknowledging "
-            "the exact user request. Do not choose normal or tools."
-        )
-    try:
-        response = await asyncio.wait_for(
-            client.chat(
-                model=AGENT_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": ALICE_PERSONA + "\n\n" + routing_instructions,
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                format=WorkRoutingDecision.model_json_schema(),
-                think=False,
-                options={
-                    "temperature": 0,
-                    "num_ctx": AGENT_CONTEXT_TOKENS,
-                    "num_predict": AGENT_MAX_TOKENS,
-                },
-            ),
-            timeout=CHAT_TIMEOUT_SECONDS,
-        )
-    except Exception:
-        logger.exception(
-            "Alice request routing call failed: request_id=%s",
-            str(request_id) if request_id is not None else "-",
-        )
-        raise
-
-    content = response.message.content
-    prompt_tokens = getattr(response, "prompt_eval_count", 0)
-    output_tokens = getattr(response, "eval_count", 0)
-    finish_reason = getattr(response, "done_reason", None)
-    logger.info(
-        "Alice request routing response: request_id=%s prompt_tokens=%s "
-        "output_tokens=%s finish_reason=%s content_type=%s content_chars=%s",
-        str(request_id) if request_id is not None else "-",
-        prompt_tokens,
-        output_tokens,
-        finish_reason or "unknown",
-        type(content).__name__,
-        len(content) if isinstance(content, str) else 0,
-    )
-
-    if not isinstance(content, str) or not content.strip():
-        logger.warning(
-            "Alice request routing returned empty content; falling back to normal agent: request_id=%s",
-            str(request_id) if request_id is not None else "-",
-        )
-        return WorkRoutingDecision(
-            reason="El router devolvió una salida vacía; usar agente normal.",
-            mode="normal",
-            response="",
-        )
-    try:
-        decision = WorkRoutingDecision.model_validate_json(content)
-    except Exception as error:
-        logger.warning(
-            "Alice request routing schema validation failed; falling back to normal agent: "
-            "request_id=%s error_type=%s",
-            str(request_id) if request_id is not None else "-",
-            type(error).__name__,
-        )
-        return WorkRoutingDecision(
-            reason="El esquema del router no fue válido; usar agente normal.",
-            mode="normal",
-            response="",
-        )
-
-    if decision.mode == "tools" and decision.response:
-        decision.response = ""
-    return decision
 
 async def _run_agent_generation(
     prompt: str,
@@ -2382,6 +2255,7 @@ async def _persistent_completion(
                             agent_prompt,
                             request_id=request.request_id,
                             force_work=True,
+                            persona=ALICE_PERSONA,
                         )
                     if routing.mode != "work" or not routing.response.strip():
                         raise ConversationStoreError(
@@ -2405,6 +2279,7 @@ async def _persistent_completion(
                             routing = await _route_persistent_turn(
                                 agent_prompt,
                                 request_id=request.request_id,
+                                persona=ALICE_PERSONA,
                             )
                             if routing.mode == "normal":
                                 normal_result = routing.response
@@ -2443,6 +2318,7 @@ async def _persistent_completion(
                                 + request.messages[0].content,
                                 request_id=request.request_id,
                                 force_work=True,
+                                persona=ALICE_PERSONA,
                             )
                         if routing.mode != "work" or not routing.response.strip():
                             raise ConversationStoreError(
