@@ -15,9 +15,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from pathlib import Path
 from typing import Any, Literal
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 # Mem0 reads this at import time. Alice always disables SDK telemetry.
 os.environ["MEM0_TELEMETRY"] = "false"
@@ -60,24 +59,13 @@ from alice.conversations import (
     ConversationStore,
     ConversationStoreError,
     IdempotencyConflict,
-    SummaryVersion,
     TurnClaim,
     TurnInProgress,
     WorkCapacityReached,
 )
 from alice.summaries import (
-    SUMMARY_CONTEXT_TOKENS,
-    SUMMARY_MAX_ESTIMATED_TOKENS,
-    SUMMARY_MAX_TOKENS,
-    SUMMARY_RECENT_TOKENS,
-    SUMMARY_TIMEOUT_SECONDS,
-    SUMMARY_TRIGGER_TOKENS,
-    SummaryPolicy,
-    build_summary_compaction_prompt,
-    enqueue_if_needed,
     estimate_tokens,
     summary_worker,
-    validated_summary_content,
 )
 from alice.nextcloud import (
     NextcloudConfig,
@@ -100,8 +88,6 @@ from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
     _work_transition_context,
-    _background_work_context,
-    _persistent_prompt,
     _completion_response,
     _parse_explicit_work_clarification,
 )
