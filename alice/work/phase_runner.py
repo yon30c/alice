@@ -26,7 +26,6 @@ from alice.summaries import estimate_tokens
 from alice.work.models import (
     WorkGenerationIncomplete,
     WorkPhase,
-    WorkGenerationResult,
     PlanOutput,
     PhaseOutput,
     FinalOutput,
