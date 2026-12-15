@@ -12,6 +12,21 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from alice.work.prompts import _work_phase_plan
+
+
+def work_transition_context(state: dict[str, object]) -> tuple[str, str]:
+    """Return the current Work phase label and its selected agent surface."""
+    plan = _work_phase_plan(state)
+    current = next((phase for phase in plan if phase.status == "in_progress"), None)
+    if current is None:
+        current = next((phase for phase in plan if phase.status == "pending"), None)
+    if current is not None:
+        return f"phase:{current.id}", "full" if current.needs_tools else "light"
+    if state.get("phase_plan_version") in {1, 2}:
+        return "planning", "light"
+    return "legacy", "full"
+
 
 def is_explicit_work_approval(value: str | None) -> bool:
     """Require an unambiguous confirmation token for a proposed side effect."""
