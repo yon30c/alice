@@ -1884,6 +1884,7 @@ async def _run_work_manager(
         create_work=create_work,
         run_phase=_run_phase_work_manager,
         run_legacy=_run_legacy_work_manager,
+        state_error=ConversationStoreError,
     )
 
 
