@@ -104,6 +104,7 @@ from alice.work.manager import (
     _route_persistent_turn,
     dispatch_work_manager,
     process_persistent_work_request,
+    resolve_work_resume_request,
     execute_background_work,
     run_legacy_work_manager,
 )
@@ -692,31 +693,16 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
     store = _require_conversation_store()
     try:
         content = request.messages[0].content
-        resume_request_id: UUID | None = None
-        explicit_clarification = (
-            _parse_explicit_work_clarification(content) if WORK_ENABLED else None
-        )
-        if explicit_clarification is not None:
-            requested_work_id, _ = explicit_clarification
-            waiting = await store.waiting_work_items(request.conversation_id)
-            candidates = waiting
-            if requested_work_id is not None:
-                candidates = [
-                    item for item in waiting
-                    if str(item["request_id"]).replace("-", "").lower().startswith(requested_work_id)
-                ]
-            if requested_work_id is None and len(waiting) == 1:
-                candidates = waiting
-            if len(candidates) == 1:
-                resume_request_id = UUID(str(candidates[0]["request_id"]))
-            else:
-                logger.info(
-                    "Alice clarification was not linked: request_id=%s waiting_work_count=%d "
-                    "requested_work_id=%s",
-                    request.request_id,
-                    len(waiting),
-                    requested_work_id or "unspecified",
-                )
+        resume_request_id = None
+        if WORK_ENABLED:
+            resume_request_id = await resolve_work_resume_request(
+                store=store,
+                conversation_id=request.conversation_id,
+                user_content=content,
+                parse_clarification=_parse_explicit_work_clarification,
+                request_id=request.request_id,
+                logger=logger,
+            )
         return await store.claim_turn(
             conversation_id=request.conversation_id,
             request_id=request.request_id,
