@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Awaitable, Callable
 from uuid import UUID
@@ -14,7 +13,8 @@ from alice.work.execution import (
     build_write_approval_question,
     execute_background_work,
     run_legacy_work_manager,
-)from alice.work.routing import _route_persistent_turn
+)
+from alice.work.routing import _route_persistent_turn
 from alice.work.models import WorkRoutingDecision
 
 logger = logging.getLogger(__name__)
