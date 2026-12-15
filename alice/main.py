@@ -108,6 +108,7 @@ from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
+from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
     is_explicit_work_approval,
@@ -334,6 +335,14 @@ _work_agent = Agent(
 )
 
 
+register_memory_tools(
+    _agent,
+    get_memory=_require_memory,
+    track_tool=track_tool,
+    deny_background_write=deny_background_write,
+    allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
+)
+
 register_nextcloud_tools(
     _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
 )
@@ -393,55 +402,6 @@ async def disable_reminder(
         return {"status": "disabled", "item_type": item_type, "uid": uid}
     except (TypeError, ValueError) as error:
         return {"status": "error", "message": str(error)}
-
-
-def _require_memory() -> AliceAsyncMemory:
-    if _memory is None:
-        raise RuntimeError("Alice's memory is unavailable.")
-    return _memory
-
-
-def _memory_error(operation: str, error: Exception) -> dict[str, str]:
-    logger.warning("Alice memory operation %s failed (%s).", operation, type(error).__name__)
-    return {
-        "status": "error",
-        "message": "Alice's memory is currently unavailable or the operation failed.",
-    }
-
-
-@_agent.tool_plain
-@track_tool
-async def remember_memory(text: str) -> dict[str, Any]:
-    """Store useful long-term information in Alice's private memory."""
-    blocked = deny_background_write(
-        "remember_memory", {"text": text}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
-    )
-    if blocked is not None:
-        return blocked
-    if not text.strip() or len(text) > 10000:
-        return {"status": "error", "message": "Memory text must contain 1–10000 characters."}
-    try:
-        result = await _require_memory().add(text.strip(), user_id="alice", infer=True)
-        if not result:
-            return {"status": "no_memory_extracted", "results": []}
-        return {"status": "stored", "results": result}
-    except Exception as error:
-        return _memory_error("remember", error)
-
-
-@_agent.tool_plain
-@track_tool
-async def recall_memory(query: str, top_k: int = 5) -> dict[str, Any]:
-    """Search Alice's private memories for information relevant to a query."""
-    if not query.strip() or not 1 <= top_k <= 20:
-        return {"status": "error", "message": "Provide a query and top_k between 1 and 20."}
-    try:
-        result = await _require_memory().search(
-            query.strip(), filters={"user_id": "alice"}, top_k=top_k
-        )
-        return {"status": "success", **result}
-    except Exception as error:
-        return _memory_error("recall", error)
 
 
 @_agent.tool
@@ -504,73 +464,6 @@ async def search_conversation_history(
         }
 
 
-@_agent.tool_plain
-@track_tool
-async def list_memories(limit: int = 100) -> dict[str, Any]:
-    """List Alice's stored memories and their IDs."""
-    if not 1 <= limit <= 500:
-        return {"status": "error", "message": "Limit must be between 1 and 500."}
-    try:
-        result = await _require_memory().get_all(
-            filters={"user_id": "alice"}, top_k=limit
-        )
-        return {"status": "success", **result}
-    except Exception as error:
-        return _memory_error("list", error)
-
-
-@_agent.tool_plain
-@track_tool
-async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
-    """Replace the content of one existing Alice memory by its exact ID."""
-    blocked = deny_background_write(
-        "update_memory",
-        {"memory_id": memory_id, "text": text},
-        allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
-    )
-    if blocked is not None:
-        return blocked
-    if not memory_id.strip() or not text.strip() or len(text) > 10000:
-        return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
-    try:
-        result = await _require_memory().update(memory_id.strip(), text=text.strip())
-        return {"status": "success", **result}
-    except Exception as error:
-        return _memory_error("update", error)
-
-
-@_agent.tool_plain
-@track_tool
-async def forget_memory(memory_id: str) -> dict[str, Any]:
-    """Delete one Alice memory by its exact ID."""
-    blocked = deny_background_write(
-        "forget_memory", {"memory_id": memory_id}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
-    )
-    if blocked is not None:
-        return blocked
-    if not memory_id.strip():
-        return {"status": "error", "message": "A memory ID is required."}
-    try:
-        result = await _require_memory().delete(memory_id.strip())
-        return {"status": "success", **result}
-    except Exception as error:
-        return _memory_error("forget", error)
-
-
-@_agent.tool_plain
-@track_tool
-async def clear_memory() -> dict[str, Any]:
-    """Delete all long-term memories belonging to Alice."""
-    blocked = deny_background_write(
-        "clear_memory", {}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
-    )
-    if blocked is not None:
-        return blocked
-    try:
-        result = await _require_memory().delete_all(user_id="alice")
-        return {"status": "success", **result}
-    except Exception as error:
-        return _memory_error("clear", error)
 
 
 @asynccontextmanager
