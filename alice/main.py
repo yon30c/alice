@@ -122,7 +122,7 @@ from alice.inference import (
     _last_generation_input_tokens,
     _last_generation_queue_wait,
 )
-from alice.work_manager import (
+from alice.work.models import (
     WORK_MAX_PHASES,
     WorkGenerationIncomplete,
     LegacyWorkPhase,
