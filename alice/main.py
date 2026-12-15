@@ -22,7 +22,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 # Mem0 reads this at import time. Alice always disables SDK telemetry.
 os.environ["MEM0_TELEMETRY"] = "false"
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
 from alice.audio import (
