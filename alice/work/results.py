@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from alice.work_manager import WorkPhase
+from alice.work.models import WorkPhase
 
 
 def assemble_phase_response(
