@@ -190,7 +190,6 @@ _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 _work_recovery_task: asyncio.Task[None] | None = None
-_background_work_tasks: set[asyncio.Task[None]] = set()
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 CONVERSATIONS_MIGRATION_DATABASE_URL = os.getenv(
     "ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL", ""
@@ -606,10 +605,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _telegram_worker_task.cancel()
             await asyncio.gather(_telegram_worker_task, return_exceptions=True)
             _telegram_worker_task = None
-        await shutdown_work_runtime(
-            _work_recovery_task,
-            _background_work_tasks,
-        )
+        await shutdown_work_runtime(_work_recovery_task)
         _work_recovery_task = None
         if _scheduler_worker_task is not None:
             _scheduler_worker_task.cancel()
@@ -1237,7 +1233,6 @@ def _start_background_work(
 ) -> None:
     """Retain a strong reference to a work task after its chat request returns."""
     start_background_work_task(
-        task_set=_background_work_tasks,
         execute=_execute_background_work,
         request=request,
         claim=claim,
