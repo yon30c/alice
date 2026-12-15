@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
@@ -168,6 +169,20 @@ def _completion_response(
     if error_code is not None:
         response["alice_error_code"] = error_code
     return response
+
+
+async def complete_persistent_turn(
+    *,
+    store: Any,
+    claim: Any,
+    content: str,
+    enqueue_summary: Callable[..., Awaitable[Any]],
+) -> None:
+    """Persist a normal persistent-turn answer and schedule transcript summarization."""
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("A persistent turn cannot be completed with an empty answer.")
+    await store.complete_turn(claim, content)
+    await enqueue_summary(store, claim.conversation_id)
 
 
 def _parse_explicit_work_clarification(content: str) -> tuple[str | None, str] | None:
