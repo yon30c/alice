@@ -91,6 +91,7 @@ from alice.api.conversation import (
     _completion_response,
     _parse_explicit_work_clarification,
     complete_persistent_turn,
+    run_normal_persistent_turn,
 )
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import enqueue_summary_if_needed
@@ -1304,19 +1305,12 @@ async def _persistent_completion(
         termination_reason = "completed"
         try:
             if not WORK_ENABLED:
-                normal_result = await _run_agent_generation(
-                    agent_prompt,
-                    claim,
-                    output_type=str,
-                    request_id=request.request_id,
-                )
-                if not isinstance(normal_result, str) or not normal_result.strip():
-                    raise ConversationStoreError("The agent returned an empty normal answer.")
-                content = normal_result
-                await complete_persistent_turn(
-                    store=store,
+                content = await run_normal_persistent_turn(
+                    prompt=agent_prompt,
                     claim=claim,
-                    content=content,
+                    request_id=request.request_id,
+                    store=store,
+                    run_generation=_run_agent_generation,
                     enqueue_summary=enqueue_summary_if_needed,
                 )
                 return _completion_response(
