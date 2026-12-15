@@ -117,6 +117,8 @@ from alice.work.runtime import (
     resume_existing_work,
     recover_background_work_loop,
     start_background_work_task,
+    start_work_recovery_task,
+    shutdown_work_runtime,
     renew_background_work_lease,
 )
 from alice.work.prompts import (
@@ -558,11 +560,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 summary_worker(store, summary_client, SUMMARY_MODEL),
                 name="alice-conversation-summary-worker",
             )
-            if WORK_ENABLED:
-                _work_recovery_task = asyncio.create_task(
-                    _recover_background_work_loop(store),
-                    name="alice-work-recovery",
-                )
+            _work_recovery_task = start_work_recovery_task(
+                enabled=WORK_ENABLED,
+                store=store,
+                recover_loop=_recover_background_work_loop,
+            )
             logger.info(
                 "Alice conversation database pool and summary worker initialized "
                 "(summary model: %s).",
@@ -611,16 +613,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _telegram_worker_task.cancel()
             await asyncio.gather(_telegram_worker_task, return_exceptions=True)
             _telegram_worker_task = None
-        if _work_recovery_task is not None:
-            _work_recovery_task.cancel()
-            await asyncio.gather(_work_recovery_task, return_exceptions=True)
-            _work_recovery_task = None
-        if _background_work_tasks:
-            background_tasks = tuple(_background_work_tasks)
-            for task in background_tasks:
-                task.cancel()
-            await asyncio.gather(*background_tasks, return_exceptions=True)
-            _background_work_tasks.clear()
+        await shutdown_work_runtime(
+            _work_recovery_task,
+            _background_work_tasks,
+        )
+        _work_recovery_task = None
         if _scheduler_worker_task is not None:
             _scheduler_worker_task.cancel()
             await asyncio.gather(_scheduler_worker_task, return_exceptions=True)
