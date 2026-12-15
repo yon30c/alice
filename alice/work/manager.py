@@ -197,8 +197,6 @@ async def execute_background_work(
     last_generation_queue_wait: Any,
 ) -> None:
     """Run one persisted Work item using dependencies supplied by the app runtime."""
-    try:
-        store = store
     # asyncio.create_task copies the caller's ContextVars. A work task can be
     # created while the router holds an INTERACTIVE inference reservation; it
     # must not inherit that reservation or bypass InferenceGate for its phases.
