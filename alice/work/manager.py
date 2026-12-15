@@ -160,6 +160,18 @@ async def _route_persistent_turn(
     return decision
 
 
+def build_write_approval_question(proposed_action: dict[str, Any]) -> str:
+    """Render the explicit confirmation request for one proposed side effect."""
+    proposal = json.dumps(proposed_action, ensure_ascii=False, indent=2)
+    return (
+        "Para continuar necesito que confirmes esta acción con efectos. "
+        "No la ejecuté porque el trabajo desatendido solo tiene permisos "
+        "de lectura.\n\nACCIÓN PROPUESTA:\n"
+        + proposal
+        + "\n\nResponde CONFIRMO para ejecutar exactamente esta acción, o CANCELAR para descartarla."
+    )
+
+
 async def dispatch_work_manager(
     *,
     store: Any,
@@ -194,4 +206,5 @@ __all__ = [
     "_background_write_proposals",
     "_route_persistent_turn",
     "dispatch_work_manager",
+    "build_write_approval_question",
 ]
