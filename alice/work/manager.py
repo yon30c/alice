@@ -735,7 +735,7 @@ async def process_persistent_work_request(
     capacity_error_type: type[Exception],
     store_error_type: type[Exception],
     logger: Any,
-) -> str:
+) -> tuple[Any, str]:
     """Resume an explicitly clarified Work item or route a new persistent turn."""
     is_clarification = claim.resumes_request_id is not None
     parsed = parse_clarification(request.messages[0].content)
@@ -756,10 +756,10 @@ async def process_persistent_work_request(
         logger=logger,
     )
     if resumed is not None:
-        _, _, content = resumed
-        return content
+        resumed_claim, _, content = resumed
+        return resumed_claim, content
 
-    return await process_persistent_work_turn(
+    content = await process_persistent_work_turn(
         store=store,
         request=request,
         claim=claim,
@@ -779,6 +779,7 @@ async def process_persistent_work_request(
         store_error_type=store_error_type,
         logger=logger,
     )
+    return claim, content
 
 
 async def accept_persistent_work(
