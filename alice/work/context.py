@@ -7,7 +7,7 @@ import re
 from alice.work.prompts import _work_phase_plan
 
 
-def background_work_context(items: list[dict[str, object]]) -> str | None:
+def _background_work_context(items: list[dict[str, object]]) -> str | None:
     """Render at most three compact work summaries for conversational continuity."""
     if not items:
         return None
