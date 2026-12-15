@@ -766,9 +766,5 @@ async def accept_persistent_work(
         claim.request_id,
     )
     start_background_work(request=request, claim=claim)
-    if not acknowledgement.strip():
-        raise store_error_type(
-            "The Work Manager acknowledgement was empty; no background work was accepted."
-        )
     return acknowledgement
 
