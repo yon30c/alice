@@ -211,6 +211,12 @@ _scheduler_worker_task: asyncio.Task[None] | None = None
 _telegram_worker_task: asyncio.Task[None] | None = None
 
 
+def _require_memory() -> AliceAsyncMemory:
+    if _memory is None:
+        raise RuntimeError("Alice's memory is unavailable.")
+    return _memory
+
+
 def _get_nextcloud_service() -> NextcloudService | None:
     return _nextcloud_service
 
