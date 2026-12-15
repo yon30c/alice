@@ -75,7 +75,7 @@ def update_phase_progress(
         previous_phase_result.rstrip().endswith(phase_result_content.strip())
     ):
         combined_phase_result = (
-            previous_phase_result.rstrip() + "\\n\\n" + phase_result_content.strip()
+            previous_phase_result.rstrip() + "\n\n" + phase_result_content.strip()
             if previous_phase_result else phase_result_content.strip()
         )
         phase_results[key] = combined_phase_result[:max_result_chars]
