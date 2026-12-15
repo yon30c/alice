@@ -95,6 +95,7 @@ from alice.api.conversation import (
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
+from alice.work.manager import WORK_ENABLED
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
 from alice.memory_tools import register_memory_tools
@@ -566,10 +567,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 summary_worker(store, summary_client, SUMMARY_MODEL),
                 name="alice-conversation-summary-worker",
             )
-            _work_recovery_task = asyncio.create_task(
-                _recover_background_work_loop(store),
-                name="alice-work-recovery",
-            )
+            if WORK_ENABLED:
+                _work_recovery_task = asyncio.create_task(
+                    _recover_background_work_loop(store),
+                    name="alice-work-recovery",
+                )
             logger.info(
                 "Alice conversation database pool and summary worker initialized "
                 "(summary model: %s).",
@@ -593,9 +595,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     process_message=_process_telegram_message,
                     get_offset=store.get_telegram_offset,
                     set_offset=store.set_telegram_offset,
-                    claim_work_delivery=store.claim_telegram_work_delivery,
-                    complete_work_delivery=_complete_telegram_work_delivery,
-                    retry_work_delivery=_retry_telegram_work_delivery,
+                    claim_work_delivery=store.claim_telegram_work_delivery if WORK_ENABLED else None,
+                    complete_work_delivery=_complete_telegram_work_delivery if WORK_ENABLED else None,
+                    retry_work_delivery=_retry_telegram_work_delivery if WORK_ENABLED else None,
                     transcribe_audio=transcribe_telegram_audio,
                     synthesize_voice=synthesize_telegram_voice,
                 )
@@ -705,7 +707,9 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
     try:
         content = request.messages[0].content
         resume_request_id: UUID | None = None
-        explicit_clarification = _parse_explicit_work_clarification(content)
+        explicit_clarification = (
+            _parse_explicit_work_clarification(content) if WORK_ENABLED else None
+        )
         if explicit_clarification is not None:
             requested_work_id, _ = explicit_clarification
             waiting = await store.waiting_work_items(request.conversation_id)
@@ -2234,6 +2238,25 @@ async def _persistent_completion(
         tool_trace, trace_token = start_tool_trace()
         termination_reason = "completed"
         try:
+            if not WORK_ENABLED:
+                normal_result = await _run_agent_generation(
+                    agent_prompt,
+                    claim,
+                    output_type=str,
+                    request_id=request.request_id,
+                )
+                if not isinstance(normal_result, str) or not normal_result.strip():
+                    raise ConversationStoreError("The agent returned an empty normal answer.")
+                content = normal_result
+                await store.complete_turn(claim, content)
+                await enqueue_summary_if_needed(store, claim.conversation_id)
+                return _completion_response(
+                    completion_id=completion_id,
+                    created=created,
+                    content=content,
+                    request_status="completed",
+                )
+
             is_clarification = claim.resumes_request_id is not None
             resumed_claim = claim
             parsed_clarification = _parse_explicit_work_clarification(
