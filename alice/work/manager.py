@@ -200,8 +200,8 @@ async def execute_background_work(
     # asyncio.create_task copies the caller's ContextVars. A work task can be
     # created while the router holds an INTERACTIVE inference reservation; it
     # must not inherit that reservation or bypass InferenceGate for its phases.
-    priority_token = _inference_priority.set(None)
-    queue_wait_token = _inference_queue_wait.set(0.0)
+    priority_token = inference_priority.set(None)
+    queue_wait_token = inference_queue_wait.set(0.0)
     heartbeat_task = asyncio.create_task(
         renew_lease(
             store,
@@ -333,8 +333,8 @@ async def execute_background_work(
     finally:
         heartbeat_task.cancel()
         await asyncio.gather(heartbeat_task, return_exceptions=True)
-        _inference_queue_wait.reset(queue_wait_token)
-        _inference_priority.reset(priority_token)
+        inference_queue_wait.reset(queue_wait_token)
+        inference_priority.reset(priority_token)
 
 async def dispatch_work_manager(
     *,
