@@ -105,6 +105,7 @@ from alice.work.manager import (
     dispatch_work_manager,
     decide_persistent_turn,
     accept_persistent_work,
+    process_persistent_work_turn,
     execute_background_work,
     run_legacy_work_manager,
 )
@@ -1355,58 +1356,26 @@ async def _persistent_completion(
             if resumed is not None:
                 claim, clarification_text, content = resumed
             else:
-                active_work_count = await store.count_active_work()
-                capacity_available = active_work_count < WORK_MAX_ACTIVE
-                if not capacity_available:
-                    agent_prompt += (
-                        "\n\nBACKGROUND WORK CAPACITY: Alice already has "
-                        + str(active_work_count)
-                        + " active or waiting background works (limit "
-                        + str(WORK_MAX_ACTIVE)
-                        + "). Do not start another work item. Explain this limit briefly "
-                        "and offer to continue with ordinary conversation."
-                    )
-                routing, normal_result = await decide_persistent_turn(
+                content = await process_persistent_work_turn(
+                    store=store,
+                    request=request,
+                    claim=claim,
+                    work_claim=resumed_claim,
                     agent_prompt=agent_prompt,
-                    user_content=request.messages[0].content,
-                    request_id=request.request_id,
-                    claim=resumed_claim,
+                    max_active=WORK_MAX_ACTIVE,
                     routing_mode=WORK_MANAGER_ROUTING_MODE,
-                    capacity_available=capacity_available,
                     persona=ALICE_PERSONA,
                     inference_gate=_inference_gate,
                     route_turn=_route_persistent_turn,
                     run_agent_generation=_run_agent_generation,
+                    complete_turn=complete_persistent_turn,
+                    enqueue_summary=enqueue_summary_if_needed,
+                    start_background_work=_start_background_work,
                     output_limit_errors=(OutputTokenLimitExceeded, UsageLimitExceeded),
+                    capacity_error_type=WorkCapacityReached,
                     store_error_type=ConversationStoreError,
                     logger=logger,
                 )
-
-                if routing.mode != "work":
-                    if not isinstance(normal_result, str) or not normal_result.strip():
-                        raise ConversationStoreError("The agent returned an empty normal answer.")
-                    content = normal_result
-                    await complete_persistent_turn(
-                        store=store,
-                        claim=claim,
-                        content=content,
-                        enqueue_summary=enqueue_summary_if_needed,
-                    )
-                else:
-                    content = await accept_persistent_work(
-                        store=store,
-                        request=request,
-                        claim=resumed_claim,
-                        acknowledgement=routing.response,
-                        agent_prompt=agent_prompt,
-                        max_active=WORK_MAX_ACTIVE,
-                        run_agent_generation=_run_agent_generation,
-                        start_background_work=_start_background_work,
-                        enqueue_summary=enqueue_summary_if_needed,
-                        capacity_error_type=WorkCapacityReached,
-                        store_error_type=ConversationStoreError,
-                        logger=logger,
-                    )
         except InferenceBusyError:
             await store.fail_turn(claim, error_code="inference_busy")
             return _completion_response(
