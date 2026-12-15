@@ -100,12 +100,14 @@ from alice.work.agent import create_work_agent
 from alice.work.manager import (
     WORK_ENABLED,
     SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
-    BackgroundWriteApprovalRequired,
     _background_write_proposals,
     _route_persistent_turn,
     dispatch_work_manager,
     process_persistent_work_request,
     resolve_work_resume_request,
+)
+from alice.work.execution import (
+    BackgroundWriteApprovalRequired,
     execute_background_work,
     run_legacy_work_manager,
 )
