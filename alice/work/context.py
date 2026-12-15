@@ -52,7 +52,7 @@ def background_work_context(items: list[dict[str, object]]) -> str | None:
 def parse_explicit_work_clarification(content: str) -> tuple[str | None, str] | None:
     """Parse an explicit clarification marker and optional eight-character work ID."""
     match = re.match(
-        r"^\\s*ACLARACI[ÓO]N(?:\\s+#?([0-9a-fA-F]{8,32}))?\\s*:\\s*(.*?)\\s*$",
+        r"^\s*ACLARACI[ÓO]N(?:\s+#?([0-9a-fA-F]{8,32}))?\s*:\s*(.*?)\s*$",
         content,
         flags=re.IGNORECASE | re.DOTALL,
     )
