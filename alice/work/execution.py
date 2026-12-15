@@ -45,8 +45,6 @@ def _background_write_proposals(
     return proposals
 
 
-
-
 class BackgroundWriteApprovalRequired(RuntimeError):
     """A work phase proposed a side effect that requires the user's confirmation."""
 
