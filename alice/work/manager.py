@@ -480,6 +480,7 @@ __all__ = [
     "accept_persistent_work",
     "process_persistent_work_turn",
     "process_persistent_work_request",
+    "resolve_work_resume_request",
     "build_write_approval_question",
     "execute_background_work",
     "run_legacy_work_manager",
@@ -710,6 +711,44 @@ async def process_persistent_work_turn(
         store_error_type=store_error_type,
         logger=logger,
     )
+
+
+async def resolve_work_resume_request(
+    *,
+    store: Any,
+    conversation_id: UUID,
+    user_content: str,
+    parse_clarification: Callable[[str], Any],
+    request_id: UUID | None,
+    logger: Any,
+) -> UUID | None:
+    """Match an explicit clarification to exactly one waiting Work item."""
+    explicit_clarification = parse_clarification(user_content)
+    if explicit_clarification is None:
+        return None
+
+    requested_work_id, _ = explicit_clarification
+    waiting = await store.waiting_work_items(conversation_id)
+    candidates = waiting
+    if requested_work_id is not None:
+        candidates = [
+            item for item in waiting
+            if str(item["request_id"]).replace("-", "").lower().startswith(requested_work_id)
+        ]
+    elif len(waiting) == 1:
+        candidates = waiting
+
+    if len(candidates) == 1:
+        return UUID(str(candidates[0]["request_id"]))
+
+    logger.info(
+        "Alice clarification was not linked: request_id=%s waiting_work_count=%d "
+        "requested_work_id=%s",
+        request_id,
+        len(waiting),
+        requested_work_id or "unspecified",
+    )
+    return None
 
 
 async def process_persistent_work_request(
