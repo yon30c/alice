@@ -110,6 +110,7 @@ from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
     is_explicit_work_approval,
+    resolve_pending_write_action,
     recover_background_work_loop,
     start_background_work_task,
     renew_background_work_lease,
@@ -1359,24 +1360,13 @@ async def _persistent_completion(
                 resume_worker = True
                 if is_clarification and isinstance(pending_actions, list) and pending_actions:
                     pending_action = pending_actions[0]
-                    normalized_reply = (
-                        (clarification_text or "").strip().casefold().strip(" .,!¡¿?;:")
+                    approved_action, approval_question = resolve_pending_write_action(
+                        clarification_text, pending_action
                     )
-                    if is_explicit_work_approval(clarification_text):
-                        approved_action = pending_action if isinstance(pending_action, dict) else None
-                    elif normalized_reply == "cancelar":
-                        approved_action = None
-                    else:
-                        proposal = json.dumps(pending_action, ensure_ascii=False, indent=2)
-                        question = (
-                            "El trabajo está esperando autorización para esta acción. "
-                            "Responde CONFIRMO para ejecutar exactamente la acción o "
-                            "CANCELAR para descartarla.\n\nACCIÓN PROPUESTA:\n"
-                            + proposal
-                        )
+                    if approval_question is not None:
                         await store.pause_work(
                             resumed_claim,
-                            question,
+                            approval_question,
                             pending_action=[pending_action] if isinstance(pending_action, dict) else [],
                         )
                         resume_phase_label, resume_agent = _work_transition_context(existing_state)
