@@ -476,6 +476,7 @@ __all__ = [
     "_background_write_proposals",
     "_route_persistent_turn",
     "dispatch_work_manager",
+    "decide_persistent_turn",
     "build_write_approval_question",
     "execute_background_work",
     "run_legacy_work_manager",
@@ -489,8 +490,6 @@ async def decide_persistent_turn(
     claim: Any,
     routing_mode: str,
     capacity_available: bool,
-    active_work_count: int,
-    max_active: int,
     persona: str,
     inference_gate: Any,
     route_turn: Callable[..., Awaitable[WorkRoutingDecision]],
@@ -590,7 +589,7 @@ async def decide_persistent_turn(
             phase_label="work-escalation-acknowledgement",
         ):
             routing = await route_turn(
-                "Solicitud actual del usuario:\\n" + user_content,
+                "Solicitud actual del usuario:\n" + user_content,
                 request_id=request_id,
                 force_work=True,
                 persona=persona,
