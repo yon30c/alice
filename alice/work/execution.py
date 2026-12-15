@@ -6,6 +6,46 @@ import asyncio
 import json
 from typing import Any, Awaitable, Callable
 
+SIDE_EFFECT_TOOL_NAMES = frozenset(
+    {
+        "configure_reminder", "disable_reminder",
+        "remember_memory", "update_memory", "forget_memory", "clear_memory",
+        "create_calendar_event", "update_calendar_event",
+        "cancel_calendar_event", "delete_calendar_event",
+        "create_nextcloud_task", "update_nextcloud_task",
+        "cancel_nextcloud_task", "complete_nextcloud_task", "delete_nextcloud_task",
+    }
+)
+
+def _background_write_proposals(
+    messages: list[object], executed_tool_names: set[str]
+) -> list[dict[str, Any]]:
+    """Detect hidden write-tool attempts that never reached a registered tool."""
+    proposals: list[dict[str, Any]] = []
+    for message in messages:
+        for part in getattr(message, "parts", ()):
+            tool_name = getattr(part, "tool_name", None)
+            if (
+                tool_name not in SIDE_EFFECT_TOOL_NAMES
+                or tool_name in executed_tool_names
+            ):
+                continue
+            arguments = getattr(part, "args", None)
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError:
+                    arguments = {"raw": arguments}
+            proposals.append(
+                {
+                    "tool": tool_name,
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                }
+            )
+    return proposals
+
+
+
 
 class BackgroundWriteApprovalRequired(RuntimeError):
     """A work phase proposed a side effect that requires the user's confirmation."""
