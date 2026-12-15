@@ -96,6 +96,7 @@ from alice.api.conversation import (
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
+from alice.work.agent import create_work_agent
 from alice.work.manager import (
     WORK_ENABLED,
     SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
@@ -312,13 +313,7 @@ _agent = Agent(
     instructions=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
 )
 
-_work_agent = Agent(
-    _model,
-    instructions=(
-        "You are Alice's structured work component. Follow the supplied objective and "
-        "return only the requested structured output."
-    ),
-)
+_work_agent = create_work_agent(_model)
 
 
 register_memory_tools(
