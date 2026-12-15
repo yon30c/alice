@@ -103,6 +103,7 @@ from alice.work.manager import (
     _route_persistent_turn,
     dispatch_work_manager,
     decide_persistent_turn,
+    accept_persistent_work,
     execute_background_work,
     run_legacy_work_manager,
 )
@@ -1383,53 +1384,20 @@ async def _persistent_completion(
                     await store.complete_turn(claim, content)
                     await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
                 else:
-                    try:
-                        if not routing.response.strip():
-                            raise ConversationStoreError(
-                                "The Work Manager acknowledgement was empty; work was not accepted."
-                            )
-                        await store.start_work(
-                            resumed_claim,
-                            objective=request.messages[0].content,
-                            acknowledgement=routing.response,
-                            telegram_chat_id=request._telegram_chat_id,
-                            max_active=WORK_MAX_ACTIVE,
-                        )
-                    except WorkCapacityReached:
-                        capacity_prompt = (
-                            agent_prompt
-                            + "\n\nBACKGROUND WORK CAPACITY: Alice reached the global "
-                            + str(WORK_MAX_ACTIVE)
-                            + "-work limit while routing. Do not start another work item. "
-                            "Explain that existing work must finish first."
-                        )
-                        normal_result = await _run_agent_generation(
-                            capacity_prompt,
-                            resumed_claim,
-                            output_type=str,
-                            request_id=request.request_id,
-                        )
-                        if not isinstance(normal_result, str) or not normal_result.strip():
-                            raise ConversationStoreError("The agent returned an empty capacity response.")
-                        content = normal_result
-                        await store.complete_turn(claim, content)
-                        await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
-                    else:
-                        logger.info(
-                            "Alice Work Manager transition: request_id=%s state=processing "
-                            "phase_label=planning agent=light input_tokens=0 "
-                            "queue_wait_seconds=0.000",
-                            claim.request_id,
-                        )
-                        _start_background_work(
-                            request=request,
-                            claim=resumed_claim,
-                        )
-                        content = routing.response
-                        if not content.strip():
-                            raise ConversationStoreError(
-                                "The Work Manager acknowledgement was empty; no background work was accepted."
-                            )
+                    content = await accept_persistent_work(
+                        store=store,
+                        request=request,
+                        claim=resumed_claim,
+                        acknowledgement=routing.response,
+                        agent_prompt=agent_prompt,
+                        max_active=WORK_MAX_ACTIVE,
+                        run_agent_generation=_run_agent_generation,
+                        start_background_work=_start_background_work,
+                        enqueue_summary=enqueue_summary_if_needed,
+                        capacity_error_type=WorkCapacityReached,
+                        store_error_type=ConversationStoreError,
+                        logger=logger,
+                    )
         except InferenceBusyError:
             await store.fail_turn(claim, error_code="inference_busy")
             return _completion_response(
