@@ -99,11 +99,12 @@ from alice.api.prompt_context import build_stored_prompt
 from alice.work.agent import create_work_agent
 from alice.work.manager import (
     WORK_ENABLED,
-    _route_persistent_turn,
     dispatch_work_manager,
     process_persistent_work_request,
     resolve_work_resume_request,
 )
+
+from alice.work.routing import _route_persistent_turn
 from alice.work.execution import (
     SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
     _background_write_proposals,
