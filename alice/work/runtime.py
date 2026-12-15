@@ -131,3 +131,93 @@ async def renew_background_work_lease(
                 claim.request_id,
                 type(error).__name__,
             )
+
+async def resume_existing_work(
+    *,
+    store: Any,
+    request: Any,
+    claim: Any,
+    clarification_text: str | None,
+    is_clarification: bool,
+    lease_seconds: int,
+    start_work: Callable[..., Any],
+    transition_context: Callable[[dict[str, Any]], tuple[str, str]],
+    logger: Any,
+) -> tuple[Any, str | None, str] | None:
+    """Resume an existing persisted Work item, including pending write approval."""
+    resumed_claim = claim
+    if is_clarification:
+        resumed_claim = await store.resume_waiting_work(
+            claim,
+            clarification_text=clarification_text,
+            lease_seconds=lease_seconds,
+        )
+
+    existing_work = await store.get_work(
+        resumed_claim.conversation_id,
+        resumed_claim.request_id,
+    )
+    if existing_work is None:
+        return None
+
+    await store.renew_work_lease(resumed_claim, lease_seconds=lease_seconds)
+    existing_state = (
+        dict(existing_work["work_state"])
+        if isinstance(existing_work["work_state"], dict)
+        else {}
+    )
+    pending_actions = existing_state.get("pending_write_action")
+    approved_action: dict[str, Any] | None = None
+    resume_worker = True
+
+    if is_clarification and isinstance(pending_actions, list) and pending_actions:
+        pending_action = pending_actions[0]
+        approved_action, approval_question = resolve_pending_write_action(
+            clarification_text, pending_action
+        )
+        if approval_question is not None:
+            await store.pause_work(
+                resumed_claim,
+                approval_question,
+                pending_action=[pending_action] if isinstance(pending_action, dict) else [],
+            )
+            phase_label, agent = transition_context(existing_state)
+            logger.info(
+                "Alice Work Manager transition: request_id=%s state=waiting "
+                "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=%.3f",
+                resumed_claim.request_id,
+                phase_label,
+                agent,
+                0.0,
+            )
+            resume_worker = False
+            content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
+
+    if resume_worker:
+        if is_clarification and isinstance(pending_actions, list) and pending_actions:
+            await store.save_work_checkpoint(
+                resumed_claim,
+                state_updates={"pending_write_action": None},
+            )
+        start_work(
+            request=request,
+            claim=resumed_claim,
+            clarification=clarification_text,
+            approved_action=approved_action,
+        )
+        phase_label, agent = transition_context(existing_state)
+        logger.info(
+            "Alice Work Manager transition: request_id=%s state=processing "
+            "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=0.000",
+            resumed_claim.request_id,
+            phase_label,
+            agent,
+        )
+        content = (
+            "Aclaración recibida. Retomo el trabajo en segundo plano."
+            if is_clarification
+            else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
+        )
+
+    return resumed_claim, clarification_text, content
+
