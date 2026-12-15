@@ -1353,7 +1353,7 @@ async def _persistent_completion(
                 capacity_available = active_work_count < WORK_MAX_ACTIVE
                 if not capacity_available:
                     agent_prompt += (
-                        "\\n\\nBACKGROUND WORK CAPACITY: Alice already has "
+                        "\n\nBACKGROUND WORK CAPACITY: Alice already has "
                         + str(active_work_count)
                         + " active or waiting background works (limit "
                         + str(WORK_MAX_ACTIVE)
@@ -1377,32 +1377,6 @@ async def _persistent_completion(
                     store_error_type=ConversationStoreError,
                     logger=logger,
                 )
-
-                if routing.mode != "work":
-                    try:
-                        if normal_result is None:
-                            normal_result = await _run_agent_generation(
-                                agent_prompt,
-                                resumed_claim,
-                                output_type=str,
-                                request_id=request.request_id,
-                                interactive_tools_only=(routing.mode == "tools"),
-                            )
-                    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
-                        if WORK_MANAGER_ROUTING_MODE == "auto" and capacity_available:
-                            logger.warning(
-                                "Alice Work Manager escalation: request_id=%s cause=%s "
-                                "reason=interactive_turn_generation_limit mode=%s",
-                                request.request_id,
-                                type(error).__name__,
-                                routing.mode,
-                            )
-                            routing = WorkRoutingDecision(
-                                reason="El turno interactivo agotó su límite; continuar en Work Manager.",
-                                mode="work",
-                            )
-                        else:
-                            raise
 
                 if routing.mode != "work":
                     if not isinstance(normal_result, str) or not normal_result.strip():
