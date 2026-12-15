@@ -101,6 +101,7 @@ from alice.work.manager import (
     BackgroundWriteApprovalRequired,
     _background_write_proposals,
     _route_persistent_turn,
+    dispatch_work_manager,
 )
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
@@ -1874,27 +1875,15 @@ async def _run_work_manager(
     initial: WorkGenerationResult | None = None,
     create_work: bool = True,
 ) -> str:
-    """Dispatch new phase-managed work and retain legacy checkpoint compatibility."""
-    store = _require_conversation_store()
-    objective = request.messages[0].content.strip()
-    if create_work:
-        await store.create_work(claim, objective=objective)
-    work = await store.get_work(claim.conversation_id, claim.request_id)
-    if work is None:
-        raise ConversationStoreError("The persisted work state could not be read.")
-    state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-    if state.get("phase_plan_version") in {1, 2}:
-        return await _run_phase_work_manager(
-            request=request,
-            claim=claim,
-            objective=str(work["objective"]),
-            initial=initial,
-        )
-    return await _run_legacy_work_manager(
+    """Inject application dependencies into the isolated Work dispatcher."""
+    return await dispatch_work_manager(
+        store=_require_conversation_store(),
         request=request,
         claim=claim,
-        objective=str(work["objective"]),
         initial=initial,
+        create_work=create_work,
+        run_phase=_run_phase_work_manager,
+        run_legacy=_run_legacy_work_manager,
     )
 
 
