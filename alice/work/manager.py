@@ -633,3 +633,64 @@ async def decide_persistent_turn(
 
     return routing, normal_result
 
+async def accept_persistent_work(
+    *,
+    store: Any,
+    request: Any,
+    claim: Any,
+    acknowledgement: str,
+    agent_prompt: str,
+    max_active: int,
+    run_agent_generation: Callable[..., Awaitable[Any]],
+    start_background_work: Callable[..., Any],
+    enqueue_summary: Callable[..., Awaitable[Any]],
+    capacity_error_type: type[Exception],
+    store_error_type: type[Exception],
+    logger: Any,
+) -> str:
+    """Persist a routed Work objective or fall back to a normal capacity response."""
+    if not acknowledgement.strip():
+        raise store_error_type(
+            "The Work Manager acknowledgement was empty; work was not accepted."
+        )
+    try:
+        await store.start_work(
+            claim,
+            objective=request.messages[0].content,
+            acknowledgement=acknowledgement,
+            telegram_chat_id=request._telegram_chat_id,
+            max_active=max_active,
+        )
+    except capacity_error_type:
+        capacity_prompt = (
+            agent_prompt
+            + "\\n\\nBACKGROUND WORK CAPACITY: Alice reached the global "
+            + str(max_active)
+            + "-work limit while routing. Do not start another work item. "
+            "Explain that existing work must finish first."
+        )
+        normal_result = await run_agent_generation(
+            capacity_prompt,
+            claim,
+            output_type=str,
+            request_id=request.request_id,
+        )
+        if not isinstance(normal_result, str) or not normal_result.strip():
+            raise store_error_type("The agent returned an empty capacity response.")
+        await store.complete_turn(claim, normal_result)
+        await enqueue_summary(store, claim.conversation_id)
+        return normal_result
+
+    logger.info(
+        "Alice Work Manager transition: request_id=%s state=processing "
+        "phase_label=planning agent=light input_tokens=0 "
+        "queue_wait_seconds=0.000",
+        claim.request_id,
+    )
+    start_background_work(request=request, claim=claim)
+    if not acknowledgement.strip():
+        raise store_error_type(
+            "The Work Manager acknowledgement was empty; no background work was accepted."
+        )
+    return acknowledgement
+
