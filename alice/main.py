@@ -107,6 +107,7 @@ from alice.api.conversation import (
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.work.plan import sanitize_work_plan
+from alice.work.results import assemble_phase_response
 from alice.work.prompts import (
     _work_phase_plan,
     _work_agent_prompt_budget,
@@ -1993,21 +1994,12 @@ async def _run_phase_work_manager(
                 if not isinstance(final_output, FinalOutput) or not final_output.synthesis.strip():
                     raise WorkGenerationIncomplete("The final synthesis returned no answer.")
                 synthesis = final_output.synthesis.strip()
-                phase_results = state.get("phase_results", {})
-                phase_results = phase_results if isinstance(phase_results, dict) else {}
-                body_parts = [
-                    f"## {phase.title}\n\n{str(phase_results[str(phase.id)]).strip()}"
-                    for phase in sorted(plan, key=lambda item: item.id)
-                    if str(phase.id) in phase_results
-                    and isinstance(phase_results[str(phase.id)], str)
-                    and phase_results[str(phase.id)].strip()
-                ]
-                assembled_body = "\n\n".join(body_parts)
-                combined_response = (
-                    assembled_body + "\n\n## Síntesis\n\n" + synthesis
-                    if assembled_body else synthesis
+                combined_response, assembled_body, response_truncated = assemble_phase_response(
+                    plan,
+                    state.get("phase_results", {}),
+                    synthesis,
+                    max_chars=WORK_FINAL_RESPONSE_MAX_CHARS,
                 )
-                response_truncated = len(combined_response) > WORK_FINAL_RESPONSE_MAX_CHARS
                 # The transcript is the durable user-facing result; never replace
                 # the complete phase body with its short synthesis.
                 final_answer = combined_response
