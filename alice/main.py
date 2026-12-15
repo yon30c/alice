@@ -89,13 +89,13 @@ from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_st
 from alice.api.conversation import (
     _persistent_prompt,
     _completion_response,
-    _parse_explicit_work_clarification,
     complete_persistent_turn,
     run_normal_persistent_turn,
 )
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
+from alice.work.context import parse_explicit_work_clarification as _parse_explicit_work_clarification
 from alice.work.agent import create_work_agent
 from alice.work.manager import (
     WORK_ENABLED,
