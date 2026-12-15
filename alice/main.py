@@ -103,6 +103,7 @@ from alice.work.manager import (
     _route_persistent_turn,
     dispatch_work_manager,
     execute_background_work,
+    run_legacy_work_manager,
 )
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
