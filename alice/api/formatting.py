@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
 from alice.api.models import ChatCompletionRequest
 from alice.config import (
@@ -39,3 +40,38 @@ def encode_sse(payload: dict[str, object] | str) -> str:
     """Encode one Server-Sent Event data frame."""
     data = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     return f"data: {data}\n\n"
+
+
+def _persistent_replay_stream(
+    *,
+    completion_id: str,
+    created: int,
+    content: str,
+) -> StreamingResponse:
+    async def stream_response():
+        base = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": APP_MODEL_ID,
+        }
+        yield encode_sse({
+            **base,
+            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+        })
+        if content:
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+            })
+        yield encode_sse({
+            **base,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        })
+        yield encode_sse("[DONE]")
+
+    return StreamingResponse(
+        stream_response(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
