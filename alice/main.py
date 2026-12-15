@@ -102,6 +102,7 @@ from alice.work.manager import (
     _background_write_proposals,
     _route_persistent_turn,
     dispatch_work_manager,
+    decide_persistent_turn,
     execute_background_work,
     run_legacy_work_manager,
 )
@@ -1350,112 +1351,24 @@ async def _persistent_completion(
             else:
                 active_work_count = await store.count_active_work()
                 capacity_available = active_work_count < WORK_MAX_ACTIVE
-                normal_result: Any = None
-                if WORK_MANAGER_ROUTING_MODE == "normal":
-                    routing = WorkRoutingDecision(
-                        reason="Work Manager desactivado por configuración.",
-                        mode="normal",
-                    )
-                elif not capacity_available:
-                    agent_prompt += (
-                        "\n\nBACKGROUND WORK CAPACITY: Alice already has "
-                        + str(active_work_count)
-                        + " active or waiting background works (limit "
-                        + str(WORK_MAX_ACTIVE)
-                        + "). Do not start another work item. Explain this limit briefly "
-                        "and offer to continue with ordinary conversation."
-                    )
-                    routing = WorkRoutingDecision(
-                        reason="La capacidad de trabajos en segundo plano está completa.",
-                        mode="normal",
-                    )
-                elif WORK_MANAGER_ROUTING_MODE == "work":
-                    routing_stage = "forced_work_acknowledgement"
-                    async with _inference_gate.acquire(
-                        "INTERACTIVE",
-                        request_id=request.request_id,
-                        phase_label="forced-work-routing",
-                    ):
-                        routing = await _route_persistent_turn(
-                            agent_prompt,
-                            request_id=request.request_id,
-                            force_work=True,
-                            persona=ALICE_PERSONA,
-                        )
-                    if routing.mode != "work" or not routing.response.strip():
-                        raise ConversationStoreError(
-                            "The forced Work Manager router did not produce a valid acknowledgement."
-                        )
-                    logger.info(
-                        "Alice request routing: request_id=%s mode=%s reason=%s",
-                        request.request_id,
-                        routing.mode,
-                        routing.reason,
-                    )
-                else:
-                    routing_stage = "router"
-                    try:
-                        # Keep one interactive reservation across routing and answer generation.
-                        async with _inference_gate.acquire(
-                            "INTERACTIVE",
-                            request_id=request.request_id,
-                            phase_label="routing+interactive-turn",
-                        ):
-                            routing = await _route_persistent_turn(
-                                agent_prompt,
-                                request_id=request.request_id,
-                                persona=ALICE_PERSONA,
-                            )
-                            if routing.mode == "normal":
-                                normal_result = routing.response
-                                if not normal_result.strip():
-                                    routing_stage = "normal"
-                                    normal_result = await _run_agent_generation(
-                                        agent_prompt,
-                                        resumed_claim,
-                                        output_type=str,
-                                        request_id=request.request_id,
-                                    )
-                            elif routing.mode == "tools":
-                                routing_stage = "tools"
-                                normal_result = await _run_agent_generation(
-                                    agent_prompt,
-                                    resumed_claim,
-                                    output_type=str,
-                                    request_id=request.request_id,
-                                    interactive_tools_only=True,
-                                )
-                    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
-                        logger.warning(
-                            "Alice Work Manager escalation: request_id=%s cause=%s "
-                            "reason=%s_generation_limit",
-                            request.request_id,
-                            type(error).__name__,
-                            routing_stage,
-                        )
-                        async with _inference_gate.acquire(
-                            "INTERACTIVE",
-                            request_id=request.request_id,
-                            phase_label="work-escalation-acknowledgement",
-                        ):
-                            routing = await _route_persistent_turn(
-                                "Solicitud actual del usuario:\n"
-                                + request.messages[0].content,
-                                request_id=request.request_id,
-                                force_work=True,
-                                persona=ALICE_PERSONA,
-                            )
-                        if routing.mode != "work" or not routing.response.strip():
-                            raise ConversationStoreError(
-                                "The Work Manager escalation did not produce a valid acknowledgement."
-                            )
-
-                logger.info(
-                    "Alice request routing decision: request_id=%s mode=%s reason=%s",
-                    request.request_id,
-                    routing.mode,
-                    routing.reason,
+                routing, normal_result = await decide_persistent_turn(
+                    agent_prompt=agent_prompt,
+                    user_content=request.messages[0].content,
+                    request_id=request.request_id,
+                    claim=resumed_claim,
+                    routing_mode=WORK_MANAGER_ROUTING_MODE,
+                    capacity_available=capacity_available,
+                    active_work_count=active_work_count,
+                    max_active=WORK_MAX_ACTIVE,
+                    persona=ALICE_PERSONA,
+                    inference_gate=_inference_gate,
+                    route_turn=_route_persistent_turn,
+                    run_agent_generation=_run_agent_generation,
+                    output_limit_errors=(OutputTokenLimitExceeded, UsageLimitExceeded),
+                    store_error_type=ConversationStoreError,
+                    logger=logger,
                 )
+
                 if routing.mode != "work":
                     try:
                         if normal_result is None:
