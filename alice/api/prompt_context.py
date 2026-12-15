@@ -100,8 +100,7 @@ async def compact_stored_summary(
     )
 
 
-async def build_stored_prompt(conversation_id: UUID) -> str:
-    
+async def build_stored_prompt(store: ConversationStore, conversation_id: UUID) -> str:
     summary = await store.latest_summary(conversation_id)
     covered = summary.covers_through_sequence if summary else 0
     messages = await store.recent_messages(
