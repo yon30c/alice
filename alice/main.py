@@ -2066,8 +2066,11 @@ async def _run_legacy_work_manager(
     """Keep the original cycle for work rows created before phase planning."""
     if initial is None:
         initial = await _run_agent_generation(
-            _work_generation_prompt(objective, {} ,
-        time_context=_current_local_time_context()),
+            _work_generation_prompt(
+                objective,
+                {},
+                time_context=_current_local_time_context(),
+            ),
             claim,
             output_type=WorkGenerationResult,
             request_id=request.request_id,
@@ -2136,8 +2139,8 @@ async def _run_legacy_work_manager(
         next_prompt = _work_generation_prompt(
             str(work["objective"]),
             work["work_state"] if isinstance(work["work_state"], dict) else {},
-        
-        time_context=_current_local_time_context())
+            time_context=_current_local_time_context(),
+        )
         next_result = await _run_agent_generation(
             next_prompt,
             claim,
@@ -2181,8 +2184,8 @@ async def _run_phase_work_manager(
                         prompt_budget_tokens=_work_agent_prompt_budget(
                             max_tokens=WORK_PLAN_MAX_TOKENS, needs_tools=False
                         ),
-                    
-        time_context=_current_local_time_context()),
+                        time_context=_current_local_time_context(),
+                    ),
                     claim,
                     output_type=PlanOutput,
                     request_id=request.request_id,
@@ -2330,8 +2333,8 @@ async def _run_phase_work_manager(
                         prompt_budget_tokens=_work_agent_prompt_budget(
                             max_tokens=WORK_PHASE_MAX_TOKENS, needs_tools=False
                         ),
-                    
-        time_context=_current_local_time_context()),
+                        time_context=_current_local_time_context(),
+                    ),
                     claim,
                     output_type=FinalOutput,
                     request_id=request.request_id,
@@ -2402,8 +2405,8 @@ async def _run_phase_work_manager(
             needs_tools=current.needs_tools or phase_escalated,
             conversation_context=await _phase_conversation_context(claim.conversation_id),
             prompt_budget_tokens=phase_prompt_budget,
-        
-        time_context=_current_local_time_context())
+            time_context=_current_local_time_context(),
+        )
         included_dependency_ids = [
             phase.id for phase in plan
             if phase.id in current.depends_on and phase.status == "done" and phase.summary
@@ -2895,9 +2898,10 @@ async def _execute_background_work(
                 initial: WorkGenerationResult | None = None
                 if not phase_managed:
                     continuation_prompt = _work_generation_prompt(
-                        str(work["objective"]), state
-                     ,
-        time_context=_current_local_time_context())
+                        str(work["objective"]),
+                        state,
+                        time_context=_current_local_time_context(),
+                    )
                     if clarification:
                         continuation_prompt += "\n\nUSER CLARIFICATION:\n" + clarification
                         if clarification.strip().casefold().strip(" .,!¡¿?;:") == "cancelar":
