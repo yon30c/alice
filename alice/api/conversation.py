@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from alice.config import AGENT_PROMPT_BUDGET_TOKENS, APP_MODEL_ID
 from alice.summaries import estimate_tokens
+from alice.work.prompts import _work_phase_plan
 
 
 def _background_work_context(items: list[dict[str, object]]) -> str | None:
