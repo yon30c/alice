@@ -12,6 +12,7 @@ from ollama import AsyncClient as OllamaAsyncClient
 from alice.api.conversation import _background_work_context, _persistent_prompt
 from alice.config import OLLAMA_BASE_URL, SUMMARY_MODEL, AGENT_PROMPT_BUDGET_TOKENS
 from alice.conversations import ConversationStore, ConversationStoreError, SummaryVersion
+from alice.work.manager import WORK_ENABLED
 from alice.summaries import (
     SUMMARY_CONTEXT_TOKENS,
     SUMMARY_MAX_TOKENS,
@@ -145,7 +146,11 @@ async def build_stored_prompt(store: ConversationStore, conversation_id: UUID) -
             )
 
     summary_content = summary.content if summary else None
-    recent_work = await store.recent_conversation_work(conversation_id, limit=3)
+    recent_work = (
+        await store.recent_conversation_work(conversation_id, limit=3)
+        if WORK_ENABLED
+        else []
+    )
     prompt = ""
     # Drop the oldest work references first if the extra context would crowd out
     # the current user message or the saved conversation history.
