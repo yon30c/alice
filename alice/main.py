@@ -112,6 +112,7 @@ from alice.work.runtime import (
     is_explicit_work_approval,
     recover_background_work_loop,
     start_background_work_task,
+    renew_background_work_lease,
 )
 from alice.work.prompts import (
     _work_phase_plan,
@@ -2484,30 +2485,6 @@ async def _run_work_manager(
     )
 
 
-async def _renew_background_work_lease(claim: TurnClaim) -> None:
-    """Keep a detached work claim alive while it waits for or uses local inference."""
-    store = _require_conversation_store()
-    interval = max(15, min(60, WORK_LEASE_SECONDS // 3))
-    while True:
-        await asyncio.sleep(interval)
-        try:
-            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-        except ConversationStoreError as error:
-            logger.warning(
-                "Alice background work lease could not be renewed: request_id=%s error=%s",
-                claim.request_id,
-                type(error).__name__,
-            )
-            return
-        except Exception as error:
-            logger.warning(
-                "Alice background work lease renewal failed temporarily: "
-                "request_id=%s error=%s",
-                claim.request_id,
-                type(error).__name__,
-            )
-
-
 async def _execute_background_work(
     *,
     request: ChatCompletionRequest,
@@ -2523,7 +2500,13 @@ async def _execute_background_work(
     priority_token = _inference_priority.set(None)
     queue_wait_token = _inference_queue_wait.set(0.0)
     heartbeat_task = asyncio.create_task(
-        _renew_background_work_lease(claim),
+        renew_background_work_lease(
+            store,
+            claim,
+            lease_seconds=WORK_LEASE_SECONDS,
+            store_error_type=ConversationStoreError,
+            logger=logger,
+        ),
         name=f"alice-work-lease-{claim.request_id}",
     )
     try:
