@@ -35,7 +35,7 @@ from alice.audio import (
 )
 from alice.memory import AliceAsyncMemory
 from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel
 from pydantic_ai import (
     Agent,
     ModelResponse,
@@ -96,6 +96,7 @@ from alice.tool_permissions import (
     take_denied_background_writes,
     current_approved_background_write,
 )
+from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.work.prompts import (
     _work_phase_plan,
     _work_agent_prompt_budget,
@@ -877,47 +878,6 @@ def require_api_key(authorization: str | None = Header(default=None)) -> None:
 
 app.include_router(audio_router, dependencies=[Depends(require_api_key)])
 
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=4000)
-
-
-class ChatCompletionRequest(BaseModel):
-    _telegram_chat_id: int | None = PrivateAttr(default=None)
-
-    model: str = APP_MODEL_ID
-    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
-    stream: bool = False
-    conversation_id: UUID | None = None
-    conversation_action: Literal["create", "continue"] | None = None
-    request_id: UUID | None = None
-
-    @model_validator(mode="after")
-    def validate_persistent_contract(self) -> ChatCompletionRequest:
-        persistent_fields = {
-            "conversation_id",
-            "conversation_action",
-            "request_id",
-        }
-        provided = persistent_fields.intersection(self.model_fields_set)
-        values = (self.conversation_id, self.conversation_action, self.request_id)
-        if provided and (
-            len(provided) != len(persistent_fields)
-            or any(value is None for value in values)
-        ):
-            raise ValueError(
-                "conversation_id, conversation_action, and request_id must be provided together."
-            )
-        if self.conversation_id is not None:
-            if len(self.messages) != 1 or self.messages[0].role != "user":
-                raise ValueError(
-                    "Persistent requests must contain exactly one new user message."
-                )
-        return self
-
-    @property
-    def is_persistent(self) -> bool:
-        return self.conversation_id is not None
 
 
 def build_prompt(request: ChatCompletionRequest) -> str:
