@@ -1367,8 +1367,6 @@ async def _persistent_completion(
                     claim=resumed_claim,
                     routing_mode=WORK_MANAGER_ROUTING_MODE,
                     capacity_available=capacity_available,
-                    active_work_count=active_work_count,
-                    max_active=WORK_MAX_ACTIVE,
                     persona=ALICE_PERSONA,
                     inference_gate=_inference_gate,
                     route_turn=_route_persistent_turn,
