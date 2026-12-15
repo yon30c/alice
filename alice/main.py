@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import json
 import logging
 import math
@@ -96,6 +95,7 @@ from alice.tool_permissions import (
     take_denied_background_writes,
     current_approved_background_write,
 )
+from alice.api.auth import require_api_key
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.work.prompts import (
     _work_phase_plan,
@@ -854,26 +854,6 @@ app = FastAPI(
 )
 
 
-def require_api_key(authorization: str | None = Header(default=None)) -> None:
-    """Require a configured Bearer token for all OpenAI-compatible endpoints."""
-    expected = os.getenv("ALICE_API_KEY", "")
-    if len(expected) < 32:
-        raise HTTPException(
-            status_code=503,
-            detail="Alice API authentication is not configured.",
-        )
-
-    scheme, separator, supplied = (authorization or "").partition(" ")
-    if (
-        not separator
-        or scheme.lower() != "bearer"
-        or not hmac.compare_digest(supplied, expected)
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="A valid Bearer token is required.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
 
 app.include_router(audio_router, dependencies=[Depends(require_api_key)])
