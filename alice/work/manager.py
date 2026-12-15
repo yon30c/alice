@@ -513,15 +513,6 @@ async def decide_persistent_turn(
         )
 
     if not capacity_available:
-        constrained_prompt = (
-            agent_prompt
-            + "\\n\\nBACKGROUND WORK CAPACITY: Alice already has "
-            + str(active_work_count)
-            + " active or waiting background works (limit "
-            + str(max_active)
-            + "). Do not start another work item. Explain this limit briefly "
-            "and offer to continue with ordinary conversation."
-        )
         return (
             WorkRoutingDecision(
                 reason="La capacidad de trabajos en segundo plano está completa.",
