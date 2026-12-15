@@ -479,6 +479,7 @@ __all__ = [
     "decide_persistent_turn",
     "accept_persistent_work",
     "process_persistent_work_turn",
+    "process_persistent_work_request",
     "build_write_approval_question",
     "execute_background_work",
     "run_legacy_work_manager",
@@ -705,6 +706,75 @@ async def process_persistent_work_turn(
         run_agent_generation=run_agent_generation,
         start_background_work=start_background_work,
         enqueue_summary=enqueue_summary,
+        capacity_error_type=capacity_error_type,
+        store_error_type=store_error_type,
+        logger=logger,
+    )
+
+
+async def process_persistent_work_request(
+    *,
+    store: Any,
+    request: Any,
+    claim: Any,
+    agent_prompt: str,
+    lease_seconds: int,
+    resume_work: Callable[..., Awaitable[Any]],
+    parse_clarification: Callable[[str], Any],
+    start_background_work: Callable[..., Any],
+    transition_context: Callable[[dict[str, Any]], tuple[str, str]],
+    max_active: int,
+    routing_mode: str,
+    persona: str,
+    inference_gate: Any,
+    route_turn: Callable[..., Awaitable[WorkRoutingDecision]],
+    run_agent_generation: Callable[..., Awaitable[Any]],
+    complete_turn: Callable[..., Awaitable[Any]],
+    enqueue_summary: Callable[..., Awaitable[Any]],
+    output_limit_errors: tuple[type[Exception], ...],
+    capacity_error_type: type[Exception],
+    store_error_type: type[Exception],
+    logger: Any,
+) -> str:
+    """Resume an explicitly clarified Work item or route a new persistent turn."""
+    is_clarification = claim.resumes_request_id is not None
+    parsed = parse_clarification(request.messages[0].content)
+    clarification_text = (
+        parsed[1]
+        if is_clarification and parsed is not None
+        else request.messages[0].content if is_clarification else None
+    )
+    resumed = await resume_work(
+        store=store,
+        request=request,
+        claim=claim,
+        clarification_text=clarification_text,
+        is_clarification=is_clarification,
+        lease_seconds=lease_seconds,
+        start_work=start_background_work,
+        transition_context=transition_context,
+        logger=logger,
+    )
+    if resumed is not None:
+        _, _, content = resumed
+        return content
+
+    return await process_persistent_work_turn(
+        store=store,
+        request=request,
+        claim=claim,
+        work_claim=claim,
+        agent_prompt=agent_prompt,
+        max_active=max_active,
+        routing_mode=routing_mode,
+        persona=persona,
+        inference_gate=inference_gate,
+        route_turn=route_turn,
+        run_agent_generation=run_agent_generation,
+        complete_turn=complete_turn,
+        enqueue_summary=enqueue_summary,
+        start_background_work=start_background_work,
+        output_limit_errors=output_limit_errors,
         capacity_error_type=capacity_error_type,
         store_error_type=store_error_type,
         logger=logger,
