@@ -10,19 +10,15 @@ from fastapi import HTTPException
 from ollama import AsyncClient as OllamaAsyncClient
 
 from alice.api.conversation import _background_work_context, _persistent_prompt
-from alice.config import (
-    OLLAMA_BASE_URL,
-    SUMMARY_MODEL,
+from alice.config import OLLAMA_BASE_URL, SUMMARY_MODEL, AGENT_PROMPT_BUDGET_TOKENS
+from alice.conversations import ConversationStore, ConversationStoreError, SummaryVersion
+from alice.summaries import (
     SUMMARY_CONTEXT_TOKENS,
     SUMMARY_MAX_TOKENS,
     SUMMARY_MAX_ESTIMATED_TOKENS,
     SUMMARY_TIMEOUT_SECONDS,
     SUMMARY_TRIGGER_TOKENS,
     SUMMARY_RECENT_TOKENS,
-    AGENT_PROMPT_BUDGET_TOKENS,
-)
-from alice.conversations import ConversationStore, ConversationStoreError, SummaryVersion
-from alice.summaries import (
     SummaryPolicy,
     build_summary_compaction_prompt,
     enqueue_if_needed,
