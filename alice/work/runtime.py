@@ -17,6 +17,30 @@ def is_explicit_work_approval(value: str | None) -> bool:
     return normalized in {"confirmo", "confirmo la accion", "confirmo la acción"}
 
 
+def resolve_pending_write_action(
+    clarification: str | None,
+    pending_action: Any,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Resolve approval, cancellation, or a request for explicit clarification."""
+    normalized = (clarification or "").strip().casefold().strip(" .,!¡¿?;:")
+    action = pending_action if isinstance(pending_action, dict) else None
+    if is_explicit_work_approval(clarification):
+        return action, None
+    if normalized == "cancelar":
+        return None, None
+
+    import json
+
+    proposal = json.dumps(pending_action, ensure_ascii=False, indent=2)
+    question = (
+        "El trabajo está esperando autorización para esta acción. "
+        "Responde CONFIRMO para ejecutar exactamente la acción o "
+        "CANCELAR para descartarla.\n\nACCIÓN PROPUESTA:\n"
+        + proposal
+    )
+    return None, question
+
+
 def start_background_work_task(
     *,
     task_set: set[asyncio.Task[Any]],
