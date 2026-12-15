@@ -15,6 +15,9 @@ from typing import Any
 from alice.work.prompts import _work_phase_plan
 
 
+_background_work_tasks: set[asyncio.Task[Any]] = set()
+
+
 def work_transition_context(state: dict[str, object]) -> tuple[str, str]:
     """Return the current Work phase label and its selected agent surface."""
     plan = _work_phase_plan(state)
@@ -58,7 +61,6 @@ def resolve_pending_write_action(
 
 def start_background_work_task(
     *,
-    task_set: set[asyncio.Task[Any]],
     execute: Callable[..., Any],
     request: Any,
     claim: Any,
@@ -75,8 +77,8 @@ def start_background_work_task(
         ),
         name=f"alice-work-{claim.request_id}",
     )
-    task_set.add(task)
-    task.add_done_callback(task_set.discard)
+    _background_work_tasks.add(task)
+    task.add_done_callback(_background_work_tasks.discard)
     return task
 
 
@@ -98,15 +100,14 @@ def start_work_recovery_task(
 
 async def shutdown_work_runtime(
     recovery_task: asyncio.Task[Any] | None,
-    background_tasks: set[asyncio.Task[Any]],
 ) -> None:
     """Stop Work recovery and detached workers without affecting other app workers."""
-    tasks = ([recovery_task] if recovery_task is not None else []) + list(background_tasks)
+    tasks = ([recovery_task] if recovery_task is not None else []) + list(_background_work_tasks)
     for task in tasks:
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
-    background_tasks.clear()
+    _background_work_tasks.clear()
 
 
 async def recover_background_work_loop(
