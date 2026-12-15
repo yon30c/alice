@@ -169,6 +169,7 @@ async def dispatch_work_manager(
     create_work: bool,
     run_phase: Callable[..., Awaitable[str]],
     run_legacy: Callable[..., Awaitable[str]],
+    state_error: type[Exception],
 ) -> str:
     """Select the persisted Work execution contract without importing app runtime state."""
     objective = request.messages[0].content.strip()
@@ -176,7 +177,7 @@ async def dispatch_work_manager(
         await store.create_work(claim, objective=objective)
     work = await store.get_work(claim.conversation_id, claim.request_id)
     if work is None:
-        raise RuntimeError("The persisted work state could not be read.")
+        raise state_error("The persisted work state could not be read.")
     state = work["work_state"] if isinstance(work["work_state"], dict) else {}
     runner = run_phase if state.get("phase_plan_version") in {1, 2} else run_legacy
     return await runner(
