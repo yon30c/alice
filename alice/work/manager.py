@@ -25,6 +25,17 @@ logger = logging.getLogger(__name__)
 # allowing startup, routing, or request handling to activate it accidentally.
 WORK_ENABLED = False
 
+SIDE_EFFECT_TOOL_NAMES = frozenset(
+    {
+        "configure_reminder", "disable_reminder",
+        "remember_memory", "update_memory", "forget_memory", "clear_memory",
+        "create_calendar_event", "update_calendar_event",
+        "cancel_calendar_event", "delete_calendar_event",
+        "create_nextcloud_task", "update_nextcloud_task",
+        "cancel_nextcloud_task", "complete_nextcloud_task", "delete_nextcloud_task",
+    }
+)
+
 class BackgroundWriteApprovalRequired(RuntimeError):
     """A work phase proposed a side effect that requires the user's confirmation."""
 
@@ -42,7 +53,7 @@ def _background_write_proposals(
         for part in getattr(message, "parts", ()):
             tool_name = getattr(part, "tool_name", None)
             if (
-                tool_name not in _SIDE_EFFECT_TOOL_NAMES
+                tool_name not in SIDE_EFFECT_TOOL_NAMES
                 or tool_name in executed_tool_names
             ):
                 continue
@@ -150,6 +161,7 @@ async def _route_persistent_turn(
 
 __all__ = [
     "WORK_ENABLED",
+    "SIDE_EFFECT_TOOL_NAMES",
     "BackgroundWriteApprovalRequired",
     "_background_write_proposals",
     "_route_persistent_turn",
