@@ -103,8 +103,6 @@ from alice.work.manager import (
     _background_write_proposals,
     _route_persistent_turn,
     dispatch_work_manager,
-    decide_persistent_turn,
-    accept_persistent_work,
     process_persistent_work_turn,
     execute_background_work,
     run_legacy_work_manager,
