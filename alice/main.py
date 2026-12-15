@@ -102,6 +102,7 @@ from alice.work.manager import (
     _background_write_proposals,
     _route_persistent_turn,
     dispatch_work_manager,
+    build_write_approval_question,
 )
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
@@ -1983,15 +1984,7 @@ async def _execute_background_work(
                 )
             except BackgroundWriteApprovalRequired as error:
                 proposed_action = error.actions[0]
-                proposal = json.dumps(
-                    proposed_action, ensure_ascii=False, indent=2
-                )
-                question = (
-                    "Para continuar necesito que confirmes esta acción con efectos. "
-                    "No la ejecuté porque el trabajo desatendido solo tiene permisos "
-                    "de lectura.\n\nACCIÓN PROPUESTA:\n" + proposal
-                )
-                question += "\n\nResponde CONFIRMO para ejecutar exactamente esta acción, o CANCELAR para descartarla."
+                question = build_write_approval_question(proposed_action)
                 await store.pause_work(
                     claim, question, pending_action=[proposed_action]
                 )
