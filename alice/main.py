@@ -87,7 +87,6 @@ from alice.tool_permissions import (
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
-    _work_transition_context,
     _persistent_prompt,
     _completion_response,
     _parse_explicit_work_clarification,
@@ -117,6 +116,7 @@ from alice.work.runtime import (
     start_work_recovery_task,
     shutdown_work_runtime,
     renew_background_work_lease,
+    work_transition_context as _work_transition_context,
 )
 from alice.work.prompts import (
     _work_phase_plan,
