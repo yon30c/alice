@@ -1,9 +1,156 @@
-"""Execution switch for Alice Work.
+"""Dormant execution and orchestration helpers for Alice Work."""
 
-Alice Work is intentionally dormant while Alice Normal is the only supported
-execution mode. Keep Work implementation and persisted data intact; re-enable
-this switch only after its runtime has been isolated behind this module.
-"""
+from __future__ import annotations
 
-# Deliberately not environment-configurable: Work must not start accidentally.
+import asyncio
+import json
+import logging
+from typing import Any
+from uuid import UUID
+
+from ollama import AsyncClient as OllamaAsyncClient
+
+from alice.config import (
+    OLLAMA_BASE_URL,
+    AGENT_MODEL,
+    CHAT_TIMEOUT_SECONDS,
+    AGENT_CONTEXT_TOKENS,
+    AGENT_MAX_TOKENS,
+)
+from alice.work.models import WorkRoutingDecision, WORK_ROUTING_INSTRUCTIONS
+
+logger = logging.getLogger(__name__)
+
+# Alice Work is intentionally dormant. Keep its implementation available without
+# allowing startup, routing, or request handling to activate it accidentally.
 WORK_ENABLED = False
+
+class BackgroundWriteApprovalRequired(RuntimeError):
+    """A work phase proposed a side effect that requires the user's confirmation."""
+
+    def __init__(self, actions: list[dict[str, Any]]) -> None:
+        self.actions = actions
+        super().__init__("A background phase proposed a side-effecting tool call.")
+
+
+def _background_write_proposals(
+    messages: list[object], executed_tool_names: set[str]
+) -> list[dict[str, Any]]:
+    """Detect hidden write-tool attempts that never reached a registered tool."""
+    proposals: list[dict[str, Any]] = []
+    for message in messages:
+        for part in getattr(message, "parts", ()):
+            tool_name = getattr(part, "tool_name", None)
+            if (
+                tool_name not in _SIDE_EFFECT_TOOL_NAMES
+                or tool_name in executed_tool_names
+            ):
+                continue
+            arguments = getattr(part, "args", None)
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError:
+                    arguments = {"raw": arguments}
+            proposals.append(
+                {
+                    "tool": tool_name,
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                }
+            )
+    return proposals
+
+async def _route_persistent_turn(
+    prompt: str,
+    *,
+    request_id: UUID | None,
+    force_work: bool = False,
+    persona: str,
+) -> WorkRoutingDecision:
+    """Make a bounded routing decision and model-authored acknowledgement."""
+    client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
+    routing_instructions = WORK_ROUTING_INSTRUCTIONS
+    if force_work:
+        routing_instructions += (
+            "\n\nFORCED WORK MODE: The configuration requires mode='work'. "
+            "Return mode='work' and a concise, contextual response acknowledging "
+            "the exact user request. Do not choose normal or tools."
+        )
+    try:
+        response = await asyncio.wait_for(
+            client.chat(
+                model=AGENT_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": persona + "\n\n" + routing_instructions,
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                format=WorkRoutingDecision.model_json_schema(),
+                think=False,
+                options={
+                    "temperature": 0,
+                    "num_ctx": AGENT_CONTEXT_TOKENS,
+                    "num_predict": AGENT_MAX_TOKENS,
+                },
+            ),
+            timeout=CHAT_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.exception(
+            "Alice request routing call failed: request_id=%s",
+            str(request_id) if request_id is not None else "-",
+        )
+        raise
+
+    content = response.message.content
+    prompt_tokens = getattr(response, "prompt_eval_count", 0)
+    output_tokens = getattr(response, "eval_count", 0)
+    finish_reason = getattr(response, "done_reason", None)
+    logger.info(
+        "Alice request routing response: request_id=%s prompt_tokens=%s "
+        "output_tokens=%s finish_reason=%s content_type=%s content_chars=%s",
+        str(request_id) if request_id is not None else "-",
+        prompt_tokens,
+        output_tokens,
+        finish_reason or "unknown",
+        type(content).__name__,
+        len(content) if isinstance(content, str) else 0,
+    )
+
+    if not isinstance(content, str) or not content.strip():
+        logger.warning(
+            "Alice request routing returned empty content; falling back to normal agent: request_id=%s",
+            str(request_id) if request_id is not None else "-",
+        )
+        return WorkRoutingDecision(
+            reason="El router devolvió una salida vacía; usar agente normal.",
+            mode="normal",
+            response="",
+        )
+    try:
+        decision = WorkRoutingDecision.model_validate_json(content)
+    except Exception as error:
+        logger.warning(
+            "Alice request routing schema validation failed; falling back to normal agent: "
+            "request_id=%s error_type=%s",
+            str(request_id) if request_id is not None else "-",
+            type(error).__name__,
+        )
+        return WorkRoutingDecision(
+            reason="El esquema del router no fue válido; usar agente normal.",
+            mode="normal",
+            response="",
+        )
+
+    if decision.mode == "tools" and decision.response:
+        decision.response = ""
+    return decision
+
+__all__ = [
+    "WORK_ENABLED",
+    "BackgroundWriteApprovalRequired",
+    "_background_write_proposals",
+    "_route_persistent_turn",
+]
