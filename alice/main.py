@@ -1321,7 +1321,7 @@ async def _persistent_completion(
                     request_status="completed",
                 )
 
-            content = await process_persistent_work_request(
+            claim, content = await process_persistent_work_request(
                 store=store,
                 request=request,
                 claim=claim,
