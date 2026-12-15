@@ -1351,6 +1351,15 @@ async def _persistent_completion(
             else:
                 active_work_count = await store.count_active_work()
                 capacity_available = active_work_count < WORK_MAX_ACTIVE
+                if not capacity_available:
+                    agent_prompt += (
+                        "\\n\\nBACKGROUND WORK CAPACITY: Alice already has "
+                        + str(active_work_count)
+                        + " active or waiting background works (limit "
+                        + str(WORK_MAX_ACTIVE)
+                        + "). Do not start another work item. Explain this limit briefly "
+                        "and offer to continue with ordinary conversation."
+                    )
                 routing, normal_result = await decide_persistent_turn(
                     agent_prompt=agent_prompt,
                     user_content=request.messages[0].content,
