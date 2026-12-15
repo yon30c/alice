@@ -6,12 +6,14 @@ import asyncio
 import json
 from typing import Any, Awaitable, Callable
 
+
 class BackgroundWriteApprovalRequired(RuntimeError):
     """A work phase proposed a side effect that requires the user's confirmation."""
 
     def __init__(self, actions: list[dict[str, Any]]) -> None:
         self.actions = actions
         super().__init__("A background phase proposed a side-effecting tool call.")
+
 
 def build_write_approval_question(proposed_action: dict[str, Any]) -> str:
     """Render the explicit confirmation request for one proposed side effect."""
@@ -23,6 +25,7 @@ def build_write_approval_question(proposed_action: dict[str, Any]) -> str:
         + proposal
         + "\n\nResponde CONFIRMO para ejecutar exactamente esta acción, o CANCELAR para descartarla."
     )
+
 
 async def execute_background_work(
     *,
