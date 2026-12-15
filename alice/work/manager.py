@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, Awaitable, Callable
 from uuid import UUID
 
 from ollama import AsyncClient as OllamaAsyncClient
@@ -159,10 +159,38 @@ async def _route_persistent_turn(
         decision.response = ""
     return decision
 
+
+async def dispatch_work_manager(
+    *,
+    store: Any,
+    request: Any,
+    claim: Any,
+    initial: Any,
+    create_work: bool,
+    run_phase: Callable[..., Awaitable[str]],
+    run_legacy: Callable[..., Awaitable[str]],
+) -> str:
+    """Select the persisted Work execution contract without importing app runtime state."""
+    objective = request.messages[0].content.strip()
+    if create_work:
+        await store.create_work(claim, objective=objective)
+    work = await store.get_work(claim.conversation_id, claim.request_id)
+    if work is None:
+        raise RuntimeError("The persisted work state could not be read.")
+    state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+    runner = run_phase if state.get("phase_plan_version") in {1, 2} else run_legacy
+    return await runner(
+        request=request,
+        claim=claim,
+        objective=str(work["objective"]),
+        initial=initial,
+    )
+
 __all__ = [
     "WORK_ENABLED",
     "SIDE_EFFECT_TOOL_NAMES",
     "BackgroundWriteApprovalRequired",
     "_background_write_proposals",
     "_route_persistent_turn",
+    "dispatch_work_manager",
 ]
