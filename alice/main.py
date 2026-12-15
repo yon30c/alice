@@ -96,7 +96,7 @@ from alice.tool_permissions import (
     current_approved_background_write,
 )
 from alice.api.auth import require_api_key
-from alice.api.formatting import build_prompt, encode_sse
+from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
     _work_transition_context,
     _background_work_context,
@@ -1263,41 +1263,6 @@ async def list_models() -> dict[str, object]:
             }
         ],
     }
-
-
-def _persistent_replay_stream(
-    *,
-    completion_id: str,
-    created: int,
-    content: str,
-) -> StreamingResponse:
-    async def stream_response():
-        base = {
-            "id": completion_id,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": APP_MODEL_ID,
-        }
-        yield encode_sse({
-            **base,
-            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-        })
-        if content:
-            yield encode_sse({
-                **base,
-                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
-            })
-        yield encode_sse({
-            **base,
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-        })
-        yield encode_sse("[DONE]")
-
-    return StreamingResponse(
-        stream_response(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
 
 
 def _log_persistent_agent_usage(
