@@ -39,6 +39,10 @@ from alice.work.prompts import (
 )
 from alice.work.results import assemble_phase_response
 from alice.work.phase_results import build_phase_decision
+from alice.work.phase_errors import (
+    classify_phase_failure,
+    normalize_phase_failure_category,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -218,14 +222,9 @@ async def run_phase_work_manager(
         attempts = dict(attempts) if isinstance(attempts, dict) else {}
         failure_categories = state.get("phase_failure_categories", {})
         failure_categories = dict(failure_categories) if isinstance(failure_categories, dict) else {}
-        previous_category = failure_categories.get(str(current.id))
-        previous_category_map = {
-            "salida truncada por longitud": "truncado por longitud",
-            "falta result": "campo vacío",
-            "campo no permitido": "JSON inválido",
-        }
-        if isinstance(previous_category, str):
-            previous_category = previous_category_map.get(previous_category, previous_category)
+        previous_category = normalize_phase_failure_category(
+            failure_categories.get(str(current.id))
+        )
         escalated_phases = state.get("phase_agent_escalated", {})
         escalated_phases = dict(escalated_phases) if isinstance(escalated_phases, dict) else {}
         phase_escalated = bool(escalated_phases.get(str(current.id), False))
@@ -278,16 +277,7 @@ async def run_phase_work_manager(
         ) as error:
             attempt_number = int(attempts.get(str(current.id), 0)) + 1
             attempts[str(current.id)] = attempt_number
-            category = getattr(error, "failure_category", None)
-            if category not in {
-                "truncado por longitud", "campo vacío", "JSON inválido", "timeout"
-            }:
-                if isinstance(error, TimeoutError):
-                    category = "timeout"
-                elif getattr(error, "failure_category", None) == "salida truncada por longitud":
-                    category = "truncado por longitud"
-                else:
-                    category = "JSON inválido"
+            category = classify_phase_failure(error)
             failure_categories[str(current.id)] = category
             error_input_tokens = getattr(error, "input_tokens_by_request", [])
             if not isinstance(error_input_tokens, list):
