@@ -477,6 +477,7 @@ __all__ = [
     "_route_persistent_turn",
     "dispatch_work_manager",
     "decide_persistent_turn",
+    "accept_persistent_work",
     "build_write_approval_question",
     "execute_background_work",
     "run_legacy_work_manager",
@@ -664,7 +665,7 @@ async def accept_persistent_work(
     except capacity_error_type:
         capacity_prompt = (
             agent_prompt
-            + "\\n\\nBACKGROUND WORK CAPACITY: Alice reached the global "
+            + "\n\nBACKGROUND WORK CAPACITY: Alice reached the global "
             + str(max_active)
             + "-work limit while routing. Do not start another work item. "
             "Explain that existing work must finish first."
