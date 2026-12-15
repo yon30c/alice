@@ -13,6 +13,10 @@ if not 2 <= WORK_MAX_PHASES <= 12:
     raise RuntimeError("ALICE_WORK_MAX_PHASES must be between 2 and 12.")
 
 
+class WorkGenerationIncomplete(RuntimeError):
+    """A generation ended without a complete, valid structured result."""
+
+
 class WorkPhase(BaseModel):
     """One bounded, independently executable phase in a durable work plan."""
 
