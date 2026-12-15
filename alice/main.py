@@ -96,6 +96,22 @@ from alice.tool_permissions import (
     take_denied_background_writes,
     current_approved_background_write,
 )
+from alice.work.prompts import (
+    _work_phase_plan,
+    _work_agent_prompt_budget,
+    _work_generation_prompt,
+    _work_finalization_prompt,
+)
+from alice.inference import (
+    InferenceBusyError,
+    InferenceGate,
+    _inference_gate,
+    _inference_priority,
+    _inference_queue_wait,
+    _last_generation_agent,
+    _last_generation_input_tokens,
+    _last_generation_queue_wait,
+)
 from alice.work_manager import (
     WORK_MAX_PHASES,
     WorkGenerationIncomplete,
@@ -161,22 +177,6 @@ _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 _work_recovery_task: asyncio.Task[None] | None = None
 _background_work_tasks: set[asyncio.Task[None]] = set()
-from alice.work.prompts import (
-    _work_phase_plan,
-    _work_agent_prompt_budget,
-    _work_generation_prompt,
-    _work_finalization_prompt,
-)
-from alice.inference import (
-    InferenceBusyError,
-    InferenceGate,
-    _inference_gate,
-    _inference_priority,
-    _inference_queue_wait,
-    _last_generation_agent,
-    _last_generation_input_tokens,
-    _last_generation_queue_wait,
-)
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 CONVERSATIONS_MIGRATION_DATABASE_URL = os.getenv(
     "ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL", ""
