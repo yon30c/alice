@@ -108,6 +108,11 @@ from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.work.plan import sanitize_work_plan
 from alice.work.results import assemble_phase_response
+from alice.work.runtime import (
+    is_explicit_work_approval,
+    recover_background_work_loop,
+    start_background_work_task,
+)
 from alice.work.prompts import (
     _work_phase_plan,
     _work_agent_prompt_budget,
@@ -2503,12 +2508,6 @@ async def _renew_background_work_lease(claim: TurnClaim) -> None:
             )
 
 
-def _is_explicit_work_approval(value: str | None) -> bool:
-    """Require an unambiguous confirmation token for a proposed side effect."""
-    normalized = (value or "").strip().casefold().strip(" .,!¡¿?;:")
-    return normalized in {"confirmo", "confirmo la accion", "confirmo la acción"}
-
-
 async def _execute_background_work(
     *,
     request: ChatCompletionRequest,
@@ -2668,52 +2667,27 @@ def _start_background_work(
     approved_action: dict[str, Any] | None = None,
 ) -> None:
     """Retain a strong reference to a work task after its chat request returns."""
-    task = asyncio.create_task(
-        _execute_background_work(
-            request=request,
-            claim=claim,
-            clarification=clarification,
-            approved_action=approved_action,
-        ),
-        name=f"alice-work-{claim.request_id}",
+    start_background_work_task(
+        task_set=_background_work_tasks,
+        execute=_execute_background_work,
+        request=request,
+        claim=claim,
+        clarification=clarification,
+        approved_action=approved_action,
     )
-    _background_work_tasks.add(task)
-    task.add_done_callback(_background_work_tasks.discard)
-
 
 async def _recover_background_work_loop(store: ConversationStore) -> None:
-    """Reclaim expired persisted work and resume it through the existing Work Manager."""
-    while True:
-        try:
-            active_work = await store.count_active_work()
-            recovery_capacity = max(0, WORK_MAX_ACTIVE - active_work)
-            recovered = (
-                await store.claim_expired_work(
-                    limit=min(10, recovery_capacity),
-                    lease_seconds=WORK_LEASE_SECONDS,
-                )
-                if recovery_capacity
-                else []
-            )
-            for item in recovered:
-                request = ChatCompletionRequest(
-                    messages=[ChatMessage(role="user", content=item.user_content)]
-                )
-                _start_background_work(request=request, claim=item.claim)
-                logger.info(
-                    "Alice recovered persisted work: request_id=%s source=%s",
-                    item.claim.request_id,
-                    item.source,
-                )
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            logger.warning(
-                "Alice background work recovery scan failed (%s).",
-                type(error).__name__,
-            )
-        await asyncio.sleep(10)
-
+    """Poll durable work and delegate reclaimed items to the app worker."""
+    await recover_background_work_loop(
+        store,
+        max_active=WORK_MAX_ACTIVE,
+        lease_seconds=WORK_LEASE_SECONDS,
+        start_work=_start_background_work,
+        make_request=lambda content: ChatCompletionRequest(
+            messages=[ChatMessage(role="user", content=content)]
+        ),
+        logger=logger,
+    )
 
 async def _persistent_completion(
     *,
@@ -2780,7 +2754,7 @@ async def _persistent_completion(
                     normalized_reply = (
                         (clarification_text or "").strip().casefold().strip(" .,!¡¿?;:")
                     )
-                    if _is_explicit_work_approval(clarification_text):
+                    if is_explicit_work_approval(clarification_text):
                         approved_action = pending_action if isinstance(pending_action, dict) else None
                     elif normalized_reply == "cancelar":
                         approved_action = None
