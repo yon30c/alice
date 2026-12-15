@@ -82,7 +82,6 @@ def start_background_work_task(
     return task
 
 
-
 def start_work_recovery_task(
     *,
     enabled: bool,
