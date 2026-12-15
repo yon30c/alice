@@ -110,6 +110,7 @@ from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
     resolve_pending_write_action,
+    resume_existing_work,
     recover_background_work_loop,
     start_background_work_task,
     renew_background_work_lease,
@@ -1333,77 +1334,19 @@ async def _persistent_completion(
                 if is_clarification and parsed_clarification is not None
                 else request.messages[0].content if is_clarification else None
             )
-            if is_clarification:
-                resumed_claim = await store.resume_waiting_work(
-                    claim,
-                    clarification_text=clarification_text,
-                    lease_seconds=WORK_LEASE_SECONDS,
-                )
-                claim = resumed_claim
-            existing_work = await store.get_work(
-                resumed_claim.conversation_id,
-                resumed_claim.request_id,
+            resumed = await resume_existing_work(
+                store=store,
+                request=request,
+                claim=claim,
+                clarification_text=clarification_text,
+                is_clarification=is_clarification,
+                lease_seconds=WORK_LEASE_SECONDS,
+                start_work=_start_background_work,
+                transition_context=_work_transition_context,
+                logger=logger,
             )
-            if existing_work is not None:
-                await store.renew_work_lease(
-                    resumed_claim,
-                    lease_seconds=WORK_LEASE_SECONDS,
-                )
-                existing_state = (
-                    dict(existing_work["work_state"])
-                    if isinstance(existing_work["work_state"], dict)
-                    else {}
-                )
-                pending_actions = existing_state.get("pending_write_action")
-                approved_action: dict[str, Any] | None = None
-                resume_worker = True
-                if is_clarification and isinstance(pending_actions, list) and pending_actions:
-                    pending_action = pending_actions[0]
-                    approved_action, approval_question = resolve_pending_write_action(
-                        clarification_text, pending_action
-                    )
-                    if approval_question is not None:
-                        await store.pause_work(
-                            resumed_claim,
-                            approval_question,
-                            pending_action=[pending_action] if isinstance(pending_action, dict) else [],
-                        )
-                        resume_phase_label, resume_agent = _work_transition_context(existing_state)
-                        logger.info(
-                            "Alice Work Manager transition: request_id=%s state=waiting "
-                            "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=%.3f",
-                            resumed_claim.request_id,
-                            resume_phase_label,
-                            resume_agent,
-                            0.0,
-                        )
-                        resume_worker = False
-                        content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
-                if resume_worker:
-                    if is_clarification and isinstance(pending_actions, list) and pending_actions:
-                        await store.save_work_checkpoint(
-                            resumed_claim,
-                            state_updates={"pending_write_action": None},
-                        )
-                    _start_background_work(
-                        request=request,
-                        claim=resumed_claim,
-                        clarification=clarification_text,
-                        approved_action=approved_action,
-                    )
-                    resume_phase_label, resume_agent = _work_transition_context(existing_state)
-                    logger.info(
-                        "Alice Work Manager transition: request_id=%s state=processing "
-                        "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=0.000",
-                        resumed_claim.request_id,
-                        resume_phase_label,
-                        resume_agent,
-                    )
-                    content = (
-                        "Aclaración recibida. Retomo el trabajo en segundo plano."
-                        if is_clarification
-                        else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
-                    )
+            if resumed is not None:
+                claim, clarification_text, content = resumed
             else:
                 active_work_count = await store.count_active_work()
                 capacity_available = active_work_count < WORK_MAX_ACTIVE
