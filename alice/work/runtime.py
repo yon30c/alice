@@ -7,6 +7,7 @@ itself remains in main.py, where the application runtime dependencies live.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -28,8 +29,6 @@ def resolve_pending_write_action(
         return action, None
     if normalized == "cancelar":
         return None, None
-
-    import json
 
     proposal = json.dumps(pending_action, ensure_ascii=False, indent=2)
     question = (
