@@ -480,3 +480,166 @@ __all__ = [
     "execute_background_work",
     "run_legacy_work_manager",
 ]
+
+async def decide_persistent_turn(
+    *,
+    agent_prompt: str,
+    user_content: str,
+    request_id: UUID | None,
+    claim: Any,
+    routing_mode: str,
+    capacity_available: bool,
+    active_work_count: int,
+    max_active: int,
+    persona: str,
+    inference_gate: Any,
+    route_turn: Callable[..., Awaitable[WorkRoutingDecision]],
+    run_agent_generation: Callable[..., Awaitable[Any]],
+    output_limit_errors: tuple[type[Exception], ...],
+    store_error_type: type[Exception],
+    logger: Any,
+) -> tuple[WorkRoutingDecision, str | None]:
+    """Choose normal, tools, or background Work execution for one persistent turn."""
+    normal_result: str | None = None
+    routing_stage = "router"
+
+    if routing_mode == "normal":
+        return (
+            WorkRoutingDecision(
+                reason="Work Manager desactivado por configuración.",
+                mode="normal",
+            ),
+            None,
+        )
+
+    if not capacity_available:
+        constrained_prompt = (
+            agent_prompt
+            + "\\n\\nBACKGROUND WORK CAPACITY: Alice already has "
+            + str(active_work_count)
+            + " active or waiting background works (limit "
+            + str(max_active)
+            + "). Do not start another work item. Explain this limit briefly "
+            "and offer to continue with ordinary conversation."
+        )
+        return (
+            WorkRoutingDecision(
+                reason="La capacidad de trabajos en segundo plano está completa.",
+                mode="normal",
+            ),
+            None,
+        )
+
+    if routing_mode == "work":
+        routing_stage = "forced_work_acknowledgement"
+        async with inference_gate.acquire(
+            "INTERACTIVE",
+            request_id=request_id,
+            phase_label="forced-work-routing",
+        ):
+            routing = await route_turn(
+                agent_prompt,
+                request_id=request_id,
+                force_work=True,
+                persona=persona,
+            )
+        if routing.mode != "work" or not routing.response.strip():
+            raise store_error_type(
+                "The forced Work Manager router did not produce a valid acknowledgement."
+            )
+        logger.info(
+            "Alice request routing: request_id=%s mode=%s reason=%s",
+            request_id,
+            routing.mode,
+            routing.reason,
+        )
+        return routing, None
+
+    try:
+        async with inference_gate.acquire(
+            "INTERACTIVE",
+            request_id=request_id,
+            phase_label="routing+interactive-turn",
+        ):
+            routing = await route_turn(
+                agent_prompt,
+                request_id=request_id,
+                persona=persona,
+            )
+            if routing.mode == "normal":
+                normal_result = routing.response
+                if not normal_result.strip():
+                    routing_stage = "normal"
+                    normal_result = await run_agent_generation(
+                        agent_prompt,
+                        claim,
+                        output_type=str,
+                        request_id=request_id,
+                    )
+            elif routing.mode == "tools":
+                routing_stage = "tools"
+                normal_result = await run_agent_generation(
+                    agent_prompt,
+                    claim,
+                    output_type=str,
+                    request_id=request_id,
+                    interactive_tools_only=True,
+                )
+    except output_limit_errors as error:
+        logger.warning(
+            "Alice Work Manager escalation: request_id=%s cause=%s "
+            "reason=%s_generation_limit",
+            request_id,
+            type(error).__name__,
+            routing_stage,
+        )
+        async with inference_gate.acquire(
+            "INTERACTIVE",
+            request_id=request_id,
+            phase_label="work-escalation-acknowledgement",
+        ):
+            routing = await route_turn(
+                "Solicitud actual del usuario:\\n" + user_content,
+                request_id=request_id,
+                force_work=True,
+                persona=persona,
+            )
+        if routing.mode != "work" or not routing.response.strip():
+            raise store_error_type(
+                "The Work Manager escalation did not produce a valid acknowledgement."
+            )
+
+    logger.info(
+        "Alice request routing decision: request_id=%s mode=%s reason=%s",
+        request_id,
+        routing.mode,
+        routing.reason,
+    )
+
+    if routing.mode != "work" and normal_result is None:
+        try:
+            normal_result = await run_agent_generation(
+                agent_prompt,
+                claim,
+                output_type=str,
+                request_id=request_id,
+                interactive_tools_only=(routing.mode == "tools"),
+            )
+        except output_limit_errors as error:
+            if routing_mode == "auto" and capacity_available:
+                logger.warning(
+                    "Alice Work Manager escalation: request_id=%s cause=%s "
+                    "reason=interactive_turn_generation_limit mode=%s",
+                    request_id,
+                    type(error).__name__,
+                    routing.mode,
+                )
+                routing = WorkRoutingDecision(
+                    reason="El turno interactivo agotó su límite; continuar en Work Manager.",
+                    mode="work",
+                )
+            else:
+                raise
+
+    return routing, normal_result
+
