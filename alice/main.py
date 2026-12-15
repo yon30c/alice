@@ -105,6 +105,7 @@ from alice.api.conversation import (
     _parse_explicit_work_clarification,
 )
 from alice.api.models import ChatCompletionRequest, ChatMessage
+from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.work.prompts import (
     _work_phase_plan,
     _work_agent_prompt_budget,
@@ -1132,40 +1133,6 @@ async def _build_stored_prompt(conversation_id: UUID) -> str:
     )
 
 
-async def _phase_conversation_context(conversation_id: UUID) -> str:
-    """Return the latest saved conversation summary, bounded to about 1,200 tokens."""
-    summary = await _require_conversation_store().latest_summary(conversation_id)
-    content = summary.content.strip() if summary is not None else ""
-    if not content:
-        return "No saved conversation summary is available."
-    if estimate_tokens(content) > 1200:
-        low, high = 0, len(content)
-        while low < high:
-            middle = (low + high + 1) // 2
-            if estimate_tokens(content[:middle]) <= 1200:
-                low = middle
-            else:
-                high = middle - 1
-        content = content[:low].rstrip() + "\n[summary truncated to fit phase context]"
-    return content
-
-
-async def _enqueue_summary_if_needed(conversation_id: UUID) -> None:
-    """Queue summary work after a completed turn without affecting chat success."""
-    try:
-        queued = await enqueue_if_needed(
-            _require_conversation_store(),
-            conversation_id,
-        )
-        if queued:
-            logger.info("Queued an incremental summary for conversation %s.", conversation_id)
-    except Exception as error:
-        logger.warning(
-            "Could not enqueue a conversation summary (%s); transcript remains intact.",
-            type(error).__name__,
-        )
-
-
 async def _process_telegram_message(
     chat_id: int,
     update_id: int,
@@ -1835,7 +1802,7 @@ async def _run_legacy_work_manager(
         if decision.decision == "complete":
             final_answer = decision.final_answer or ""
             await _require_conversation_store().complete_turn(claim, final_answer)
-            await _enqueue_summary_if_needed(claim.conversation_id)
+            await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
             return final_answer
         if decision.decision == "ask_user":
             question = decision.question or ""
@@ -1897,7 +1864,7 @@ async def _run_phase_work_manager(
                         objective,
                         state,
                         planning_failure_category=previous_failure_category,
-                        conversation_context=await _phase_conversation_context(claim.conversation_id),
+                        conversation_context=await phase_conversation_context(_require_conversation_store(), claim.conversation_id, estimate_tokens),
                         prompt_budget_tokens=_work_agent_prompt_budget(
                             max_tokens=WORK_PLAN_MAX_TOKENS, needs_tools=False
                         ),
@@ -2090,7 +2057,7 @@ async def _run_phase_work_manager(
                     },
                 )
                 await store.complete_turn(claim, final_answer)
-                await _enqueue_summary_if_needed(claim.conversation_id)
+                await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
                 return final_answer
 
         attempts = state.get("phase_attempts", {})
@@ -2120,7 +2087,7 @@ async def _run_phase_work_manager(
                 previous_category if isinstance(previous_category, str) else None
             ),
             needs_tools=current.needs_tools or phase_escalated,
-            conversation_context=await _phase_conversation_context(claim.conversation_id),
+            conversation_context=await phase_conversation_context(_require_conversation_store(), claim.conversation_id, estimate_tokens),
             prompt_budget_tokens=phase_prompt_budget,
             time_context=_current_local_time_context(),
         )
@@ -3047,7 +3014,7 @@ async def _persistent_completion(
                         raise ConversationStoreError("The agent returned an empty normal answer.")
                     content = normal_result
                     await store.complete_turn(claim, content)
-                    await _enqueue_summary_if_needed(claim.conversation_id)
+                    await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
                 else:
                     try:
                         if not routing.response.strip():
@@ -3079,7 +3046,7 @@ async def _persistent_completion(
                             raise ConversationStoreError("The agent returned an empty capacity response.")
                         content = normal_result
                         await store.complete_turn(claim, content)
-                        await _enqueue_summary_if_needed(claim.conversation_id)
+                        await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
                     else:
                         logger.info(
                             "Alice Work Manager transition: request_id=%s state=processing "
