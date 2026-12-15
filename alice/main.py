@@ -310,8 +310,6 @@ _model = OllamaModel(
 
 ALICE_PERSONA = load_alice_persona()
 
-ALICE_PERSONA = _load_alice_persona()
-
 
 _agent = Agent(
     _model,
