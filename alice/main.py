@@ -102,7 +102,6 @@ from alice.work.manager import (
     _background_write_proposals,
     _route_persistent_turn,
     dispatch_work_manager,
-    build_write_approval_question,
     execute_background_work,
 )
 from alice.work.plan import sanitize_work_plan
