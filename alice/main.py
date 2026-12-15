@@ -109,7 +109,6 @@ from alice.work.phase_runner import run_phase_work_manager
 from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
-    is_explicit_work_approval,
     resolve_pending_write_action,
     recover_background_work_loop,
     start_background_work_task,
