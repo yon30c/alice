@@ -139,9 +139,6 @@ from alice.inference import (
 )
 from alice.work.models import (
     WorkGenerationIncomplete,
-    LegacyWorkPhase,
-    WorkRoutingDecision,
-    WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
     PlanOutput,
     PhaseOutput,
