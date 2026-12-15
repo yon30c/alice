@@ -96,6 +96,7 @@ from alice.tool_permissions import (
     current_approved_background_write,
 )
 from alice.api.auth import require_api_key
+from alice.api.formatting import build_prompt, encode_sse
 from alice.api.models import ChatCompletionRequest, ChatMessage
 from alice.work.prompts import (
     _work_phase_plan,
@@ -858,33 +859,6 @@ app = FastAPI(
 
 app.include_router(audio_router, dependencies=[Depends(require_api_key)])
 
-
-
-def build_prompt(request: ChatCompletionRequest) -> str:
-    """Validate the conversation shape and enforce the reserved prompt budget."""
-    if request.model != APP_MODEL_ID:
-        raise HTTPException(status_code=404, detail="Unknown Alice model.")
-    if request.messages[-1].role != "user":
-        raise HTTPException(
-            status_code=400,
-            detail="The final message must be from the user.",
-        )
-
-    prompt = "\n".join(
-        f"{message.role}: {message.content}" for message in request.messages
-    )
-    if estimate_tokens(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
-        raise HTTPException(
-            status_code=413,
-            detail="Conversation context exceeds Alice's reserved prompt budget.",
-        )
-    return prompt
-
-
-def encode_sse(payload: dict[str, object] | str) -> str:
-    """Encode one Server-Sent Event data frame."""
-    data = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-    return f"data: {data}\n\n"
 
 
 async def _complete_telegram_work_delivery(delivery_id: str, lease_token: str) -> None:
