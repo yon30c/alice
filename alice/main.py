@@ -104,6 +104,7 @@ from alice.work.manager import (
     _route_persistent_turn,
     dispatch_work_manager,
     process_persistent_work_turn,
+    process_persistent_work_request,
     execute_background_work,
     run_legacy_work_manager,
 )
@@ -1320,50 +1321,29 @@ async def _persistent_completion(
                     request_status="completed",
                 )
 
-            is_clarification = claim.resumes_request_id is not None
-            resumed_claim = claim
-            parsed_clarification = _parse_explicit_work_clarification(
-                request.messages[0].content
-            )
-            clarification_text = (
-                parsed_clarification[1]
-                if is_clarification and parsed_clarification is not None
-                else request.messages[0].content if is_clarification else None
-            )
-            resumed = await resume_existing_work(
+            content = await process_persistent_work_request(
                 store=store,
                 request=request,
                 claim=claim,
-                clarification_text=clarification_text,
-                is_clarification=is_clarification,
+                agent_prompt=agent_prompt,
                 lease_seconds=WORK_LEASE_SECONDS,
-                start_work=_start_background_work,
+                resume_work=resume_existing_work,
+                parse_clarification=_parse_explicit_work_clarification,
+                start_background_work=_start_background_work,
                 transition_context=_work_transition_context,
+                max_active=WORK_MAX_ACTIVE,
+                routing_mode=WORK_MANAGER_ROUTING_MODE,
+                persona=ALICE_PERSONA,
+                inference_gate=_inference_gate,
+                route_turn=_route_persistent_turn,
+                run_agent_generation=_run_agent_generation,
+                complete_turn=complete_persistent_turn,
+                enqueue_summary=enqueue_summary_if_needed,
+                output_limit_errors=(OutputTokenLimitExceeded, UsageLimitExceeded),
+                capacity_error_type=WorkCapacityReached,
+                store_error_type=ConversationStoreError,
                 logger=logger,
             )
-            if resumed is not None:
-                claim, clarification_text, content = resumed
-            else:
-                content = await process_persistent_work_turn(
-                    store=store,
-                    request=request,
-                    claim=claim,
-                    work_claim=resumed_claim,
-                    agent_prompt=agent_prompt,
-                    max_active=WORK_MAX_ACTIVE,
-                    routing_mode=WORK_MANAGER_ROUTING_MODE,
-                    persona=ALICE_PERSONA,
-                    inference_gate=_inference_gate,
-                    route_turn=_route_persistent_turn,
-                    run_agent_generation=_run_agent_generation,
-                    complete_turn=complete_persistent_turn,
-                    enqueue_summary=enqueue_summary_if_needed,
-                    start_background_work=_start_background_work,
-                    output_limit_errors=(OutputTokenLimitExceeded, UsageLimitExceeded),
-                    capacity_error_type=WorkCapacityReached,
-                    store_error_type=ConversationStoreError,
-                    logger=logger,
-                )
         except InferenceBusyError:
             await store.fail_turn(claim, error_code="inference_busy")
             return _completion_response(
