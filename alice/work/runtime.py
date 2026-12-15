@@ -64,6 +64,35 @@ def start_background_work_task(
     return task
 
 
+
+def start_work_recovery_task(
+    *,
+    enabled: bool,
+    store: Any,
+    recover_loop: Callable[[Any], Any],
+) -> asyncio.Task[Any] | None:
+    """Start durable Work recovery only when the feature is explicitly enabled."""
+    if not enabled:
+        return None
+    return asyncio.create_task(
+        recover_loop(store),
+        name="alice-work-recovery",
+    )
+
+
+async def shutdown_work_runtime(
+    recovery_task: asyncio.Task[Any] | None,
+    background_tasks: set[asyncio.Task[Any]],
+) -> None:
+    """Stop Work recovery and detached workers without affecting other app workers."""
+    tasks = ([recovery_task] if recovery_task is not None else []) + list(background_tasks)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    background_tasks.clear()
+
+
 async def recover_background_work_loop(
     store: Any,
     *,
