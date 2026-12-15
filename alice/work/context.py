@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-
 from alice.work.prompts import _work_phase_plan
 
 
