@@ -48,7 +48,6 @@ async def run_phase_work_manager(
     store: Any, run_agent_generation: Any, current_local_time_context: Any,
 ) -> str:
     """Plan with a small schema, execute dedicated phase outputs, then consolidate."""
-    store = store
     work = await store.get_work(claim.conversation_id, claim.request_id)
     if work is None:
         raise ConversationStoreError("The persisted work state could not be read.")
