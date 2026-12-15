@@ -93,7 +93,7 @@ from alice.api.conversation import (
     _parse_explicit_work_clarification,
 )
 from alice.api.models import ChatCompletionRequest, ChatMessage
-from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
+from alice.api.context import enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
 from alice.work.manager import (
     WORK_ENABLED,
@@ -105,8 +105,6 @@ from alice.work.manager import (
     execute_background_work,
     run_legacy_work_manager,
 )
-from alice.work.plan import sanitize_work_plan
-from alice.work.results import assemble_phase_response
 from alice.work.phase_runner import run_phase_work_manager
 from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
@@ -118,9 +116,7 @@ from alice.work.runtime import (
 )
 from alice.work.prompts import (
     _work_phase_plan,
-    _work_agent_prompt_budget,
     _work_generation_prompt,
-    _work_finalization_prompt,
 )
 from alice.inference import (
     InferenceBusyError,
@@ -133,16 +129,13 @@ from alice.inference import (
     _last_generation_queue_wait,
 )
 from alice.work.models import (
-    WORK_MAX_PHASES,
     WorkGenerationIncomplete,
     LegacyWorkPhase,
-    WorkPhase,
     WorkRoutingDecision,
     WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
     PlanOutput,
     PhaseOutput,
-    FinalOutput,
 )
 
 _log_level_name = os.getenv("ALICE_LOG_LEVEL", "INFO").strip().upper()
@@ -171,11 +164,6 @@ from alice.config import (
     WORK_MAX_ACTIVE,
     WORK_MANAGER_ROUTING_MODE,
     TOOLS_MODE_MAX_CALLS,
-    WORK_PHASE_MAX_ATTEMPTS,
-    WORK_PHASE_RESULT_MAX_CHARS,
-    WORK_FINAL_RESPONSE_MAX_CHARS,
-    WORK_PHASE_MAX_TOKENS,
-    WORK_PLAN_MAX_TOKENS,
     AGENT_MAX_TOKENS,
     AGENT_REQUEST_LIMIT,
     AGENT_TOOL_CALLS_LIMIT,
