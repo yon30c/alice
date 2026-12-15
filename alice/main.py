@@ -88,6 +88,7 @@ from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
     _work_transition_context,
+    _persistent_prompt,
     _completion_response,
     _parse_explicit_work_clarification,
 )
