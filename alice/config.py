@@ -19,14 +19,14 @@ CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 if not 0 < CHAT_TIMEOUT_SECONDS <= 3540:
     raise RuntimeError("ALICE_CHAT_TIMEOUT_SECONDS must be greater than 0 and at most 3540.")
 INFERENCE_QUEUE_TIMEOUT_SECONDS = float(
-    os.getenv("ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS", "240")
+    os.getenv("ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS", "930")
 )
 if not 0 < INFERENCE_QUEUE_TIMEOUT_SECONDS <= 3600:
     raise RuntimeError(
         "ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
     )
 WORK_GENERATION_TIMEOUT_SECONDS = float(
-    os.getenv("ALICE_WORK_GENERATION_TIMEOUT_SECONDS", "150")
+    os.getenv("ALICE_WORK_GENERATION_TIMEOUT_SECONDS", "900")
 )
 if not 0 < WORK_GENERATION_TIMEOUT_SECONDS <= 3600:
     raise RuntimeError(
