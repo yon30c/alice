@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import os
 import sqlite3
 from pathlib import Path
@@ -99,8 +100,17 @@ class RSSStore:
         connection.execute("PRAGMA journal_mode=WAL")
         return connection
 
+    @contextmanager
+    def _db(self):
+        connection = self._connect()
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
     def open(self) -> None:
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS rss_feeds (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -123,7 +133,7 @@ class RSSStore:
     def list_feeds(self) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT id, url, title, created_at FROM rss_feeds ORDER BY id"
+                "SELECT id, url, title, etag, last_modified, created_at FROM rss_feeds ORDER BY id"
             ).fetchall()
         return [dict(row) for row in rows]
 
