@@ -251,22 +251,62 @@ async def _firecrawl_extract(url: str) -> str | None:
     return str(markdown)[:MAX_PAGE_CHARS] if markdown else None
 
 
+class _DuckDuckGoParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.items: list[dict[str, str]] = []
+        self._field: str | None = None
+        self._parts: list[str] = []
+        self._current: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        classes = (values.get("class") or "").split()
+        if tag == "a" and "result__a" in classes:
+            self._finish_field()
+            self._current = {"url": values.get("href") or ""}
+            self._field = "title"
+            self._parts = []
+        elif "result__snippet" in classes:
+            self._finish_field()
+            self._field = "summary"
+            self._parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self._field and data.strip():
+            self._parts.append(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._field == "title" and tag == "a":
+            self._finish_field()
+            if self._current.get("url", "").startswith(("http://", "https://")):
+                self.items.append(self._current)
+                self._current = {}
+        elif self._field == "summary" and tag in {"a", "div"}:
+            self._finish_field()
+
+    def _finish_field(self) -> None:
+        if self._field:
+            self._current[self._field] = " ".join(self._parts)
+        self._field = None
+        self._parts = []
+
+
 async def _duckduckgo_search(query: str, limit: int) -> dict:
-    try:
-        from ddgs import DDGS
-    except ImportError as exc:
-        raise RuntimeError("DuckDuckGo fallback unavailable; install the 'ddgs' package.") from exc
-
-    def run() -> list[dict]:
-        return list(DDGS().text(query, max_results=limit))
-
-    items = await asyncio.to_thread(run)
-    content = _format_results(
-        [{"title": x.get("title"), "url": x.get("href"), "summary": x.get("body")} for x in items],
-        "title", "url", "summary",
-    )
+    async with httpx.AsyncClient(
+        timeout=25.0,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; AliceAssistant/1.0)"},
+    ) as client:
+        response = await client.post(
+            "https://html.duckduckgo.com/html/",
+            data={"q": query},
+        )
+        response.raise_for_status()
+    parser = _DuckDuckGoParser()
+    parser.feed(response.text)
+    items = parser.items[:limit]
+    content = _format_results(items, "title", "url", "summary")
     return {"success": True, "engine": "duckduckgo", "count": len(items), "content": content}
-
 
 async def web_search(query: str, max_results: int = 5) -> dict:
     """Search current web information or extract readable text from a URL.
