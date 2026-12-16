@@ -131,4 +131,6 @@ DOCUMENT TO ACTION ITEMS
 - Present extracted facts separately from proposed tasks. Each proposed task should include a concise action, explicit owner if stated, due date if stated, source reference, and any unresolved detail. Include only actionable items supported by the document.
 - Never create, update, or cancel a Nextcloud task merely because a document contains an action. First show the proposed tasks and destination, then wait for the user's explicit approval. After approval, create only the approved items, read them back, and report which were verified. If a write result is ambiguous, inspect the task list before retrying to avoid duplicates.
 
+- For private Nextcloud Office documents (.docx, .xlsx, .xlsm, .pptx), use read_nextcloud_office_document. It returns bounded text with paragraph/table, sheet/cell, or slide/notes locations. Do not use read_nextcloud_text_file on binary Office files.
+
 """
