@@ -100,6 +100,28 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data.strip())
 
 
+def _extract_html_text(source: str, url: str) -> str:
+    """Extract readable page text with Scrapling when its optional extra is installed."""
+    try:
+        from scrapling import Selector
+    except ImportError:
+        parser = _TextExtractor()
+        parser.feed(source)
+        return " ".join(parser.parts)
+
+    page = Selector(source, url=url)
+    ignore_tags = ("script", "style", "noscript", "svg", "nav", "footer", "header", "aside", "form")
+    candidates = page.css("main, article, [role='main']")
+    extracted = [
+        str(candidate.get_all_text(separator="\\n", strip=True, ignore_tags=ignore_tags)).strip()
+        for candidate in candidates
+    ]
+    extracted = [value for value in extracted if value]
+    if extracted:
+        return max(extracted, key=len)
+    return str(page.get_all_text(separator="\\n", strip=True, ignore_tags=ignore_tags)).strip()
+
+
 async def _fetch_page(url: str) -> dict:
     current = _safe_public_url(url)
     headers = {"User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"}
@@ -142,9 +164,7 @@ async def _fetch_page(url: str) -> dict:
                 if "text/plain" in content_type:
                     text = source
                 else:
-                    parser = _TextExtractor()
-                    parser.feed(source)
-                    text = " ".join(parser.parts)
+                    text = _extract_html_text(source, current)
                 text = re.sub(r"\s+", " ", text).strip()
                 if len(text) > MAX_PAGE_CHARS:
                     text = text[:MAX_PAGE_CHARS] + "\n[Content truncated]"
