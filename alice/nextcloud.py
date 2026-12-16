@@ -11,6 +11,7 @@ import ipaddress
 import logging
 import os
 import threading
+import traceback
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Callable
@@ -647,15 +648,17 @@ def register_nextcloud_tools(
             return {"status": "error", "message": str(error)}
         except Exception as error:
             safe_message = str(error)
-            if service.config.app_password:
-                safe_message = safe_message.replace(service.config.app_password, "[REDACTED]")
-            if service.config.username:
-                safe_message = safe_message.replace(service.config.username, "[REDACTED]")
-            logger.exception(
-                "Nextcloud operation %s failed (%s): %s",
+            safe_traceback = traceback.format_exc()
+            for secret in (service.config.app_password, service.config.username):
+                if secret:
+                    safe_message = safe_message.replace(secret, "[REDACTED]")
+                    safe_traceback = safe_traceback.replace(secret, "[REDACTED]")
+            logger.error(
+                "Nextcloud operation %s failed (%s): %s\\n%s",
                 method,
                 type(error).__name__,
                 safe_message,
+                safe_traceback,
             )
             return {
                 "status": "error",
