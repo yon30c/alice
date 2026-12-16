@@ -111,6 +111,25 @@ class SchedulerStore:
                 ON planned_reminders(state, remind_at_utc);
             """
         )
+        legacy_policies = db.execute("SELECT * FROM reminder_policies").fetchall()
+        with db:
+            for policy in legacy_policies:
+                canonical = normalize_collection_url(policy["collection_url"])
+                if canonical != policy["collection_url"]:
+                    db.execute(
+                        """INSERT INTO reminder_policies
+                           (collection_url, item_type, uid, offsets_json, enabled, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(collection_url, item_type, uid) DO UPDATE SET
+                           offsets_json=excluded.offsets_json, enabled=excluded.enabled,
+                           updated_at=excluded.updated_at""",
+                        (canonical, policy["item_type"], policy["uid"], policy["offsets_json"],
+                         policy["enabled"], policy["updated_at"]),
+                    )
+                    db.execute(
+                        "DELETE FROM reminder_policies WHERE collection_url=? AND item_type=? AND uid=?",
+                        (policy["collection_url"], policy["item_type"], policy["uid"]),
+                    )
         columns = {row["name"] for row in db.execute("PRAGMA table_info(planned_reminders)")}
         for name, definition in (
             ("calendar_name", "TEXT NOT NULL DEFAULT ''"),
