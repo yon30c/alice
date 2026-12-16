@@ -10,6 +10,7 @@ from alice.youtube_transcripts import (
     _fetch_transcript_sync,
     extract_youtube_video_id,
     read_youtube_transcript,
+    search_youtube_videos,
 )
 
 
@@ -140,6 +141,52 @@ class YouTubeTranscriptRetrievalTests(unittest.TestCase):
         self.assertIn("[00:00] Hola mundo", result["transcript"])
         self.assertIn("[01:02] Siguiente idea", result["transcript"])
         self.assertEqual(result["transcript_coverage_seconds"], 65.0)
+
+
+class YouTubeVideoSearchTests(unittest.TestCase):
+    def test_rejects_invalid_query_and_limit(self) -> None:
+        invalid_query = asyncio.run(search_youtube_videos(" "))
+        invalid_limit = asyncio.run(search_youtube_videos("python", max_results=11))
+        self.assertEqual(invalid_query["status"], "invalid_input")
+        self.assertEqual(invalid_limit["status"], "invalid_input")
+
+    def test_extracts_only_youtube_videos_and_deduplicates(self) -> None:
+        payload = {
+            "success": True,
+            "engine": "duckduckgo",
+            "content": (
+                "### Tutorial de Python\\n"
+                "Source: https://www.youtube.com/watch?v=dQw4w9WgXcQ\\n"
+                "Summary: Una introducción.\\n\\n"
+                "---\\n\\n"
+                "### Otro resultado\\n"
+                "Source: https://example.com/article\\n"
+                "Summary: No es un vídeo.\\n\\n"
+                "---\\n\\n"
+                "### Duplicado\\n"
+                "Source: https://youtu.be/dQw4w9WgXcQ\\n"
+                "Summary: Mismo vídeo."
+            ),
+        }
+        with patch(
+            "alice.youtube_transcripts.execute_web_search",
+            return_value=payload,
+        ) as search:
+            result = asyncio.run(search_youtube_videos("python", max_results=3))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["results"][0]["video_id"], "dQw4w9WgXcQ")
+        self.assertEqual(result["results"][0]["title"], "Tutorial de Python")
+        search.assert_called_once_with("site:youtube.com/watch python", max_results=9)
+
+    def test_reports_search_failure(self) -> None:
+        with patch(
+            "alice.youtube_transcripts.execute_web_search",
+            return_value={"success": False, "engine": "duckduckgo", "message": "blocked"},
+        ):
+            result = asyncio.run(search_youtube_videos("python"))
+        self.assertFalse(result["success"])
+        self.assertEqual(result["status"], "search_failed")
 
 
 if __name__ == "__main__":
