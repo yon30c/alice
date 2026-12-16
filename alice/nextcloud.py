@@ -370,13 +370,9 @@ class NextcloudService:
         client = self._client()
         try:
             calendar = self._find_calendar(client, calendar_name)
-            matches = [
-                event for event in calendar.search(event=True)
-                if _component_text(event.component, "uid") == uid
-            ]
-            if len(matches) != 1:
-                raise NextcloudError("The event UID did not identify exactly one event.")
-            event = matches[0]
+            event = calendar.object_by_uid(uid)
+            if event is None or _component_text(event.component, "uid") != uid:
+                raise NextcloudError("The event UID was not found in the selected calendar.")
             component = event.component
             if summary is not None:
                 if not summary.strip() or len(summary) > 500:
@@ -408,13 +404,9 @@ class NextcloudService:
         client = self._client()
         try:
             calendar = self._find_calendar(client, calendar_name)
-            matches = [
-                event for event in calendar.search(event=True)
-                if _component_text(event.component, "uid") == uid
-            ]
-            if len(matches) != 1:
-                raise NextcloudError("The event UID did not identify exactly one event.")
-            event = matches[0]
+            event = calendar.object_by_uid(uid)
+            if event is None or _component_text(event.component, "uid") != uid:
+                raise NextcloudError("The event UID was not found in the selected calendar.")
             if _component_text(event.component, "status") == "CANCELLED":
                 return {"status": "already_cancelled", "event": self._event_data(event)}
             event.component["status"] = "CANCELLED"
@@ -431,13 +423,9 @@ class NextcloudService:
         client = self._client()
         try:
             calendar = self._find_calendar(client, calendar_name)
-            matches = [
-                event for event in calendar.search(event=True)
-                if _component_text(event.component, "uid") == uid
-            ]
-            if len(matches) != 1:
-                raise NextcloudError("The event UID did not identify exactly one event.")
-            event = matches[0]
+            event = calendar.object_by_uid(uid)
+            if event is None or _component_text(event.component, "uid") != uid:
+                raise NextcloudError("The event UID was not found in the selected calendar.")
             event_data = self._event_data(event)
             event.delete()
             return {"status": "deleted", "event": event_data}
@@ -658,10 +646,16 @@ def register_nextcloud_tools(
         except NextcloudError as error:
             return {"status": "error", "message": str(error)}
         except Exception as error:
-            logger.warning(
-                "Nextcloud operation %s failed (%s).",
+            safe_message = str(error)
+            if service.config.app_password:
+                safe_message = safe_message.replace(service.config.app_password, "[REDACTED]")
+            if service.config.username:
+                safe_message = safe_message.replace(service.config.username, "[REDACTED]")
+            logger.exception(
+                "Nextcloud operation %s failed (%s): %s",
                 method,
                 type(error).__name__,
+                safe_message,
             )
             return {
                 "status": "error",
