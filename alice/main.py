@@ -86,6 +86,7 @@ from alice.tool_permissions import (
 )
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.web_search import web_search as execute_web_search
+from alice.pdf_reader import read_web_pdf as execute_read_web_pdf
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
@@ -351,6 +352,13 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     """Search the public web for current information or read a supplied public URL."""
     return await execute_web_search(query, max_results=max_results)
 
+
+
+@_agent.tool_plain
+@track_tool
+async def read_web_pdf(url: str, max_pages: int = 10) -> dict[str, Any]:
+    """Read text from a public PDF URL, returning at most 30 pages and 12,000 characters."""
+    return await execute_read_web_pdf(url, max_pages=max_pages)
 
 
 @_agent.tool_plain
