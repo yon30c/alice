@@ -197,7 +197,7 @@ def _extract_feed_content(raw: bytes) -> dict | None:
         author = str(item.get("author", "")).strip()
         summary = str(item.get("summary", "")).strip()
         summary = re.sub(r"<[^>]+>", " ", summary)
-        summary = re.sub(r"\\s+", " ", summary).strip()[:800]
+        summary = re.sub(r"\s+", " ", summary).strip()[:800]
         lines = [f"### {item_title}"]
         if published:
             lines.append(f"Date: {published}")
@@ -207,10 +207,10 @@ def _extract_feed_content(raw: bytes) -> dict | None:
             lines.append(f"Source: {link}")
         if summary:
             lines.append(f"Summary: {summary}")
-        blocks.append("\\n".join(lines))
-    text = "\\n\\n---\\n\\n".join(blocks)
+        blocks.append("\n".join(lines))
+    text = "\n\n---\n\n".join(blocks)
     if len(text) > MAX_PAGE_CHARS:
-        text = text[:MAX_PAGE_CHARS] + "\\n[Content truncated]"
+        text = text[:MAX_PAGE_CHARS] + "\n[Content truncated]"
     return {"title": title, "content": text}
 
 
