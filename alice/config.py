@@ -25,20 +25,6 @@ if not 0 < INFERENCE_QUEUE_TIMEOUT_SECONDS <= 3600:
     raise RuntimeError(
         "ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
     )
-WORK_GENERATION_TIMEOUT_SECONDS = float(
-    os.getenv("ALICE_WORK_GENERATION_TIMEOUT_SECONDS", "150")
-)
-if not 0 < WORK_GENERATION_TIMEOUT_SECONDS <= 3600:
-    raise RuntimeError(
-        "ALICE_WORK_GENERATION_TIMEOUT_SECONDS must be greater than 0 and at most 3600."
-    )
-if INFERENCE_QUEUE_TIMEOUT_SECONDS < WORK_GENERATION_TIMEOUT_SECONDS + 30:
-    raise RuntimeError(
-        "ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS must be at least 30 seconds greater "
-        "than ALICE_WORK_GENERATION_TIMEOUT_SECONDS "
-        f"(configured queue: {INFERENCE_QUEUE_TIMEOUT_SECONDS:g}s; "
-        f"work generation: {WORK_GENERATION_TIMEOUT_SECONDS:g}s)."
-    )
 WORK_LEASE_SECONDS = 390
 # Persistent chat turns can run the router and then the interactive agent while
 # holding one inference reservation. Keep their request lease separate from the
