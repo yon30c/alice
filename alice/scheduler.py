@@ -229,21 +229,6 @@ class SchedulerStore:
                 )
         return seen
 
-    def obsolete_missing(self, collection_url: str, item_type: str, seen_keys: set[str]) -> int:
-        rows = self._db().execute(
-            "SELECT occurrence_key FROM planned_reminders WHERE collection_url=? AND item_type=? AND state='planned'",
-            (collection_url, item_type),
-        ).fetchall()
-        missing = [row["occurrence_key"] for row in rows if row["occurrence_key"] not in seen_keys]
-        if missing:
-            now = _utc_iso(_utc_now())
-            with self._db():
-                self._db().executemany(
-                    "UPDATE planned_reminders SET state='obsolete', updated_at=? WHERE occurrence_key=? AND state='planned'",
-                    [(now, key) for key in missing],
-                )
-        return len(missing)
-
     def reconcile_event(
         self,
         *,
