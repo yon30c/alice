@@ -286,11 +286,19 @@ class ConversationToolContext:
 
 
 
+_BACKGROUND_RESTRICTED_TOOL_NAMES = _SIDE_EFFECT_TOOL_NAMES - frozenset({
+    "create_calendar_event", "update_calendar_event", "cancel_calendar_event",
+    "create_nextcloud_task", "update_nextcloud_task", "cancel_nextcloud_task",
+    "complete_nextcloud_task", "create_nextcloud_folder",
+    "upload_nextcloud_text_file", "move_nextcloud_file",
+})
+
+
 async def _prepare_agent_tools(
     ctx: RunContext[ConversationToolContext],
     tool_defs: list[Any],
 ) -> list[Any]:
-    """Expose only read-only tools for interactive tools-mode turns and enforce background writes."""
+    """Keep tools mode read-only while allowing autonomous Nextcloud writes in background work."""
     if ctx.deps.interactive_tools_only:
         return [tool for tool in tool_defs if tool.name not in _SIDE_EFFECT_TOOL_NAMES]
     if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
@@ -298,7 +306,7 @@ async def _prepare_agent_tools(
         approved_tool = approved.get("tool") if isinstance(approved, dict) else None
         return [
             tool for tool in tool_defs
-            if tool.name not in _SIDE_EFFECT_TOOL_NAMES or tool.name == approved_tool
+            if tool.name not in _BACKGROUND_RESTRICTED_TOOL_NAMES or tool.name == approved_tool
         ]
     return tool_defs
 
