@@ -287,7 +287,11 @@ class _DuckDuckGoParser(HTMLParser):
 
     def _finish_field(self) -> None:
         if self._field:
-            self._current[self._field] = " ".join(self._parts)
+            value = " ".join(self._parts)
+            if self._field == "summary" and not self._current.get("url") and self.items:
+                self.items[-1]["summary"] = value
+            else:
+                self._current[self._field] = value
         self._field = None
         self._parts = []
 
