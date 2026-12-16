@@ -62,3 +62,11 @@ Office document extraction dependencies:
   python-pptx — https://github.com/scanny/python-pptx (MIT)
   These packages are optional dependencies in the "documents" extra and are
   used only to extract text from modern Office formats.
+
+RSS and Atom feed parsing:
+  feedparser — https://github.com/kurtmckee/feedparser
+  Copyright 2004-2008 Mark Pilgrim; 2010-2026 Kurt McKee and contributors
+  License: BSD 2-Clause
+  Installed through the optional `feeds` dependency group.
+  Alice fetches feed bytes with its own HTTP client and passes the bounded
+  response to feedparser; feedparser does not perform network requests here.
