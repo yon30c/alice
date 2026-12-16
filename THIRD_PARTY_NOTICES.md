@@ -33,3 +33,12 @@ This project also uses the optional pypdf library:
   Installed through the optional `documents` dependency group.
   The library is used only to extract selectable text and metadata from public PDFs.
   A copy of its license is provided in licenses/pypdf-BSD-3-Clause.txt.
+
+The QMD command-line application is an external optional runtime dependency:
+
+  QMD (Query Markdown Documents)
+  https://github.com/tobi/qmd
+  Copyright 2024-2026 Tobi Lutke
+  License: MIT
+  Alice invokes the separately installed QMD CLI; QMD source code is not bundled here.
+  A copy of its license is provided in licenses/QMD-MIT.txt.
