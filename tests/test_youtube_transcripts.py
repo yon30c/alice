@@ -135,7 +135,7 @@ class YouTubeTranscriptRetrievalTests(unittest.TestCase):
         self.assertTrue(result["is_generated"])
         self.assertIn("[00:00] Hola mundo", result["transcript"])
         self.assertIn("[01:02] Siguiente idea", result["transcript"])
-        self.assertEqual(result["duration_seconds"], 65.0)
+        self.assertEqual(result["transcript_coverage_seconds"], 65.0)
 
 
 if __name__ == "__main__":
