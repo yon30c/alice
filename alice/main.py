@@ -187,6 +187,7 @@ from alice.config import (
     MEMORY_DATABASE_URL,
     MEMORY_HISTORY_PATH,
     CHAT_TIMEOUT_SECONDS,
+    TELEGRAM_CHAT_TIMEOUT_SECONDS,
     INFERENCE_QUEUE_TIMEOUT_SECONDS,
     WORK_GENERATION_TIMEOUT_SECONDS,
     WORK_LEASE_SECONDS,
@@ -229,6 +230,10 @@ _scheduler_store: SchedulerStore | None = None
 _scheduler_worker_task: asyncio.Task[None] | None = None
 _rss_store: RSSStore | None = None
 _telegram_worker_task: asyncio.Task[None] | None = None
+_telegram_generation_context: ContextVar[bool] = ContextVar(
+    "alice_telegram_generation_context",
+    default=False,
+)
 
 
 def _require_memory() -> AliceAsyncMemory:
@@ -922,13 +927,17 @@ async def _process_telegram_message(
     text: str,
 ) -> str:
     """Run a Telegram message through Alice's canonical persistent agent path."""
-    return await process_telegram_message(
-        chat_id,
-        update_id,
-        text,
-        store=_require_conversation_store(),
-        create_completion=create_chat_completion,
-    )
+    token = _telegram_generation_context.set(True)
+    try:
+        return await process_telegram_message(
+            chat_id,
+            update_id,
+            text,
+            store=_require_conversation_store(),
+            create_completion=create_chat_completion,
+        )
+    finally:
+        _telegram_generation_context.reset(token)
 
 @app.get("/health")
 async def health() -> dict[str, str]:
@@ -1161,7 +1170,13 @@ async def _run_agent_generation(
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     queue_wait_seconds = _inference_queue_wait.get()
     generation_timeout = (
-        WORK_GENERATION_TIMEOUT_SECONDS if is_background_work() else CHAT_TIMEOUT_SECONDS
+        WORK_GENERATION_TIMEOUT_SECONDS
+        if is_background_work()
+        else (
+            TELEGRAM_CHAT_TIMEOUT_SECONDS
+            if _telegram_generation_context.get()
+            else CHAT_TIMEOUT_SECONDS
+        )
     )
     if interactive_tools_only:
         prompt += (
