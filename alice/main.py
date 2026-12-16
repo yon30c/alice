@@ -86,6 +86,7 @@ from alice.tool_permissions import (
 )
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.pdf_reader import read_web_pdf as execute_read_web_pdf
+from alice.rss_monitor import RSSStore, add_rss_feed as execute_add_rss_feed, check_rss_feeds as execute_check_rss_feeds, remove_rss_feed as execute_remove_rss_feed
 from alice.qmd_search import (
     read_local_document as execute_read_local_document,
     search_local_documents as execute_search_local_documents,
@@ -212,6 +213,7 @@ _nextcloud_service: NextcloudService | None = None
 _nextcloud_files_service: NextcloudFilesService | None = None
 _scheduler_store: SchedulerStore | None = None
 _scheduler_worker_task: asyncio.Task[None] | None = None
+_rss_store: RSSStore | None = None
 _telegram_worker_task: asyncio.Task[None] | None = None
 
 
@@ -356,6 +358,43 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     """Search the public web for current information or read a supplied public URL."""
     return await execute_web_search(query, max_results=max_results)
 
+
+
+@_agent.tool_plain
+@track_tool
+async def add_rss_feed(url: str) -> dict[str, Any]:
+    """Subscribe Alice to a public RSS or Atom feed URL."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    return await execute_add_rss_feed(_rss_store, url)
+
+
+@_agent.tool_plain
+@track_tool
+async def list_rss_feeds() -> dict[str, Any]:
+    """List Alice's saved RSS and Atom subscriptions."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    feeds = await asyncio.to_thread(_rss_store.list_feeds)
+    return {"status": "success", "count": len(feeds), "feeds": feeds}
+
+
+@_agent.tool_plain
+@track_tool
+async def check_rss_feeds(feed_id: int | None = None) -> dict[str, Any]:
+    """Check saved RSS/Atom subscriptions and return only newly published items."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    return await execute_check_rss_feeds(_rss_store, feed_id)
+
+
+@_agent.tool_plain
+@track_tool
+async def remove_rss_feed(feed_id: int) -> dict[str, Any]:
+    """Remove one RSS/Atom subscription by its exact feed ID."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    return await execute_remove_rss_feed(_rss_store, feed_id)
 
 
 @_agent.tool_plain
@@ -507,7 +546,7 @@ async def search_conversation_history(
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
     global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service, _nextcloud_files_service
-    global _scheduler_store, _scheduler_worker_task, _telegram_worker_task
+    global _scheduler_store, _scheduler_worker_task, _telegram_worker_task, _rss_store
     _memory = None
     try:
         await initialize_audio_runtime()
@@ -517,6 +556,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             type(error).__name__,
             error,
         )
+    _rss_store = None
+    try:
+        rss_store = RSSStore()
+        await asyncio.to_thread(rss_store.open)
+        _rss_store = rss_store
+        logger.info("Alice RSS/Atom subscriptions initialized.")
+    except Exception as error:
+        logger.warning("Alice RSS storage is unavailable (%s); chat will continue.", type(error).__name__)
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
     _nextcloud_files_service = NextcloudFilesService(_nextcloud_service.config)
     if _nextcloud_service.config.read_enabled or _nextcloud_service.config.write_enabled:
@@ -716,6 +763,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if _scheduler_store is not None:
             _scheduler_store.close()
             _scheduler_store = None
+        _rss_store = None
         if _summary_worker_task is not None:
             _summary_worker_task.cancel()
             await asyncio.gather(_summary_worker_task, return_exceptions=True)
