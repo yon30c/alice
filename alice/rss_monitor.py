@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
 import os
 import sqlite3
+from contextlib import contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -14,14 +15,9 @@ import httpx
 from alice.web_search import _safe_public_url
 
 MAX_FEED_BYTES = 2_000_000
+MAX_PAGE_BYTES = 2_000_000
 MAX_REDIRECTS = 5
 MAX_ITEMS = 20
-
-
-
-from html.parser import HTMLParser
-
-MAX_PAGE_BYTES = 2_000_000
 
 
 class _FeedLinkParser(HTMLParser):
