@@ -204,6 +204,17 @@ class NextcloudFilesService:
         )
         return filename, str(content_type), payload
 
+    def read_office_document(self, path: str, max_chars: int = 12000) -> dict[str, Any]:
+        """Download and extract a bounded modern Office document from Nextcloud."""
+        from alice.office_reader import OfficeDocumentError, extract_office_document
+        filename, _content_type, payload = self.download_file(path, max_bytes=12 * 1024 * 1024)
+        try:
+            result = extract_office_document(filename, payload, max_chars=max_chars)
+        except OfficeDocumentError as error:
+            raise NextcloudError(str(error)) from error
+        result["path"] = path.strip("/")
+        return result
+
     def file_metadata(self, path: str) -> dict[str, Any]:
         matches = self._propfind(path, depth="0")
         if not matches:
@@ -285,6 +296,12 @@ def register_nextcloud_file_tools(agent: Any, service_provider: Callable[[], Nex
     async def get_nextcloud_file_metadata(path: str) -> dict[str, Any]:
         """Get metadata for one exact Nextcloud file or folder path."""
         return await invoke("file_metadata", path)
+
+    @agent.tool_plain
+    @track_tool
+    async def read_nextcloud_office_document(path: str, max_chars: int = 12000) -> dict[str, Any]:
+        """Extract bounded text from a DOCX, XLSX, XLSM, or PPTX file in Nextcloud."""
+        return await invoke("read_office_document", path, max_chars)
 
     @agent.tool_plain
     @track_tool
