@@ -34,7 +34,7 @@ class YouTubeTranscriptUrlTests(unittest.TestCase):
 
     def test_rejects_invalid_video_ids(self) -> None:
         with self.assertRaises(ValueError):
-            extract_youtube_video_id("https://www.youtube.com/watch?v=not-a-video")
+            extract_youtube_video_id("https://www.youtube.com/watch?v=short")
 
 
 class YouTubeTranscriptRetrievalTests(unittest.TestCase):
@@ -155,16 +155,16 @@ class YouTubeVideoSearchTests(unittest.TestCase):
             "success": True,
             "engine": "duckduckgo",
             "content": (
-                "### Tutorial de Python\\n"
-                "Source: https://www.youtube.com/watch?v=dQw4w9WgXcQ\\n"
-                "Summary: Una introducción.\\n\\n"
-                "---\\n\\n"
-                "### Otro resultado\\n"
-                "Source: https://example.com/article\\n"
-                "Summary: No es un vídeo.\\n\\n"
-                "---\\n\\n"
-                "### Duplicado\\n"
-                "Source: https://youtu.be/dQw4w9WgXcQ\\n"
+                "### Tutorial de Python\n"
+                "Source: https://www.youtube.com/watch?v=dQw4w9WgXcQ\n"
+                "Summary: Una introducción.\n\n"
+                "---\n\n"
+                "### Otro resultado\n"
+                "Source: https://example.com/article\n"
+                "Summary: No es un vídeo.\n\n"
+                "---\n\n"
+                "### Duplicado\n"
+                "Source: https://youtu.be/dQw4w9WgXcQ\n"
                 "Summary: Mismo vídeo."
             ),
         }
