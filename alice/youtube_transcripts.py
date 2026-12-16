@@ -70,7 +70,8 @@ def _fetch_transcript_sync(
 
     class _TimeoutSession(Session):
         def request(self, method: str, url: str, **kwargs):
-            kwargs.setdefault("timeout", (5, 15))
+            if kwargs.get("timeout") is None:
+                kwargs["timeout"] = (5, 15)
             return super().request(method, url, **kwargs)
 
     try:
