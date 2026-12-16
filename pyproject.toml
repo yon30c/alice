@@ -24,6 +24,9 @@ dependencies = [
 scraping = [
     "scrapling==0.5.4",
 ]
+documents = [
+    "pypdf==7.4.0",
+]
 voice = [
     "faster-whisper==1.2.1",
     "python-multipart>=0.0.20,<1",
