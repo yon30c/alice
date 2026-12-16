@@ -181,7 +181,16 @@ async def read_youtube_transcript(
             "status": "invalid_input",
             "message": f"max_chars must be between 1000 and {MAX_TRANSCRIPT_CHARS}.",
         }
-    preferred = list(languages) if languages is not None else list(DEFAULT_LANGUAGES)
+    if languages is None:
+        preferred = list(DEFAULT_LANGUAGES)
+    elif isinstance(languages, (list, tuple)) and len(languages) <= 5:
+        preferred = list(languages)
+    else:
+        return {
+            "success": False,
+            "status": "invalid_input",
+            "message": "languages must contain 1–5 valid language codes, such as es or en.",
+        }
     if (
         not 1 <= len(preferred) <= 5
         or any(
