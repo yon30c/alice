@@ -55,7 +55,7 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
         cache = _tool_cache.get()
         entry: dict[str, Any] | None = None
         if trace is not None:
-            entry = {"name": name, "duration_ms": 0}
+            entry = {"name": name, "duration_ms": 0, "status": "running"}
             trace.append(entry)
 
         if name in _MUTATING_CALENDAR_TOOLS and cache is not None:
@@ -78,6 +78,8 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
             if previous is not None:
                 if entry is not None:
                     entry.update(
+                        status="cache_hit",
+                        duration_ms=0,
                         duplicate=True,
                         result_count=previous["result_count"],
                         result_bytes=previous["result_bytes"],
@@ -118,7 +120,14 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                         "result_count": result_count,
                         "result_bytes": result_bytes,
                     }
+            if entry is not None:
+                entry["status"] = "success"
             return result
+        except Exception as error:
+            if entry is not None:
+                entry["status"] = "error"
+                entry["error_type"] = type(error).__name__
+            raise
         finally:
             if entry is not None:
                 entry["duration_ms"] = round((perf_counter() - started) * 1000)
