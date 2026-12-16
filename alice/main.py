@@ -381,7 +381,11 @@ async def list_rss_feeds() -> dict[str, Any]:
     if _rss_store is None:
         return {"status": "unavailable", "message": "RSS storage is unavailable."}
     feeds = await asyncio.to_thread(_rss_store.list_feeds)
-    return {"status": "success", "count": len(feeds), "feeds": feeds}
+    public_feeds = [
+        {key: feed[key] for key in ("id", "url", "title", "created_at")}
+        for feed in feeds
+    ]
+    return {"status": "success", "count": len(public_feeds), "feeds": public_feeds}
 
 
 @_agent.tool_plain
