@@ -70,3 +70,15 @@ RSS and Atom feed parsing:
   Installed through the optional `feeds` dependency group.
   Alice fetches feed bytes with its own HTTP client and passes the bounded
   response to feedparser; feedparser does not perform network requests here.
+
+
+YouTube transcript extraction:
+  youtube-transcript-api — https://github.com/jdepoix/youtube-transcript-api
+  Author/maintainer: Jonas Depoix
+  License: MIT
+  Installed through the optional `youtube` dependency group.
+  Alice uses it to retrieve publicly available YouTube caption tracks. It uses
+  YouTube's undocumented web-client transcript interface and may stop working
+  or be blocked by YouTube. Alice does not download video/audio or bypass
+  restrictions. A copy of the MIT license is provided in
+  licenses/youtube-transcript-api-MIT.txt.
