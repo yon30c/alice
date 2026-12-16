@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from alice.web_search import _safe_public_url, resolve_engine, web_search
+from alice.web_search import (\n    _DuckDuckGoParser,\n    _safe_public_url,\n    resolve_engine,\n    web_search,\n)
 
 
 class WebSearchConfigurationTests(unittest.TestCase):
@@ -35,6 +35,17 @@ class WebSearchConfigurationTests(unittest.TestCase):
     def test_credentials_in_url_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
             _safe_public_url("https://user:pass@example.com/")
+
+    def test_duckduckgo_parser_keeps_result_title_url_and_snippet(self) -> None:
+        parser = _DuckDuckGoParser()
+        parser.feed(
+            '<a class="result__a" href="https://example.org">Example</a>'
+            '<a class="result__snippet">A useful summary.</a>'
+        )
+        self.assertEqual(
+            parser.items,
+            [{"url": "https://example.org", "title": "Example", "summary": "A useful summary."}],
+        )
 
     def test_invalid_query_is_rejected_without_network(self) -> None:
         import asyncio
