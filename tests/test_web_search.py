@@ -89,6 +89,48 @@ class WebSearchConfigurationTests(unittest.TestCase):
             )
         self.assertEqual(text, "Readable text")
 
+
+    def test_article_metadata_extracts_title_author_and_date(self):
+        metadata = _extract_page_metadata("""
+            <html><head>
+              <title>Fallback title</title>
+              <meta property="og:title" content="Article headline">
+              <meta name="author" content="Jane Doe">
+              <meta property="article:published_time" content="2026-12-16T08:00:00Z">
+              <meta name="description" content="Short description">
+            </head></html>
+        """)
+        self.assertEqual(metadata["title"], "Article headline")
+        self.assertEqual(metadata["author"], "Jane Doe")
+        self.assertEqual(metadata["published"], "2026-12-16T08:00:00Z")
+        self.assertEqual(metadata["description"], "Short description")
+
+    def test_article_metadata_falls_back_to_html_title(self):
+        metadata = _extract_page_metadata("<title>Plain page title</title>")
+        self.assertEqual(metadata["title"], "Plain page title")
+
+    def test_article_reader_rejects_invalid_character_limit(self):
+        import asyncio
+        result = asyncio.run(read_web_article("https://example.org/article", max_chars=10))
+        self.assertFalse(result["success"])
+        self.assertIn("max_chars", result["message"])
+
+    def test_article_reader_returns_bounded_content_and_metadata(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        payload = {
+            "success": True, "url": "https://example.org/article",
+            "title": "Example", "author": "Author", "published": "",
+            "description": "", "content": "x" * 9000,
+        }
+        with patch("alice.web_search._fetch_page", new=AsyncMock(return_value=payload)):
+            result = asyncio.run(read_web_article("https://example.org/article", max_chars=2000))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["content_chars"], 2000)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["title"], "Example")
+
     def test_invalid_query_is_rejected_without_network(self) -> None:
         import asyncio
         result = asyncio.run(web_search("  "))
