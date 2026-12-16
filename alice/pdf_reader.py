@@ -81,7 +81,9 @@ async def read_web_pdf(url: str, max_pages: int = 10) -> dict:
 
     try:
         current = _safe_public_url(url)
-        headers = {\n            "User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"\n        }
+        headers = {
+            "User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"
+        }
         async with httpx.AsyncClient(
             follow_redirects=False, timeout=30.0, headers=headers
         ) as client:
