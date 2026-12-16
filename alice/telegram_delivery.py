@@ -11,7 +11,7 @@ import uuid
 
 from alice.telegram import parse_allowed_user_ids
 
-MAX_TELEGRAM_DOCUMENT_BYTES = 49 * 1024 * 1024
+MAX_TELEGRAM_DOCUMENT_BYTES = 49_000_000
 
 
 class TelegramDeliveryError(RuntimeError):
@@ -41,7 +41,7 @@ def send_document_to_authorized_user(
         )
 
     if not payload or len(payload) > MAX_TELEGRAM_DOCUMENT_BYTES:
-        raise TelegramDeliveryError("El archivo está vacío o supera el límite de 49 MiB.")
+        raise TelegramDeliveryError("El archivo está vacío o supera el límite de 49 MB.")
     if len(caption) > 1024:
         raise TelegramDeliveryError("El texto del archivo no puede superar 1024 caracteres.")
     if not filename or any(char in filename for char in ("\r", "\n", "\x00")):
@@ -62,7 +62,9 @@ def send_document_to_authorized_user(
     if caption:
         add_field("caption", caption)
 
-    safe_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "_")
+    safe_name = filename.replace("\\", "_").replace('"', "_")
+    safe_name = "".join(char if ord(char) >= 32 else "_" for char in safe_name)
+    safe_name = safe_name.encode("ascii", "replace").decode("ascii")
     encoded_name = urllib.parse.quote(filename, safe="")
     body.extend(f"--{boundary}\r\n".encode("ascii"))
     body.extend(
@@ -73,6 +75,10 @@ def send_document_to_authorized_user(
     )
     safe_content_type = content_type.split(";", 1)[0].strip() or "application/octet-stream"
     if any(char in safe_content_type for char in ("\r", "\n")):
+        safe_content_type = "application/octet-stream"
+    try:
+        safe_content_type.encode("ascii")
+    except UnicodeEncodeError:
         safe_content_type = "application/octet-stream"
     body.extend(f"Content-Type: {safe_content_type}\r\n\r\n".encode("ascii"))
     body.extend(payload)
