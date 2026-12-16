@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from alice.youtube_transcripts import (
+    _fetch_transcript_sync,
+    extract_youtube_video_id,
+    read_youtube_transcript,
+)
+
+
+class YouTubeTranscriptUrlTests(unittest.TestCase):
+    def test_extracts_id_from_watch_url(self) -> None:
+        self.assertEqual(
+            extract_youtube_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=20"),
+            "dQw4w9WgXcQ",
+        )
+
+    def test_extracts_id_from_short_and_shorts_urls(self) -> None:
+        self.assertEqual(extract_youtube_video_id("https://youtu.be/dQw4w9WgXcQ"), "dQw4w9WgXcQ")
+        self.assertEqual(
+            extract_youtube_video_id("https://youtube.com/shorts/dQw4w9WgXcQ"),
+            "dQw4w9WgXcQ",
+        )
+
+    def test_rejects_non_youtube_hosts(self) -> None:
+        with self.assertRaises(ValueError):
+            extract_youtube_video_id("https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ")
+
+    def test_rejects_invalid_video_ids(self) -> None:
+        with self.assertRaises(ValueError):
+            extract_youtube_video_id("https://www.youtube.com/watch?v=not-a-video")
+
+
+class YouTubeTranscriptRetrievalTests(unittest.TestCase):
+    def test_rejects_invalid_language_and_character_limits(self) -> None:
+        invalid_language = asyncio.run(
+            read_youtube_transcript("dQw4w9WgXcQ", languages=["../private"])
+        )
+        invalid_limit = asyncio.run(
+            read_youtube_transcript("dQw4w9WgXcQ", max_chars=100)
+        )
+        self.assertEqual(invalid_language["status"], "invalid_input")
+        self.assertEqual(invalid_limit["status"], "invalid_input")
+
+    def test_uses_spanish_then_english_by_default(self) -> None:
+        expected = {"success": True, "status": "success", "transcript": "Hola"}
+        with patch(
+            "alice.youtube_transcripts._fetch_transcript_sync",
+            return_value=expected,
+        ) as fetch:
+            result = asyncio.run(
+                read_youtube_transcript("https://youtu.be/dQw4w9WgXcQ")
+            )
+        self.assertEqual(result, expected)
+        fetch.assert_called_once_with("dQw4w9WgXcQ", ["es", "en"], 16000)
+
+    def test_sync_reader_formats_timestamps_and_metadata(self) -> None:
+        class FakeSession:
+            pass
+
+        class FakeApi:
+            def __init__(self, http_client):
+                self.http_client = http_client
+
+            def fetch(self, video_id, languages):
+                self.video_id = video_id
+                self.languages = languages
+                return SimpleNamespace(
+                    language="Spanish",
+                    language_code="es",
+                    is_generated=True,
+                    __iter__=None,
+                )
+
+        class FakeTranscript:
+            language = "Spanish"
+            language_code = "es"
+            is_generated = True
+
+            def __iter__(self):
+                return iter([
+                    SimpleNamespace(text="Hola mundo", start=0.0, duration=2.5),
+                    SimpleNamespace(text="Siguiente idea", start=62.0, duration=3.0),
+                ])
+
+        class FakeApiWithTranscript(FakeApi):
+            def fetch(self, video_id, languages):
+                return FakeTranscript()
+
+        fake_requests = SimpleNamespace(Session=FakeSession)
+        fake_youtube = SimpleNamespace(YouTubeTranscriptApi=FakeApiWithTranscript)
+        with patch.dict(sys.modules, {
+            "requests": fake_requests,
+            "youtube_transcript_api": fake_youtube,
+        }):
+            result = _fetch_transcript_sync("dQw4w9WgXcQ", ["es"], 2000)
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["language_code"], "es")
+        self.assertTrue(result["is_generated"])
+        self.assertIn("[00:00] Hola mundo", result["transcript"])
+        self.assertIn("[01:02] Siguiente idea", result["transcript"])
+        self.assertEqual(result["duration_seconds"], 65.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
