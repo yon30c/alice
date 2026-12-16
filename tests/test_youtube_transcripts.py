@@ -44,8 +44,12 @@ class YouTubeTranscriptRetrievalTests(unittest.TestCase):
         invalid_limit = asyncio.run(
             read_youtube_transcript("dQw4w9WgXcQ", max_chars=100)
         )
+        invalid_language_shape = asyncio.run(
+            read_youtube_transcript("dQw4w9WgXcQ", languages="es")
+        )
         self.assertEqual(invalid_language["status"], "invalid_input")
         self.assertEqual(invalid_limit["status"], "invalid_input")
+        self.assertEqual(invalid_language_shape["status"], "invalid_input")
 
     def test_uses_spanish_then_english_by_default(self) -> None:
         expected = {"success": True, "status": "success", "transcript": "Hola"}
