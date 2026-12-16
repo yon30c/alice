@@ -61,10 +61,14 @@ def extract_office_document(filename: str,payload: bytes,max_chars: int=12000)->
             from openpyxl import load_workbook
             book=load_workbook(io.BytesIO(payload),read_only=True,data_only=False,keep_links=False)
             metadata["sheet_count"]=len(book.worksheets); cells=0
-            for sheet in book.worksheets:
+            for sheet_index, sheet in enumerate(book.worksheets):
+                if sheet_index >= 50:
+                    break
                 if remaining<=0 or cells>=10000: break
                 remaining=_append(lines,f"[Sheet: {sheet.title}; state={sheet.sheet_state}]",remaining)
-                for row in sheet.iter_rows():
+                for row_index, row in enumerate(sheet.iter_rows(), 1):
+                    if row_index > 1000:
+                        break
                     if remaining<=0 or cells>=10000: break
                     values=[f"{c.coordinate}={c.value}" for c in row[:50] if c.value is not None]
                     cells+=len(values)
