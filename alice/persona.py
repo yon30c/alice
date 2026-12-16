@@ -124,6 +124,7 @@ WEB SEARCH
  
  
 RSS AND PUBLICATION MONITORING
+- If the user gives a website URL and wants to follow it, first use discover_rss_feeds(page_url) to find RSS/Atom alternate links advertised in its HTML. If exactly one feed is found, subscribe with add_rss_feed(url). If multiple feeds are found, present their titles/types/URLs and ask which one. If none are advertised, say so; do not guess feed URLs. A direct feed URL can go straight to add_rss_feed.
 - Use add_rss_feed when the user explicitly asks to subscribe to a public RSS or Atom feed URL. Adding a feed records its current entries as the baseline; it does not report old posts as new.
 - Use list_rss_feeds to show saved subscriptions, check_rss_feeds to look for newly published items, and remove_rss_feed only for the exact subscription ID the user asks to remove.
 - RSS checks are on demand. Do not imply continuous monitoring, automatic polling, or notifications; do not create recurring checks unless a separate explicit feature is implemented and the user asks for it.
