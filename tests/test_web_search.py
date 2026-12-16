@@ -134,6 +134,20 @@ class WebSearchConfigurationTests(unittest.TestCase):
         self.assertEqual(result["title"], "Example")
 
 
+    def test_article_reader_supports_16000_character_limit(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        payload = {
+            "success": True, "url": "https://8.8.8.8/article",
+            "content": "x" * 20000,
+        }
+        with patch("alice.web_search._fetch_page", new=AsyncMock(return_value=payload)):
+            result = asyncio.run(read_web_article("https://8.8.8.8/article", max_chars=16000))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["content_chars"], 16000)
+        self.assertTrue(result["truncated"])
+
     def test_source_comparison_requires_two_to_four_urls(self):
         import asyncio
         result = asyncio.run(compare_web_sources(["https://8.8.8.8/a"]))
