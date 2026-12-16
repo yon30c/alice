@@ -104,6 +104,7 @@ from alice.web_search import (
 )
 from alice.youtube_transcripts import (
     read_youtube_transcript as execute_read_youtube_transcript,
+    search_youtube_videos as execute_search_youtube_videos,
 )
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
@@ -371,6 +372,13 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     """Search the public web for current information or read a supplied public URL."""
     return await execute_web_search(query, max_results=max_results)
 
+
+
+@_agent.tool_plain
+@track_tool
+async def search_youtube_videos(query: str, max_results: int = 5) -> dict[str, Any]:
+    """Find relevant public YouTube videos by topic or search phrase."""
+    return await execute_search_youtube_videos(query, max_results=max_results)
 
 
 @_agent.tool_plain
