@@ -86,7 +86,12 @@ from alice.tool_permissions import (
 )
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.pdf_reader import read_web_pdf as execute_read_web_pdf
-from alice.rss_monitor import RSSStore, add_rss_feed as execute_add_rss_feed, check_rss_feeds as execute_check_rss_feeds, remove_rss_feed as execute_remove_rss_feed
+from alice.rss_monitor import (
+    RSSStore,
+    add_rss_feed as execute_add_rss_feed,
+    check_rss_feeds as execute_check_rss_feeds,
+    remove_rss_feed as execute_remove_rss_feed,
+)
 from alice.qmd_search import (
     read_local_document as execute_read_local_document,
     search_local_documents as execute_search_local_documents,
