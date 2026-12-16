@@ -175,8 +175,11 @@ class NextcloudFilesService:
         return {"status": "created", "path": path.strip("/")}
 
     def upload_file(self, path: str, content: str, overwrite: bool = False) -> dict[str, Any]:
-        if not path.strip() or len(content) > self.max_upload_bytes:
-            raise NextcloudError(f"Provide a file path and content within the {self.max_upload_bytes}-character upload limit.")
+        if not path.strip():
+            raise NextcloudError("A file path is required.")
+        data = content.encode("utf-8")
+        if len(data) > self.max_upload_bytes:
+            raise NextcloudError(f"File exceeds the {self.max_upload_bytes}-byte upload limit.")
         existing = None
         try:
             existing = self._propfind(path, depth="0")
@@ -185,7 +188,6 @@ class NextcloudFilesService:
                 raise
         if existing and not overwrite:
             raise NextcloudError("A file already exists at that path. Set overwrite=true only when replacement is intended.")
-        data = content.encode("utf-8")
         self._request("PUT", path, body=data, headers={"Content-Type": "application/octet-stream"}, write=True)
         return {"status": "uploaded", "path": path.strip("/"), "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
