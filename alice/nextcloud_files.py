@@ -130,6 +130,27 @@ class NextcloudFilesService:
                     pending.append(entry["path"])
         return {"status": "success", "count": len(found), "truncated": bool(pending), "items": found}
 
+    def list_photos(self, path: str = "", max_results: int = 200) -> dict[str, Any]:
+        """Build a bounded inventory of image files without downloading their contents."""
+        if not 1 <= max_results <= 500:
+            raise NextcloudError("max_results must be between 1 and 500.")
+        extensions = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".avif"}
+        pending = [path]
+        photos: list[dict[str, Any]] = []
+        visited = 0
+        while pending and visited < 100:
+            current = pending.pop(0)
+            entries = self._propfind(current)
+            visited += 1
+            for entry in entries:
+                if entry["type"] == "folder" and entry["path"] != current.strip("/"):
+                    pending.append(entry["path"])
+                elif entry["type"] == "file" and os.path.splitext(entry["name"])[1].casefold() in extensions:
+                    photos.append(entry)
+                    if len(photos) >= max_results:
+                        return {"status": "success", "count": len(photos), "truncated": True, "photos": photos}
+        return {"status": "success", "count": len(photos), "truncated": bool(pending), "photos": photos}
+
     def read_file(self, path: str) -> dict[str, Any]:
         _, data, headers = self._request("GET", path)
         if len(data) > self.max_read_bytes:
@@ -208,6 +229,12 @@ def register_nextcloud_file_tools(agent: Any, service_provider: Callable[[], Nex
     async def search_nextcloud_files(query: str, path: str = "", max_results: int = 100) -> dict[str, Any]:
         """Search file and folder names recursively within Nextcloud Files."""
         return await invoke("search_files", query, path, max_results)
+
+    @agent.tool_plain
+    @track_tool
+    async def list_nextcloud_photos(path: str = "", max_results: int = 200) -> dict[str, Any]:
+        """Inventory image files recursively by path, size and modified time; does not download or alter photos."""
+        return await invoke("list_photos", path, max_results)
 
     @agent.tool_plain
     @track_tool
