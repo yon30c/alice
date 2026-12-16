@@ -49,7 +49,8 @@ class NextcloudFilesService:
         return self._root() + "/".join(urllib.parse.quote(p, safe="") for p in parts) + ("/" if path.endswith("/") and parts else "")
 
     def _request(self, method: str, path: str = "", *, body: bytes | None = None,
-                 headers: dict[str, str] | None = None, write: bool = False) -> tuple[int, bytes, dict[str, str]]:
+                 headers: dict[str, str] | None = None, write: bool = False,
+                 max_response_bytes: int | None = None) -> tuple[int, bytes, dict[str, str]]:
         if write and not self.config.write_enabled:
             raise NextcloudError("Nextcloud write access is disabled in Alice's configuration.")
         url = self._path_url(path)
@@ -59,7 +60,10 @@ class NextcloudFilesService:
         request = urllib.request.Request(url, data=body, headers=request_headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return response.status, response.read(), dict(response.headers.items())
+                data = response.read(max_response_bytes + 1) if max_response_bytes is not None else response.read()
+                if max_response_bytes is not None and len(data) > max_response_bytes:
+                    raise NextcloudError(f"File exceeds the read limit ({max_response_bytes} bytes).")
+                return response.status, data, dict(response.headers.items())
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 raise NextcloudError("The requested Nextcloud file or folder was not found.") from error
@@ -152,9 +156,7 @@ class NextcloudFilesService:
         return {"status": "success", "count": len(photos), "truncated": bool(pending), "photos": photos}
 
     def read_file(self, path: str) -> dict[str, Any]:
-        _, data, headers = self._request("GET", path)
-        if len(data) > self.max_read_bytes:
-            raise NextcloudError(f"File exceeds the read limit ({self.max_read_bytes} bytes). Use download_file for binary or large files.")
+        _, data, headers = self._request("GET", path, max_response_bytes=self.max_read_bytes)
         content_type = headers.get("Content-Type", "application/octet-stream")
         try:
             text = data.decode("utf-8")
