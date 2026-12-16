@@ -177,6 +177,43 @@ def _extract_html_text(source: str, url: str) -> str:
     return str(page.get_all_text(separator="\n", strip=True, ignore_tags=ignore_tags)).strip()
 
 
+def _extract_feed_content(raw: bytes) -> dict | None:
+    """Parse RSS/Atom bytes into bounded, source-linked text."""
+    try:
+        import feedparser
+    except ImportError as error:
+        raise RuntimeError("RSS reading requires the optional 'feeds' dependency.") from error
+
+    parsed = feedparser.parse(raw)
+    if not parsed.entries:
+        return None
+
+    title = str(parsed.feed.get("title", "")).strip() or "Untitled feed"
+    blocks = [f"Feed: {title}", f"Entries: {min(len(parsed.entries), 20)}"]
+    for item in parsed.entries[:20]:
+        item_title = str(item.get("title", "")).strip() or "(Untitled)"
+        link = str(item.get("link", "")).strip()
+        published = str(item.get("published") or item.get("updated") or "").strip()
+        author = str(item.get("author", "")).strip()
+        summary = str(item.get("summary", "")).strip()
+        summary = re.sub(r"<[^>]+>", " ", summary)
+        summary = re.sub(r"\\s+", " ", summary).strip()[:800]
+        lines = [f"### {item_title}"]
+        if published:
+            lines.append(f"Date: {published}")
+        if author:
+            lines.append(f"Author: {author}")
+        if link.startswith(("https://", "http://")):
+            lines.append(f"Source: {link}")
+        if summary:
+            lines.append(f"Summary: {summary}")
+        blocks.append("\\n".join(lines))
+    text = "\\n\\n---\\n\\n".join(blocks)
+    if len(text) > MAX_PAGE_CHARS:
+        text = text[:MAX_PAGE_CHARS] + "\\n[Content truncated]"
+    return {"title": title, "content": text}
+
+
 async def _fetch_page(url: str) -> dict:
     current = _safe_public_url(url)
     headers = {"User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"}
@@ -200,7 +237,13 @@ async def _fetch_page(url: str) -> dict:
                         "url": current,
                         "message": "The URL is a PDF. Use Alice's PDF document capability to read it.",
                     }
-                if "text/html" not in content_type and "text/plain" not in content_type:
+                feed_content_types = (
+                    "application/rss+xml", "application/atom+xml",
+                    "application/rdf+xml", "application/xml", "text/xml",
+                    "application/octet-stream",
+                )
+                is_feed_content = any(kind in content_type for kind in feed_content_types)
+                if "text/html" not in content_type and "text/plain" not in content_type and not is_feed_content:
                     return {
                         "success": False,
                         "url": current,
@@ -214,6 +257,15 @@ async def _fetch_page(url: str) -> dict:
                         raise ValueError("The page exceeds the 2 MB extraction limit.")
                     chunks.append(chunk)
                 raw = b"".join(chunks)
+                if is_feed_content:
+                    feed = _extract_feed_content(raw)
+                    if feed is None:
+                        return {
+                            "success": False,
+                            "url": current,
+                            "message": "The XML response did not contain readable RSS or Atom entries.",
+                        }
+                    return {"success": True, "url": current, "mode": "rss", **feed}
                 charset = response.encoding or "utf-8"
                 source = raw.decode(charset, errors="replace")
                 metadata = _extract_page_metadata(source) if "text/html" in content_type else {}
