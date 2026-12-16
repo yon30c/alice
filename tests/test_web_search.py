@@ -10,6 +10,7 @@ from alice.web_search import (
     _extract_page_metadata,
     read_web_article,
     _safe_public_url,
+    compare_web_sources,
     resolve_engine,
     web_search,
 )
@@ -130,6 +131,52 @@ class WebSearchConfigurationTests(unittest.TestCase):
         self.assertEqual(result["content_chars"], 2000)
         self.assertTrue(result["truncated"])
         self.assertEqual(result["title"], "Example")
+
+
+    def test_source_comparison_requires_two_to_four_urls(self):
+        import asyncio
+        result = asyncio.run(compare_web_sources(["https://example.org/a"]))
+        self.assertFalse(result["success"])
+        self.assertIn("2 and 4", result["message"])
+
+    def test_source_comparison_rejects_duplicate_urls(self):
+        import asyncio
+        result = asyncio.run(compare_web_sources([
+            "https://example.org/a", "https://example.org/a",
+        ]))
+        self.assertFalse(result["success"])
+        self.assertIn("two distinct", result["message"])
+
+    def test_source_comparison_reads_sources_independently(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        async def fake_reader(url: str, max_chars: int):
+            return {"success": True, "url": url, "content": f"Article at {url}", "truncated": False}
+
+        with patch("alice.web_search.read_web_article", new=AsyncMock(side_effect=fake_reader)) as reader:
+            result = asyncio.run(compare_web_sources([
+                "https://example.org/a", "https://example.net/b",
+            ]))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["successful_count"], 2)
+        self.assertEqual(len(result["sources"]), 2)
+        self.assertEqual(reader.await_count, 2)
+
+    def test_source_comparison_reports_insufficient_successes(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        async def fake_reader(url: str, max_chars: int):
+            return {"success": url.endswith("/a"), "url": url, "content": "Readable" if url.endswith("/a") else "", "message": "blocked"}
+
+        with patch("alice.web_search.read_web_article", new=AsyncMock(side_effect=fake_reader)):
+            result = asyncio.run(compare_web_sources([
+                "https://example.org/a", "https://example.net/b",
+            ]))
+        self.assertFalse(result["success"])
+        self.assertEqual(result["successful_count"], 1)
+        self.assertIn("not reliable", result["message"])
 
     def test_invalid_query_is_rejected_without_network(self) -> None:
         import asyncio
