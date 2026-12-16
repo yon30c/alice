@@ -6,6 +6,8 @@ import asyncio
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from alice.web_search import web_search as execute_web_search
+
 VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 LANGUAGE_PATTERN = re.compile(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$")
 DEFAULT_LANGUAGES = ("es", "en")
@@ -216,4 +218,73 @@ async def read_youtube_transcript(
     )
 
 
-__all__ = ["extract_youtube_video_id", "read_youtube_transcript"]
+async def search_youtube_videos(query: str, max_results: int = 5) -> dict:
+    """Find public YouTube videos through Alice's configured web search provider."""
+    if not isinstance(query, str) or not query.strip() or len(query.strip()) > 500:
+        return {
+            "success": False,
+            "status": "invalid_input",
+            "message": "query must contain between 1 and 500 characters.",
+        }
+    if (
+        not isinstance(max_results, int)
+        or isinstance(max_results, bool)
+        or not 1 <= max_results <= 10
+    ):
+        return {
+            "success": False,
+            "status": "invalid_input",
+            "message": "max_results must be between 1 and 10.",
+        }
+
+    search = await execute_web_search(
+        f"site:youtube.com/watch {query.strip()}",
+        max_results=min(max_results * 3, 10),
+    )
+    if not search.get("success"):
+        return {
+            "success": False,
+            "status": "search_failed",
+            "engine": search.get("engine"),
+            "message": search.get("message", "YouTube video search failed."),
+        }
+
+    content = str(search.get("content") or "")
+    blocks = re.split(r"\\n\\s*---\\s*\\n", content)
+    results: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for block in blocks:
+        title_match = re.search(r"^###\\s+(.+)$", block, re.MULTILINE)
+        url_match = re.search(r"^Source:\\s+(https?://\\S+)", block, re.MULTILINE)
+        summary_match = re.search(r"^Summary:\\s*(.*)$", block, re.MULTILINE)
+        if not title_match or not url_match:
+            continue
+        url = url_match.group(1).rstrip(".,;)")
+        try:
+            video_id = extract_youtube_video_id(url)
+        except (AttributeError, ValueError):
+            continue
+        if video_id in seen:
+            continue
+        seen.add(video_id)
+        results.append({
+            "video_id": video_id,
+            "title": title_match.group(1).strip()[:300],
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+            "summary": summary_match.group(1).strip()[:1000] if summary_match else "",
+        })
+        if len(results) >= max_results:
+            break
+
+    return {
+        "success": True,
+        "status": "success",
+        "engine": search.get("engine", "unknown"),
+        "count": len(results),
+        "query": query.strip(),
+        "results": results,
+        "message": "" if results else "No YouTube video results were found in the web search results.",
+    }
+
+
+__all__ = ["extract_youtube_video_id", "read_youtube_transcript", "search_youtube_videos"]
