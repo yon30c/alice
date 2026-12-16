@@ -123,7 +123,7 @@ class _PageMetadataParser(HTMLParser):
             return
         key = (values.get("property") or values.get("name") or "").lower()
         content = values.get("content", "")
-        if key in {"og:title", "twitter:title"} and not self.title:
+        if key in {"og:title", "twitter:title"} and not self.og_title:
             self.og_title = content[:300]
         elif key in {"description", "og:description", "twitter:description"} and not self.description:
             self.description = content[:1000]
