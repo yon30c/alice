@@ -15,7 +15,7 @@ If the executable is not on Alice's service PATH, set `ALICE_QMD_BIN` in the pri
 
 ## Add only the folders Alice is allowed to search
 
-Choose explicit directories; do not index the whole home directory, Nextcloud data directory, credentials, or application state.
+Run the setup commands as the same Unix account that runs alice.service, so QMD's configuration and index are visible to Alice. Choose explicit directories; do not index the whole home directory, Nextcloud data directory, credentials, or application state.
 
 ```bash
 qmd collection add /absolute/path/to/approved/markdown --name notes
