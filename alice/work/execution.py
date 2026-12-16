@@ -10,6 +10,11 @@ SIDE_EFFECT_TOOL_NAMES = frozenset(
     {
         "configure_reminder", "disable_reminder",
         "remember_memory", "update_memory", "forget_memory", "clear_memory",
+        "create_calendar_event", "update_calendar_event", "cancel_calendar_event", "delete_calendar_event",
+        "create_nextcloud_task", "update_nextcloud_task", "cancel_nextcloud_task",
+        "complete_nextcloud_task", "delete_nextcloud_task",
+        "create_nextcloud_folder", "upload_nextcloud_text_file", "move_nextcloud_file",
+        "delete_nextcloud_file",
     }
 )
 
