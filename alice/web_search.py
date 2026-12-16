@@ -28,7 +28,7 @@ SERPLY_URL = "https://api.serply.io/v1/search"
 FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev"
 MAX_REDIRECTS = 5
 MAX_PAGE_BYTES = 2_000_000
-MAX_PAGE_CHARS = 8_000
+MAX_PAGE_CHARS = 16_000
 ENGINES = ("auto", "youcom", "tavily", "duckduckgo", "serply", "firecrawl")
 
 
