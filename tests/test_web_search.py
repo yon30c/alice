@@ -112,7 +112,7 @@ class WebSearchConfigurationTests(unittest.TestCase):
 
     def test_article_reader_rejects_invalid_character_limit(self):
         import asyncio
-        result = asyncio.run(read_web_article("https://example.org/article", max_chars=10))
+        result = asyncio.run(read_web_article("https://8.8.8.8/article", max_chars=10))
         self.assertFalse(result["success"])
         self.assertIn("max_chars", result["message"])
 
@@ -121,12 +121,12 @@ class WebSearchConfigurationTests(unittest.TestCase):
         from unittest.mock import AsyncMock, patch
 
         payload = {
-            "success": True, "url": "https://example.org/article",
+            "success": True, "url": "https://8.8.8.8/article",
             "title": "Example", "author": "Author", "published": "",
             "description": "", "content": "x" * 9000,
         }
         with patch("alice.web_search._fetch_page", new=AsyncMock(return_value=payload)):
-            result = asyncio.run(read_web_article("https://example.org/article", max_chars=2000))
+            result = asyncio.run(read_web_article("https://8.8.8.8/article", max_chars=2000))
         self.assertTrue(result["success"])
         self.assertEqual(result["content_chars"], 2000)
         self.assertTrue(result["truncated"])
@@ -135,14 +135,14 @@ class WebSearchConfigurationTests(unittest.TestCase):
 
     def test_source_comparison_requires_two_to_four_urls(self):
         import asyncio
-        result = asyncio.run(compare_web_sources(["https://example.org/a"]))
+        result = asyncio.run(compare_web_sources(["https://8.8.8.8/a"]))
         self.assertFalse(result["success"])
         self.assertIn("2 and 4", result["message"])
 
     def test_source_comparison_rejects_duplicate_urls(self):
         import asyncio
         result = asyncio.run(compare_web_sources([
-            "https://example.org/a", "https://example.org/a",
+            "https://8.8.8.8/a", "https://8.8.8.8/a",
         ]))
         self.assertFalse(result["success"])
         self.assertIn("two distinct", result["message"])
@@ -156,7 +156,7 @@ class WebSearchConfigurationTests(unittest.TestCase):
 
         with patch("alice.web_search.read_web_article", new=AsyncMock(side_effect=fake_reader)) as reader:
             result = asyncio.run(compare_web_sources([
-                "https://example.org/a", "https://example.net/b",
+                "https://8.8.8.8/a", "https://1.1.1.1/b",
             ]))
         self.assertTrue(result["success"])
         self.assertEqual(result["successful_count"], 2)
@@ -172,7 +172,7 @@ class WebSearchConfigurationTests(unittest.TestCase):
 
         with patch("alice.web_search.read_web_article", new=AsyncMock(side_effect=fake_reader)):
             result = asyncio.run(compare_web_sources([
-                "https://example.org/a", "https://example.net/b",
+                "https://8.8.8.8/a", "https://1.1.1.1/b",
             ]))
         self.assertFalse(result["success"])
         self.assertEqual(result["successful_count"], 1)
