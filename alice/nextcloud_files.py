@@ -17,6 +17,11 @@ from typing import Any, Callable
 from alice.nextcloud import NextcloudConfig, NextcloudError
 from alice.tool_trace import track_tool
 from alice.tool_permissions import deny_background_write, is_background_work
+from alice.telegram_delivery import (
+    MAX_TELEGRAM_DOCUMENT_BYTES,
+    TelegramDeliveryError,
+    send_document_to_authorized_user,
+)
 
 logger = logging.getLogger(__name__)
 _DAV_NS = {"d": "DAV:"}
@@ -165,6 +170,38 @@ class NextcloudFilesService:
             return {"status": "binary_file", "path": path, "size": len(data), "content_type": content_type}
         return {"status": "success", "path": path, "size": len(data), "content_type": content_type, "content": text}
 
+    def download_file(
+        self, path: str, max_bytes: int = MAX_TELEGRAM_DOCUMENT_BYTES
+    ) -> tuple[str, str, bytes]:
+        """Download one exact regular file within a strict byte limit."""
+        if not path.strip():
+            raise NextcloudError("A file path is required.")
+        if not 1 <= max_bytes <= MAX_TELEGRAM_DOCUMENT_BYTES:
+            raise NextcloudError("The requested transfer limit is invalid.")
+        matches = self._propfind(path, depth="0")
+        if not matches:
+            raise NextcloudError("The requested Nextcloud file was not found.")
+        item = matches[0]
+        if item.get("type") != "file":
+            raise NextcloudError("Only individual files can be sent; folders are not supported.")
+        size = item.get("size")
+        if isinstance(size, int) and size > max_bytes:
+            raise NextcloudError(
+                f"File exceeds the Telegram transfer limit ({max_bytes} bytes)."
+            )
+        _, payload, headers = self._request(
+            "GET", path, max_response_bytes=max_bytes
+        )
+        if not payload:
+            raise NextcloudError("The requested file is empty.")
+        filename = str(item.get("name") or path.rsplit("/", 1)[-1])
+        content_type = (
+            headers.get("Content-Type")
+            or item.get("content_type")
+            or "application/octet-stream"
+        )
+        return filename, str(content_type), payload
+
     def file_metadata(self, path: str) -> dict[str, Any]:
         matches = self._propfind(path, depth="0")
         if not matches:
@@ -270,6 +307,50 @@ def register_nextcloud_file_tools(agent: Any, service_provider: Callable[[], Nex
     async def move_nextcloud_file(source: str, destination: str, overwrite: bool = False) -> dict[str, Any]:
         """Move or rename a file/folder inside Nextcloud. Existing destinations are preserved unless overwrite=true."""
         return await invoke("move_file", source, destination, overwrite)
+
+    @agent.tool_plain
+    @track_tool
+    async def send_nextcloud_file_to_telegram(
+        path: str, caption: str = ""
+    ) -> dict[str, Any]:
+        """Send one exact Nextcloud file to the user's configured private Telegram chat."""
+        service = service_provider()
+        if service is None:
+            return {"status": "unavailable", "message": "Nextcloud Files is not initialized."}
+        if is_background_work():
+            return {
+                "status": "unavailable",
+                "message": "File delivery is available only during a direct conversation.",
+            }
+        try:
+            filename, content_type, payload = await asyncio.to_thread(
+                service.download_file, path
+            )
+            delivery = await asyncio.to_thread(
+                send_document_to_authorized_user,
+                filename,
+                payload,
+                content_type,
+                caption,
+            )
+            return {
+                "status": "sent",
+                "path": path.strip("/"),
+                "filename": filename,
+                "size": len(payload),
+                **delivery,
+            }
+        except (NextcloudError, TelegramDeliveryError) as error:
+            return {"status": "error", "message": str(error)}
+        except Exception as error:
+            logger.warning(
+                "Nextcloud-to-Telegram delivery failed (%s).",
+                type(error).__name__,
+            )
+            return {
+                "status": "error",
+                "message": "The file could not be delivered. No successful send is assumed.",
+            }
 
     @agent.tool_plain
     @track_tool
