@@ -86,7 +86,7 @@ from alice.tool_permissions import (
 )
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.pdf_reader import read_web_pdf as execute_read_web_pdf
-from alice.web_search import web_search as execute_web_search
+from alice.qmd_search import (\n    read_local_document as execute_read_local_document,\n    search_local_documents as execute_search_local_documents,\n)\nfrom alice.web_search import web_search as execute_web_search
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
@@ -359,6 +359,26 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
 async def read_web_pdf(url: str, max_pages: int = 10) -> dict[str, Any]:
     """Read text from a public PDF URL, returning at most 30 pages and 12,000 characters."""
     return await execute_read_web_pdf(url, max_pages=max_pages)
+
+
+@_agent.tool_plain
+@track_tool
+async def search_local_documents(
+    query: str, limit: int = 5, collection: str = ""
+) -> dict[str, Any]:
+    """Search local Markdown collections indexed by QMD; uses lightweight BM25 search."""
+    return await execute_search_local_documents(query, limit=limit, collection=collection)
+
+
+@_agent.tool_plain
+@track_tool
+async def read_local_document(
+    document_ref: str, from_line: int = 1, max_lines: int = 80
+) -> dict[str, Any]:
+    """Read a bounded section of a QMD document found through local document search."""
+    return await execute_read_local_document(
+        document_ref, from_line=from_line, max_lines=max_lines
+    )
 
 
 @_agent.tool_plain
