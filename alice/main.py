@@ -77,6 +77,7 @@ from alice.nextcloud import (
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.telegram_runtime import process_telegram_message
+from alice.web_search import web_search as execute_web_search
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.tool_permissions import (
     background_work_scope,
@@ -343,6 +344,13 @@ register_nextcloud_tools(
     _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
 )
 register_nextcloud_file_tools(_agent, _get_nextcloud_files_service)
+
+@_agent.tool_plain
+@track_tool
+async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
+    """Search the public web for current information or read a supplied public URL."""
+    return await execute_web_search(query, max_results=max_results)
+
 
 
 @_agent.tool_plain
