@@ -97,6 +97,7 @@ from alice.qmd_search import (
     read_local_document as execute_read_local_document,
     search_local_documents as execute_search_local_documents,
 )
+from alice.youtube_transcripts import read_youtube_transcript as execute_read_youtube_transcript
 from alice.web_search import (
     compare_web_sources as execute_compare_web_sources,
     read_web_article as execute_read_web_article,
@@ -368,6 +369,17 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     """Search the public web for current information or read a supplied public URL."""
     return await execute_web_search(query, max_results=max_results)
 
+
+
+@_agent.tool_plain
+@track_tool
+async def read_youtube_transcript(
+    url: str, languages: list[str] | None = None, max_chars: int = 16000
+) -> dict[str, Any]:
+    """Retrieve public YouTube captions with timestamps for local summarization."""
+    return await execute_read_youtube_transcript(
+        url, languages=languages, max_chars=max_chars
+    )
 
 
 @_agent.tool_plain
