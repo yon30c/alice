@@ -167,7 +167,11 @@ async def read_youtube_transcript(
     max_chars: int = 16_000,
 ) -> dict:
     """Retrieve public captions; Alice's local model performs the summarization."""
-    if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not 1000 <= max_chars <= MAX_TRANSCRIPT_CHARS:
+    if (
+        not isinstance(max_chars, int)
+        or isinstance(max_chars, bool)
+        or not 1000 <= max_chars <= MAX_TRANSCRIPT_CHARS
+    ):
         return {
             "success": False,
             "status": "invalid_input",
@@ -176,7 +180,10 @@ async def read_youtube_transcript(
     preferred = list(languages) if languages is not None else list(DEFAULT_LANGUAGES)
     if (
         not 1 <= len(preferred) <= 5
-        or any(not isinstance(code, str) or not LANGUAGE_PATTERN.fullmatch(code) for code in preferred)
+        or any(
+            not isinstance(code, str) or not LANGUAGE_PATTERN.fullmatch(code)
+            for code in preferred
+        )
     ):
         return {
             "success": False,
