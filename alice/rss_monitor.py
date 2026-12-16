@@ -18,6 +18,98 @@ MAX_REDIRECTS = 5
 MAX_ITEMS = 20
 
 
+
+from html.parser import HTMLParser
+
+MAX_PAGE_BYTES = 2_000_000
+
+
+class _FeedLinkParser(HTMLParser):
+    """Collect standards-based RSS/Atom alternate links from HTML."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[dict[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "link":
+            return
+        values = {key.lower(): (value or "").strip() for key, value in attrs}
+        rel = {part.lower() for part in values.get("rel", "").split()}
+        mime = values.get("type", "").split(";", 1)[0].strip().lower()
+        href = values.get("href", "").strip()
+        if (
+            "alternate" in rel
+            and href
+            and mime in {"application/rss+xml", "application/atom+xml", "application/rdf+xml"}
+        ):
+            self.links.append({
+                "href": href[:2000],
+                "type": mime,
+                "title": values.get("title", "")[:200],
+            })
+
+
+async def _download_page_source(url: str) -> tuple[str, str]:
+    current = _safe_public_url(url)
+    headers = {"User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"}
+    async with httpx.AsyncClient(follow_redirects=False, timeout=20.0, headers=headers) as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            _safe_public_url(current)
+            async with client.stream("GET", current) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("location")
+                    if not location:
+                        response.raise_for_status()
+                    current = urljoin(str(response.url), location)
+                    continue
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "").lower()
+                if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
+                    raise ValueError("The URL does not return an HTML page for feed discovery.")
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_PAGE_BYTES:
+                        raise ValueError("The page exceeds the 2 MB discovery limit.")
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+                charset = response.encoding or "utf-8"
+                return raw.decode(charset, errors="replace"), str(response.url)
+    raise ValueError("The page exceeded the redirect limit.")
+
+
+async def discover_rss_feeds(page_url: str) -> dict:
+    """Discover RSS/Atom alternate links advertised in a public HTML page."""
+    try:
+        source, final_url = await _download_page_source(page_url)
+        parser = _FeedLinkParser()
+        parser.feed(source)
+        parser.close()
+        feeds = []
+        seen = set()
+        for item in parser.links:
+            candidate = _safe_public_url(urljoin(final_url, item["href"]))
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            feeds.append({
+                "url": candidate,
+                "type": item["type"],
+                "title": item["title"],
+            })
+        return {
+            "status": "success",
+            "page_url": final_url,
+            "count": len(feeds),
+            "feeds": feeds[:10],
+            "message": "No RSS/Atom alternate links were advertised by this page." if not feeds else "",
+        }
+    except (ValueError, httpx.HTTPError) as error:
+        return {"status": "error", "message": str(error)[:300]}
+
+
 def _feedparser():
     try:
         import feedparser
