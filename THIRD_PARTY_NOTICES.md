@@ -55,3 +55,10 @@ This project also adapts the document-to-action-items skill from:
   adds Alice-specific source readers, privacy boundaries, Nextcloud approval,
   and read-back verification.
   A copy of the MIT license is provided in licenses/Hermes-document-to-action-items-MIT.txt.
+
+Office document extraction dependencies:
+  python-docx — https://github.com/python-openxml/python-docx (MIT)
+  openpyxl — https://foss.heptapod.net/openpyxl/openpyxl (MIT)
+  python-pptx — https://github.com/scanny/python-pptx (MIT)
+  These packages are optional dependencies in the "documents" extra and are
+  used only to extract text from modern Office formats.
