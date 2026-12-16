@@ -941,13 +941,11 @@ async def _run_agent_generation(
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
-    light_generation = (
-        agent_mode == "light"
-        if agent_mode is not None
-        else phase_label in {"planning", "finalization"}
-    )
-    agent_used = "light" if light_generation else "full"
-    selected_agent = _work_agent if light_generation else _agent
+    # The secondary generation path is intentionally dormant. Every active
+    # generation uses Alice's canonical agent and shared identity.
+    light_generation = False
+    agent_used = "full"
+    selected_agent = _agent
     agent_output_type = (
         NativeOutput(output_type)
         if isinstance(output_type, type) and issubclass(output_type, BaseModel)
