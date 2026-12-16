@@ -490,6 +490,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 _nextcloud_service.config.read_enabled,
                 _nextcloud_service.config.write_enabled,
             )
+    print("[ALICE-SCHEDULER] Inicializando scheduler...", flush=True)
+    print(
+        "[ALICE-SCHEDULER] Configuración: "
+        f"nextcloud_read={_nextcloud_service.config.read_enabled}, "
+        f"nextcloud_configured={_nextcloud_service.config.configured}",
+        flush=True,
+    )
     _scheduler_store = None
     _scheduler_worker_task = None
     _telegram_worker_task = None
@@ -499,7 +506,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         scheduler_store = SchedulerStore(scheduler_path)
         scheduler_store.open()
+        print(
+            f"[ALICE-SCHEDULER] SQLite abierta correctamente: {scheduler_path}",
+            flush=True,
+        )
     except Exception as error:
+        print(
+            f"[ALICE-SCHEDULER] ERROR abriendo SQLite: {type(error).__name__}: {error}",
+            flush=True,
+        )
         logger.warning(
             "Alice reminder scheduler storage is unavailable (%s); chat will continue.",
             type(error).__name__,
@@ -510,6 +525,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _nextcloud_service.config.read_enabled
             and _nextcloud_service.config.configured
         ):
+            print("[ALICE-SCHEDULER] Condiciones Nextcloud cumplidas.", flush=True)
             try:
                 telegram_token = os.getenv("ALICE_TELEGRAM_BOT_TOKEN", "").strip()
                 allowed_user_ids = parse_allowed_user_ids(
@@ -531,14 +547,31 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 _scheduler_worker_task = asyncio.create_task(
                     worker.run(), name="alice-reminder-scheduler"
                 )
+                print(
+                    f"[ALICE-SCHEDULER] WORKER INICIADO. "
+                    f"Intervalo: {poll_seconds}s.",
+                    flush=True,
+                )
                 logger.info(
                     "Alice event reminder scheduler initialized (all calendars, 120-minute notice, Telegram delivery)."
                 )
             except Exception as error:
+                print(
+                    f"[ALICE-SCHEDULER] ERROR iniciando worker: "
+                    f"{type(error).__name__}: {error}",
+                    flush=True,
+                )
                 logger.warning(
                     "Alice reminder scheduler worker could not start (%s); chat will continue.",
                     type(error).__name__,
                 )
+        else:
+            print(
+                "[ALICE-SCHEDULER] WORKER NO INICIADO. "
+                f"read_enabled={_nextcloud_service.config.read_enabled}, "
+                f"configured={_nextcloud_service.config.configured}",
+                flush=True,
+            )
 
     _conversation_store = None
     _summary_worker_task = None
