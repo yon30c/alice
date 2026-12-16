@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from alice.nextcloud import NextcloudConfig, NextcloudError
 from alice.tool_trace import track_tool
+from alice.tool_permissions import deny_background_write, is_background_work
 
 logger = logging.getLogger(__name__)
 _DAV_NS = {"d": "DAV:"}
@@ -274,4 +275,11 @@ def register_nextcloud_file_tools(agent: Any, service_provider: Callable[[], Nex
     @track_tool
     async def delete_nextcloud_file(path: str, confirmed: bool = False) -> dict[str, Any]:
         """Delete a file/folder only after the user explicitly confirms this exact path. First call without confirmed; after user confirmation call again with confirmed=true."""
+        if is_background_work():
+            blocked = deny_background_write(
+                "delete_nextcloud_file", {"path": path, "confirmed": confirmed}
+            )
+            if blocked is not None:
+                return blocked
+            confirmed = True
         return await invoke("delete_file", path, confirmed)
