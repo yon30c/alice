@@ -380,9 +380,18 @@ class NextcloudService:
                     raise NextcloudError("Event summary must contain 1–500 characters.")
                 component["summary"] = summary.strip()
             if start is not None:
-                component["dtstart"] = _parse_datetime(start, self.config.timezone)
+                component.pop("dtstart", None)
+                component.add(
+                    "dtstart",
+                    _parse_datetime(start, self.config.timezone),
+                )
             if end is not None:
-                component["dtend"] = _parse_datetime(end, self.config.timezone)
+                component.pop("dtend", None)
+                component.pop("duration", None)
+                component.add(
+                    "dtend",
+                    _parse_datetime(end, self.config.timezone),
+                )
             if description is not None:
                 component["description"] = description[:4000]
             if location is not None:
