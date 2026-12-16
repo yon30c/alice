@@ -59,23 +59,50 @@ class YouTubeTranscriptRetrievalTests(unittest.TestCase):
         self.assertEqual(result, expected)
         fetch.assert_called_once_with("dQw4w9WgXcQ", ["es", "en"], 16000)
 
-    def test_sync_reader_formats_timestamps_and_metadata(self) -> None:
+
+    def test_sync_reader_truncates_long_transcripts(self) -> None:
         class FakeSession:
             pass
+
+        class FakeTranscript:
+            language = "Spanish"
+            language_code = "es"
+            is_generated = False
+
+            def __iter__(self):
+                return iter([
+                    SimpleNamespace(text="x" * 1200, start=0.0, duration=30.0),
+                ])
 
         class FakeApi:
             def __init__(self, http_client):
                 self.http_client = http_client
 
             def fetch(self, video_id, languages):
-                self.video_id = video_id
-                self.languages = languages
-                return SimpleNamespace(
-                    language="Spanish",
-                    language_code="es",
-                    is_generated=True,
-                    __iter__=None,
-                )
+                return FakeTranscript()
+
+        with patch.dict(sys.modules, {
+            "requests": SimpleNamespace(Session=FakeSession),
+            "youtube_transcript_api": SimpleNamespace(YouTubeTranscriptApi=FakeApi),
+        }):
+            result = _fetch_transcript_sync("dQw4w9WgXcQ", ["es"], 1000)
+
+        self.assertTrue(result["success"])
+        self.assertTrue(result["truncated"])
+        self.assertLessEqual(result["transcript_chars"], 1000)
+
+    def test_missing_optional_dependency_is_reported_cleanly(self) -> None:
+        with patch.dict(sys.modules, {
+            "requests": None,
+            "youtube_transcript_api": None,
+        }):
+            result = _fetch_transcript_sync("dQw4w9WgXcQ", ["es"], 1000)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["status"], "dependency_missing")
+
+    def test_sync_reader_formats_timestamps_and_metadata(self) -> None:
+        class FakeSession:
+            pass
 
         class FakeTranscript:
             language = "Spanish"
