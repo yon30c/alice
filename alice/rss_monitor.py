@@ -131,14 +131,14 @@ class RSSStore:
             db.execute("PRAGMA foreign_keys=ON")
 
     def list_feeds(self) -> list[dict]:
-        with self._connect() as db:
+        with self._db() as db:
             rows = db.execute(
                 "SELECT id, url, title, etag, last_modified, created_at FROM rss_feeds ORDER BY id"
             ).fetchall()
         return [dict(row) for row in rows]
 
     def add_feed(self, url: str, title: str, etag: str, modified: str, entries: list[dict]) -> dict:
-        with self._connect() as db:
+        with self._db() as db:
             existing = db.execute("SELECT id FROM rss_feeds WHERE url=?", (url,)).fetchone()
             if existing:
                 return {"status": "exists", "feed_id": existing["id"]}
@@ -154,13 +154,13 @@ class RSSStore:
         return {"status": "added", "feed_id": feed_id, "title": title, "baseline_items": len(entries)}
 
     def get_feed(self, feed_id: int) -> dict | None:
-        with self._connect() as db:
+        with self._db() as db:
             row = db.execute("SELECT * FROM rss_feeds WHERE id=?", (feed_id,)).fetchone()
         return dict(row) if row else None
 
     def mark_new(self, feed_id: int, etag: str, modified: str, entries: list[dict]) -> list[dict]:
         new_items = []
-        with self._connect() as db:
+        with self._db() as db:
             for item in entries:
                 cursor = db.execute(
                     "INSERT OR IGNORE INTO rss_seen(feed_id,entry_id) VALUES(?,?)",
@@ -175,7 +175,7 @@ class RSSStore:
         return new_items
 
     def remove_feed(self, feed_id: int) -> bool:
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("PRAGMA foreign_keys=ON")
             cursor = db.execute("DELETE FROM rss_feeds WHERE id=?", (feed_id,))
         return cursor.rowcount > 0
