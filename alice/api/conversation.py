@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
@@ -10,64 +10,6 @@ from fastapi import HTTPException
 
 from alice.config import AGENT_PROMPT_BUDGET_TOKENS, APP_MODEL_ID
 from alice.summaries import estimate_tokens
-from alice.work.prompts import _work_phase_plan
-
-
-def _work_transition_context(state: dict[str, object]) -> tuple[str, str]:
-    """Return the current phase label and the agent surface selected for that phase."""
-    plan = _work_phase_plan(state)
-    current = next((phase for phase in plan if phase.status == "in_progress"), None)
-    if current is None:
-        current = next((phase for phase in plan if phase.status == "pending"), None)
-    if current is not None:
-        return f"phase:{current.id}", "full" if current.needs_tools else "light"
-    if state.get("phase_plan_version") in {1, 2}:
-        return "planning", "light"
-    return "legacy", "full"
-
-
-def _background_work_context(items: list[dict[str, object]]) -> str | None:
-    """Render at most three compact work summaries for conversational continuity."""
-    if not items:
-        return None
-    lines = [
-        "BACKGROUND WORK (recent work in this conversation; use this context to answer status and result questions):",
-        "Never resume or modify waiting work merely because it exists. Resume only when the user's message explicitly starts with "
-        "'ACLARACIÓN: <answer>' for the sole waiting work, or 'ACLARACIÓN #<first 8 hex characters of request ID>: <answer>' "
-        "when selecting among several waiting works. Otherwise continue normal conversation and do not resume execution."
-    ]
-    for item in items[:3]:
-        state = item.get("work_state")
-        state = state if isinstance(state, dict) else {}
-        plan = _work_phase_plan(state)
-        if plan:
-            current = next(
-                (index for index, phase in enumerate(plan, start=1) if phase.status == "in_progress"),
-                None,
-            )
-            if current is None:
-                current = next(
-                    (index for index, phase in enumerate(plan, start=1) if phase.status == "pending"),
-                    len(plan),
-                )
-            phase_text = f"fase {current} de {len(plan)}"
-        else:
-            phase_text = "fase 1 de 1"
-        objective = " ".join(str(item.get("objective", "")).split())
-        if len(objective) > 80:
-            objective = objective[:77].rstrip() + "..."
-        request_id = str(item.get("request_id", ""))[:8]
-        status = str(item.get("status", "processing"))
-        lines.append(
-            f"- #{request_id} [{status}] {objective} — {phase_text}"
-        )
-        pending_question = state.get("pending_question")
-        if status == "waiting" and isinstance(pending_question, str) and pending_question.strip():
-            question = " ".join(pending_question.split())
-            if len(question) > 180:
-                question = question[:177].rstrip() + "..."
-            lines.append(f"  Pregunta pendiente: {question}")
-    return "\n".join(lines)
 
 
 def _persistent_prompt(
@@ -170,13 +112,44 @@ def _completion_response(
     return response
 
 
-def _parse_explicit_work_clarification(content: str) -> tuple[str | None, str] | None:
-    """Parse an explicit clarification marker and optional eight-character work ID."""
-    match = re.match(
-        r"^\s*ACLARACI[ÓO]N(?:\s+#?([0-9a-fA-F]{8,32}))?\s*:\s*(.*?)\s*$",
-        content,
-        flags=re.IGNORECASE | re.DOTALL,
+async def complete_persistent_turn(
+    *,
+    store: Any,
+    claim: Any,
+    content: str,
+    enqueue_summary: Callable[..., Awaitable[Any]],
+) -> None:
+    """Persist a normal persistent-turn answer and schedule transcript summarization."""
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("A persistent turn cannot be completed with an empty answer.")
+    await store.complete_turn(claim, content)
+    await enqueue_summary(store, claim.conversation_id)
+
+
+async def run_normal_persistent_turn(
+    *,
+    prompt: str,
+    claim: Any,
+    request_id: UUID | None,
+    store: Any,
+    run_generation: Callable[..., Awaitable[Any]],
+    enqueue_summary: Callable[..., Awaitable[Any]],
+) -> str:
+    """Generate and persist one ordinary conversational turn."""
+    content = await run_generation(
+        prompt,
+        claim,
+        output_type=str,
+        request_id=request_id,
     )
-    if match is None or not match.group(2).strip():
-        return None
-    return (match.group(1).lower() if match.group(1) else None, match.group(2).strip())
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("The agent returned an empty normal answer.")
+    await complete_persistent_turn(
+        store=store,
+        claim=claim,
+        content=content,
+        enqueue_summary=enqueue_summary,
+    )
+    return content
+
+

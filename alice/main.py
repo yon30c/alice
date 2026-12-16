@@ -87,39 +87,48 @@ from alice.tool_permissions import (
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
-    _work_transition_context,
     _persistent_prompt,
     _completion_response,
-    _parse_explicit_work_clarification,
+    complete_persistent_turn,
+    run_normal_persistent_turn,
 )
 from alice.api.models import ChatCompletionRequest, ChatMessage
-from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
+from alice.api.context import enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
+from alice.work.context import (
+    parse_explicit_work_clarification as _parse_explicit_work_clarification,
+)
+from alice.work.agent import create_work_agent
 from alice.work.manager import (
     WORK_ENABLED,
-    SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
-    BackgroundWriteApprovalRequired,
-    _background_write_proposals,
-    _route_persistent_turn,
     dispatch_work_manager,
+    process_persistent_work_request,
+    resolve_work_resume_request,
+)
+
+from alice.work.routing import _route_persistent_turn
+from alice.work.execution import (
+    SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
+    _background_write_proposals,
+    BackgroundWriteApprovalRequired,
     execute_background_work,
     run_legacy_work_manager,
 )
-from alice.work.plan import sanitize_work_plan
-from alice.work.results import assemble_phase_response
+from alice.work.phase_runner import run_phase_work_manager
 from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
-    is_explicit_work_approval,
+    resume_existing_work,
     recover_background_work_loop,
     start_background_work_task,
+    start_work_recovery_task,
+    shutdown_work_runtime,
     renew_background_work_lease,
+    work_transition_context as _work_transition_context,
 )
 from alice.work.prompts import (
     _work_phase_plan,
-    _work_agent_prompt_budget,
     _work_generation_prompt,
-    _work_finalization_prompt,
 )
 from alice.inference import (
     InferenceBusyError,
@@ -132,16 +141,10 @@ from alice.inference import (
     _last_generation_queue_wait,
 )
 from alice.work.models import (
-    WORK_MAX_PHASES,
     WorkGenerationIncomplete,
-    LegacyWorkPhase,
-    WorkPhase,
-    WorkRoutingDecision,
-    WORK_ROUTING_INSTRUCTIONS,
     WorkGenerationResult,
     PlanOutput,
     PhaseOutput,
-    FinalOutput,
 )
 
 _log_level_name = os.getenv("ALICE_LOG_LEVEL", "INFO").strip().upper()
@@ -170,11 +173,6 @@ from alice.config import (
     WORK_MAX_ACTIVE,
     WORK_MANAGER_ROUTING_MODE,
     TOOLS_MODE_MAX_CALLS,
-    WORK_PHASE_MAX_ATTEMPTS,
-    WORK_PHASE_RESULT_MAX_CHARS,
-    WORK_FINAL_RESPONSE_MAX_CHARS,
-    WORK_PHASE_MAX_TOKENS,
-    WORK_PLAN_MAX_TOKENS,
     AGENT_MAX_TOKENS,
     AGENT_REQUEST_LIMIT,
     AGENT_TOOL_CALLS_LIMIT,
@@ -195,7 +193,6 @@ _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 _work_recovery_task: asyncio.Task[None] | None = None
-_background_work_tasks: set[asyncio.Task[None]] = set()
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 CONVERSATIONS_MIGRATION_DATABASE_URL = os.getenv(
     "ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL", ""
@@ -317,13 +314,7 @@ _agent = Agent(
     instructions=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
 )
 
-_work_agent = Agent(
-    _model,
-    instructions=(
-        "You are Alice's structured work component. Follow the supplied objective and "
-        "return only the requested structured output."
-    ),
-)
+_work_agent = create_work_agent(_model)
 
 
 register_memory_tools(
@@ -564,11 +555,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 summary_worker(store, summary_client, SUMMARY_MODEL),
                 name="alice-conversation-summary-worker",
             )
-            if WORK_ENABLED:
-                _work_recovery_task = asyncio.create_task(
-                    _recover_background_work_loop(store),
-                    name="alice-work-recovery",
-                )
+            _work_recovery_task = start_work_recovery_task(
+                enabled=WORK_ENABLED,
+                store=store,
+                recover_loop=_recover_background_work_loop,
+            )
             logger.info(
                 "Alice conversation database pool and summary worker initialized "
                 "(summary model: %s).",
@@ -617,16 +608,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _telegram_worker_task.cancel()
             await asyncio.gather(_telegram_worker_task, return_exceptions=True)
             _telegram_worker_task = None
-        if _work_recovery_task is not None:
-            _work_recovery_task.cancel()
-            await asyncio.gather(_work_recovery_task, return_exceptions=True)
-            _work_recovery_task = None
-        if _background_work_tasks:
-            background_tasks = tuple(_background_work_tasks)
-            for task in background_tasks:
-                task.cancel()
-            await asyncio.gather(*background_tasks, return_exceptions=True)
-            _background_work_tasks.clear()
+        await shutdown_work_runtime(_work_recovery_task)
+        _work_recovery_task = None
         if _scheduler_worker_task is not None:
             _scheduler_worker_task.cancel()
             await asyncio.gather(_scheduler_worker_task, return_exceptions=True)
@@ -703,31 +686,16 @@ async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
     store = _require_conversation_store()
     try:
         content = request.messages[0].content
-        resume_request_id: UUID | None = None
-        explicit_clarification = (
-            _parse_explicit_work_clarification(content) if WORK_ENABLED else None
-        )
-        if explicit_clarification is not None:
-            requested_work_id, _ = explicit_clarification
-            waiting = await store.waiting_work_items(request.conversation_id)
-            candidates = waiting
-            if requested_work_id is not None:
-                candidates = [
-                    item for item in waiting
-                    if str(item["request_id"]).replace("-", "").lower().startswith(requested_work_id)
-                ]
-            if requested_work_id is None and len(waiting) == 1:
-                candidates = waiting
-            if len(candidates) == 1:
-                resume_request_id = UUID(str(candidates[0]["request_id"]))
-            else:
-                logger.info(
-                    "Alice clarification was not linked: request_id=%s waiting_work_count=%d "
-                    "requested_work_id=%s",
-                    request.request_id,
-                    len(waiting),
-                    requested_work_id or "unspecified",
-                )
+        resume_request_id = None
+        if WORK_ENABLED:
+            resume_request_id = await resolve_work_resume_request(
+                store=store,
+                conversation_id=request.conversation_id,
+                user_content=content,
+                parse_clarification=_parse_explicit_work_clarification,
+                request_id=request.request_id,
+                logger=logger,
+            )
         return await store.claim_turn(
             conversation_id=request.conversation_id,
             request_id=request.request_id,
@@ -1190,610 +1158,21 @@ async def _run_legacy_work_manager(
 
 
 async def _run_phase_work_manager(
-    *,
     request: ChatCompletionRequest,
     claim: TurnClaim,
     objective: str,
     initial: WorkGenerationResult | None,
 ) -> str:
-    """Plan with a small schema, execute dedicated phase outputs, then consolidate."""
-    store = _require_conversation_store()
-    work = await store.get_work(claim.conversation_id, claim.request_id)
-    if work is None:
-        raise ConversationStoreError("The persisted work state could not be read.")
-    state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-
-    if not _work_phase_plan(state):
-        previous_failure_category: str | None = None
-        plan: list[WorkPhase] | None = None
-        await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-        for planning_attempt in range(2):
-            try:
-                plan_output = await _run_agent_generation(
-                    _work_generation_prompt(
-                        objective,
-                        state,
-                        planning_failure_category=previous_failure_category,
-                        conversation_context=await phase_conversation_context(_require_conversation_store(), claim.conversation_id, estimate_tokens),
-                        prompt_budget_tokens=_work_agent_prompt_budget(
-                            max_tokens=WORK_PLAN_MAX_TOKENS, needs_tools=False
-                        ),
-                        time_context=_current_local_time_context(),
-                    ),
-                    claim,
-                    output_type=PlanOutput,
-                    request_id=request.request_id,
-                    max_tokens=WORK_PLAN_MAX_TOKENS,
-                    phase_label="planning",
-                    agent_mode="light",
-                )
-                if not isinstance(plan_output, PlanOutput):
-                    raise WorkGenerationIncomplete("The planner returned an invalid plan.")
-                plan = sanitize_work_plan(plan_output)
-                if len(plan_output.phases) > WORK_MAX_PHASES:
-                    logger.info(
-                        "Alice Work Manager plan sanitized: request_id=%s supplied_phases=%d "
-                        "kept_phases=%d",
-                        str(request.request_id),
-                        len(plan_output.phases),
-                        len(plan),
-                    )
-                break
-            except (
-                OutputTokenLimitExceeded,
-                WorkGenerationIncomplete,
-                UsageLimitExceeded,
-                TimeoutError,
-            ) as error:
-                category = getattr(error, "failure_category", None)
-                if category not in {"campo vacío", "demasiadas fases", "JSON inválido", "timeout"}:
-                    category = "timeout" if isinstance(error, TimeoutError) else "JSON inválido"
-                previous_failure_category = category
-                logger.warning(
-                    "Alice Work Manager planning failed: request_id=%s phase_label=planning "
-                    "attempt=%d/2 category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s "
-                    "requests=%s input_tokens_by_request=%s validation_errors=%s error=%s",
-                    str(request.request_id),
-                    planning_attempt + 1,
-                    category,
-                    getattr(error, "finish_reason", None) or "unavailable",
-                    getattr(error, "prompt_tokens", None)
-                    if getattr(error, "prompt_tokens", None) is not None else "unavailable",
-                    getattr(error, "output_tokens", None)
-                    if getattr(error, "output_tokens", None) is not None else "unavailable",
-                    getattr(error, "usage_requests", "unavailable"),
-                    json.dumps(
-                        getattr(error, "input_tokens_by_request", []),
-                        separators=(",", ":"),
-                    ),
-                    json.dumps(
-                        getattr(error, "validation_errors", []),
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    ),
-                    type(error).__name__,
-                )
-                if planning_attempt == 1:
-                    failure_message = (
-                        "No pude continuar con la tarea porque falló la planificación "
-                        "después de dos generaciones. No se inició ninguna fase; "
-                        "puedes reintentarlo con una descripción más concreta."
-                    )
-                    await store.fail_work(
-                        claim,
-                        error_code="work_plan_failed",
-                        failure_message=failure_message,
-                    )
-                    return failure_message
-        if not plan:
-            raise ConversationStoreError("The phase planner completed without a plan.")
-        plan[0].status = "in_progress"
-        await store.save_work_checkpoint(
-            claim,
-            state_updates={
-                "plan": [phase.model_dump(mode="json") for phase in plan],
-                "phase_attempts": {},
-                "phase_results": {},
-                "phase_signatures": {},
-                "phase_failure_categories": {},
-                "phase_agent_escalated": {},
-            },
-        )
-
-    while True:
-        work = await store.get_work(claim.conversation_id, claim.request_id)
-        if work is None:
-            raise ConversationStoreError("The persisted work state could not be read.")
-        state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-        plan = _work_phase_plan(state)
-        if not plan:
-            raise ConversationStoreError("The persisted phase plan is invalid.")
-
-        current = next((phase for phase in plan if phase.status == "in_progress"), None)
-        if current is None:
-            pending = next((phase for phase in plan if phase.status == "pending"), None)
-            if pending is not None:
-                pending.status = "in_progress"
-                current = pending
-                await store.save_work_checkpoint(
-                    claim,
-                    state_updates={"plan": [phase.model_dump(mode="json") for phase in plan]},
-                )
-            else:
-                if any(phase.status != "done" for phase in plan):
-                    raise WorkGenerationIncomplete("The phase plan has no runnable phase.")
-                await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-                final_output = await _run_agent_generation(
-                    _work_finalization_prompt(
-                        str(work["objective"]),
-                        state,
-                        prompt_budget_tokens=_work_agent_prompt_budget(
-                            max_tokens=WORK_PHASE_MAX_TOKENS, needs_tools=False
-                        ),
-                        time_context=_current_local_time_context(),
-                    ),
-                    claim,
-                    output_type=FinalOutput,
-                    request_id=request.request_id,
-                    max_tokens=WORK_PHASE_MAX_TOKENS,
-                    phase_label="finalization",
-                    agent_mode="light",
-                )
-                if not isinstance(final_output, FinalOutput) or not final_output.synthesis.strip():
-                    raise WorkGenerationIncomplete("The final synthesis returned no answer.")
-                synthesis = final_output.synthesis.strip()
-                combined_response, assembled_body, response_truncated = assemble_phase_response(
-                    plan,
-                    state.get("phase_results", {}),
-                    synthesis,
-                    max_chars=WORK_FINAL_RESPONSE_MAX_CHARS,
-                )
-                # The transcript is the durable user-facing result; never replace
-                # the complete phase body with its short synthesis.
-                final_answer = combined_response
-                await store.save_work_checkpoint(
-                    claim,
-                    state_updates={
-                        "assembled_body": assembled_body,
-                        "final_synthesis": synthesis,
-                        "final_response_truncated": False,
-                        "final_response_exceeds_soft_limit": response_truncated,
-                    },
-                )
-                await store.complete_turn(claim, final_answer)
-                await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
-                return final_answer
-
-        attempts = state.get("phase_attempts", {})
-        attempts = dict(attempts) if isinstance(attempts, dict) else {}
-        failure_categories = state.get("phase_failure_categories", {})
-        failure_categories = dict(failure_categories) if isinstance(failure_categories, dict) else {}
-        previous_category = failure_categories.get(str(current.id))
-        previous_category_map = {
-            "salida truncada por longitud": "truncado por longitud",
-            "falta result": "campo vacío",
-            "campo no permitido": "JSON inválido",
-        }
-        if isinstance(previous_category, str):
-            previous_category = previous_category_map.get(previous_category, previous_category)
-        escalated_phases = state.get("phase_agent_escalated", {})
-        escalated_phases = dict(escalated_phases) if isinstance(escalated_phases, dict) else {}
-        phase_escalated = bool(escalated_phases.get(str(current.id), False))
-        agent_used = "full" if current.needs_tools or phase_escalated else "light"
-        phase_prompt_budget = _work_agent_prompt_budget(
-            max_tokens=WORK_PHASE_MAX_TOKENS,
-            needs_tools=agent_used == "full",
-        )
-        phase_prompt = _work_generation_prompt(
-            str(work["objective"]),
-            state,
-            previous_failure_category=(
-                previous_category if isinstance(previous_category, str) else None
-            ),
-            needs_tools=current.needs_tools or phase_escalated,
-            conversation_context=await phase_conversation_context(_require_conversation_store(), claim.conversation_id, estimate_tokens),
-            prompt_budget_tokens=phase_prompt_budget,
-            time_context=_current_local_time_context(),
-        )
-        included_dependency_ids = [
-            phase.id for phase in plan
-            if phase.id in current.depends_on and phase.status == "done" and phase.summary
-        ]
-        await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
-        try:
-            phase_output = await _run_agent_generation(
-                phase_prompt,
-                claim,
-                output_type=PhaseOutput,
-                request_id=request.request_id,
-                max_tokens=WORK_PHASE_MAX_TOKENS,
-                phase_label=f"phase:{current.id}",
-                agent_mode=agent_used,
-            )
-            if not isinstance(phase_output, PhaseOutput):
-                raise WorkGenerationIncomplete("The phase generator returned invalid output.")
-            if not phase_output.question and not phase_output.step_summary:
-                error = WorkGenerationIncomplete("The step summary is empty.")
-                error.failure_category = "campo vacío"
-                error.finish_reason = phase_output._generation_finish_reason
-                error.output_tokens = phase_output._generation_output_tokens
-                error.usage_requests = phase_output._generation_requests
-                error.input_tokens_by_request = phase_output._generation_input_tokens_by_request
-                raise error
-        except (
-            OutputTokenLimitExceeded,
-            UsageLimitExceeded,
-            TimeoutError,
-            WorkGenerationIncomplete,
-        ) as error:
-            attempt_number = int(attempts.get(str(current.id), 0)) + 1
-            attempts[str(current.id)] = attempt_number
-            category = getattr(error, "failure_category", None)
-            if category not in {
-                "truncado por longitud", "campo vacío", "JSON inválido", "timeout"
-            }:
-                if isinstance(error, TimeoutError):
-                    category = "timeout"
-                elif getattr(error, "failure_category", None) == "salida truncada por longitud":
-                    category = "truncado por longitud"
-                else:
-                    category = "JSON inválido"
-            failure_categories[str(current.id)] = category
-            error_input_tokens = getattr(error, "input_tokens_by_request", [])
-            if not isinstance(error_input_tokens, list):
-                error_input_tokens = []
-            if not error_input_tokens:
-                prompt_tokens = getattr(error, "prompt_tokens", None)
-                if type(prompt_tokens) is int:
-                    error_input_tokens = [prompt_tokens]
-            logger.warning(
-                "Alice Work Manager phase attempt failed: phase_label=%s agent=%s attempt=%d "
-                "category=%s finish_reason=%s prompt_tokens=%s output_tokens=%s requests=%s "
-                "input_tokens=%d input_tokens_by_request=%s dependencies_included=%s "
-                "validation_errors=%s",
-                f"phase:{current.id}",
-                agent_used,
-                attempt_number,
-                category,
-                getattr(error, "finish_reason", None) or "unavailable",
-                getattr(error, "prompt_tokens", None)
-                if getattr(error, "prompt_tokens", None) is not None else "unavailable",
-                getattr(error, "output_tokens", None)
-                if getattr(error, "output_tokens", None) is not None else "unavailable",
-                getattr(error, "usage_requests", "unavailable"),
-                sum(token_count for token_count in error_input_tokens if type(token_count) is int),
-                json.dumps(error_input_tokens, separators=(",", ":")),
-                json.dumps(included_dependency_ids, separators=(",", ":")),
-                json.dumps(
-                    getattr(error, "validation_errors", []),
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ),
-            )
-            if agent_used == "light" and attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
-                escalated_phases[str(current.id)] = True
-                logger.warning(
-                    "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
-                    "to_agent=full reason=light_attempts_exhausted",
-                    f"phase:{current.id}",
-                )
-            await store.save_work_checkpoint(
-                claim,
-                state_updates={
-                    "phase_attempts": attempts,
-                    "phase_failure_categories": failure_categories,
-                    "phase_agent_escalated": escalated_phases,
-                },
-            )
-            if attempt_number >= WORK_PHASE_MAX_ATTEMPTS and agent_used == "light":
-                continue
-            if attempt_number >= (
-                WORK_PHASE_MAX_ATTEMPTS + 1 if phase_escalated else WORK_PHASE_MAX_ATTEMPTS
-            ):
-                failure_message = (
-                    f"No pude completar la fase {current.id} ({current.title}) tras "
-                    f"{WORK_PHASE_MAX_ATTEMPTS} generaciones incompletas. "
-                    "Los checkpoints confirmados se conservaron."
-                )
-                await store.fail_work(
-                    claim,
-                    error_code="work_phase_attempts_exhausted",
-                    failure_message=failure_message,
-                )
-                return failure_message
-            continue
-
-        phase_input_tokens = sum(phase_output._generation_input_tokens_by_request)
-        logger.info(
-            "Alice Work Manager phase generation: phase_label=%s agent=%s requests=%d "
-            "input_tokens=%d input_tokens_by_request=%s dependencies_included=%s",
-            f"phase:{current.id}",
-            agent_used,
-            phase_output._generation_requests,
-            phase_input_tokens,
-            json.dumps(
-                phase_output._generation_input_tokens_by_request,
-                separators=(",", ":"),
-            ),
-            json.dumps(included_dependency_ids, separators=(",", ":")),
-        )
-        if (
-            agent_used == "light"
-            and phase_output.question
-            and not phase_output.phase_done
-        ):
-            question_requires_tools = phase_output.question.strip().startswith("NEEDS_TOOLS:")
-            attempts[str(current.id)] = max(
-                int(attempts.get(str(current.id), 0)) + 1,
-                WORK_PHASE_MAX_ATTEMPTS,
-            )
-            escalated_phases[str(current.id)] = True
-            await store.save_work_checkpoint(
-                claim,
-                state_updates={
-                    "phase_attempts": attempts,
-                    "phase_agent_escalated": escalated_phases,
-                    "phase_failure_categories": failure_categories,
-                },
-            )
-            logger.warning(
-                "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
-                "to_agent=full reason=%s requests=%d input_tokens_by_request=%s",
-                f"phase:{current.id}",
-                "tool_required" if question_requires_tools else "light_agent_question",
-                phase_output._generation_requests,
-                json.dumps(
-                    phase_output._generation_input_tokens_by_request,
-                    separators=(",", ":"),
-                ),
-            )
-            continue
-
-        # A completed result wins over a simultaneous question; retain that question as a note.
-        question_text = (
-            phase_output.question.strip()[:2000]
-            if isinstance(phase_output.question, str) and phase_output.question.strip()
-            else None
-        )
-        phase_result_content = phase_output.result
-        notes_for_user = state.get("notes_for_user", [])
-        notes_for_user = list(notes_for_user) if isinstance(notes_for_user, list) else []
-        if phase_output.phase_done and phase_output.result.strip():
-            if question_text:
-                phase_result_content = (
-                    phase_result_content.rstrip()
-                    + "\n\nNota para el usuario: "
-                    + question_text
-                )
-                if question_text not in notes_for_user:
-                    notes_for_user.append(question_text)
-            decision = WorkGenerationResult(
-                decision="continue",
-                next_step="Fase completada.",
-                result=phase_result_content,
-                phase_done=True,
-                phase_summary=phase_output.phase_summary,
-            )
-        elif question_text:
-            decision = WorkGenerationResult(
-                decision="ask_user",
-                question=question_text,
-                result=phase_result_content,
-            )
-        else:
-            decision = WorkGenerationResult(
-                decision="continue",
-                next_step="Continuar la fase actual.",
-                result=phase_result_content,
-                phase_done=False,
-            )
-
-        phase_results = state.get("phase_results", {})
-        phase_results = dict(phase_results) if isinstance(phase_results, dict) else {}
-        previous_phase_result = phase_results.get(str(current.id), "")
-        if not isinstance(previous_phase_result, str):
-            previous_phase_result = ""
-        if phase_result_content.strip() and not (
-            previous_phase_result.rstrip().endswith(phase_result_content.strip())
-        ):
-            combined_phase_result = (
-                previous_phase_result.rstrip() + "\n\n" + phase_result_content.strip()
-                if previous_phase_result else phase_result_content.strip()
-            )
-            phase_results[str(current.id)] = combined_phase_result[
-                :WORK_PHASE_RESULT_MAX_CHARS
-            ]
-        elif str(current.id) not in phase_results:
-            phase_results[str(current.id)] = ""
-
-        phase_step_summaries = state.get("phase_step_summaries", {})
-        phase_step_summaries = (
-            dict(phase_step_summaries) if isinstance(phase_step_summaries, dict) else {}
-        )
-        completed_steps = phase_step_summaries.get(str(current.id), [])
-        completed_steps = list(completed_steps) if isinstance(completed_steps, list) else []
-        if (not phase_output.question or phase_output.phase_done) and phase_output.step_summary and (
-            not completed_steps or completed_steps[-1] != phase_output.step_summary
-        ):
-            completed_steps.append(phase_output.step_summary[:200])
-        phase_step_summaries[str(current.id)] = completed_steps
-
-        if decision.phase_done and not decision.result.strip():
-            attempt_number = int(attempts.get(str(current.id), 0)) + 1
-            attempts[str(current.id)] = attempt_number
-            failure_categories[str(current.id)] = "campo vacío"
-            logger.warning(
-                "Alice Work Manager phase attempt failed: phase_label=%s agent=%s attempt=%d "
-                "category=campo vacío finish_reason=%s output_tokens=%s requests=%s "
-                "input_tokens_by_request=%s validation_errors=[]",
-                f"phase:{current.id}",
-                agent_used,
-                attempt_number,
-                phase_output._generation_finish_reason or "unavailable",
-                phase_output._generation_output_tokens
-                if phase_output._generation_output_tokens is not None else "unavailable",
-                phase_output._generation_requests,
-                json.dumps(
-                    phase_output._generation_input_tokens_by_request,
-                    separators=(",", ":"),
-                ),
-            )
-            await store.save_work_checkpoint(
-                claim,
-                state_updates={
-                    "phase_attempts": attempts,
-                    "phase_failure_categories": failure_categories,
-                    "phase_results": phase_results,
-                },
-            )
-            if agent_used == "light" and attempt_number >= WORK_PHASE_MAX_ATTEMPTS:
-                escalated_phases[str(current.id)] = True
-                await store.save_work_checkpoint(
-                    claim,
-                    state_updates={"phase_agent_escalated": escalated_phases},
-                )
-                logger.warning(
-                    "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
-                    "to_agent=full reason=empty_result",
-                    f"phase:{current.id}",
-                )
-                continue
-            if attempt_number >= (
-                WORK_PHASE_MAX_ATTEMPTS + 1 if phase_escalated else WORK_PHASE_MAX_ATTEMPTS
-            ):
-                failure_message = (
-                    f"No pude completar la fase {current.id} ({current.title}) porque "
-                    "el campo result llegó vacío tras varios intentos."
-                )
-                await store.fail_work(
-                    claim,
-                    error_code="work_phase_attempts_exhausted",
-                    failure_message=failure_message,
-                )
-                return failure_message
-            continue
-
-        if decision.decision == "ask_user":
-            signatures = state.get("phase_signatures", {})
-            signatures = dict(signatures) if isinstance(signatures, dict) else {}
-            signatures[str(current.id)] = {
-                "phase_id": current.id,
-                "result": decision.result,
-                "phase_done": decision.phase_done,
-            }
-            await store.save_work_checkpoint(
-                claim,
-                progress=None,
-                next_step=None,
-                progress_message=None,
-                state_updates={
-                    "phase_results": phase_results,
-                    "phase_step_summaries": phase_step_summaries,
-                    "phase_signatures": signatures,
-                },
-            )
-            question = decision.question or ""
-            await store.pause_work(claim, question)
-            return question
-
-        signatures = state.get("phase_signatures", {})
-        signatures = dict(signatures) if isinstance(signatures, dict) else {}
-        signature = {
-            "phase_id": current.id,
-            "result": decision.result,
-            "phase_done": decision.phase_done,
-        }
-        if signatures.get(str(current.id)) == signature and not decision.phase_done:
-            if agent_used == "light":
-                attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
-                escalated_phases[str(current.id)] = True
-                await store.save_work_checkpoint(
-                    claim,
-                    state_updates={
-                        "phase_attempts": attempts,
-                        "phase_results": phase_results,
-                        "phase_step_summaries": phase_step_summaries,
-                        "phase_agent_escalated": escalated_phases,
-                    },
-                )
-                logger.warning(
-                    "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
-                    "to_agent=full reason=no_progress",
-                    f"phase:{current.id}",
-                )
-                continue
-            await store.save_work_checkpoint(
-                claim,
-                state_updates={
-                    "phase_results": phase_results,
-                    "phase_step_summaries": phase_step_summaries,
-                },
-            )
-            failure_message = (
-                f"Detuve el trabajo porque la fase {current.id} repitió el mismo resultado "
-                "sin avanzar."
-            )
-            await store.fail_work(
-                claim, error_code="work_no_progress", failure_message=failure_message
-            )
-            return failure_message
-        signatures[str(current.id)] = signature
-
-        failure_categories.pop(str(current.id), None)
-        if decision.phase_done:
-            current.status = "done"
-            current.summary = decision.phase_summary
-            next_phase = next((phase for phase in plan if phase.status == "pending"), None)
-            if next_phase is not None:
-                next_phase.status = "in_progress"
-        else:
-            attempts[str(current.id)] = int(attempts.get(str(current.id), 0)) + 1
-
-        await store.save_work_checkpoint(
-            claim,
-            progress=None,
-            next_step=decision.next_step,
-            progress_message=decision.phase_summary or None,
-            state_updates={
-                "plan": [phase.model_dump(mode="json") for phase in plan],
-                "phase_attempts": attempts,
-                "phase_results": phase_results,
-                "phase_step_summaries": phase_step_summaries,
-                "phase_signatures": signatures,
-                "phase_failure_categories": failure_categories,
-                "notes_for_user": notes_for_user,
-            },
-        )
-        if (
-            not decision.phase_done
-            and int(attempts[str(current.id)]) >= WORK_PHASE_MAX_ATTEMPTS
-            and agent_used == "light"
-        ):
-            escalated_phases[str(current.id)] = True
-            await store.save_work_checkpoint(
-                claim,
-                state_updates={"phase_agent_escalated": escalated_phases},
-            )
-            logger.warning(
-                "Alice Work Manager phase escalated: phase_label=%s from_agent=light "
-                "to_agent=full reason=light_attempts_exhausted",
-                f"phase:{current.id}",
-            )
-            continue
-        if (
-            not decision.phase_done
-            and int(attempts[str(current.id)]) >= (
-                WORK_PHASE_MAX_ATTEMPTS + 1 if phase_escalated else WORK_PHASE_MAX_ATTEMPTS
-            )
-        ):
-            failure_message = (
-                f"No pude completar la fase {current.id} ({current.title}) tras "
-                f"{WORK_PHASE_MAX_ATTEMPTS} intentos. Los checkpoints confirmados se conservaron."
-            )
-            await store.fail_work(
-                claim, error_code="work_phase_attempts_exhausted", failure_message=failure_message
-            )
-            return failure_message
+    """Keep API dependencies in main and delegate the dormant phase engine."""
+    return await run_phase_work_manager(
+        request=request,
+        claim=claim,
+        objective=objective,
+        initial=initial,
+        store=_require_conversation_store(),
+        run_agent_generation=_run_agent_generation,
+        current_local_time_context=_current_local_time_context,
+    )
 
 
 async def _run_work_manager(
@@ -1857,7 +1236,6 @@ def _start_background_work(
 ) -> None:
     """Retain a strong reference to a work task after its chat request returns."""
     start_background_work_task(
-        task_set=_background_work_tasks,
         execute=_execute_background_work,
         request=request,
         claim=claim,
@@ -1905,17 +1283,14 @@ async def _persistent_completion(
         termination_reason = "completed"
         try:
             if not WORK_ENABLED:
-                normal_result = await _run_agent_generation(
-                    agent_prompt,
-                    claim,
-                    output_type=str,
+                content = await run_normal_persistent_turn(
+                    prompt=agent_prompt,
+                    claim=claim,
                     request_id=request.request_id,
+                    store=store,
+                    run_generation=_run_agent_generation,
+                    enqueue_summary=enqueue_summary_if_needed,
                 )
-                if not isinstance(normal_result, str) or not normal_result.strip():
-                    raise ConversationStoreError("The agent returned an empty normal answer.")
-                content = normal_result
-                await store.complete_turn(claim, content)
-                await enqueue_summary_if_needed(store, claim.conversation_id)
                 return _completion_response(
                     completion_id=completion_id,
                     created=created,
@@ -1923,287 +1298,29 @@ async def _persistent_completion(
                     request_status="completed",
                 )
 
-            is_clarification = claim.resumes_request_id is not None
-            resumed_claim = claim
-            parsed_clarification = _parse_explicit_work_clarification(
-                request.messages[0].content
+            claim, content = await process_persistent_work_request(
+                store=store,
+                request=request,
+                claim=claim,
+                agent_prompt=agent_prompt,
+                lease_seconds=WORK_LEASE_SECONDS,
+                resume_work=resume_existing_work,
+                parse_clarification=_parse_explicit_work_clarification,
+                start_background_work=_start_background_work,
+                transition_context=_work_transition_context,
+                max_active=WORK_MAX_ACTIVE,
+                routing_mode=WORK_MANAGER_ROUTING_MODE,
+                persona=ALICE_PERSONA,
+                inference_gate=_inference_gate,
+                route_turn=_route_persistent_turn,
+                run_agent_generation=_run_agent_generation,
+                complete_turn=complete_persistent_turn,
+                enqueue_summary=enqueue_summary_if_needed,
+                output_limit_errors=(OutputTokenLimitExceeded, UsageLimitExceeded),
+                capacity_error_type=WorkCapacityReached,
+                store_error_type=ConversationStoreError,
+                logger=logger,
             )
-            clarification_text = (
-                parsed_clarification[1]
-                if is_clarification and parsed_clarification is not None
-                else request.messages[0].content if is_clarification else None
-            )
-            if is_clarification:
-                resumed_claim = await store.resume_waiting_work(
-                    claim,
-                    clarification_text=clarification_text,
-                    lease_seconds=WORK_LEASE_SECONDS,
-                )
-                claim = resumed_claim
-            existing_work = await store.get_work(
-                resumed_claim.conversation_id,
-                resumed_claim.request_id,
-            )
-            if existing_work is not None:
-                await store.renew_work_lease(
-                    resumed_claim,
-                    lease_seconds=WORK_LEASE_SECONDS,
-                )
-                existing_state = (
-                    dict(existing_work["work_state"])
-                    if isinstance(existing_work["work_state"], dict)
-                    else {}
-                )
-                pending_actions = existing_state.get("pending_write_action")
-                approved_action: dict[str, Any] | None = None
-                resume_worker = True
-                if is_clarification and isinstance(pending_actions, list) and pending_actions:
-                    pending_action = pending_actions[0]
-                    normalized_reply = (
-                        (clarification_text or "").strip().casefold().strip(" .,!¡¿?;:")
-                    )
-                    if is_explicit_work_approval(clarification_text):
-                        approved_action = pending_action if isinstance(pending_action, dict) else None
-                    elif normalized_reply == "cancelar":
-                        approved_action = None
-                    else:
-                        proposal = json.dumps(pending_action, ensure_ascii=False, indent=2)
-                        question = (
-                            "El trabajo está esperando autorización para esta acción. "
-                            "Responde CONFIRMO para ejecutar exactamente la acción o "
-                            "CANCELAR para descartarla.\n\nACCIÓN PROPUESTA:\n"
-                            + proposal
-                        )
-                        await store.pause_work(
-                            resumed_claim,
-                            question,
-                            pending_action=[pending_action] if isinstance(pending_action, dict) else [],
-                        )
-                        resume_phase_label, resume_agent = _work_transition_context(existing_state)
-                        logger.info(
-                            "Alice Work Manager transition: request_id=%s state=waiting "
-                            "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=%.3f",
-                            resumed_claim.request_id,
-                            resume_phase_label,
-                            resume_agent,
-                            0.0,
-                        )
-                        resume_worker = False
-                        content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
-                if resume_worker:
-                    if is_clarification and isinstance(pending_actions, list) and pending_actions:
-                        await store.save_work_checkpoint(
-                            resumed_claim,
-                            state_updates={"pending_write_action": None},
-                        )
-                    _start_background_work(
-                        request=request,
-                        claim=resumed_claim,
-                        clarification=clarification_text,
-                        approved_action=approved_action,
-                    )
-                    resume_phase_label, resume_agent = _work_transition_context(existing_state)
-                    logger.info(
-                        "Alice Work Manager transition: request_id=%s state=processing "
-                        "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=0.000",
-                        resumed_claim.request_id,
-                        resume_phase_label,
-                        resume_agent,
-                    )
-                    content = (
-                        "Aclaración recibida. Retomo el trabajo en segundo plano."
-                        if is_clarification
-                        else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
-                    )
-            else:
-                active_work_count = await store.count_active_work()
-                capacity_available = active_work_count < WORK_MAX_ACTIVE
-                normal_result: Any = None
-                if WORK_MANAGER_ROUTING_MODE == "normal":
-                    routing = WorkRoutingDecision(
-                        reason="Work Manager desactivado por configuración.",
-                        mode="normal",
-                    )
-                elif not capacity_available:
-                    agent_prompt += (
-                        "\n\nBACKGROUND WORK CAPACITY: Alice already has "
-                        + str(active_work_count)
-                        + " active or waiting background works (limit "
-                        + str(WORK_MAX_ACTIVE)
-                        + "). Do not start another work item. Explain this limit briefly "
-                        "and offer to continue with ordinary conversation."
-                    )
-                    routing = WorkRoutingDecision(
-                        reason="La capacidad de trabajos en segundo plano está completa.",
-                        mode="normal",
-                    )
-                elif WORK_MANAGER_ROUTING_MODE == "work":
-                    routing_stage = "forced_work_acknowledgement"
-                    async with _inference_gate.acquire(
-                        "INTERACTIVE",
-                        request_id=request.request_id,
-                        phase_label="forced-work-routing",
-                    ):
-                        routing = await _route_persistent_turn(
-                            agent_prompt,
-                            request_id=request.request_id,
-                            force_work=True,
-                            persona=ALICE_PERSONA,
-                        )
-                    if routing.mode != "work" or not routing.response.strip():
-                        raise ConversationStoreError(
-                            "The forced Work Manager router did not produce a valid acknowledgement."
-                        )
-                    logger.info(
-                        "Alice request routing: request_id=%s mode=%s reason=%s",
-                        request.request_id,
-                        routing.mode,
-                        routing.reason,
-                    )
-                else:
-                    routing_stage = "router"
-                    try:
-                        # Keep one interactive reservation across routing and answer generation.
-                        async with _inference_gate.acquire(
-                            "INTERACTIVE",
-                            request_id=request.request_id,
-                            phase_label="routing+interactive-turn",
-                        ):
-                            routing = await _route_persistent_turn(
-                                agent_prompt,
-                                request_id=request.request_id,
-                                persona=ALICE_PERSONA,
-                            )
-                            if routing.mode == "normal":
-                                normal_result = routing.response
-                                if not normal_result.strip():
-                                    routing_stage = "normal"
-                                    normal_result = await _run_agent_generation(
-                                        agent_prompt,
-                                        resumed_claim,
-                                        output_type=str,
-                                        request_id=request.request_id,
-                                    )
-                            elif routing.mode == "tools":
-                                routing_stage = "tools"
-                                normal_result = await _run_agent_generation(
-                                    agent_prompt,
-                                    resumed_claim,
-                                    output_type=str,
-                                    request_id=request.request_id,
-                                    interactive_tools_only=True,
-                                )
-                    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
-                        logger.warning(
-                            "Alice Work Manager escalation: request_id=%s cause=%s "
-                            "reason=%s_generation_limit",
-                            request.request_id,
-                            type(error).__name__,
-                            routing_stage,
-                        )
-                        async with _inference_gate.acquire(
-                            "INTERACTIVE",
-                            request_id=request.request_id,
-                            phase_label="work-escalation-acknowledgement",
-                        ):
-                            routing = await _route_persistent_turn(
-                                "Solicitud actual del usuario:\n"
-                                + request.messages[0].content,
-                                request_id=request.request_id,
-                                force_work=True,
-                                persona=ALICE_PERSONA,
-                            )
-                        if routing.mode != "work" or not routing.response.strip():
-                            raise ConversationStoreError(
-                                "The Work Manager escalation did not produce a valid acknowledgement."
-                            )
-
-                logger.info(
-                    "Alice request routing decision: request_id=%s mode=%s reason=%s",
-                    request.request_id,
-                    routing.mode,
-                    routing.reason,
-                )
-                if routing.mode != "work":
-                    try:
-                        if normal_result is None:
-                            normal_result = await _run_agent_generation(
-                                agent_prompt,
-                                resumed_claim,
-                                output_type=str,
-                                request_id=request.request_id,
-                                interactive_tools_only=(routing.mode == "tools"),
-                            )
-                    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
-                        if WORK_MANAGER_ROUTING_MODE == "auto" and capacity_available:
-                            logger.warning(
-                                "Alice Work Manager escalation: request_id=%s cause=%s "
-                                "reason=interactive_turn_generation_limit mode=%s",
-                                request.request_id,
-                                type(error).__name__,
-                                routing.mode,
-                            )
-                            routing = WorkRoutingDecision(
-                                reason="El turno interactivo agotó su límite; continuar en Work Manager.",
-                                mode="work",
-                            )
-                        else:
-                            raise
-
-                if routing.mode != "work":
-                    if not isinstance(normal_result, str) or not normal_result.strip():
-                        raise ConversationStoreError("The agent returned an empty normal answer.")
-                    content = normal_result
-                    await store.complete_turn(claim, content)
-                    await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
-                else:
-                    try:
-                        if not routing.response.strip():
-                            raise ConversationStoreError(
-                                "The Work Manager acknowledgement was empty; work was not accepted."
-                            )
-                        await store.start_work(
-                            resumed_claim,
-                            objective=request.messages[0].content,
-                            acknowledgement=routing.response,
-                            telegram_chat_id=request._telegram_chat_id,
-                            max_active=WORK_MAX_ACTIVE,
-                        )
-                    except WorkCapacityReached:
-                        capacity_prompt = (
-                            agent_prompt
-                            + "\n\nBACKGROUND WORK CAPACITY: Alice reached the global "
-                            + str(WORK_MAX_ACTIVE)
-                            + "-work limit while routing. Do not start another work item. "
-                            "Explain that existing work must finish first."
-                        )
-                        normal_result = await _run_agent_generation(
-                            capacity_prompt,
-                            resumed_claim,
-                            output_type=str,
-                            request_id=request.request_id,
-                        )
-                        if not isinstance(normal_result, str) or not normal_result.strip():
-                            raise ConversationStoreError("The agent returned an empty capacity response.")
-                        content = normal_result
-                        await store.complete_turn(claim, content)
-                        await enqueue_summary_if_needed(_require_conversation_store(), claim.conversation_id)
-                    else:
-                        logger.info(
-                            "Alice Work Manager transition: request_id=%s state=processing "
-                            "phase_label=planning agent=light input_tokens=0 "
-                            "queue_wait_seconds=0.000",
-                            claim.request_id,
-                        )
-                        _start_background_work(
-                            request=request,
-                            claim=resumed_claim,
-                        )
-                        content = routing.response
-                        if not content.strip():
-                            raise ConversationStoreError(
-                                "The Work Manager acknowledgement was empty; no background work was accepted."
-                            )
         except InferenceBusyError:
             await store.fail_turn(claim, error_code="inference_busy")
             return _completion_response(

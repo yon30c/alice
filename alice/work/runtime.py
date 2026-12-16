@@ -1,14 +1,34 @@
 """Background Work Manager lifecycle helpers.
 
-The module owns task retention and durable-work recovery polling. Execution
-itself remains in main.py, where the application runtime dependencies live.
+The module owns detached-task retention, durable-work recovery polling, and
+Work-specific startup/shutdown. Execution remains behind app callbacks so the
+runtime dependencies stay in main.py.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from typing import Any
+
+from alice.work.prompts import _work_phase_plan
+
+
+_background_work_tasks: set[asyncio.Task[Any]] = set()
+
+
+def work_transition_context(state: dict[str, object]) -> tuple[str, str]:
+    """Return the current Work phase label and its selected agent surface."""
+    plan = _work_phase_plan(state)
+    current = next((phase for phase in plan if phase.status == "in_progress"), None)
+    if current is None:
+        current = next((phase for phase in plan if phase.status == "pending"), None)
+    if current is not None:
+        return f"phase:{current.id}", "full" if current.needs_tools else "light"
+    if state.get("phase_plan_version") in {1, 2}:
+        return "planning", "light"
+    return "legacy", "full"
 
 
 def is_explicit_work_approval(value: str | None) -> bool:
@@ -17,9 +37,30 @@ def is_explicit_work_approval(value: str | None) -> bool:
     return normalized in {"confirmo", "confirmo la accion", "confirmo la acción"}
 
 
+def resolve_pending_write_action(
+    clarification: str | None,
+    pending_action: Any,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Resolve approval, cancellation, or a request for explicit clarification."""
+    normalized = (clarification or "").strip().casefold().strip(" .,!¡¿?;:")
+    action = pending_action if isinstance(pending_action, dict) else None
+    if is_explicit_work_approval(clarification):
+        return action, None
+    if normalized == "cancelar":
+        return None, None
+
+    proposal = json.dumps(pending_action, ensure_ascii=False, indent=2)
+    question = (
+        "El trabajo está esperando autorización para esta acción. "
+        "Responde CONFIRMO para ejecutar exactamente la acción o "
+        "CANCELAR para descartarla.\n\nACCIÓN PROPUESTA:\n"
+        + proposal
+    )
+    return None, question
+
+
 def start_background_work_task(
     *,
-    task_set: set[asyncio.Task[Any]],
     execute: Callable[..., Any],
     request: Any,
     claim: Any,
@@ -36,9 +77,36 @@ def start_background_work_task(
         ),
         name=f"alice-work-{claim.request_id}",
     )
-    task_set.add(task)
-    task.add_done_callback(task_set.discard)
+    _background_work_tasks.add(task)
+    task.add_done_callback(_background_work_tasks.discard)
     return task
+
+
+def start_work_recovery_task(
+    *,
+    enabled: bool,
+    store: Any,
+    recover_loop: Callable[[Any], Any],
+) -> asyncio.Task[Any] | None:
+    """Start durable Work recovery only when the feature is explicitly enabled."""
+    if not enabled:
+        return None
+    return asyncio.create_task(
+        recover_loop(store),
+        name="alice-work-recovery",
+    )
+
+
+async def shutdown_work_runtime(
+    recovery_task: asyncio.Task[Any] | None,
+) -> None:
+    """Stop Work recovery and detached workers without affecting other app workers."""
+    tasks = ([recovery_task] if recovery_task is not None else []) + list(_background_work_tasks)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    _background_work_tasks.clear()
 
 
 async def recover_background_work_loop(
@@ -108,3 +176,93 @@ async def renew_background_work_lease(
                 claim.request_id,
                 type(error).__name__,
             )
+
+async def resume_existing_work(
+    *,
+    store: Any,
+    request: Any,
+    claim: Any,
+    clarification_text: str | None,
+    is_clarification: bool,
+    lease_seconds: int,
+    start_work: Callable[..., Any],
+    transition_context: Callable[[dict[str, Any]], tuple[str, str]],
+    logger: Any,
+) -> tuple[Any, str | None, str] | None:
+    """Resume an existing persisted Work item, including pending write approval."""
+    resumed_claim = claim
+    if is_clarification:
+        resumed_claim = await store.resume_waiting_work(
+            claim,
+            clarification_text=clarification_text,
+            lease_seconds=lease_seconds,
+        )
+
+    existing_work = await store.get_work(
+        resumed_claim.conversation_id,
+        resumed_claim.request_id,
+    )
+    if existing_work is None:
+        return None
+
+    await store.renew_work_lease(resumed_claim, lease_seconds=lease_seconds)
+    existing_state = (
+        dict(existing_work["work_state"])
+        if isinstance(existing_work["work_state"], dict)
+        else {}
+    )
+    pending_actions = existing_state.get("pending_write_action")
+    approved_action: dict[str, Any] | None = None
+    resume_worker = True
+
+    if is_clarification and isinstance(pending_actions, list) and pending_actions:
+        pending_action = pending_actions[0]
+        approved_action, approval_question = resolve_pending_write_action(
+            clarification_text, pending_action
+        )
+        if approval_question is not None:
+            await store.pause_work(
+                resumed_claim,
+                approval_question,
+                pending_action=[pending_action] if isinstance(pending_action, dict) else [],
+            )
+            phase_label, agent = transition_context(existing_state)
+            logger.info(
+                "Alice Work Manager transition: request_id=%s state=waiting "
+                "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=%.3f",
+                resumed_claim.request_id,
+                phase_label,
+                agent,
+                0.0,
+            )
+            resume_worker = False
+            content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
+
+    if resume_worker:
+        if is_clarification and isinstance(pending_actions, list) and pending_actions:
+            await store.save_work_checkpoint(
+                resumed_claim,
+                state_updates={"pending_write_action": None},
+            )
+        start_work(
+            request=request,
+            claim=resumed_claim,
+            clarification=clarification_text,
+            approved_action=approved_action,
+        )
+        phase_label, agent = transition_context(existing_state)
+        logger.info(
+            "Alice Work Manager transition: request_id=%s state=processing "
+            "phase_label=%s agent=%s input_tokens=0 queue_wait_seconds=0.000",
+            resumed_claim.request_id,
+            phase_label,
+            agent,
+        )
+        content = (
+            "Aclaración recibida. Retomo el trabajo en segundo plano."
+            if is_clarification
+            else "Estoy retomando el trabajo. Te entregaré los resultados cuando termine."
+        )
+
+    return resumed_claim, clarification_text, content
+

@@ -9,7 +9,8 @@ from uuid import UUID
 from fastapi import HTTPException
 from ollama import AsyncClient as OllamaAsyncClient
 
-from alice.api.conversation import _background_work_context, _persistent_prompt
+from alice.api.conversation import _persistent_prompt
+from alice.work.context import _background_work_context
 from alice.config import OLLAMA_BASE_URL, SUMMARY_MODEL, AGENT_PROMPT_BUDGET_TOKENS
 from alice.conversations import ConversationStore, ConversationStoreError, SummaryVersion
 from alice.work.manager import WORK_ENABLED

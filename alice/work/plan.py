@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from alice.work_manager import PlanOutput, WorkGenerationIncomplete, WorkPhase, WORK_MAX_PHASES
+from alice.work.models import PlanOutput, WorkGenerationIncomplete, WorkPhase, WORK_MAX_PHASES
 
 
 def sanitize_work_plan(plan_output: PlanOutput) -> list[WorkPhase]:
