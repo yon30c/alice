@@ -115,7 +115,7 @@ def _fetch_transcript_sync(
             "language": str(getattr(fetched, "language", "")),
             "language_code": str(getattr(fetched, "language_code", "")),
             "is_generated": bool(getattr(fetched, "is_generated", False)),
-            "duration_seconds": round(duration, 2),
+            "transcript_coverage_seconds": round(duration, 2),
             "segment_count": len(lines),
             "transcript": transcript_text,
             "transcript_chars": len(transcript_text),
@@ -147,6 +147,10 @@ def _fetch_transcript_sync(
             "AgeRestricted": (
                 "age_restricted",
                 "The video is age-restricted and its transcript could not be accessed.",
+            ),
+            "PoTokenRequired": (
+                "po_token_required",
+                "YouTube requires an additional playback token; this integration cannot access the transcript.",
             ),
         }
         status, message = known_errors.get(
