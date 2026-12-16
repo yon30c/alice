@@ -429,8 +429,10 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             if first_done_reason == "length":
                 output_retry_attempted = True
                 retry_prompt = prompt + (
-                    "\n\nInstrucción adicional: produce un resumen más breve, "
-                    "máximo 500 tokens. Conserva las seis secciones obligatorias."
+                    "\n\nInstrucción adicional: reduce la extensión del resumen "
+                    "sin eliminar ninguna de las seis secciones. Prioriza decisiones, "
+                    "estado actual, pendientes e identificadores técnicos. "
+                    "Elimina repeticiones y detalles secundarios."
                 )
                 response = await asyncio.wait_for(
                     ollama_client.generate(
@@ -440,7 +442,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                         options={
                             "temperature": 0,
                             "num_ctx": SUMMARY_CONTEXT_TOKENS,
-                            "num_predict": min(500, SUMMARY_MAX_TOKENS),
+                            "num_predict": SUMMARY_MAX_TOKENS,
                         },
                     ),
                     timeout=SUMMARY_TIMEOUT_SECONDS,
