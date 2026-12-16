@@ -97,7 +97,10 @@ from alice.qmd_search import (
     read_local_document as execute_read_local_document,
     search_local_documents as execute_search_local_documents,
 )
-from alice.web_search import read_web_article as execute_read_web_article, web_search as execute_web_search
+from alice.web_search import (
+    read_web_article as execute_read_web_article,
+    web_search as execute_web_search,
+)
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
