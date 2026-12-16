@@ -113,13 +113,13 @@ def _extract_html_text(source: str, url: str) -> str:
     ignore_tags = ("script", "style", "noscript", "svg", "nav", "footer", "header", "aside", "form")
     candidates = page.css("main, article, [role='main']")
     extracted = [
-        str(candidate.get_all_text(separator="\\n", strip=True, ignore_tags=ignore_tags)).strip()
+        str(candidate.get_all_text(separator="\n", strip=True, ignore_tags=ignore_tags)).strip()
         for candidate in candidates
     ]
     extracted = [value for value in extracted if value]
     if extracted:
         return max(extracted, key=len)
-    return str(page.get_all_text(separator="\\n", strip=True, ignore_tags=ignore_tags)).strip()
+    return str(page.get_all_text(separator="\n", strip=True, ignore_tags=ignore_tags)).strip()
 
 
 async def _fetch_page(url: str) -> dict:
