@@ -166,7 +166,6 @@ from alice.config import (
     MEMORY_HISTORY_PATH,
     CHAT_TIMEOUT_SECONDS,
     INFERENCE_QUEUE_TIMEOUT_SECONDS,
-    WORK_GENERATION_TIMEOUT_SECONDS,
     WORK_LEASE_SECONDS,
     REQUEST_LEASE_SECONDS,
     WORK_ALLOW_WRITE_TOOLS,
@@ -939,9 +938,6 @@ async def _run_agent_generation(
     )
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     queue_wait_seconds = _inference_queue_wait.get()
-    generation_timeout = (
-        WORK_GENERATION_TIMEOUT_SECONDS if is_background_work() else CHAT_TIMEOUT_SECONDS
-    )
     if interactive_tools_only:
         prompt += (
             "\n\nTOOLS MODE: Use only read-only tools. Side-effecting tools are "
@@ -988,9 +984,12 @@ async def _run_agent_generation(
                     )
 
             async def generate() -> Any:
+                generation = selected_agent.run(prompt, **run_kwargs)
+                if is_background_work():
+                    return await generation
                 return await asyncio.wait_for(
-                    selected_agent.run(prompt, **run_kwargs),
-                    timeout=generation_timeout,
+                    generation,
+                    timeout=CHAT_TIMEOUT_SECONDS,
                 )
 
             if _inference_priority.get() == "INTERACTIVE":
