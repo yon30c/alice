@@ -77,8 +77,6 @@ from alice.nextcloud import (
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.telegram_runtime import process_telegram_message
-from alice.web_search import web_search as execute_web_search
-from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.tool_permissions import (
     background_work_scope,
     deny_background_write,
@@ -86,6 +84,8 @@ from alice.tool_permissions import (
     take_denied_background_writes,
     current_approved_background_write,
 )
+from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
+from alice.web_search import web_search as execute_web_search
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
