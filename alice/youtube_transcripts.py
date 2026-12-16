@@ -250,13 +250,13 @@ async def search_youtube_videos(query: str, max_results: int = 5) -> dict:
         }
 
     content = str(search.get("content") or "")
-    blocks = re.split(r"\\n\\s*---\\s*\\n", content)
+    blocks = re.split(r"\n\s*---\s*\n", content)
     results: list[dict[str, str]] = []
     seen: set[str] = set()
     for block in blocks:
-        title_match = re.search(r"^###\\s+(.+)$", block, re.MULTILINE)
-        url_match = re.search(r"^Source:\\s+(https?://\\S+)", block, re.MULTILINE)
-        summary_match = re.search(r"^Summary:\\s*(.*)$", block, re.MULTILINE)
+        title_match = re.search(r"^###\s+(.+)$", block, re.MULTILINE)
+        url_match = re.search(r"^Source:\s+(https?://\S+)", block, re.MULTILINE)
+        summary_match = re.search(r"^Summary:\s*(.*)$", block, re.MULTILINE)
         if not title_match or not url_match:
             continue
         url = url_match.group(1).rstrip(".,;)")
