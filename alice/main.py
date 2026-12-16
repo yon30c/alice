@@ -511,18 +511,28 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             and _nextcloud_service.config.configured
         ):
             try:
+                telegram_token = os.getenv("ALICE_TELEGRAM_BOT_TOKEN", "").strip()
+                allowed_user_ids = parse_allowed_user_ids(
+                    os.getenv("ALICE_TELEGRAM_ALLOWED_USER_IDS", "")
+                )
+                if not telegram_token or len(allowed_user_ids) != 1:
+                    raise RuntimeError(
+                        "Reminder delivery requires a Telegram token and exactly one authorized private user."
+                    )
                 poll_seconds = int(os.getenv("ALICE_SCHEDULER_POLL_SECONDS", "60"))
                 worker = SchedulerWorker(
                     scheduler_store,
                     _nextcloud_service,
                     _nextcloud_service.config.timezone,
+                    telegram_token,
+                    next(iter(allowed_user_ids)),
                     poll_seconds,
                 )
                 _scheduler_worker_task = asyncio.create_task(
                     worker.run(), name="alice-reminder-scheduler"
                 )
                 logger.info(
-                    "Alice reminder scheduler initialized (planning only; delivery disabled)."
+                    "Alice event reminder scheduler initialized (all calendars, 120-minute notice, Telegram delivery)."
                 )
             except Exception as error:
                 logger.warning(
