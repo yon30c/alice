@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import sqlite3
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -18,13 +21,44 @@ logger = logging.getLogger(__name__)
 DEFAULT_DATABASE_PATH = "/srv/alice/scheduler/scheduler.db"
 DEFAULT_POLL_SECONDS = 60
 REMINDER_OFFSET_MINUTES = 120
+MAX_REMINDER_OFFSETS = 10
+MAX_REMINDER_OFFSET_MINUTES = 525600
+
+
+@dataclass(frozen=True, slots=True)
+class ReminderPolicy:
+    collection_url: str
+    item_type: str
+    uid: str
+    offsets_minutes: tuple[int, ...]
+    enabled: bool = True
+
+
+def normalize_collection_url(value: str) -> str:
+    if not value or len(value) > 2048:
+        raise ValueError("A valid Nextcloud collection URL is required.")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("A valid Nextcloud collection URL is required.")
+    path = parsed.path
+    final_segment = path.rstrip("/").rsplit("/", 1)[-1]
+    if final_segment.casefold().endswith(".ics"):
+        path = path.rstrip("/").rsplit("/", 1)[0] + "/"
+    elif not path.endswith("/"):
+        path += "/"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _parse_source_datetime(value: str, timezone_name: str) -> datetime:
+def _parse_source_datetime(
+    value: str, timezone_name: str, *, task_due: bool = False
+) -> datetime:
+    if "T" not in value and " " not in value:
+        parsed_date = date.fromisoformat(value)
+        return datetime.combine(parsed_date, time(9, 0), tzinfo=ZoneInfo(timezone_name))
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=ZoneInfo(timezone_name))
@@ -50,6 +84,15 @@ class SchedulerStore:
         db.execute("PRAGMA busy_timeout = 10000")
         db.executescript(
             """
+            CREATE TABLE IF NOT EXISTS reminder_policies (
+                collection_url TEXT NOT NULL,
+                item_type TEXT NOT NULL CHECK (item_type IN ('event', 'task')),
+                uid TEXT NOT NULL,
+                offsets_json TEXT NOT NULL,
+                enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (collection_url, item_type, uid)
+            );
             CREATE TABLE IF NOT EXISTS planned_reminders (
                 occurrence_key TEXT PRIMARY KEY,
                 collection_url TEXT NOT NULL,
@@ -91,6 +134,96 @@ class SchedulerStore:
         if self._connection is None:
             raise RuntimeError("Scheduler store is not open.")
         return self._connection
+
+    def set_policy(
+        self, collection_url: str, item_type: str, uid: str,
+        offsets_minutes: list[int] | tuple[int, ...],
+    ) -> ReminderPolicy:
+        if item_type not in {"event", "task"}:
+            raise ValueError("item_type must be 'event' or 'task'.")
+        collection_url = normalize_collection_url(collection_url)
+        if not uid or len(uid) > 500:
+            raise ValueError("A valid Nextcloud item UID is required.")
+        offsets = tuple(sorted(set(offsets_minutes)))
+        if len(offsets) > MAX_REMINDER_OFFSETS:
+            raise ValueError(f"At most {MAX_REMINDER_OFFSETS} reminder offsets are allowed.")
+        if any(not isinstance(value, int) or value < 0 or value > MAX_REMINDER_OFFSET_MINUTES for value in offsets):
+            raise ValueError("Reminder offsets must be integers between 0 and 525600 minutes.")
+        now = _utc_iso(_utc_now())
+        with self._db():
+            self._db().execute(
+                """INSERT INTO reminder_policies
+                   (collection_url, item_type, uid, offsets_json, enabled, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(collection_url, item_type, uid) DO UPDATE SET
+                   offsets_json=excluded.offsets_json, enabled=excluded.enabled, updated_at=excluded.updated_at""",
+                (collection_url, item_type, uid, json.dumps(offsets), int(bool(offsets)), now),
+            )
+        return ReminderPolicy(collection_url, item_type, uid, offsets, bool(offsets))
+
+    def get_policy(self, collection_url: str, item_type: str, uid: str) -> ReminderPolicy | None:
+        collection_url = normalize_collection_url(collection_url)
+        row = self._db().execute(
+            "SELECT * FROM reminder_policies WHERE collection_url=? AND item_type=? AND uid=?",
+            (collection_url, item_type, uid),
+        ).fetchone()
+        if row is None:
+            return None
+        return ReminderPolicy(row["collection_url"], row["item_type"], row["uid"], tuple(json.loads(row["offsets_json"])), bool(row["enabled"]))
+
+    def policies(self) -> list[ReminderPolicy]:
+        rows = self._db().execute("SELECT * FROM reminder_policies WHERE enabled=1").fetchall()
+        return [ReminderPolicy(row["collection_url"], row["item_type"], row["uid"], tuple(json.loads(row["offsets_json"])), bool(row["enabled"])) for row in rows]
+
+    def planned_count(self) -> int:
+        row = self._db().execute("SELECT COUNT(*) AS count FROM planned_reminders WHERE state='planned'").fetchone()
+        return int(row["count"])
+
+    def reconcile_item(
+        self, policy: ReminderPolicy, *, occurrence_id: str,
+        due_at: datetime, source_signature: str,
+    ) -> set[str]:
+        now = _utc_iso(_utc_now())
+        due_utc = _utc_iso(due_at)
+        seen: set[str] = set()
+        with self._db():
+            for offset in policy.offsets_minutes:
+                key = hashlib.sha256("\0".join(
+                    (policy.collection_url, policy.item_type, policy.uid, occurrence_id, str(offset))
+                ).encode("utf-8")).hexdigest()
+                seen.add(key)
+                self._db().execute(
+                    """INSERT INTO planned_reminders (
+                       occurrence_key, collection_url, item_type, uid, occurrence_id,
+                       offset_minutes, due_at_utc, remind_at_utc, source_signature,
+                       state, created_at, updated_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?)
+                       ON CONFLICT(occurrence_key) DO UPDATE SET
+                       due_at_utc=excluded.due_at_utc, remind_at_utc=excluded.remind_at_utc,
+                       source_signature=excluded.source_signature, state='planned',
+                       updated_at=excluded.updated_at
+                       WHERE planned_reminders.state != 'obsolete'
+                       OR planned_reminders.source_signature != excluded.source_signature""",
+                    (key, policy.collection_url, policy.item_type, policy.uid, occurrence_id,
+                     offset, due_utc, _utc_iso(due_at - timedelta(minutes=offset)),
+                     source_signature, now, now),
+                )
+        return seen
+
+    def obsolete_missing(self, collection_url: str, item_type: str, seen_keys: set[str]) -> int:
+        rows = self._db().execute(
+            "SELECT occurrence_key FROM planned_reminders WHERE collection_url=? AND item_type=? AND state='planned'",
+            (collection_url, item_type),
+        ).fetchall()
+        missing = [row["occurrence_key"] for row in rows if row["occurrence_key"] not in seen_keys]
+        if missing:
+            now = _utc_iso(_utc_now())
+            with self._db():
+                self._db().executemany(
+                    "UPDATE planned_reminders SET state='obsolete', updated_at=? WHERE occurrence_key=? AND state='planned'",
+                    [(now, key) for key in missing],
+                )
+        return len(missing)
 
     def reconcile_event(
         self,
