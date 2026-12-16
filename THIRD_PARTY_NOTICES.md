@@ -42,3 +42,16 @@ The QMD command-line application is an external optional runtime dependency:
   License: MIT
   Alice invokes the separately installed QMD CLI; QMD source code is not bundled here.
   A copy of its license is provided in licenses/QMD-MIT.txt.
+
+
+This project also adapts the document-to-action-items skill from:
+
+  Hermes Agent (NousResearch)
+  https://github.com/NousResearch/hermes-agent
+  Original file: skills/productivity/document-to-action-items/SKILL.md
+  Copyright 2026 NousResearch Hermes Agent contributors
+  License: MIT
+  Alice's adaptation is located at skills/document-to-action-items/SKILL.md and
+  adds Alice-specific source readers, privacy boundaries, Nextcloud approval,
+  and read-back verification.
+  A copy of the MIT license is provided in licenses/Hermes-document-to-action-items-MIT.txt.
