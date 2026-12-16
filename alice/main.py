@@ -98,6 +98,7 @@ from alice.qmd_search import (
     search_local_documents as execute_search_local_documents,
 )
 from alice.web_search import (
+    compare_web_sources as execute_compare_web_sources,
     read_web_article as execute_read_web_article,
     web_search as execute_web_search,
 )
@@ -374,6 +375,15 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
 async def read_web_article(url: str, max_chars: int = 8000) -> dict[str, Any]:
     """Read a public article and return bounded text and metadata for summarization."""
     return await execute_read_web_article(url, max_chars=max_chars)
+
+
+@_agent.tool_plain
+@track_tool
+async def compare_web_sources(urls: list[str], max_chars_per_source: int = 4000) -> dict[str, Any]:
+    """Read 2–4 public articles independently so Alice can compare their evidence."""
+    return await execute_compare_web_sources(
+        urls, max_chars_per_source=max_chars_per_source
+    )
 
 
 @_agent.tool_plain
