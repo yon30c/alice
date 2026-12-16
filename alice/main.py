@@ -97,7 +97,7 @@ from alice.qmd_search import (
     read_local_document as execute_read_local_document,
     search_local_documents as execute_search_local_documents,
 )
-from alice.web_search import web_search as execute_web_search
+from alice.web_search import read_web_article as execute_read_web_article, web_search as execute_web_search
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
 from alice.api.conversation import (
@@ -364,6 +364,13 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     """Search the public web for current information or read a supplied public URL."""
     return await execute_web_search(query, max_results=max_results)
 
+
+
+@_agent.tool_plain
+@track_tool
+async def read_web_article(url: str, max_chars: int = 8000) -> dict[str, Any]:
+    """Read a public article and return bounded text and metadata for summarization."""
+    return await execute_read_web_article(url, max_chars=max_chars)
 
 
 @_agent.tool_plain
