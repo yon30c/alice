@@ -785,10 +785,27 @@ def _log_persistent_agent_usage(
                 "finish_reason": str(finish_reason) if finish_reason is not None else None,
             }
         )
+    safe_tool_events = [
+        {
+            "name": str(event.get("name", "unknown")),
+            "duration_ms": int(event.get("duration_ms", 0) or 0),
+            "status": str(event.get("status", "unknown")),
+            **(
+                {"error_type": str(event["error_type"])}
+                if event.get("error_type") else {}
+            ),
+            **(
+                {"duplicate": True}
+                if event.get("duplicate") else {}
+            ),
+        }
+        for event in tool_trace
+        if isinstance(event, dict)
+    ]
     logger.info(
-        "Alice work generation usage: request_id=%s phase=%s agent=%s prompt_tokens=%d "
+        "Alice agent generation usage: request_id=%s phase=%s agent=%s prompt_tokens=%d "
         "output_tokens=%d requests=%d tool_calls=%d max_request_prompt_tokens=%d "
-        "termination_reason=%s model_rounds=%s tool_events=%d queue_wait_seconds=%.3f",
+        "termination_reason=%s model_rounds=%s tool_events=%s queue_wait_seconds=%.3f",
         str(request_id) if request_id is not None else "-",
         phase_label,
         agent_used,
@@ -799,7 +816,7 @@ def _log_persistent_agent_usage(
         max((item["prompt_tokens"] for item in model_rounds), default=0),
         termination_reason,
         json.dumps(model_rounds, ensure_ascii=False, separators=(",", ":")),
-        len(tool_trace),
+        json.dumps(safe_tool_events, ensure_ascii=False, separators=(",", ":")),
         queue_wait_seconds,
     )
 
