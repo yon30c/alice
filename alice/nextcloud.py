@@ -19,7 +19,6 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from alice.tool_trace import track_tool
-from alice.tool_permissions import deny_background_write
 
 
 logger = logging.getLogger(__name__)
