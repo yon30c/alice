@@ -413,6 +413,53 @@ async def read_web_article(url: str, max_chars: int = MAX_PAGE_CHARS) -> dict:
         return {"success": False, "url": url, "message": str(error)[:300]}
 
 
+
+async def compare_web_sources(urls: list[str], max_chars_per_source: int = 4000) -> dict:
+    """Retrieve several public articles for a model-led, source-by-source comparison.
+
+    This function does not decide which claims are true. It returns each
+    source independently so the local model can compare evidence and caveats.
+    """
+    if not isinstance(urls, list) or not 2 <= len(urls) <= 4:
+        return {"success": False, "message": "Provide between 2 and 4 article URLs."}
+    if not isinstance(max_chars_per_source, int) or not 1000 <= max_chars_per_source <= 8000:
+        return {"success": False, "message": "max_chars_per_source must be between 1000 and 8000."}
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw_url in urls:
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            return {"success": False, "message": "Every source must be a non-empty public URL."}
+        try:
+            url = _safe_public_url(raw_url.strip())
+        except ValueError as error:
+            return {"success": False, "message": str(error)}
+        if url not in seen:
+            seen.add(url)
+            normalized.append(url)
+    if len(normalized) < 2:
+        return {"success": False, "message": "Provide at least two distinct article URLs."}
+
+    results = await asyncio.gather(
+        *(read_web_article(url, max_chars=max_chars_per_source) for url in normalized),
+        return_exceptions=True,
+    )
+    sources = []
+    for url, result in zip(normalized, results):
+        if isinstance(result, BaseException):
+            sources.append({"success": False, "url": url, "message": type(result).__name__})
+        else:
+            sources.append(result)
+    successful = sum(1 for source in sources if source.get("success"))
+    return {
+        "success": successful >= 2,
+        "count": len(sources),
+        "successful_count": successful,
+        "sources": sources,
+        "message": "" if successful >= 2 else "Fewer than two sources could be read; a comparison is not reliable.",
+    }
+
+
 async def web_search(query: str, max_results: int = 5) -> dict:
     """Search current web information or extract readable text from a URL.
 
@@ -479,4 +526,4 @@ async def web_search(query: str, max_results: int = 5) -> dict:
             }
 
 
-__all__ = ["web_search", "read_web_article", "resolve_engine", "ENGINES"]
+__all__ = ["web_search", "read_web_article", "compare_web_sources", "resolve_engine", "ENGINES"]
