@@ -107,6 +107,8 @@ class _PageMetadataParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.title = ""
+        self.og_title = ""
+        self.html_title = ""
         self.description = ""
         self.author = ""
         self.published = ""
@@ -122,7 +124,7 @@ class _PageMetadataParser(HTMLParser):
         key = (values.get("property") or values.get("name") or "").lower()
         content = values.get("content", "")
         if key in {"og:title", "twitter:title"} and not self.title:
-            self.title = content[:300]
+            self.og_title = content[:300]
         elif key in {"description", "og:description", "twitter:description"} and not self.description:
             self.description = content[:1000]
         elif key in {"author", "article:author"} and not self.author:
@@ -133,8 +135,8 @@ class _PageMetadataParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag.lower() == "title":
             self.in_title = False
-            if not self.title:
-                self.title = " ".join(self.title_parts).strip()[:300]
+            if not self.html_title:
+                self.html_title = " ".join(self.title_parts).strip()[:300]
 
     def handle_data(self, data: str) -> None:
         if self.in_title and data.strip():
@@ -146,7 +148,7 @@ def _extract_page_metadata(source: str) -> dict[str, str]:
     parser.feed(source)
     parser.close()
     return {
-        "title": parser.title,
+        "title": parser.og_title or parser.html_title,
         "description": parser.description,
         "author": parser.author,
         "published": parser.published,
