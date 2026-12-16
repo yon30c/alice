@@ -118,6 +118,8 @@ class NextcloudFilesService:
         prefix = path.strip("/")
         if prefix:
             entries = [e for e in entries if e["path"] != prefix]
+        else:
+            entries = [e for e in entries if e["path"]]
         return {"status": "success", "path": prefix, "count": len(entries), "items": entries[:500]}
 
     def search_files(self, query: str, path: str = "", max_results: int = 100) -> dict[str, Any]:
