@@ -7,6 +7,8 @@ from unittest.mock import patch
 from alice.web_search import (
     _DuckDuckGoParser,
     _extract_html_text,
+    _extract_page_metadata,
+    read_web_article,
     _safe_public_url,
     resolve_engine,
     web_search,
