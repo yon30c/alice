@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alice.rss_monitor import RSSStore
+from alice.rss_monitor import RSSStore, _FeedLinkParser
 
 
 class RSSStoreTests(unittest.TestCase):
@@ -15,6 +15,22 @@ class RSSStoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+
+    def test_discovers_only_declared_rss_and_atom_alternate_links(self):
+        parser = _FeedLinkParser()
+        parser.feed("""
+            <html><head>
+              <link rel="alternate" type="application/rss+xml" href="/feed.xml" title="News">
+              <link rel="alternate" type="application/atom+xml; charset=utf-8" href="/atom.xml">
+              <link rel="stylesheet" type="text/css" href="/style.css">
+              <link rel="alternate" type="text/html" href="/page">
+            </head></html>
+        """)
+        self.assertEqual(len(parser.links), 2)
+        self.assertEqual(parser.links[0]["href"], "/feed.xml")
+        self.assertEqual(parser.links[0]["title"], "News")
+        self.assertEqual(parser.links[1]["type"], "application/atom+xml")
 
     def test_add_feed_records_baseline_and_lists_it(self):
         result = self.store.add_feed(
