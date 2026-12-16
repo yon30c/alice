@@ -17,7 +17,8 @@ Use when asked to find obligations, deadlines, commitments, owners, decisions, r
 ## Workflow
 
 1. **Identify the source.** Use the reader appropriate to the source:
-   - Private Nextcloud file: existing Nextcloud Files tools.
+   - Private Nextcloud text file: existing Nextcloud Files text reader.
+   - Private Nextcloud Office file (.docx, .xlsx, .xlsm, .pptx): `read_nextcloud_office_document`.
    - Public PDF URL: `read_web_pdf`.
    - Indexed local document: `search_local_documents`, then `read_local_document`.
    Do not send private file contents to public search or third-party services. If multiple versions exist, identify the latest/authoritative one or state the ambiguity.
