@@ -446,7 +446,7 @@ async def compare_web_sources(urls: list[str], max_chars_per_source: int = 4000)
     )
     sources = []
     for url, result in zip(normalized, results):
-        if isinstance(result, BaseException):
+        if isinstance(result, Exception):
             sources.append({"success": False, "url": url, "message": type(result).__name__})
         else:
             sources.append(result)
