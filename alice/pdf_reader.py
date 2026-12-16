@@ -37,7 +37,9 @@ def _extract_pdf_text(data: bytes, max_pages: int) -> dict:
     selected_count = min(page_count, max_pages)
     chunks: list[str] = []
     chars = 0
+    pages_read = 0
     for index in range(selected_count):
+        pages_read += 1
         page_text = (reader.pages[index].extract_text() or "").strip()
         if not page_text:
             continue
@@ -63,9 +65,9 @@ def _extract_pdf_text(data: bytes, max_pages: int) -> dict:
         "success": True,
         "title": title or None,
         "pages_total": page_count,
-        "pages_read": selected_count,
+        "pages_read": pages_read,
         "content": content,
-        "truncated": page_count > selected_count or chars >= MAX_PDF_CHARS,
+        "truncated": page_count > pages_read or chars >= MAX_PDF_CHARS,
     }
 
 
@@ -79,7 +81,7 @@ async def read_web_pdf(url: str, max_pages: int = 10) -> dict:
 
     try:
         current = _safe_public_url(url)
-        headers = {"User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"}
+        headers = {\n            "User-Agent": "AliceAssistant/1.0 (+https://github.com/yon30c/alice)"\n        }
         async with httpx.AsyncClient(
             follow_redirects=False, timeout=30.0, headers=headers
         ) as client:
