@@ -338,18 +338,24 @@ class SchedulerStore:
             )
         return len(stale)
 
-    def due_reminders(self, limit: int = 50) -> list[dict[str, Any]]:
+    def due_reminders(
+        self, collection_urls: set[str], limit: int = 50
+    ) -> list[dict[str, Any]]:
+        if not collection_urls:
+            return []
         now = _utc_iso(_utc_now())
+        placeholders = ",".join("?" for _ in collection_urls)
         rows = self._db().execute(
-            """
-            SELECT occurrence_key, calendar_name, summary, due_at_utc, remind_at_utc,
-                   attempts
+            f"""
+            SELECT occurrence_key, collection_url, calendar_name, summary,
+                   due_at_utc, remind_at_utc, attempts
             FROM planned_reminders
             WHERE state='planned' AND sent_at IS NULL
               AND remind_at_utc<=? AND due_at_utc>?
+              AND collection_url IN ({placeholders})
             ORDER BY remind_at_utc LIMIT ?
             """,
-            (now, now, limit),
+            (now, now, *sorted(collection_urls), limit),
         ).fetchall()
         return [dict(row) for row in rows]
 
@@ -424,6 +430,7 @@ class SchedulerWorker:
         }
         self.store.obsolete_unlisted_calendars(active_collections)
 
+        reconciled_collections: set[str] = set()
         for calendar in calendars:
             if not isinstance(calendar, dict):
                 continue
@@ -468,6 +475,7 @@ class SchedulerWorker:
                         )
                     )
                 self.store.obsolete_missing(collection_url, seen)
+                reconciled_collections.add(collection_url)
             except Exception as error:
                 logger.warning(
                     "Alice could not reconcile calendar %s (%s).",
@@ -475,10 +483,10 @@ class SchedulerWorker:
                     type(error).__name__,
                 )
 
-        await self._deliver_due()
+        await self._deliver_due(reconciled_collections)
 
-    async def _deliver_due(self) -> None:
-        for reminder in self.store.due_reminders():
+    async def _deliver_due(self, reconciled_collections: set[str]) -> None:
+        for reminder in self.store.due_reminders(reconciled_collections):
             due_at = datetime.fromisoformat(reminder["due_at_utc"]).astimezone(
                 ZoneInfo(self.timezone_name)
             )
