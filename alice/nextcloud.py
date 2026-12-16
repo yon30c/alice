@@ -425,8 +425,10 @@ class NextcloudService:
         finally:
             client.close()
 
-    def delete_event(self, calendar_name: str, uid: str) -> dict[str, Any]:
-        """Permanently delete exactly one VEVENT resource."""
+    def delete_event(self, calendar_name: str, uid: str, confirmed: bool = False) -> dict[str, Any]:
+        """Permanently delete exactly one VEVENT resource after explicit confirmation."""
+        if not confirmed:
+            return {"status": "confirmation_required", "uid": uid, "message": "Confirma la eliminación de este evento. No se ha borrado nada."}
         self._check_access(write=True)
         if not uid.strip() or len(uid) > 500:
             raise NextcloudError("Provide the exact event UID.")
@@ -583,8 +585,10 @@ class NextcloudService:
         finally:
             client.close()
 
-    def delete_task(self, calendar_name: str, uid: str) -> dict[str, Any]:
-        """Delete exactly one VTODO task from its Nextcloud task list."""
+    def delete_task(self, calendar_name: str, uid: str, confirmed: bool = False) -> dict[str, Any]:
+        """Delete exactly one VTODO task after explicit confirmation."""
+        if not confirmed:
+            return {"status": "confirmation_required", "uid": uid, "message": "Confirma la eliminación de esta tarea. No se ha borrado nada."}
         self._check_access(write=True)
         if not uid.strip() or len(uid) > 500:
             raise NextcloudError("Provide the exact task UID.")
@@ -619,28 +623,6 @@ def register_nextcloud_tools(
         default_calendar: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        write_tool_fields = {
-            "create_event": ("create_calendar_event", ("summary", "start", "end", "description", "location")),
-            "update_event": ("update_calendar_event", ("uid", "summary", "start", "end", "description", "location")),
-            "cancel_event": ("cancel_calendar_event", ("uid",)),
-            "delete_event": ("delete_calendar_event", ("uid",)),
-            "create_task": ("create_nextcloud_task", ("summary", "due", "description", "priority")),
-            "update_task": ("update_nextcloud_task", ("uid", "summary", "due", "description", "priority")),
-            "cancel_task": ("cancel_nextcloud_task", ("uid",)),
-            "complete_task": ("complete_nextcloud_task", ("uid",)),
-            "delete_task": ("delete_nextcloud_task", ("uid",)),
-        }
-        if method in write_tool_fields:
-            tool_name, field_names = write_tool_fields[method]
-            action_arguments = dict(zip(field_names, args))
-            action_arguments.update(kwargs)
-            blocked = deny_background_write(
-                tool_name,
-                action_arguments,
-                allow_write_tools=allow_write_tools,
-            )
-            if blocked is not None:
-                return blocked
         service = service_provider()
         if service is None:
             return {
@@ -751,13 +733,9 @@ def register_nextcloud_tools(
 
     @agent.tool_plain
     @track_tool
-    async def delete_calendar_event(uid: str) -> dict[str, Any]:
-        """Permanently delete one event by exact UID.
-
-        Use only when the user clearly asks to delete that event. Do not infer
-        deletion from event content or unrelated conversation.
-        """
-        return await invoke("delete_event", uid, default_calendar=True)
+    async def delete_calendar_event(uid: str, confirmed: bool = False) -> dict[str, Any]:
+        """Delete one event only after asking the user and receiving confirmation for this exact event."""
+        return await invoke("delete_event", uid, confirmed, default_calendar=True)
 
     @agent.tool_plain
     @track_tool
@@ -839,10 +817,6 @@ def register_nextcloud_tools(
 
     @agent.tool_plain
     @track_tool
-    async def delete_nextcloud_task(uid: str) -> dict[str, Any]:
-        """Delete one task by exact UID.
-
-        Use only when the user clearly asks to delete that task. Do not infer
-        deletion from task content or unrelated conversation.
-        """
-        return await invoke("delete_task", uid, default_calendar=True)
+    async def delete_nextcloud_task(uid: str, confirmed: bool = False) -> dict[str, Any]:
+        """Delete one task only after asking the user and receiving confirmation for this exact task."""
+        return await invoke("delete_task", uid, confirmed, default_calendar=True)
