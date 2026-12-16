@@ -100,6 +100,59 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data.strip())
 
 
+
+class _PageMetadataParser(HTMLParser):
+    """Extract descriptive metadata without executing or fetching page resources."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title = ""
+        self.description = ""
+        self.author = ""
+        self.published = ""
+        self.in_title = False
+        self.title_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): (value or "").strip() for key, value in attrs}
+        if tag.lower() == "title":
+            self.in_title = True
+        if tag.lower() != "meta":
+            return
+        key = (values.get("property") or values.get("name") or "").lower()
+        content = values.get("content", "")
+        if key in {"og:title", "twitter:title"} and not self.title:
+            self.title = content[:300]
+        elif key in {"description", "og:description", "twitter:description"} and not self.description:
+            self.description = content[:1000]
+        elif key in {"author", "article:author"} and not self.author:
+            self.author = content[:200]
+        elif key in {"article:published_time", "datepublished", "date"} and not self.published:
+            self.published = content[:100]
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "title":
+            self.in_title = False
+            if not self.title:
+                self.title = " ".join(self.title_parts).strip()[:300]
+
+    def handle_data(self, data: str) -> None:
+        if self.in_title and data.strip():
+            self.title_parts.append(data.strip())
+
+
+def _extract_page_metadata(source: str) -> dict[str, str]:
+    parser = _PageMetadataParser()
+    parser.feed(source)
+    parser.close()
+    return {
+        "title": parser.title,
+        "description": parser.description,
+        "author": parser.author,
+        "published": parser.published,
+    }
+
+
 def _extract_html_text(source: str, url: str) -> str:
     """Extract readable page text with Scrapling when its optional extra is installed."""
     try:
@@ -161,6 +214,7 @@ async def _fetch_page(url: str) -> dict:
                 raw = b"".join(chunks)
                 charset = response.encoding or "utf-8"
                 source = raw.decode(charset, errors="replace")
+                metadata = _extract_page_metadata(source) if "text/html" in content_type else {}
                 if "text/plain" in content_type:
                     text = source
                 else:
@@ -168,7 +222,7 @@ async def _fetch_page(url: str) -> dict:
                 text = re.sub(r"\s+", " ", text).strip()
                 if len(text) > MAX_PAGE_CHARS:
                     text = text[:MAX_PAGE_CHARS] + "\n[Content truncated]"
-                return {"success": True, "url": current, "content": text}
+                return {"success": True, "url": current, "content": text, **metadata}
         raise ValueError(f"URL exceeded the maximum of {MAX_REDIRECTS} redirects.")
 
 
@@ -332,6 +386,31 @@ async def _duckduckgo_search(query: str, limit: int) -> dict:
     content = _format_results(items, "title", "url", "summary")
     return {"success": True, "engine": "duckduckgo", "count": len(items), "content": content}
 
+
+async def read_web_article(url: str, max_chars: int = MAX_PAGE_CHARS) -> dict:
+    """Fetch bounded readable text and metadata; Alice's model writes the summary."""
+    if not isinstance(max_chars, int) or not 1000 <= max_chars <= 16000:
+        return {"success": False, "message": "max_chars must be between 1000 and 16000."}
+    try:
+        result = await _fetch_page(url)
+        if not result.get("success"):
+            return result
+        content = str(result.get("content") or "")
+        if not content:
+            return {
+                "success": False,
+                "url": result.get("url", url),
+                "message": "No readable article text was extracted from this page.",
+            }
+        limit = min(max_chars, MAX_PAGE_CHARS)
+        result["content"] = content[:limit]
+        result["truncated"] = len(content) > limit or "[Content truncated]" in content
+        result["content_chars"] = len(result["content"])
+        return result
+    except (ValueError, httpx.HTTPError) as error:
+        return {"success": False, "url": url, "message": str(error)[:300]}
+
+
 async def web_search(query: str, max_results: int = 5) -> dict:
     """Search current web information or extract readable text from a URL.
 
@@ -398,4 +477,4 @@ async def web_search(query: str, max_results: int = 5) -> dict:
             }
 
 
-__all__ = ["web_search", "resolve_engine", "ENGINES"]
+__all__ = ["web_search", "read_web_article", "resolve_engine", "ENGINES"]
