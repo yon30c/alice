@@ -4,7 +4,12 @@ import os
 import unittest
 from unittest.mock import patch
 
-from alice.web_search import (\n    _DuckDuckGoParser,\n    _safe_public_url,\n    resolve_engine,\n    web_search,\n)
+from alice.web_search import (
+    _DuckDuckGoParser,
+    _safe_public_url,
+    resolve_engine,
+    web_search,
+)
 
 
 class WebSearchConfigurationTests(unittest.TestCase):
