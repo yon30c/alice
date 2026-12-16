@@ -90,6 +90,7 @@ from alice.rss_monitor import (
     RSSStore,
     add_rss_feed as execute_add_rss_feed,
     check_rss_feeds as execute_check_rss_feeds,
+    discover_rss_feeds as execute_discover_rss_feeds,
     remove_rss_feed as execute_remove_rss_feed,
 )
 from alice.qmd_search import (
@@ -363,6 +364,13 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     """Search the public web for current information or read a supplied public URL."""
     return await execute_web_search(query, max_results=max_results)
 
+
+
+@_agent.tool_plain
+@track_tool
+async def discover_rss_feeds(page_url: str) -> dict[str, Any]:
+    """Find RSS/Atom feed URLs advertised by a public HTML page."""
+    return await execute_discover_rss_feeds(page_url)
 
 
 @_agent.tool_plain
