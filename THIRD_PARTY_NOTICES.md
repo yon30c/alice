@@ -23,3 +23,13 @@ This project also uses the optional Scrapling HTML parsing library:
   Installed through the optional `scraping` dependency group.
   The library is used to extract readable main-page text from fetched HTML.
   A copy of its license is provided in licenses/Scrapling-BSD-3-Clause.txt.
+
+This project also uses the optional pypdf library:
+
+  pypdf
+  https://github.com/py-pdf/pypdf
+  Copyright 2006-2008 Mathieu Fenniak and contributors
+  License: BSD 3-Clause
+  Installed through the optional `documents` dependency group.
+  The library is used only to extract selectable text and metadata from public PDFs.
+  A copy of its license is provided in licenses/pypdf-BSD-3-Clause.txt.
