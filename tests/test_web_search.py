@@ -7,6 +7,7 @@ from unittest.mock import patch
 from alice.web_search import (
     _DuckDuckGoParser,
     _extract_html_text,
+    _extract_feed_content,
     _extract_page_metadata,
     read_web_article,
     _safe_public_url,
@@ -182,6 +183,45 @@ class WebSearchConfigurationTests(unittest.TestCase):
         import asyncio
         result = asyncio.run(web_search("  "))
         self.assertFalse(result["success"])
+
+
+class WebSearchFeedExtractionTests(unittest.TestCase):
+    def test_rss_feed_extraction_preserves_titles_dates_and_links(self):
+        source = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><title>Python Blog</title>
+          <item><title>Python release</title>
+            <link>https://blog.python.org/2026/12/release.html</link>
+            <pubDate>Tue, 15 Dec 2026 10:00:00 GMT</pubDate>
+            <description><![CDATA[<p>Release announcement.</p>]]></description>
+          </item>
+        </channel></rss>"""
+        result = _extract_feed_content(source)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["title"], "Python Blog")
+        self.assertIn("Python release", result["content"])
+        self.assertIn("Tue, 15 Dec 2026 10:00:00 GMT", result["content"])
+        self.assertIn("https://blog.python.org/2026/12/release.html", result["content"])
+        self.assertIn("Release announcement.", result["content"])
+
+    def test_atom_feed_extraction_preserves_entry_links(self):
+        source = b"""<?xml version="1.0" encoding="utf-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Python Atom</title>
+          <entry><title>Atom post</title>
+            <link href="https://example.org/post" rel="alternate"/>
+            <updated>2026-12-14T10:00:00Z</updated>
+            <summary>Atom summary</summary>
+          </entry>
+        </feed>"""
+        result = _extract_feed_content(source)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["title"], "Python Atom")
+        self.assertIn("Atom post", result["content"])
+        self.assertIn("https://example.org/post", result["content"])
+        self.assertIn("2026-12-14T10:00:00Z", result["content"])
+
+    def test_non_feed_xml_returns_none(self):
+        self.assertIsNone(_extract_feed_content(b"<root><message>not a feed</message></root>"))
 
 
 if __name__ == "__main__":
