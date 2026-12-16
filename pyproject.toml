@@ -21,6 +21,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+scraping = [
+    "scrapling==0.5.4",
+]
 voice = [
     "faster-whisper==1.2.1",
     "python-multipart>=0.0.20,<1",
