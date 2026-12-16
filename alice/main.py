@@ -67,6 +67,7 @@ from alice.summaries import (
     estimate_tokens,
     summary_worker,
 )
+from alice.nextcloud_files import NextcloudFilesService, register_nextcloud_file_tools
 from alice.nextcloud import (
     NextcloudConfig,
     NextcloudError,
@@ -202,6 +203,7 @@ CONVERSATIONS_AUTO_MIGRATE = os.getenv(
 ).strip().lower() in {"1", "true", "yes", "on"}
 
 _nextcloud_service: NextcloudService | None = None
+_nextcloud_files_service: NextcloudFilesService | None = None
 _scheduler_store: SchedulerStore | None = None
 _scheduler_worker_task: asyncio.Task[None] | None = None
 _telegram_worker_task: asyncio.Task[None] | None = None
@@ -215,6 +217,10 @@ def _require_memory() -> AliceAsyncMemory:
 
 def _get_nextcloud_service() -> NextcloudService | None:
     return _nextcloud_service
+
+
+def _get_nextcloud_files_service() -> NextcloudFilesService | None:
+    return _nextcloud_files_service
 
 
 def _ollama_model_is_installed(model_name: str) -> bool:
@@ -328,6 +334,7 @@ register_memory_tools(
 register_nextcloud_tools(
     _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
 )
+register_nextcloud_file_tools(_agent, _get_nextcloud_files_service)
 
 
 @_agent.tool_plain
@@ -451,7 +458,7 @@ async def search_conversation_history(
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
-    global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service
+    global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service, _nextcloud_files_service
     global _scheduler_store, _scheduler_worker_task, _telegram_worker_task
     _memory = None
     try:
@@ -463,6 +470,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             error,
         )
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
+    _nextcloud_files_service = NextcloudFilesService(_nextcloud_service.config)
     if _nextcloud_service.config.read_enabled or _nextcloud_service.config.write_enabled:
         try:
             _nextcloud_service.config.validate()
