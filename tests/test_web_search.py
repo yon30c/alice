@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from alice.web_search import (
     _DuckDuckGoParser,
+    _extract_html_text,
     _safe_public_url,
     resolve_engine,
     web_search,
@@ -51,6 +52,40 @@ class WebSearchConfigurationTests(unittest.TestCase):
             parser.items,
             [{"url": "https://example.org", "title": "Example", "summary": "A useful summary."}],
         )
+
+    def test_scrapling_parser_extracts_main_content(self) -> None:
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeCandidate:
+            def get_all_text(self, **kwargs: object) -> str:
+                return "Main article content"
+
+        class FakeSelector:
+            def __init__(self, source: str, url: str) -> None:
+                self.source = source
+                self.url = url
+
+            def css(self, selector: str) -> list[FakeCandidate]:
+                return [FakeCandidate()]
+
+        with patch.dict(sys.modules, {"scrapling": SimpleNamespace(Selector=FakeSelector)}):
+            self.assertEqual(
+                _extract_html_text("<html></html>", "https://example.org"),
+                "Main article content",
+            )
+
+    def test_html_parser_fallback_works_without_scrapling(self) -> None:
+        import sys
+        from unittest.mock import patch
+
+        with patch.dict(sys.modules, {"scrapling": None}):
+            text = _extract_html_text(
+                "<html><script>ignore()</script><body><p>Readable text</p></body></html>",
+                "https://example.org",
+            )
+        self.assertEqual(text, "Readable text")
 
     def test_invalid_query_is_rejected_without_network(self) -> None:
         import asyncio
