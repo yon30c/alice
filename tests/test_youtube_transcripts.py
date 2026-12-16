@@ -115,7 +115,10 @@ class YouTubeTranscriptRetrievalTests(unittest.TestCase):
                     SimpleNamespace(text="Siguiente idea", start=62.0, duration=3.0),
                 ])
 
-        class FakeApiWithTranscript(FakeApi):
+        class FakeApiWithTranscript:
+            def __init__(self, http_client):
+                self.http_client = http_client
+
             def fetch(self, video_id, languages):
                 return FakeTranscript()
 
