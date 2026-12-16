@@ -14,7 +14,7 @@ SIDE_EFFECT_TOOL_NAMES = frozenset(
         "create_nextcloud_task", "update_nextcloud_task", "cancel_nextcloud_task",
         "complete_nextcloud_task", "delete_nextcloud_task",
         "create_nextcloud_folder", "upload_nextcloud_text_file", "move_nextcloud_file",
-        "delete_nextcloud_file",
+        "delete_nextcloud_file", "send_nextcloud_file_to_telegram",
     }
 )
 
