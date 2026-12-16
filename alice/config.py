@@ -18,6 +18,13 @@ MEMORY_HISTORY_PATH = Path(
 CHAT_TIMEOUT_SECONDS = float(os.getenv("ALICE_CHAT_TIMEOUT_SECONDS", "120"))
 if not 0 < CHAT_TIMEOUT_SECONDS <= 3540:
     raise RuntimeError("ALICE_CHAT_TIMEOUT_SECONDS must be greater than 0 and at most 3540.")
+TELEGRAM_CHAT_TIMEOUT_SECONDS = float(
+    os.getenv("ALICE_TELEGRAM_CHAT_TIMEOUT_SECONDS", "600")
+)
+if not 0 < TELEGRAM_CHAT_TIMEOUT_SECONDS <= 3540:
+    raise RuntimeError(
+        "ALICE_TELEGRAM_CHAT_TIMEOUT_SECONDS must be greater than 0 and at most 3540."
+    )
 INFERENCE_QUEUE_TIMEOUT_SECONDS = float(
     os.getenv("ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS", "930")
 )
@@ -39,13 +46,24 @@ if INFERENCE_QUEUE_TIMEOUT_SECONDS < WORK_GENERATION_TIMEOUT_SECONDS + 30:
         f"(configured queue: {INFERENCE_QUEUE_TIMEOUT_SECONDS:g}s; "
         f"work generation: {WORK_GENERATION_TIMEOUT_SECONDS:g}s)."
     )
+if INFERENCE_QUEUE_TIMEOUT_SECONDS < TELEGRAM_CHAT_TIMEOUT_SECONDS + 30:
+    raise RuntimeError(
+        "ALICE_INFERENCE_QUEUE_TIMEOUT_SECONDS must be at least 30 seconds greater "
+        "than ALICE_TELEGRAM_CHAT_TIMEOUT_SECONDS "
+        f"(configured queue: {INFERENCE_QUEUE_TIMEOUT_SECONDS:g}s; "
+        f"Telegram generation: {TELEGRAM_CHAT_TIMEOUT_SECONDS:g}s)."
+    )
 WORK_LEASE_SECONDS = 390
 # Persistent chat turns can run the router and then the interactive agent while
 # holding one inference reservation. Keep their request lease separate from the
 # shorter Work Manager lease, which controls background-work recovery.
 REQUEST_LEASE_SECONDS = max(
     WORK_LEASE_SECONDS,
-    math.ceil(2 * CHAT_TIMEOUT_SECONDS + INFERENCE_QUEUE_TIMEOUT_SECONDS + 30),
+    math.ceil(
+        2 * max(CHAT_TIMEOUT_SECONDS, TELEGRAM_CHAT_TIMEOUT_SECONDS)
+        + INFERENCE_QUEUE_TIMEOUT_SECONDS
+        + 30
+    ),
 )
 WORK_ALLOW_WRITE_TOOLS = os.getenv("ALICE_WORK_ALLOW_WRITE_TOOLS", "false").strip().lower() in {
     "1", "true", "yes", "on"
@@ -65,7 +83,7 @@ WORK_FINAL_RESPONSE_MAX_CHARS = 12000
 WORK_PHASE_MAX_TOKENS = int(os.getenv("ALICE_WORK_PHASE_MAX_TOKENS", "1536"))
 WORK_PLAN_MAX_TOKENS = int(os.getenv("ALICE_WORK_PLAN_MAX_TOKENS", "1536"))
 AGENT_MAX_TOKENS = int(os.getenv("ALICE_AGENT_MAX_TOKENS", "2048"))
-AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "8"))
+AGENT_REQUEST_LIMIT = int(os.getenv("ALICE_AGENT_REQUEST_LIMIT", "24"))
 AGENT_TOOL_CALLS_LIMIT = int(os.getenv("ALICE_AGENT_TOOL_CALLS_LIMIT", "30"))
 AGENT_CONTEXT_TOKENS = int(
     os.getenv("ALICE_AGENT_CONTEXT_TOKENS", os.getenv("OLLAMA_CONTEXT_LENGTH", "8192"))

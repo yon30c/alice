@@ -77,13 +77,34 @@ from alice.nextcloud import (
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.telegram_runtime import process_telegram_message
-from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.tool_permissions import (
     background_work_scope,
     deny_background_write,
     is_background_work,
     take_denied_background_writes,
     current_approved_background_write,
+)
+from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
+from alice.pdf_reader import read_web_pdf as execute_read_web_pdf
+from alice.rss_monitor import (
+    RSSStore,
+    add_rss_feed as execute_add_rss_feed,
+    check_rss_feeds as execute_check_rss_feeds,
+    discover_rss_feeds as execute_discover_rss_feeds,
+    remove_rss_feed as execute_remove_rss_feed,
+)
+from alice.qmd_search import (
+    read_local_document as execute_read_local_document,
+    search_local_documents as execute_search_local_documents,
+)
+from alice.web_search import (
+    compare_web_sources as execute_compare_web_sources,
+    read_web_article as execute_read_web_article,
+    web_search as execute_web_search,
+)
+from alice.youtube_transcripts import (
+    read_youtube_transcript as execute_read_youtube_transcript,
+    search_youtube_videos as execute_search_youtube_videos,
 )
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
@@ -166,6 +187,7 @@ from alice.config import (
     MEMORY_DATABASE_URL,
     MEMORY_HISTORY_PATH,
     CHAT_TIMEOUT_SECONDS,
+    TELEGRAM_CHAT_TIMEOUT_SECONDS,
     INFERENCE_QUEUE_TIMEOUT_SECONDS,
     WORK_GENERATION_TIMEOUT_SECONDS,
     WORK_LEASE_SECONDS,
@@ -206,7 +228,12 @@ _nextcloud_service: NextcloudService | None = None
 _nextcloud_files_service: NextcloudFilesService | None = None
 _scheduler_store: SchedulerStore | None = None
 _scheduler_worker_task: asyncio.Task[None] | None = None
+_rss_store: RSSStore | None = None
 _telegram_worker_task: asyncio.Task[None] | None = None
+_telegram_generation_context: ContextVar[bool] = ContextVar(
+    "alice_telegram_generation_context",
+    default=False,
+)
 
 
 def _require_memory() -> AliceAsyncMemory:
@@ -344,6 +371,122 @@ register_nextcloud_tools(
 )
 register_nextcloud_file_tools(_agent, _get_nextcloud_files_service)
 
+@_agent.tool_plain
+@track_tool
+async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
+    """Search the public web for current information or read a supplied public URL."""
+    return await execute_web_search(query, max_results=max_results)
+
+
+
+@_agent.tool_plain
+@track_tool
+async def search_youtube_videos(query: str, max_results: int = 5) -> dict[str, Any]:
+    """Find relevant public YouTube videos by topic or search phrase."""
+    return await execute_search_youtube_videos(query, max_results=max_results)
+
+
+@_agent.tool_plain
+@track_tool
+async def read_youtube_transcript(
+    url: str, languages: list[str] | None = None, max_chars: int = 16000
+) -> dict[str, Any]:
+    """Retrieve public YouTube captions with timestamps for local summarization."""
+    return await execute_read_youtube_transcript(
+        url, languages=languages, max_chars=max_chars
+    )
+
+
+@_agent.tool_plain
+@track_tool
+async def read_web_article(url: str, max_chars: int = 16000) -> dict[str, Any]:
+    """Read a public article and return bounded text and metadata for summarization."""
+    return await execute_read_web_article(url, max_chars=max_chars)
+
+
+@_agent.tool_plain
+@track_tool
+async def compare_web_sources(urls: list[str], max_chars_per_source: int = 4000) -> dict[str, Any]:
+    """Read 2–4 public articles independently so Alice can compare their evidence."""
+    return await execute_compare_web_sources(
+        urls, max_chars_per_source=max_chars_per_source
+    )
+
+
+@_agent.tool_plain
+@track_tool
+async def discover_rss_feeds(page_url: str) -> dict[str, Any]:
+    """Find RSS/Atom feed URLs advertised by a public HTML page."""
+    return await execute_discover_rss_feeds(page_url)
+
+
+@_agent.tool_plain
+@track_tool
+async def add_rss_feed(url: str) -> dict[str, Any]:
+    """Subscribe Alice to a public RSS or Atom feed URL."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    return await execute_add_rss_feed(_rss_store, url)
+
+
+@_agent.tool_plain
+@track_tool
+async def list_rss_feeds() -> dict[str, Any]:
+    """List Alice's saved RSS and Atom subscriptions."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    feeds = await asyncio.to_thread(_rss_store.list_feeds)
+    public_feeds = [
+        {key: feed[key] for key in ("id", "url", "title", "created_at")}
+        for feed in feeds
+    ]
+    return {"status": "success", "count": len(public_feeds), "feeds": public_feeds}
+
+
+@_agent.tool_plain
+@track_tool
+async def check_rss_feeds(feed_id: int | None = None) -> dict[str, Any]:
+    """Check saved RSS/Atom subscriptions and return only newly published items."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    return await execute_check_rss_feeds(_rss_store, feed_id)
+
+
+@_agent.tool_plain
+@track_tool
+async def remove_rss_feed(feed_id: int) -> dict[str, Any]:
+    """Remove one RSS/Atom subscription by its exact feed ID."""
+    if _rss_store is None:
+        return {"status": "unavailable", "message": "RSS storage is unavailable."}
+    return await execute_remove_rss_feed(_rss_store, feed_id)
+
+
+@_agent.tool_plain
+@track_tool
+async def read_web_pdf(url: str, max_pages: int = 10) -> dict[str, Any]:
+    """Read text from a public PDF URL, returning at most 30 pages and 12,000 characters."""
+    return await execute_read_web_pdf(url, max_pages=max_pages)
+
+
+@_agent.tool_plain
+@track_tool
+async def search_local_documents(
+    query: str, limit: int = 5, collection: str = ""
+) -> dict[str, Any]:
+    """Search local Markdown collections indexed by QMD; uses lightweight BM25 search."""
+    return await execute_search_local_documents(query, limit=limit, collection=collection)
+
+
+@_agent.tool_plain
+@track_tool
+async def read_local_document(
+    document_ref: str, from_line: int = 1, max_lines: int = 80
+) -> dict[str, Any]:
+    """Read a bounded section of a QMD document found through local document search."""
+    return await execute_read_local_document(
+        document_ref, from_line=from_line, max_lines=max_lines
+    )
+
 
 @_agent.tool_plain
 @track_tool
@@ -467,7 +610,7 @@ async def search_conversation_history(
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
     global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service, _nextcloud_files_service
-    global _scheduler_store, _scheduler_worker_task, _telegram_worker_task
+    global _scheduler_store, _scheduler_worker_task, _telegram_worker_task, _rss_store
     _memory = None
     try:
         await initialize_audio_runtime()
@@ -477,6 +620,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             type(error).__name__,
             error,
         )
+    _rss_store = None
+    try:
+        rss_store = RSSStore()
+        await asyncio.to_thread(rss_store.open)
+        _rss_store = rss_store
+        logger.info("Alice RSS/Atom subscriptions initialized.")
+    except Exception as error:
+        logger.warning("Alice RSS storage is unavailable (%s); chat will continue.", type(error).__name__)
     _nextcloud_service = NextcloudService(NextcloudConfig.from_env())
     _nextcloud_files_service = NextcloudFilesService(_nextcloud_service.config)
     if _nextcloud_service.config.read_enabled or _nextcloud_service.config.write_enabled:
@@ -676,6 +827,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if _scheduler_store is not None:
             _scheduler_store.close()
             _scheduler_store = None
+        _rss_store = None
         if _summary_worker_task is not None:
             _summary_worker_task.cancel()
             await asyncio.gather(_summary_worker_task, return_exceptions=True)
@@ -775,13 +927,17 @@ async def _process_telegram_message(
     text: str,
 ) -> str:
     """Run a Telegram message through Alice's canonical persistent agent path."""
-    return await process_telegram_message(
-        chat_id,
-        update_id,
-        text,
-        store=_require_conversation_store(),
-        create_completion=create_chat_completion,
-    )
+    token = _telegram_generation_context.set(True)
+    try:
+        return await process_telegram_message(
+            chat_id,
+            update_id,
+            text,
+            store=_require_conversation_store(),
+            create_completion=create_chat_completion,
+        )
+    finally:
+        _telegram_generation_context.reset(token)
 
 @app.get("/health")
 async def health() -> dict[str, str]:
@@ -1014,7 +1170,13 @@ async def _run_agent_generation(
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     queue_wait_seconds = _inference_queue_wait.get()
     generation_timeout = (
-        WORK_GENERATION_TIMEOUT_SECONDS if is_background_work() else CHAT_TIMEOUT_SECONDS
+        WORK_GENERATION_TIMEOUT_SECONDS
+        if is_background_work()
+        else (
+            TELEGRAM_CHAT_TIMEOUT_SECONDS
+            if _telegram_generation_context.get()
+            else CHAT_TIMEOUT_SECONDS
+        )
     )
     if interactive_tools_only:
         prompt += (

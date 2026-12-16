@@ -274,6 +274,26 @@ class SummaryOutputLimitError(RuntimeError):
     """The summarizer exhausted its one permitted output-length retry."""
 
 
+def _summary_response_diagnostics(response: Any) -> dict[str, Any]:
+    """Return non-sensitive Ollama generation metadata; never include prompt or content."""
+    def field(name: str) -> Any:
+        return response.get(name) if isinstance(response, dict) else getattr(response, name, None)
+
+    content = field("response")
+    return {
+        "model": field("model"),
+        "done": field("done"),
+        "done_reason": field("done_reason"),
+        "prompt_eval_count": field("prompt_eval_count"),
+        "eval_count": field("eval_count"),
+        "total_duration_ns": field("total_duration"),
+        "load_duration_ns": field("load_duration"),
+        "prompt_eval_duration_ns": field("prompt_eval_duration"),
+        "eval_duration_ns": field("eval_duration"),
+        "response_chars": len(content) if isinstance(content, str) else None,
+    }
+
+
 def validated_summary_content(response: Any) -> str:
     """Reject incomplete Ollama generations before they become durable summaries."""
     content = (
@@ -421,6 +441,12 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                 ),
                 timeout=SUMMARY_TIMEOUT_SECONDS,
             )
+            logger.info(
+                "Alice summary generation completed; attempt=1 requested_num_predict=%d requested_num_ctx=%d metadata=%s.",
+                SUMMARY_MAX_TOKENS,
+                SUMMARY_CONTEXT_TOKENS,
+                _summary_response_diagnostics(response),
+            )
             first_done_reason = (
                 response.get("done_reason")
                 if isinstance(response, dict)
@@ -429,8 +455,10 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
             if first_done_reason == "length":
                 output_retry_attempted = True
                 retry_prompt = prompt + (
-                    "\n\nInstrucción adicional: produce un resumen más breve, "
-                    "máximo 500 tokens. Conserva las seis secciones obligatorias."
+                    "\n\nInstrucción adicional: reduce la extensión del resumen "
+                    "sin eliminar ninguna de las seis secciones. Prioriza decisiones, "
+                    "estado actual, pendientes e identificadores técnicos. "
+                    "Elimina repeticiones y detalles secundarios."
                 )
                 response = await asyncio.wait_for(
                     ollama_client.generate(
@@ -440,10 +468,16 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                         options={
                             "temperature": 0,
                             "num_ctx": SUMMARY_CONTEXT_TOKENS,
-                            "num_predict": min(500, SUMMARY_MAX_TOKENS),
+                            "num_predict": SUMMARY_MAX_TOKENS,
                         },
                     ),
                     timeout=SUMMARY_TIMEOUT_SECONDS,
+                )
+                logger.info(
+                    "Alice summary generation completed; attempt=2 requested_num_predict=%d requested_num_ctx=%d metadata=%s.",
+                    SUMMARY_MAX_TOKENS,
+                    SUMMARY_CONTEXT_TOKENS,
+                    _summary_response_diagnostics(response),
                 )
             content = validated_summary_content(response)
             await store.complete_summary_job(job, content)
