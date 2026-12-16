@@ -158,6 +158,21 @@ class SchedulerStore:
                 )
         return len(missing)
 
+    def obsolete_unlisted_calendars(self, active_collection_urls: set[str]) -> int:
+        rows = self._db().execute(
+            "SELECT DISTINCT collection_url FROM planned_reminders WHERE state='planned' AND sent_at IS NULL"
+        ).fetchall()
+        stale = [row["collection_url"] for row in rows if row["collection_url"] not in active_collection_urls]
+        if not stale:
+            return 0
+        now = _utc_iso(_utc_now())
+        with self._db():
+            self._db().executemany(
+                "UPDATE planned_reminders SET state='obsolete', updated_at=? WHERE collection_url=? AND state='planned' AND sent_at IS NULL",
+                [(now, url) for url in stale],
+            )
+        return len(stale)
+
     def due_reminders(self, limit: int = 50) -> list[dict[str, Any]]:
         now = _utc_iso(_utc_now())
         rows = self._db().execute(
@@ -238,6 +253,12 @@ class SchedulerWorker:
         range_start = (now - timedelta(days=1)).isoformat()
         range_end = (now + timedelta(days=365)).isoformat()
 
+        active_collections = {
+            item.get("url") for item in calendars
+            if isinstance(item, dict) and isinstance(item.get("url"), str)
+        }
+        self.store.obsolete_unlisted_calendars(active_collections)
+
         for calendar in calendars:
             if not isinstance(calendar, dict):
                 continue
@@ -256,9 +277,18 @@ class SchedulerWorker:
                 seen: set[str] = set()
                 for event in result["events"]:
                     uid, start = event.get("uid"), event.get("start")
-                    if not uid or not start or (event.get("status") or "").upper() == "CANCELLED":
+                    if (
+                        not uid
+                        or not isinstance(start, str)
+                        or "T" not in start
+                        or (event.get("status") or "").upper() == "CANCELLED"
+                    ):
                         continue
-                    due_at = _parse_source_datetime(start, self.timezone_name)
+                    try:
+                        due_at = _parse_source_datetime(start, self.timezone_name)
+                    except ValueError:
+                        logger.warning("Alice skipped an event with an unsupported start date (calendar=%s).", name[:80])
+                        continue
                     if due_at <= now:
                         continue
                     occurrence_id = str(event.get("recurrence_id") or start)
@@ -290,7 +320,7 @@ class SchedulerWorker:
             text = (
                 f"⏰ Dentro de dos horas: {reminder['summary']}\n"
                 f"Calendario: {reminder['calendar_name']}\n"
-                f"Hora: {due_at.strftime('%A %d/%m/%Y a las %H:%M')}"
+                f"Hora: {due_at.strftime('%d/%m/%Y a las %H:%M')}"
             )
             try:
                 await asyncio.to_thread(self._send_telegram_message, text)
