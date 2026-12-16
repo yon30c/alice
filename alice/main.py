@@ -1071,7 +1071,7 @@ async def _run_agent_generation(
         if isinstance(error, OutputTokenLimitExceeded):
             error.failure_category = "salida truncada por longitud"
         elif isinstance(error, UsageLimitExceeded):
-            error.failure_category = "salida truncada por longitud"
+            error.failure_category = "límite de uso del agente"
         elif isinstance(error, TimeoutError):
             error.failure_category = "timeout"
         elif _last_model_finish_reason(messages) == "length":
@@ -1351,7 +1351,7 @@ async def _persistent_completion(
                 content = OUTPUT_TOKEN_LIMIT_MESSAGE
             logger.warning(
                 "Alice persistent agent stopped before completing the turn: phase_label=%s "
-                "finish_reason=%s prompt_tokens=%s output_tokens=%s error=%s.",
+                "finish_reason=%s prompt_tokens=%s output_tokens=%s error=%s error_detail=%s.",
                 getattr(error, "phase_label", "normal"),
                 getattr(error, "finish_reason", None) or "unavailable",
                 getattr(error, "prompt_tokens", None)
@@ -1359,6 +1359,7 @@ async def _persistent_completion(
                 getattr(error, "output_tokens", None)
                 if getattr(error, "output_tokens", None) is not None else "unavailable",
                 type(error).__name__,
+                str(error) if isinstance(error, UsageLimitExceeded) else "-",
             )
             await store.fail_turn(claim, error_code=error_code)
             return _completion_response(
