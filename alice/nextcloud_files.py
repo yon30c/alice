@@ -204,7 +204,7 @@ class NextcloudFilesService:
     def delete_file(self, path: str, confirmed: bool = False) -> dict[str, Any]:
         if not confirmed:
             return {"status": "confirmation_required", "path": path.strip("/"), "message": "Confirma que quieres eliminar este archivo o carpeta. No se ha borrado nada."}
-        if not path.strip():
+        if not path.strip() or not [part for part in path.split("/") if part not in ("", ".")]:
             raise NextcloudError("Deleting the Files root is not allowed.")
         self._request("DELETE", path, write=True)
         return {"status": "deleted", "path": path.strip("/")}
