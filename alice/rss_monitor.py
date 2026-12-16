@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import os
 import sqlite3
 from pathlib import Path
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urljoin
 
 import httpx
 
