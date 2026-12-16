@@ -399,7 +399,7 @@ async def read_youtube_transcript(
 
 @_agent.tool_plain
 @track_tool
-async def read_web_article(url: str, max_chars: int = 8000) -> dict[str, Any]:
+async def read_web_article(url: str, max_chars: int = 16000) -> dict[str, Any]:
     """Read a public article and return bounded text and metadata for summarization."""
     return await execute_read_web_article(url, max_chars=max_chars)
 
