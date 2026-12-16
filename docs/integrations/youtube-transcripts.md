@@ -24,7 +24,7 @@ integration.
 YouTube video URL or an 11-character video ID. It supports watch, short-link,
 Shorts, live, and embed URL forms. It returns the canonical video URL, selected
 caption language, whether YouTube marks the captions as automatically
-generated, approximate duration, timestamped transcript text, and a truncation
+generated, approximate transcript coverage, timestamped transcript text, and a truncation
 flag.
 
 The default language preference is Spanish (`es`) followed by English
