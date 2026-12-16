@@ -31,6 +31,19 @@ The default language preference is Spanish (`es`) followed by English
 (`en`). Supply one to five language codes to override that preference. The
 tool retrieves an available caption track; it does not translate captions.
 
+## Video discovery
+
+`search_youtube_videos(query, max_results=5)` searches for public YouTube
+videos using Alice's already configured web-search provider. It returns
+deduplicated YouTube video IDs, canonical watch URLs, titles, and search-result
+descriptions. It does not fetch or summarize the video transcript by itself.
+Alice can pass a selected result to `read_youtube_transcript` for caption
+retrieval and local analysis.
+
+This discovery step reuses the configured search provider and its existing
+limits/availability; it does not add a YouTube API key or a separate search
+service. Search snippets are leads, not verified video content.
+
 ## Limits and privacy
 
 - Transcript text is limited to 20,000 characters; the default is 16,000.
