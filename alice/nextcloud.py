@@ -623,7 +623,7 @@ def register_nextcloud_tools(
         default_calendar: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        if method in {"delete_event", "delete_task"} and is_background_work() and not allow_write_tools:
+        if method in {"delete_event", "delete_task"} and is_background_work():
             tool_name = "delete_calendar_event" if method == "delete_event" else "delete_nextcloud_task"
             uid = args[0] if args else ""
             confirmed = bool(args[1]) if len(args) > 1 else False
