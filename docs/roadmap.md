@@ -198,3 +198,18 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [x] Implement Telegram inbound text messages through the same Alice Gateway, conversation store, memory and tools.
 - [x] Add Telegram voice-note/audio reception, local faster-whisper CUDA transcription, and text-plus-Phonon OGG/Opus replies (repository implementation; host validation pending).
 - [ ] Validate restart recovery, duplicate prevention, timezone handling and service operation on Debian.
+
+
+## Current phase — Conversation summary reliability
+
+**Problem recognized; diagnosis and design documented.** The existing progressive summarizer must be made reliable and economical. Historical failures included input-context overflow, output truncation/incomplete summaries, stale/failed queued jobs, active-job uniqueness conflicts and repeated GPU work. Current persistence of each symptom must be verified before changing implementation. See [Summary system rebuild](summary-system-rebuild.md).
+
+- [x] Record the summary-system objective and historical failure modes.
+- [x] Document lessons from Hermes Agent, OpenClaw, Letta, OpenHands and OpenJarvis that apply to summarization.
+- [ ] Trace enqueue, claim, lease, generation, validation, commit and retry paths in the current implementation.
+- [ ] Compare historical errors with current Debian logs and identify which failures remain.
+- [ ] Verify inference coordination between summarization, normal chat and background work.
+- [ ] Calibrate token estimation against actual Ollama prompt-evaluation metrics.
+- [ ] Simplify queue/retry/compaction behavior and prevent repeated work without progress.
+- [ ] Validate incremental coverage, compaction, large turns, concurrency, Ollama failures and recovery.
+- [ ] Confirm that a failed summary never replaces the last valid version or compromises the canonical transcript.
