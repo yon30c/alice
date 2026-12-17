@@ -29,7 +29,11 @@ def _persistent_prompt(
 
     grouped: dict[UUID | None, dict[str, object]] = {}
     for message in messages:
-        key = message.request_id
+        key = (
+            message.request_id
+            if message.request_id is not None
+            else ("legacy", message.sequence)
+        )
         entry = grouped.setdefault(
             key,
             {
