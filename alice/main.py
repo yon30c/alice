@@ -481,14 +481,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     global _memory, _conversation_store, _context_checkpoint_worker_task, _nextcloud_service, _nextcloud_files_service
     global _scheduler_store, _scheduler_worker_task, _telegram_worker_task, _rss_store
     _memory = None
-    try:
-        await initialize_audio_runtime()
-    except Exception as error:
-        logger.exception(
-            "Alice Phonon could not initialize at startup (%s: %s); speech synthesis will retry on demand.",
-            type(error).__name__,
-            error,
-        )
+    logger.info("Audio runtime is temporarily disabled; text conversations remain available.")
     _rss_store = None
     try:
         rss_store = RSSStore()
