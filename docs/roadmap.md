@@ -1,5 +1,21 @@
 # Roadmap
 
+## Current phase — Work system rebuild
+
+**Decision accepted; design in progress.** The previous Work Manager is being replaced from scratch. Its code and v1 contract are historical references, not the implementation target. See [Work system rebuild](work-system-rebuild.md).
+
+- [x] Decide to replace the previous Work Manager rather than continue patching its architecture.
+- [x] Document the goals, principles, responsibilities, lifecycle proposal, per-step state, context policy, budgets, error handling, boundaries and implementation order.
+- [x] Keep Alice normal independent; retain `WORK_ENABLED = False` throughout design and implementation.
+- [ ] Finalize the work lifecycle and state transitions.
+- [ ] Finalize the persisted work/step data contract.
+- [ ] Define per-generation context assembly and token/time/tool budgets.
+- [ ] Define tool error classification, retry rules and no-progress protection.
+- [ ] Implement the new core in isolation, without activating it.
+- [ ] Review integration with Alice Core while preserving the normal conversation path.
+- [ ] Validate on Debian only after review and explicit authorization.
+
+
 ## Completed phase — Mem0 personal memory integration
 
 Repository implementation is in place. Server validation and deployment status must be tracked separately from repository implementation.
