@@ -60,7 +60,9 @@ Alice owns canonical conversation history and progressive summaries independentl
 
 The implementation and operating contract are documented in [Conversation history and progressive context](docs/conversation-context.md). Conversation persistence uses ordered startup migrations with a separate schema-owner credential; server-side application and client validation must still be confirmed after deployment. Summary jobs enforce one active job per conversation: older failed jobs are marked `superseded` when a newer range is queued, superseded jobs are never retried, and failed candidates are skipped while another job for the conversation is active. Claim-time uniqueness conflicts are handled without taking down the worker. Individual claim errors do not block later candidates; repeated worker-iteration failures use exponential polling backoff (2, 4, 8, 16, 32, then 60 seconds), with a traceback logged only for the first failure in each consecutive-failure streak. Summary batching now selects the oldest complete turns that fit the configured Ollama input budget after reserving prompt instructions and the existing summary; token estimates use the same per-message transcript truncation as generation. If the oldest single turn is too large, its transcript excerpt is reduced so progress can continue. After each summary is committed, Alice immediately checks the uncovered transcript and queues the next bounded fragment when the trigger is still exceeded. Prompt construction progressively reduces per-message excerpts (3,000, 1,500, 800, then 400 characters) if needed and logs the selected limit and estimated input size. If Ollama stops a summary because of its output limit, Alice retries once with a shorter-summary instruction (maximum 500 tokens); a second failure is recorded as `summary_output_limit`.
 
-## Work Manager
+## Work Manager (implementación anterior)
+
+> **En reconstrucción:** el diseño y la implementación descritos en esta sección corresponden al Work Manager anterior. No son el objetivo vigente. Se ha decidido sustituirlo desde cero; consulta [Reconstrucción del sistema de trabajo](docs/work-system-rebuild.md). Alice normal permanece independiente y `WORK_ENABLED = False` se mantiene durante el diseño y la construcción del reemplazo.
 
 The Work Manager routes genuinely multi-part requests to a durable, phase-based workflow. New work is planned into small ordered phases with a dedicated planning schema and a lightweight tool-free agent. Each phase declares `needs_tools`: phases that only require drafting use the lightweight agent, while phases that must read external data use the full Alice agent and its read-only tools. Final consolidation uses the lightweight agent to produce only a brief synthesis from one-line phase summaries; Alice assembles the complete phase results in code and persists the entire assembled body as the final assistant message in the canonical conversation history. If a lightweight phase signals that it needs an external operation or fails twice, Alice escalates its next attempt to the full agent. The choice and escalation state are persisted in the existing `conversation_work.work_state` JSONB field. Older phase records without `needs_tools` default to `false`, and records without `depends_on` default to an empty dependency list; work records without the phase-plan marker continue through the legacy checkpoint flow.
 
@@ -121,7 +123,8 @@ Planning generations use a configurable output limit, separate from phase/finali
 - [Roadmap](docs/roadmap.md)
 - [Alice Core API](docs/alice-core.md)
 - [Conversation context and API contract](docs/conversation-context.md)
-- [Work Manager and Agent Runtime v1 contract](docs/work-manager-contract.md)
+- [Reconstrucción del sistema de trabajo](docs/work-system-rebuild.md) — diseño vigente.
+- [Contrato histórico del Work Manager v1](docs/work-manager-contract.md) — referencia de la implementación anterior.
 - [Database bootstrap and first-run provisioning design](docs/database-bootstrap.md)
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
 - [Gateway audio contract](docs/audio-gateway-contract.md)
