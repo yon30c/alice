@@ -200,3 +200,16 @@ Antes de decidir nuevas tablas o migraciones, revisar si el esquema y las primit
 El nuevo sistema será aceptable cuando pueda completar un trabajo que no cabe de forma fiable en una sola generación, avanzando en unidades pequeñas, persistiendo cada resultado útil, usando contexto selectivo, respetando permisos y límites, evitando repeticiones inútiles y entregando una respuesta final basada en resultados verificables.
 
 La conversación normal debe seguir respondiendo como antes, sin depender del nuevo sistema de trabajo.
+
+
+## 13. Aprendizajes de otros agentes que adoptamos
+
+No copiar sus arquitecturas completas. Adoptamos mecanismos concretos:
+
+- **Hermes Agent:** compresión preventiva del contexto, límites de iteraciones y reintentos, cooldown ante fallos y protección contra ciclos.
+- **OpenClaw:** separar transcript persistente del contexto activo; pruning/compaction controlados y checkpoints.
+- **OpenJarvis:** seleccionar el proceso más sencillo suficiente y medir latencia, tokens y coste.
+- **Letta:** separar historial, memoria de largo plazo y estado operativo; consolidar información útil sin confundir sus funciones.
+- **OpenHands:** controlador externo al modelo, estado observable, límites de ejecución y detección de bloqueo/falta de progreso.
+
+Estos aprendizajes también aplican al sistema de resúmenes. Su diseño y los problemas que debemos resolver están documentados en [Sistema de resúmenes de Alice](summary-system-rebuild.md). El resumidor no será una fase del Work Manager: será un servicio propio de contexto que compartirá principios de eficiencia, persistencia y control.
