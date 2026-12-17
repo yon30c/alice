@@ -27,7 +27,7 @@ def _persistent_prompt(
             + summary_content
         )
 
-    grouped: dict[UUID | None, dict[str, object]] = {}
+    grouped: dict[object, dict[str, object]] = {}
     for message in messages:
         key = (
             message.request_id
