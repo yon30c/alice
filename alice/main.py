@@ -48,6 +48,8 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
+from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
+from alice.memory_tools import register_memory_tools
 from alice.migrations import MigrationError, run_conversation_migrations
 from alice.conversations import (
     ConversationAlreadyExists,
