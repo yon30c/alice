@@ -1,4 +1,7 @@
-# Alice — Contrato técnico v1
+# Alice — Contrato técnico v1 (histórico)
+
+> **AVISO — DISEÑO HISTÓRICO:** Este contrato describe el Work Manager v1 anterior. Se ha decidido reemplazarlo desde cero; no debe usarse como especificación del nuevo sistema ni como guía para reparar la arquitectura antigua. La especificación vigente es [Reconstrucción del sistema de trabajo](work-system-rebuild.md). Alice normal permanece independiente y `WORK_ENABLED = False` durante el diseño y la construcción del reemplazo.
+
 ## Work Manager y Agent Runtime
 
 **Estado:** contrato en implementación incremental; la separación inicial entre conversación y ejecución en segundo plano está incorporada en el código y pendiente de verificación local.  
