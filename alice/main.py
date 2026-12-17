@@ -672,8 +672,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     process_message=_process_telegram_message,
                     get_offset=store.get_telegram_offset,
                     set_offset=store.set_telegram_offset,
-                    transcribe_audio=transcribe_telegram_audio,
-                    synthesize_voice=synthesize_telegram_voice,
+                    transcribe_audio=None,
+                    synthesize_voice=None,
                 )
                 _telegram_worker_task = asyncio.create_task(
                     poller.run(),
