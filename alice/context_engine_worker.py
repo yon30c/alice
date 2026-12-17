@@ -169,9 +169,12 @@ class ContextCheckpointWorker:
                     time.monotonic() + CHECKPOINT_FAILURE_BACKOFF_SECONDS
                 )
                 logger.warning(
-                    "Alice context checkpoint skipped (conversation=%s, error=%s).",
+                    "Alice context checkpoint skipped "
+                    "(conversation=%s, error=%s, category=%s, detail=%s).",
                     conversation_id,
                     type(error).__name__,
+                    getattr(error, "category", "unknown"),
+                    str(error),
                 )
         return saved_count
 
