@@ -225,10 +225,16 @@ class TelegramPoller:
             try:
                 payload = await asyncio.to_thread(self._download_file, file_id)
                 transcript = await self._transcribe_audio(payload)
-            except ValueError:
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                logger.warning(
+                    "Telegram inbound audio unavailable (%s).",
+                    type(error).__name__,
+                )
                 await self._send_message(
                     chat_id,
-                    "No pude procesar el audio. Intenta enviar una nota de voz clara de hasta 60 segundos y menos de 10 MB.",
+                    "Ahora mismo no puedo procesar notas de voz. Envíame el mensaje por texto.",
                 )
                 return
             await self._process_and_reply(
