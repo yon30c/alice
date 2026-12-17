@@ -200,6 +200,19 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Validate restart recovery, duplicate prevention, timezone handling and service operation on Debian.
 
 
+## Current phase — Context manager
+
+**Architecture documented; first bounded-context implementation committed to `main`. Runtime validation remains pending.** See [Context manager](context-management.md). The previous cumulative summarizer design is historical only.
+
+- [x] Define transcript as immutable source of truth and checkpoints as optional derived context.
+- [x] Define deterministic context selection, optional checkpoint inclusion, and retrieval under demand.
+- [x] Remove synchronous summary generation/compaction from active prompt assembly.
+- [x] Select recent transcript turns by request, not by an arbitrary message count, so a bounded query cannot split a user/assistant turn.
+- [ ] Review checkpoint creation, exact sequence coverage, and atomic version persistence against the new context contract.
+- [ ] Add bounded background compaction for oversized checkpoints without blocking chat or retrying indefinitely.
+- [ ] Ensure a failed/oversized checkpoint can be omitted while recent turns and history retrieval remain usable.
+- [ ] Validate long conversations, missing checkpoints, oversized checkpoints, incomplete requests, and summary worker failures on Debian.
+
 ## Current phase — Conversation summary reliability
 
 **Problem recognized; diagnosis and design documented.** The existing progressive summarizer must be made reliable and economical. Historical failures included input-context overflow, output truncation/incomplete summaries, stale/failed queued jobs, active-job uniqueness conflicts and repeated GPU work. Current persistence of each symptom must be verified before changing implementation. See [Summary system rebuild](summary-system-rebuild.md).
