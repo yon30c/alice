@@ -272,7 +272,7 @@ async def enqueue_if_needed(
 
 
 class SummaryOutputLimitError(RuntimeError):
-    """The summarizer exhausted its one permitted output-length retry."""
+    """The summarizer reached the output-length limit."""
 
 
 def _summary_response_diagnostics(response: Any) -> dict[str, Any]:
@@ -313,7 +313,7 @@ def validated_summary_content(response: Any) -> str:
         else getattr(response, "done_reason", None)
     )
     if done_reason == "length":
-        raise SummaryOutputLimitError("Summary generation reached its output limit after retry.")
+        raise SummaryOutputLimitError("Summary generation reached its output limit.")
     if done is False:
         raise RuntimeError("Summary generation did not finish.")
 
@@ -546,6 +546,9 @@ async def summary_worker(
         else:
             if did_work:
                 consecutive_failures = 0
+                # Yield the inference slot between batches so interactive turns
+                # can reserve it before the next background summary begins.
+                await asyncio.sleep(SUMMARY_POLL_SECONDS)
                 continue
             if consecutive_failures:
                 consecutive_failures = 0
