@@ -2156,39 +2156,63 @@ class ConversationStore:
                 )
                 return True
 
-    async def pending_summary_job_ids(self, *, limit: int = 10) -> list[UUID]:
-        """Return candidate jobs; ownership is acquired separately with a lease."""
-        if not 1 <= limit <= 100:
-            raise ValueError("Summary job candidate limit must be between 1 and 100.")
+    async def pending_summary_job_ids(
+        self, *, limit: int = 10, max_attempts: int = 3
+    ) -> list[UUID]:
+        """Return retryable candidates; exhausted jobs stay inspectable but dormant."""
+        if not 1 <= limit <= 100 or not 1 <= max_attempts <= 10:
+            raise ValueError("Invalid summary candidate limit or retry budget.")
         async with self._pool.connection() as connection:
-            cursor = await connection.execute(
-                """
-                SELECT id
-                FROM alice_chat.summary_jobs
-                WHERE status = 'pending'
-                   OR (
-                       status = 'failed'
-                       AND (error_code IS NULL OR error_code NOT IN (
-                           'stale_summary_base', 'invalid_summary_range', 'superseded'
-                       ))
-                       AND NOT EXISTS (
-                           SELECT 1
-                           FROM alice_chat.summary_jobs AS active_job
-                           WHERE active_job.conversation_id = summary_jobs.conversation_id
-                             AND active_job.id <> summary_jobs.id
-                             AND active_job.status IN ('pending', 'running')
-                       )
-                       AND updated_at <= now() - make_interval(
-                           secs => LEAST(300, power(2, LEAST(attempt_count, 8))::integer)
-                       )
-                   )
-                   OR (status = 'running' AND lease_expires_at <= now())
-                ORDER BY created_at ASC
-                LIMIT %s
-                """,
-                (limit,),
-            )
-            rows = await cursor.fetchall()
+            async with connection.transaction():
+                # Expired final leases must not occupy the active-job constraint.
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.summary_jobs
+                    SET status = 'failed',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        error_code = 'summary_retry_exhausted',
+                        updated_at = now()
+                    WHERE status = 'running'
+                      AND lease_expires_at <= now()
+                      AND attempt_count >= %s
+                    """,
+                    (max_attempts,),
+                )
+                cursor = await connection.execute(
+                    """
+                    SELECT id
+                    FROM alice_chat.summary_jobs
+                    WHERE status = 'pending'
+                       OR (
+                            status = 'failed'
+                            AND attempt_count < %s
+                            AND (error_code IS NULL OR error_code NOT IN (
+                                'stale_summary_base', 'invalid_summary_range',
+                                'superseded', 'summary_retry_exhausted'
+                            ))
+                            AND NOT EXISTS (
+                                SELECT 1
+                                FROM alice_chat.summary_jobs AS active_job
+                                WHERE active_job.conversation_id = summary_jobs.conversation_id
+                                  AND active_job.id <> summary_jobs.id
+                                  AND active_job.status IN ('pending', 'running')
+                            )
+                            AND updated_at <= now() - make_interval(
+                                secs => LEAST(300, power(2, LEAST(attempt_count, 8))::integer)
+                            )
+                        )
+                       OR (
+                            status = 'running'
+                            AND lease_expires_at <= now()
+                            AND attempt_count < %s
+                        )
+                    ORDER BY created_at ASC
+                    LIMIT %s
+                    """,
+                    (max_attempts, max_attempts, limit),
+                )
+                rows = await cursor.fetchall()
         return [row["id"] for row in rows]
 
     async def claim_summary_job(
@@ -2565,8 +2589,16 @@ class ConversationStore:
                 )
                 return new_version
 
-    async def fail_summary_job(self, claim: SummaryJobClaim, *, error_code: str) -> None:
-        """Release a failed summary attempt for a later retry; preserve old versions."""
+    async def fail_summary_job(
+        self,
+        claim: SummaryJobClaim,
+        *,
+        error_code: str,
+        max_attempts: int = 3,
+    ) -> None:
+        """Release a failed attempt, suspending it permanently at its retry limit."""
+        if not 1 <= max_attempts <= 10:
+            raise ValueError("Summary retry limit must be between 1 and 10.")
         safe_error_code = error_code[:64] or "summary_error"
         async with self._pool.connection() as connection:
             async with connection.transaction():
@@ -2576,12 +2608,15 @@ class ConversationStore:
                     SET status = 'failed',
                         lease_token = NULL,
                         lease_expires_at = NULL,
-                        error_code = %s,
+                        error_code = CASE
+                            WHEN attempt_count >= %s THEN 'summary_retry_exhausted'
+                            ELSE %s
+                        END,
                         updated_at = now()
                     WHERE id = %s
                       AND status = 'running'
                       AND lease_token = %s
                     """,
-                    (safe_error_code, claim.id, claim.lease_token),
+                    (max_attempts, safe_error_code, claim.id, claim.lease_token),
                 )
 
