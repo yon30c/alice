@@ -33,7 +33,7 @@ voice = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alice-context-engine", git = "https://github.com/yon30c/alice-context-engine.git", rev = "1316d9dcaf0b25d34154a8a1cdd021b2806cc3ec" },
+    { name = "alice-context-engine", git = "https://github.com/yon30c/alice-context-engine.git", rev = "afe59f1d7ca1739e144174e5f384337121e8e83f" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "faster-whisper", marker = "extra == 'voice'", specifier = "==1.2.1" },
     { name = "mem0ai", specifier = "==2.2.1" },
@@ -52,7 +52,7 @@ provides-extras = ["voice"]
 [[package]]
 name = "alice-context-engine"
 version = "0.1.0"
-source = { git = "https://github.com/yon30c/alice-context-engine.git", rev = "1316d9dcaf0b25d34154a8a1cdd021b2806cc3ec" }
+source = { git = "https://github.com/yon30c/alice-context-engine.git", rev = "afe59f1d7ca1739e144174e5f384337121e8e83f" }
 
 [[package]]
 name = "annotated-doc"
