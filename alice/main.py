@@ -762,7 +762,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _conversation_store = store
             summary_client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
             _summary_worker_task = asyncio.create_task(
-                summary_worker(store, summary_client, SUMMARY_MODEL),
+                summary_worker(store, summary_client, SUMMARY_MODEL, _inference_gate),
                 name="alice-conversation-summary-worker",
             )
             _work_recovery_task = start_work_recovery_task(
