@@ -1764,17 +1764,16 @@ class ConversationStore:
         after_sequence: int = 0,
         limit: int = 40,
     ) -> list[StoredMessage]:
-        """Return ordered transcript messages after a summary coverage point."""
+        """Return recent complete requests, never a message-truncated turn window."""
         if after_sequence < 0 or not 1 <= limit <= 200:
             raise ValueError("Invalid transcript range.")
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT message.sequence, message.role, message.message_type,
-                       message.content, message.created_at, message.request_id
-                FROM (
+                WITH eligible_messages AS (
                     SELECT message.sequence, message.role, message.message_type,
-                           message.content, message.created_at, message.request_id
+                           message.content, message.created_at, message.request_id,
+                           request.status AS request_status
                     FROM alice_chat.messages AS message
                     JOIN alice_chat.conversation_requests AS request
                       ON request.conversation_id = message.conversation_id
@@ -1786,9 +1785,19 @@ class ConversationStore:
                           request.status = 'completed'
                           OR (request.status = 'processing' AND message.role = 'user')
                       )
-                    ORDER BY message.sequence DESC
+                ),
+                recent_requests AS (
+                    SELECT request_id, max(sequence) AS last_sequence
+                    FROM eligible_messages
+                    GROUP BY request_id
+                    ORDER BY last_sequence DESC
                     LIMIT %s
-                ) AS message
+                )
+                SELECT message.sequence, message.role, message.message_type,
+                       message.content, message.created_at, message.request_id,
+                       message.request_status
+                FROM eligible_messages AS message
+                JOIN recent_requests AS recent USING (request_id)
                 ORDER BY message.sequence ASC
                 """,
                 (conversation_id, after_sequence, limit),
@@ -1801,6 +1810,7 @@ class ConversationStore:
                 content=row["content"],
                 created_at=row["created_at"],
                 request_id=row["request_id"],
+                request_status=row["request_status"],
                 message_type=row["message_type"],
             )
             for row in rows
