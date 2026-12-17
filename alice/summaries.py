@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from alice.conversations import ConversationStore, SummaryJobClaim
+from alice.inference import InferenceGate
 
 logger = logging.getLogger(__name__)
 
@@ -18,17 +19,17 @@ SUMMARY_TRIGGER_TOKENS = int(os.getenv("ALICE_SUMMARY_TRIGGER_TOKENS", "2500"))
 SUMMARY_RECENT_TOKENS = int(os.getenv("ALICE_SUMMARY_RECENT_TOKENS", "1000"))
 SUMMARY_POLL_SECONDS = max(0.2, float(os.getenv("ALICE_SUMMARY_POLL_SECONDS", "2")))
 SUMMARY_TIMEOUT_SECONDS = min(
-    3540.0,
-    max(1.0, float(os.getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "180"))),
+    120.0,
+    max(10.0, float(os.getenv("ALICE_SUMMARY_TIMEOUT_SECONDS", "45"))),
 )
 SUMMARY_CONTEXT_TOKENS = int(
-    os.getenv("ALICE_SUMMARY_CONTEXT_TOKENS", os.getenv("OLLAMA_CONTEXT_LENGTH", "8192"))
+    os.getenv("ALICE_SUMMARY_CONTEXT_TOKENS", "6144")
 )
-SUMMARY_MAX_TOKENS = int(os.getenv("ALICE_SUMMARY_MAX_TOKENS", "700"))
+SUMMARY_MAX_TOKENS = int(os.getenv("ALICE_SUMMARY_MAX_TOKENS", "512"))
 SUMMARY_MAX_ESTIMATED_TOKENS = int(
     os.getenv("ALICE_SUMMARY_MAX_ESTIMATED_TOKENS", str(SUMMARY_MAX_TOKENS * 7 // 5))
 )
-SUMMARY_MAX_INPUT_TOKENS = int(os.getenv("ALICE_SUMMARY_MAX_INPUT_TOKENS", "6500"))
+SUMMARY_MAX_INPUT_TOKENS = int(os.getenv("ALICE_SUMMARY_MAX_INPUT_TOKENS", "4300"))
 SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS = int(
     os.getenv("ALICE_SUMMARY_MAX_TRANSCRIPT_MESSAGE_CHARS", "3000")
 )
@@ -406,7 +407,12 @@ SUMMARY TO COMPACT:
     return prompt
 
 
-async def process_one_summary(store: ConversationStore, ollama_client: Any, model: str) -> bool:
+async def process_one_summary(
+    store: ConversationStore,
+    ollama_client: Any,
+    model: str,
+    inference_gate: InferenceGate,
+) -> bool:
     job_ids = await store.pending_summary_job_ids(limit=10)
     for job_id in job_ids:
         try:
@@ -426,44 +432,18 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
         if job is None:
             continue
         try:
-            output_retry_attempted = False
             prompt = build_summary_prompt(job)
-            response = await asyncio.wait_for(
-                ollama_client.generate(
-                    model=model,
-                    prompt=prompt,
-                    think=False,
-                    options={
-                        "temperature": 0,
-                        "num_ctx": SUMMARY_CONTEXT_TOKENS,
-                        "num_predict": SUMMARY_MAX_TOKENS,
-                    },
-                ),
-                timeout=SUMMARY_TIMEOUT_SECONDS,
-            )
-            logger.info(
-                "Alice summary generation completed; attempt=1 requested_num_predict=%d requested_num_ctx=%d metadata=%s.",
-                SUMMARY_MAX_TOKENS,
-                SUMMARY_CONTEXT_TOKENS,
-                _summary_response_diagnostics(response),
-            )
-            first_done_reason = (
-                response.get("done_reason")
-                if isinstance(response, dict)
-                else getattr(response, "done_reason", None)
-            )
-            if first_done_reason == "length":
-                output_retry_attempted = True
-                retry_prompt = prompt + (
-                    "\n\nInstrucción adicional: reduce la extensión del resumen "
-                    "sin eliminar ninguna de las seis secciones. Prioriza decisiones, "
-                    "estado actual, pendientes e identificadores técnicos. "
-                    "Elimina repeticiones y detalles secundarios."
-                )
+            # Background inference shares Alice's single GPU slot. Interactive
+            # requests take precedence; summaries never start ahead of waiting chat.
+            async with inference_gate.acquire(
+                "BACKGROUND",
+                request_id=None,
+                phase_label="conversation_summary",
+            ):
                 response = await asyncio.wait_for(
                     ollama_client.generate(
                         model=model,
-                        prompt=retry_prompt,
+                        prompt=prompt,
                         think=False,
                         options={
                             "temperature": 0,
@@ -473,12 +453,13 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                     ),
                     timeout=SUMMARY_TIMEOUT_SECONDS,
                 )
-                logger.info(
-                    "Alice summary generation completed; attempt=2 requested_num_predict=%d requested_num_ctx=%d metadata=%s.",
-                    SUMMARY_MAX_TOKENS,
-                    SUMMARY_CONTEXT_TOKENS,
-                    _summary_response_diagnostics(response),
-                )
+            logger.info(
+                "Alice summary generation completed; requested_num_predict=%d "
+                "requested_num_ctx=%d metadata=%s.",
+                SUMMARY_MAX_TOKENS,
+                SUMMARY_CONTEXT_TOKENS,
+                _summary_response_diagnostics(response),
+            )
             content = validated_summary_content(response)
             await store.complete_summary_job(job, content)
             logger.info(
@@ -524,7 +505,7 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
                     job,
                     error_code=(
                         "summary_output_limit"
-                        if isinstance(error, SummaryOutputLimitError) or output_retry_attempted
+                        if isinstance(error, SummaryOutputLimitError)
                         else "summary_generation_failed"
                     ),
                 )
@@ -534,12 +515,17 @@ async def process_one_summary(store: ConversationStore, ollama_client: Any, mode
     return False
 
 
-async def summary_worker(store: ConversationStore, ollama_client: Any, model: str) -> None:
+async def summary_worker(
+    store: ConversationStore,
+    ollama_client: Any,
+    model: str,
+    inference_gate: InferenceGate,
+) -> None:
     """Poll the durable queue; back off after consecutive iteration failures."""
     consecutive_failures = 0
     while True:
         try:
-            did_work = await process_one_summary(store, ollama_client, model)
+            did_work = await process_one_summary(store, ollama_client, model, inference_gate)
         except asyncio.CancelledError:
             raise
         except Exception as error:
