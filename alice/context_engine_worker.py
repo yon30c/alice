@@ -237,25 +237,26 @@ class ContextCheckpointWorker:
             # global inactivity before changing the loaded Ollama model.
             if await self._has_recent_activity():
                 return False
-            # The voice endpoints share this reservation; if voice is already
-            # using the GPU, leave this conversation for the next polling cycle.
+            # Reserve the shared GPU slot for the complete model swap and
+            # checkpoint generation. Releasing it after a probe would allow
+            # Phonon/Whisper to start while Gemma is occupying VRAM.
             if not try_acquire_gpu_slot():
                 return False
-            # Only check that STT/TTS is idle before swapping models. Do not hold
-            # the voice semaphore for the whole checkpoint generation.
-            release_gpu_slot()
-            await _unload_model_safely(self._base_url, self._agent_model)
             try:
-                content = await self._generator.generate(
-                    message_range,
-                    source_messages,
-                    previous,
-                )
+                await _unload_model_safely(self._base_url, self._agent_model)
+                try:
+                    content = await self._generator.generate(
+                        message_range,
+                        source_messages,
+                        previous,
+                    )
+                finally:
+                    await _unload_model_safely(
+                        self._base_url,
+                        self._checkpoint_model,
+                    )
             finally:
-                await _unload_model_safely(
-                    self._base_url,
-                    self._checkpoint_model,
-                )
+                release_gpu_slot()
 
         checkpoint = new_checkpoint(message_range, content)
         return await persist_checkpoint(
