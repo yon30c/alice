@@ -1,6 +1,6 @@
 # Sistema de resúmenes de Alice — revisión y reconstrucción
 
-**Estado:** problema reconocido; diagnóstico y diseño pendientes.  
+**Estado:** primera corrección de protección y reintentos aplicada en `main`; validación en el servidor pendiente.  
 **Rama:** `main`  
 **Relación:** componente de contexto conversacional, separado del Work Manager, pero parte esencial de la eficiencia global de Alice.
 
@@ -17,7 +17,7 @@ En el trabajo previo se observaron fallos relacionados con:
 - Estimaciones de tokens basadas en bytes/caracteres que no siempre representan el consumo real de Ollama.
 - Posible gasto repetido de GPU en trabajos que no avanzan.
 
-Estos antecedentes describen problemas observados durante el desarrollo; no significan que todos sigan ocurriendo en la versión actual. Antes de cambiar código debemos identificar cuáles persisten en `main` y en el servidor.
+Estos antecedentes describen problemas observados durante el desarrollo. La primera revisión de `main` confirmó dos defectos estructurales: el resumidor llamaba a Ollama sin pasar por `InferenceGate`, y los trabajos fallidos podían reintentarse sin un límite definitivo.
 
 ## 2. Qué aprendemos de otros agentes
 
@@ -120,12 +120,13 @@ El resumen de conversación no debe ejecutarse como una fase del Work Manager. E
 
 1. Revisar el flujo real de encolado, claim, lease, generación, validación, commit y reintento en `alice/summaries.py` y `alice/conversations.py`.
 2. Comparar los errores históricos con logs actuales del servidor; determinar cuáles siguen activos.
-3. Verificar cómo se coordinan las generaciones del resumidor con Ollama y el resto de Alice.
-4. Medir el presupuesto real con metadatos de Ollama y calibrar el estimador.
-5. Simplificar el ciclo donde haya estados, reintentos o ramas redundantes.
-6. Corregir primero la causa raíz de los bloqueos y del consumo repetido, no aumentar límites a ciegas.
-7. Validar conversaciones cortas, largas, turnos grandes, resumen acumulativo, compactación, concurrencia, fallo de Ollama y recuperación.
-8. Mantener los mensajes originales y el último resumen válido durante todas las pruebas.
+3. Integrar el resumidor con `InferenceGate`: usa la prioridad `BACKGROUND`, cede ante solicitudes interactivas y deja una pausa entre lotes. La generación tiene un timeout acotado; una generación ya iniciada no es preemptible, por lo que el timeout sigue siendo una cota importante de latencia.
+4. Limitar cada trabajo a tres intentos. Al agotarlos, queda como `failed` con `summary_retry_exhausted`, sin bloquear nuevos trabajos ni volver a consumir GPU. Los trabajos con leases expirados y presupuesto agotado se liberan del estado `running`.
+5. Eliminar el segundo intento inmediato cuando el modelo termina por límite de salida: no repetir el mismo prompt y presupuesto en la misma ejecución.
+6. Usar valores predeterminados más conservadores para contexto, entrada, salida y timeout; los valores explícitos del entorno siguen prevaleciendo dentro de los límites de seguridad.
+7. Comparar los metadatos de Ollama y tiempos reales con los logs del servidor; calibrar el estimador sin asumir que bytes equivalen a tokens.
+8. Validar conversaciones cortas, largas, turnos grandes, resumen acumulativo, compactación, concurrencia, fallo de Ollama y recuperación.
+9. Mantener los mensajes originales y el último resumen válido durante todas las pruebas.
 
 ## 10. Criterios de éxito
 
@@ -135,7 +136,8 @@ El resumen de conversación no debe ejecutarse como una fase del Work Manager. E
 - Un fallo nunca destruye el resumen válido ni el transcript.
 - El contexto resultante conserva decisiones, estado y pendientes relevantes.
 - La compactación mantiene exactamente la cobertura anterior.
-- El resumidor no compite de forma descontrolada con la conversación normal ni con otros trabajos de inferencia.
+- El resumidor comparte el único slot local de inferencia, respeta la prioridad interactiva y limita la duración y cantidad de intentos de cada trabajo.
+- La validación en el servidor confirma que la conversación normal sigue respondiendo durante actividad de resumen.
 - Los resultados se pueden diagnosticar con métricas sin registrar prompts, mensajes ni datos privados.
 
 **Regla principal:** resumir no es producir texto corto por producirlo; es mantener el contexto correcto, verificable y suficientemente pequeño para que Alice pueda seguir trabajando.
