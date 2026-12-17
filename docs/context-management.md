@@ -145,3 +145,10 @@ Los logs pueden registrar contadores, secuencias, tokens, duración, tipo de err
 ## Criterio principal de éxito
 
 Una conversación debe seguir respondiendo aunque no exista un checkpoint, aunque el checkpoint sea demasiado grande o aunque Ollama falle al generar uno. El contexto enviado debe ser pequeño, suficiente y reconstruible; el transcript original debe permanecer intacto.
+## Estado de implementación en `main`
+
+- El ensamblador del prompt ya no ejecuta generación ni compactación de resúmenes. Selecciona turnos recientes completos dentro del presupuesto y puede omitir el checkpoint si no cabe.
+- La consulta de turnos recientes limita por número de peticiones, no por número bruto de mensajes; así no corta una pareja usuario/respuesta al alcanzar el límite SQL.
+- El historial antiguo permanece en PostgreSQL y sigue disponible para recuperación. No se ha añadido otra base de datos ni framework.
+- La creación y compactación automática de checkpoints siguen pendientes. El resumidor actual todavía mantiene su flujo incremental heredado y no se considera validado bajo esta arquitectura.
+- Los cambios en GitHub no equivalen a despliegue ni a validación de runtime.
