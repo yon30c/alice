@@ -20,7 +20,6 @@ def _message_groups(messages: list[object]) -> list[list[object]]:
     order: list[object] = []
     for message in messages:
         request_id = getattr(message, "request_id", None)
-        # Legacy rows without request IDs must not collapse into one giant turn.
         key = request_id if request_id is not None else f"legacy:{message.sequence}"
         if key not in grouped:
             grouped[key] = []
@@ -40,8 +39,8 @@ def _fit_recent_messages(
     groups = _message_groups(messages)
     selected: list[object] = []
     selected_summary = summary_content
+    selected_work_count = 0
 
-    # Preserve the newest request first, then add older requests while they fit.
     for group in reversed(groups):
         candidate = group + selected
         fitted = False
@@ -58,13 +57,12 @@ def _fit_recent_messages(
                 if estimate_tokens(prompt) <= budget:
                     selected = candidate
                     selected_summary = checkpoint
+                    selected_work_count = work_count
                     fitted = True
                     break
             if fitted:
                 break
         if not fitted:
-            # The oldest request that does not fit stays in the canonical
-            # transcript and remains available through history retrieval.
             break
 
     if not selected:
@@ -76,16 +74,11 @@ def _fit_recent_messages(
     prompt = _persistent_prompt(
         selected,
         summary_content=selected_summary,
-        background_work_content=_background_work_context(background_work),
+        background_work_content=_background_work_context(
+            background_work[:selected_work_count]
+        ),
         max_tokens=None,
     )
-    if estimate_tokens(prompt) > budget:
-        prompt = _persistent_prompt(
-            selected,
-            summary_content=None,
-            background_work_content=None,
-            max_tokens=None,
-        )
     if estimate_tokens(prompt) > budget:
         raise HTTPException(
             status_code=413,
@@ -104,8 +97,6 @@ async def build_stored_prompt(store: ConversationStore, conversation_id: UUID) -
         limit=200,
     )
 
-    # A checkpoint is optional derived context. It may be omitted when it
-    # crowds out the current request; the canonical transcript is untouched.
     summary_content = (
         summary.content.strip()
         if summary is not None and summary.content.strip()
