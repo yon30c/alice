@@ -94,7 +94,7 @@ class ContextCheckpointWorker:
             base_url=self._base_url,
             model=checkpoint_model,
             timeout_seconds=float(os.getenv("ALICE_CONTEXT_CHECKPOINT_TIMEOUT_SECONDS", "60")),
-            max_output_tokens=int(os.getenv("ALICE_CONTEXT_CHECKPOINT_MAX_TOKENS", "2048")),
+            max_output_tokens=int(os.getenv("ALICE_CONTEXT_CHECKPOINT_MAX_TOKENS", "4096")),
             max_prompt_chars=int(os.getenv("ALICE_CONTEXT_CHECKPOINT_MAX_PROMPT_CHARS", "120000")),
             retries=0,
         )
