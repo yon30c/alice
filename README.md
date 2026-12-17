@@ -124,6 +124,7 @@ Planning generations use a configurable output limit, separate from phase/finali
 - [Alice Core API](docs/alice-core.md)
 - [Conversation context and API contract](docs/conversation-context.md)
 - [Reconstrucción del sistema de trabajo](docs/work-system-rebuild.md) — diseño vigente.
+- [Sistema de resúmenes de Alice](docs/summary-system-rebuild.md) — fiabilidad, contexto y eficiencia del resumidor.
 - [Contrato histórico del Work Manager v1](docs/work-manager-contract.md) — referencia de la implementación anterior.
 - [Database bootstrap and first-run provisioning design](docs/database-bootstrap.md)
 - [Bender to Alice Desktop migration plan](docs/alice-desktop-migration.md)
