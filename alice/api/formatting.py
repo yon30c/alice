@@ -12,7 +12,7 @@ from alice.config import (
     AGENT_PROMPT_BUDGET_TOKENS,
     APP_MODEL_ID,
 )
-from alice.summaries import estimate_tokens
+from alice.api.conversation import estimate_tokens
 
 
 def build_prompt(request: ChatCompletionRequest) -> str:
