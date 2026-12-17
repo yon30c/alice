@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from alice.config import APP_MODEL_ID
 
@@ -15,8 +15,6 @@ class ChatMessage(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
-    _telegram_chat_id: int | None = PrivateAttr(default=None)
-
     model: str = APP_MODEL_ID
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     stream: bool = False

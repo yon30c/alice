@@ -1,4 +1,4 @@
-"""Build a bounded, non-blocking view of a persistent conversation."""
+"""Build a bounded conversation prompt using validated context checkpoints."""
 
 from __future__ import annotations
 
@@ -7,109 +7,71 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from alice.api.conversation import _persistent_prompt
-from alice.work.context import _background_work_context
 from alice.config import AGENT_PROMPT_BUDGET_TOKENS
 from alice.conversations import ConversationStore
-from alice.work.manager import WORK_ENABLED
-from alice.summaries import estimate_tokens
+from alice.context_engine import (
+    ApproximateTokenCounter,
+    PsycopgCheckpointStore,
+    PsycopgTranscriptReader,
+)
+from alice_context_engine.context_builder import build_context
+from alice_context_engine.contracts import ContextRequest, MessageRange
 
 
-def _message_groups(messages: list[object]) -> list[list[object]]:
-    """Group transcript messages by request while preserving chronological order."""
-    grouped: dict[object, list[object]] = {}
-    order: list[object] = []
-    for message in messages:
-        request_id = getattr(message, "request_id", None)
-        key = request_id if request_id is not None else f"legacy:{message.sequence}"
-        if key not in grouped:
-            grouped[key] = []
-            order.append(key)
-        grouped[key].append(message)
-    return [grouped[key] for key in order]
-
-
-def _fit_recent_messages(
-    messages: list[object],
+async def build_stored_prompt(
+    store: ConversationStore,
+    conversation_id: UUID,
     *,
-    summary_content: str | None,
-    background_work: list[object],
-    budget: int,
+    current_sequence: int,
 ) -> str:
-    """Keep the newest whole requests that fit; never invoke inference here."""
-    groups = _message_groups(messages)
-    selected: list[object] = []
-    selected_summary = summary_content
-    selected_work_count = 0
+    """Compose current context without invoking a model or mutating the transcript."""
+    checkpoint_store = PsycopgCheckpointStore(store._pool)
+    transcript_reader = PsycopgTranscriptReader(store._pool)
+    checkpoint = await checkpoint_store.latest_valid(str(conversation_id))
+    # Keep the full source transcript available: the engine may discard an
+    # oversized checkpoint and must then be able to restore its original messages.
+    messages = await transcript_reader.read_range(
+        MessageRange(
+            conversation_id=str(conversation_id),
+            start_sequence=1,
+            end_sequence=current_sequence,
+        )
+    )
+    current = next(
+        (message for message in messages if message.sequence == current_sequence),
+        None,
+    )
+    if current is None:
+        raise HTTPException(
+            status_code=500,
+            detail="Alice could not locate the current message in the transcript.",
+        )
 
-    for group in reversed(groups):
-        candidate = group + selected
-        fitted = False
-        for checkpoint in (selected_summary, None):
-            for work_count in range(min(3, len(background_work)), -1, -1):
-                prompt = _persistent_prompt(
-                    candidate,
-                    summary_content=checkpoint,
-                    background_work_content=_background_work_context(
-                        background_work[:work_count]
-                    ),
-                    max_tokens=None,
-                )
-                if estimate_tokens(prompt) <= budget:
-                    selected = candidate
-                    selected_summary = checkpoint
-                    selected_work_count = work_count
-                    fitted = True
-                    break
-            if fitted:
-                break
-        if not fitted:
-            break
-
-    if not selected:
+    counter = ApproximateTokenCounter()
+    context = build_context(
+        ContextRequest(
+            conversation_id=str(conversation_id),
+            current_message_id=current.message_id,
+            messages=messages,
+            token_budget=AGENT_PROMPT_BUDGET_TOKENS,
+            checkpoint=checkpoint,
+        ),
+        counter,
+    )
+    if not context.current_message_fits or context.budget_exceeded:
         raise HTTPException(
             status_code=413,
             detail="The current message is too large for Alice's active context budget.",
         )
 
     prompt = _persistent_prompt(
-        selected,
-        summary_content=selected_summary,
-        background_work_content=_background_work_context(
-            background_work[:selected_work_count]
-        ),
+        list(context.messages),
+        checkpoint_content=context.checkpoint.content if context.checkpoint else None,
         max_tokens=None,
     )
-    if estimate_tokens(prompt) > budget:
+    if counter.count_text(prompt) > AGENT_PROMPT_BUDGET_TOKENS:
         raise HTTPException(
             status_code=413,
-            detail="The current message is too large for Alice's active context budget.",
+            detail="The composed conversation context exceeds Alice's active context budget.",
         )
     return prompt
-
-
-async def build_stored_prompt(store: ConversationStore, conversation_id: UUID) -> str:
-    """Assemble recent context without waiting for summary generation or compaction."""
-    summary = await store.latest_summary(conversation_id)
-    covered = summary.covers_through_sequence if summary else 0
-    messages = await store.recent_messages(
-        conversation_id,
-        after_sequence=covered,
-        limit=200,
-    )
-
-    summary_content = (
-        summary.content.strip()
-        if summary is not None and summary.content.strip()
-        else None
-    )
-    recent_work = (
-        await store.recent_conversation_work(conversation_id, limit=3)
-        if WORK_ENABLED
-        else []
-    )
-    return _fit_recent_messages(
-        messages,
-        summary_content=summary_content,
-        background_work=recent_work,
-        budget=AGENT_PROMPT_BUDGET_TOKENS,
-    )

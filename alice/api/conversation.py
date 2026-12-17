@@ -1,4 +1,4 @@
-"""Conversation context and response helpers for the persistent API."""
+"""Conversation prompt and response helpers for the persistent API."""
 
 from __future__ import annotations
 
@@ -9,26 +9,32 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from alice.config import AGENT_PROMPT_BUDGET_TOKENS, APP_MODEL_ID
-from alice.summaries import estimate_tokens
+from alice.context_engine import ApproximateTokenCounter
+
+
+def estimate_tokens(text: str) -> int:
+    """Conservative byte-based estimate; not a model tokenizer measurement."""
+    return ApproximateTokenCounter().count_text(text)
 
 
 def _persistent_prompt(
     messages: list[Any],
     *,
-    summary_content: str | None = None,
-    background_work_content: str | None = None,
+    checkpoint_content: str | None = None,
     max_tokens: int | None = AGENT_PROMPT_BUDGET_TOKENS,
 ) -> str:
     """Build the variable prompt and enforce its share of the full context budget."""
     sections: list[str] = []
-    if summary_content:
+    if checkpoint_content:
         sections.append(
-            "EARLIER CONVERSATION SUMMARY (derived context; original messages remain authoritative):\n"
-            + summary_content
+            "EARLIER CONVERSATION CHECKPOINT (derived context; original messages remain authoritative):\n"
+            + checkpoint_content
         )
 
     grouped: dict[object, dict[str, object]] = {}
     for message in messages:
+        if getattr(message, "message_type", None) == "assistant_progress":
+            continue
         key = (
             message.request_id
             if message.request_id is not None
@@ -40,7 +46,7 @@ def _persistent_prompt(
                 "sequence": message.sequence,
                 "user": None,
                 "assistant": None,
-                "request_status": message.request_status,
+                "request_status": getattr(message, "request_status", None),
             },
         )
         if message.role == "user":
@@ -58,21 +64,14 @@ def _persistent_prompt(
                 detail="Alice found a transcript message without its request; retry shortly.",
             )
         if isinstance(assistant_content, str):
-            transcript.append(
-                f"user: {user_content}\nassistant: {assistant_content}"
-            )
-        elif entry.get("request_status") == "processing":
-            transcript.append(
-                f"user: {user_content}\n"
-                "assistant: Alice accepted this as background work and is continuing it independently."
-            )
-        else:
+            transcript.append(f"user: {user_content}\nassistant: {assistant_content}")
+        elif entry["request_status"] == "processing":
             transcript.append(f"current user: {user_content}")
+        else:
+            transcript.append(f"user: {user_content}")
 
     if transcript:
         sections.append("CONVERSATION TRANSCRIPT:\n" + "\n".join(transcript))
-    if background_work_content:
-        sections.append(background_work_content)
     if not sections:
         raise HTTPException(status_code=413, detail="Conversation context is too large.")
 
@@ -91,7 +90,6 @@ def _completion_response(
     created: int,
     content: str,
     request_status: str | None = None,
-    work_request_id: UUID | None = None,
     error_code: str | None = None,
 ) -> dict[str, object]:
     response: dict[str, object] = {
@@ -109,25 +107,9 @@ def _completion_response(
     }
     if request_status is not None:
         response["alice_request_status"] = request_status
-    if work_request_id is not None:
-        response["alice_work_request_id"] = str(work_request_id)
     if error_code is not None:
         response["alice_error_code"] = error_code
     return response
-
-
-async def complete_persistent_turn(
-    *,
-    store: Any,
-    claim: Any,
-    content: str,
-    enqueue_summary: Callable[..., Awaitable[Any]],
-) -> None:
-    """Persist a normal persistent-turn answer and schedule transcript summarization."""
-    if not isinstance(content, str) or not content.strip():
-        raise ValueError("A persistent turn cannot be completed with an empty answer.")
-    await store.complete_turn(claim, content)
-    await enqueue_summary(store, claim.conversation_id)
 
 
 async def run_normal_persistent_turn(
@@ -137,7 +119,6 @@ async def run_normal_persistent_turn(
     request_id: UUID | None,
     store: Any,
     run_generation: Callable[..., Awaitable[Any]],
-    enqueue_summary: Callable[..., Awaitable[Any]],
 ) -> str:
     """Generate and persist one ordinary conversational turn."""
     content = await run_generation(
@@ -148,12 +129,5 @@ async def run_normal_persistent_turn(
     )
     if not isinstance(content, str) or not content.strip():
         raise ValueError("The agent returned an empty normal answer.")
-    await complete_persistent_turn(
-        store=store,
-        claim=claim,
-        content=content,
-        enqueue_summary=enqueue_summary,
-    )
+    await store.complete_turn(claim, content)
     return content
-
-

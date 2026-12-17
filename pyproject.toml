@@ -18,6 +18,7 @@ dependencies = [
     "pgvector>=0.3,<1",
     "caldav==2.1.1",
     "httpx>=0.27,<1",
+    "alice-context-engine @ git+https://github.com/yon30c/alice-context-engine.git@1316d9dcaf0b25d34154a8a1cdd021b2806cc3ec",
 ]
 
 [project.optional-dependencies]

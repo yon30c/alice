@@ -1,10 +1,8 @@
-# Reconstrucción del sistema de trabajo de Alice
+# Propuesta histórica de trabajo de Alice
 
-**Estado:** decisión aceptada; diseño por concretar antes de implementar.  
-**Rama objetivo:** `main`  
-**Alcance:** sustituir el Work Manager actual por un sistema nuevo. Alice normal debe seguir funcionando sin cambios.
+**Estado:** archivada; no es una especificación activa ni una tarea en curso. El subsistema anterior fue eliminado del código y de la base de datos mediante la migración 006. No implementar un reemplazo ni retomar esta arquitectura hasta que el usuario lo solicite explícitamente.
 
-> Este documento es la referencia vigente para la reconstrucción. Reemplaza el diseño anterior del Work Manager v1 como objetivo de desarrollo. El código y los documentos antiguos se conservan únicamente como referencia histórica o para identificar integraciones reutilizables; no son una arquitectura que debamos reparar o mantener.
+El contenido restante conserva decisiones y problemas históricos para consulta, no para guiar cambios actuales.
 
 ## 1. Por qué lo reconstruimos
 

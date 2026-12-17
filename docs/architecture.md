@@ -17,7 +17,7 @@ The model uses context and judgment rather than keyword-only triggers. It acts o
 
 ## Stable conversational identity
 
-Alice's stable identity is friendship-first: she is the user's close conversational companion as well as a capable personal assistant. Conversation is the default, not task execution; her voice includes warmth, frankness, humor, reasoned opinions, respectful disagreement, curiosity, natural initiative, continuity, and honesty. The Modelfile also provides conceptual literacy about the currently implemented Nextcloud, reminder, memory, transcript, Telegram, and Work Manager capabilities, including when not to use them. These principles are defined in the `SYSTEM` block at `models/alice-mimo-v2.6/Modelfile`; the derived model is built from the existing local MiMo base as `alice-mimo-v2.6:latest`.
+Alice's stable identity is friendship-first: she is the user's close conversational companion as well as a capable personal assistant. Conversation is the default, not task execution; her voice includes warmth, frankness, humor, reasoned opinions, respectful disagreement, curiosity, natural initiative, continuity, and honesty. The Modelfile also provides conceptual literacy about the currently implemented Nextcloud, reminder, memory, transcript, Telegram, and checkpoint-context capabilities, including when not to use them. These principles are defined in the `SYSTEM` block at `models/alice-mimo-v2.6/Modelfile`; the derived model is built from the existing local MiMo base as `alice-mimo-v2.6:latest`.
 
 Ollama API requests with a runtime system message take precedence over the model's default Modelfile system message. Alice Core therefore loads the identity block from that Modelfile and combines it with operational instructions. A concise `CONVERSATION FIRST` runtime section reinforces that ordinary conversation is the default and tools are used only when they serve the user's actual intent. Tool schemas, permissions, runtime availability, and execution remain in Alice Core; the Modelfile's tool descriptions are conceptual guidance, not grants of authority. The Modelfile remains the single source of truth for stable identity. See [Alice's Ollama identity model](alice-model-personality.md).
 
@@ -67,24 +67,21 @@ The model cannot choose a different Mem0 user ID. Alice can manage her own memor
 
 The local SQLite file is Mem0's own operation/history store. It is not the canonical transcript database for Alice conversations. Do not rely on it to provide conversation continuity, full transcript retention, or cross-session chat retrieval. Protect it as private Mem0 data and include it in backups.
 
-## Conversation history and progressive context
+## Conversation history and context checkpoints
 
-**Status: implemented in Alice Core; host and client validation remain in progress.**
+**Status: implemented in the feature branch; Debian deployment and host validation remain pending.**
 
-Alice owns canonical conversation transcripts and progressive summaries independently of Open WebUI. The existing authenticated `POST /v1/chat/completions` endpoint remains the intended client API for both Open WebUI and the planned `alice-desktop` client.
+Alice owns canonical conversation transcripts independently of Open WebUI. PostgreSQL stores immutable messages and provides full-text history retrieval. The active prompt is assembled by alice-context-engine from the latest validated checkpoint and a bounded selection of original transcript messages.
 
-The design is specified in [conversation-context.md](conversation-context.md). Its main principles are:
+- MiMo 2.6 remains the only conversational model.
+- Gemma 4 E2B is used only by the background checkpoint worker.
+- Checkpoints cover continuous, stable transcript ranges and never replace original messages.
+- If a checkpoint is invalid or too large, the engine can recover from the original transcript.
+- Mem0 and EmbeddingGemma remain dedicated to personal-memory storage and retrieval.
+- The old incremental-summary worker and legacy conversation Work Manager modules are removed; the reminder scheduler remains a separate integration.
+- Migration 006 removes the old summary tables, work-state table, Telegram work outbox, and clarification linkage. Transcript messages, full-text search, Telegram offsets, and checkpoints remain.
 
-- Persist original messages; summaries never replace transcripts.
-- Keep transcript history and summaries separate from Mem0 personal memories.
-- Use a token/context-size threshold to trigger incremental summaries.
-- Retain a tunable window of recent complete turns; the initial 4,000–6,000-token target is provisional and must be measured with MiMo on the RTX 3060.
-- Version summaries and record the last covered message sequence.
-- Retrieve older exact details from the transcript, initially with PostgreSQL full-text search. Defer semantic transcript indexing until needed.
-- Keep stable personality instructions and selected priority memories as possible prompt-prefix optimizations, not as VRAM-backed durable storage.
-- Never claim cache residency or GPU performance without measurement.
-
-Remaining work is primarily client and host validation: inspect Open WebUI's actual request/deduplication behavior before adapting it, calibrate summary thresholds against Ollama measurements, and verify database grants, backup/restore, concurrency, and failure recovery on Debian.
+See [context management](context-management.md), [conversation context contract](conversation-context.md), and [conversation database migrations](../migrations/conversations/README.md). Repository changes are not considered deployed or validated until the user verifies them on Debian.
 
 ## Telegram transport
 
@@ -92,18 +89,18 @@ Telegram is an optional private-message transport running as an asyncio task in 
 
 ## PostgreSQL boundaries
 
-PostgreSQL serves two deliberately isolated databases: alice_memory for Mem0 and alice_conversations for canonical transcripts, summaries, and Telegram polling state. The conversation database uses the separate alice_chat_app role and alice_chat schema. Do not place conversation tables inside Mem0-owned tables or assume the Mem0 role has conversation privileges. Reuse the existing PostgreSQL service; do not deploy a second server.
+PostgreSQL serves two deliberately isolated databases: alice_memory for Mem0 and alice_conversations for canonical transcripts, checkpoints, and Telegram polling state. The conversation database uses the separate alice_chat_app role and alice_chat schema. Do not place conversation tables inside Mem0-owned tables or assume the Mem0 role has conversation privileges. Reuse the existing PostgreSQL service; do not deploy a second server.
 
 ## Startup and failure behavior
 
 1. FastAPI starts and initializes the optional Nextcloud and reminder services.
 2. Alice checks that the configured embedding model is already installed in Ollama.
 3. Alice creates the Mem0 history directory and initializes one shared Mem0 instance.
-4. Alice opens the optional PostgreSQL conversation store and starts its summary worker.
-5. When the Telegram token, numeric allowlist, conversation database, and migration 002 are available, Alice starts the private long-polling task.
+4. Alice opens the optional PostgreSQL conversation store and starts the context-checkpoint worker.
+5. When the Telegram token, numeric allowlist, conversation database, and Telegram offset schema are available, Alice starts the private long-polling task.
 6. On shutdown, Alice cancels background workers and closes the conversation and Mem0 stores.
 
-A Mem0 initialization failure does not prevent chat startup. Memory operations return a clear error and must never claim success. No database migrations or model downloads are run automatically by chat startup.
+A Mem0 initialization failure does not prevent chat startup. Memory operations return a clear error and must never claim success. When automatic migrations are enabled, the dedicated migration connection applies the ordered conversation migrations. Model downloads are never triggered by chat startup.
 
 ## Request flow — current implementation
 

@@ -1,5 +1,7 @@
 # Sistema de resúmenes de Alice — documento histórico
 
+**Estado:** documento histórico. El sistema incremental descrito aquí fue retirado y sustituido por alice-context-engine con checkpoints semánticos; no usarlo como especificación del runtime actual.
+
 **Estado:** sustituido por el gestor de contexto. Se conserva como registro del diseño anterior y de sus fallos; no debe utilizarse como especificación de la implementación nueva.
 
 La arquitectura vigente está en [Gestor de contexto de Alice](context-management.md).

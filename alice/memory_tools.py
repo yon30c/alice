@@ -10,8 +10,6 @@ def register_memory_tools(
     *,
     get_memory: Callable[[], Any],
     track_tool: Callable[[Any], Any],
-    deny_background_write: Callable[..., Any],
-    allow_write_tools: bool,
 ) -> None:
     """Register memory operations without coupling them to the API runtime."""
 
@@ -32,11 +30,6 @@ def register_memory_tools(
     @track_tool
     async def remember_memory(text: str) -> dict[str, Any]:
         """Store useful long-term information in Alice's private memory."""
-        blocked = deny_background_write(
-            "remember_memory", {"text": text}, allow_write_tools=allow_write_tools
-        )
-        if blocked is not None:
-            return blocked
         if not text.strip() or len(text) > 10000:
             return {"status": "error", "message": "Memory text must contain 1–10000 characters."}
         try:
@@ -79,13 +72,6 @@ def register_memory_tools(
     @track_tool
     async def update_memory(memory_id: str, text: str) -> dict[str, Any]:
         """Replace the content of one existing Alice memory by its exact ID."""
-        blocked = deny_background_write(
-            "update_memory",
-            {"memory_id": memory_id, "text": text},
-            allow_write_tools=allow_write_tools,
-        )
-        if blocked is not None:
-            return blocked
         if not memory_id.strip() or not text.strip() or len(text) > 10000:
             return {"status": "error", "message": "A memory ID and text of 1–10000 characters are required."}
         try:
@@ -98,11 +84,6 @@ def register_memory_tools(
     @track_tool
     async def forget_memory(memory_id: str) -> dict[str, Any]:
         """Delete one Alice memory by its exact ID."""
-        blocked = deny_background_write(
-            "forget_memory", {"memory_id": memory_id}, allow_write_tools=allow_write_tools
-        )
-        if blocked is not None:
-            return blocked
         if not memory_id.strip():
             return {"status": "error", "message": "A memory ID is required."}
         try:
@@ -115,11 +96,6 @@ def register_memory_tools(
     @track_tool
     async def clear_memory() -> dict[str, Any]:
         """Delete all long-term memories belonging to Alice."""
-        blocked = deny_background_write(
-            "clear_memory", {}, allow_write_tools=allow_write_tools
-        )
-        if blocked is not None:
-            return blocked
         try:
             result = await get_memory().delete_all(user_id="alice")
             return {"status": "success", **result}

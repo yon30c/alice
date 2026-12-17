@@ -17,6 +17,8 @@ MIGRATION_FILES = (
     "002_telegram_state.sql",
     "003_work_manager.sql",
     "004_telegram_work_outbox.sql",
+    "005_context_engine.sql",
+    "006_remove_background_work.sql",
 )
 LOCK_KEY = 7_104_202_612
 
@@ -39,6 +41,9 @@ async def _schema_state(connection: AsyncConnection) -> dict[str, bool]:
         """
         SELECT
             to_regclass('alice_chat') IS NOT NULL AS schema_exists,
+            EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'alice_context') AS context_schema,
+            to_regclass('alice_context.checkpoints') IS NOT NULL AS context_checkpoints,
+            to_regclass('alice_context.checkpoint_heads') IS NOT NULL AS context_checkpoint_heads,
             to_regclass('alice_chat.conversations') IS NOT NULL AS conversations,
             to_regclass('alice_chat.conversation_requests') IS NOT NULL AS requests,
             to_regclass('alice_chat.messages') IS NOT NULL AS messages,
@@ -64,6 +69,21 @@ async def _schema_state(connection: AsyncConnection) -> dict[str, bool]:
 
 
 def _migration_present(version: str, state: dict[str, bool]) -> tuple[bool, bool]:
+    if version == "006_remove_background_work.sql":
+        retired = (
+            "summaries",
+            "summary_jobs",
+            "conversation_work",
+            "telegram_work_outbox",
+            "resumes_request_id",
+        )
+        present = [state[key] for key in retired]
+        if not any(present):
+            return True, False
+        if all(present):
+            return False, False
+        return False, True
+
     signatures = {
         "001_initial_schema.sql": (
             ("conversations", "requests", "messages", "summaries", "summary_jobs"),
@@ -73,6 +93,7 @@ def _migration_present(version: str, state: dict[str, bool]) -> tuple[bool, bool
             ("conversation_work", "message_type", "resumes_request_id"),
         ),
         "004_telegram_work_outbox.sql": (("telegram_work_outbox",),),
+        "005_context_engine.sql": (("context_schema", "context_checkpoints", "context_checkpoint_heads"),),
     }
     groups = signatures[version]
     keys = groups[0]

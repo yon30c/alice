@@ -21,15 +21,6 @@ _inference_priority: ContextVar[str | None] = ContextVar(
 _inference_queue_wait: ContextVar[float] = ContextVar(
     "alice_inference_queue_wait", default=0.0
 )
-_last_generation_queue_wait: ContextVar[float] = ContextVar(
-    "alice_last_generation_queue_wait", default=0.0
-)
-_last_generation_agent: ContextVar[str] = ContextVar(
-    "alice_last_generation_agent", default="unknown"
-)
-_last_generation_input_tokens: ContextVar[int] = ContextVar(
-    "alice_last_generation_input_tokens", default=0
-)
 
 
 class InferenceBusyError(TimeoutError):
@@ -37,7 +28,7 @@ class InferenceBusyError(TimeoutError):
 
 
 class InferenceGate:
-    """One local inference slot; interactive reservations take precedence over work."""
+    """One local inference slot; interactive requests take precedence over background checkpoints."""
 
     def __init__(self) -> None:
         self._condition = asyncio.Condition()
@@ -52,8 +43,7 @@ class InferenceGate:
         request_id: UUID | None,
         phase_label: str,
     ) -> AsyncIterator[float]:
-        # Router and answer generation share this context, so work cannot slip
-        # between the two model calls of one interactive turn.
+        # Keep interactive generations ahead of checkpoint generation.
         if priority == "INTERACTIVE" and _inference_priority.get() == "INTERACTIVE":
             yield _inference_queue_wait.get()
             return

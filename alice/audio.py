@@ -47,6 +47,16 @@ STT_LANGUAGE_DEFAULT = os.getenv("ALICE_STT_LANGUAGE", "es")
 _router = APIRouter()
 _model_lock = threading.Lock()
 _gpu_gate = threading.BoundedSemaphore(1)
+
+
+def try_acquire_gpu_slot() -> bool:
+    """Reserve the shared GPU slot for a short background inference."""
+    return _gpu_gate.acquire(blocking=False)
+
+
+def release_gpu_slot() -> None:
+    """Release a GPU slot previously acquired with try_acquire_gpu_slot."""
+    _gpu_gate.release()
 _whisper: Any | None = None
 _phonon: Any | None = None
 _phonon_model_lock = threading.Lock()

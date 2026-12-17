@@ -5,9 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import os
-import re
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -32,7 +30,7 @@ from alice.audio import (
     transcribe_telegram_audio,
 )
 from alice.memory import AliceAsyncMemory
-from ollama import AsyncClient as OllamaAsyncClient, Client as OllamaClient
+from ollama import Client as OllamaClient
 from pydantic import BaseModel
 from pydantic_ai import (
     Agent,
@@ -45,12 +43,10 @@ from pydantic_ai import (
 )
 from pydantic_ai.exceptions import (
     OutputTokenLimitExceeded,
-    UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.providers.ollama import OllamaProvider
-from pydantic_ai.capabilities import PrepareTools
 
 from alice.migrations import MigrationError, run_conversation_migrations
 from alice.conversations import (
@@ -61,12 +57,8 @@ from alice.conversations import (
     IdempotencyConflict,
     TurnClaim,
     TurnInProgress,
-    WorkCapacityReached,
 )
-from alice.summaries import (
-    estimate_tokens,
-    summary_worker,
-)
+from alice.context_engine_worker import ContextCheckpointWorker
 from alice.nextcloud_files import NextcloudFilesService, register_nextcloud_file_tools
 from alice.nextcloud import (
     NextcloudConfig,
@@ -77,13 +69,6 @@ from alice.nextcloud import (
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
 from alice.telegram_runtime import process_telegram_message
-from alice.tool_permissions import (
-    background_work_scope,
-    deny_background_write,
-    is_background_work,
-    take_denied_background_writes,
-    current_approved_background_write,
-)
 from alice.tool_trace import start_tool_trace, stop_tool_trace, track_tool
 from alice.pdf_reader import read_web_pdf as execute_read_web_pdf
 from alice.rss_monitor import (
@@ -108,67 +93,15 @@ from alice.youtube_transcripts import (
 )
 from alice.api.auth import require_api_key
 from alice.api.formatting import build_prompt, encode_sse, _persistent_replay_stream
-from alice.api.conversation import (
-    _persistent_prompt,
-    _completion_response,
-    complete_persistent_turn,
-    run_normal_persistent_turn,
-)
+from alice.api.conversation import _completion_response, run_normal_persistent_turn
 from alice.api.models import ChatCompletionRequest, ChatMessage
-from alice.api.context import enqueue_summary_if_needed
 from alice.api.prompt_context import build_stored_prompt
-from alice.work.context import (
-    parse_explicit_work_clarification as _parse_explicit_work_clarification,
-)
-from alice.work.agent import create_work_agent
-from alice.work.manager import (
-    WORK_ENABLED,
-    dispatch_work_manager,
-    process_persistent_work_request,
-    resolve_work_resume_request,
-)
-
-from alice.work.routing import _route_persistent_turn
-from alice.work.execution import (
-    SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
-    _background_write_proposals,
-    BackgroundWriteApprovalRequired,
-    execute_background_work,
-    run_legacy_work_manager,
-)
-from alice.work.phase_runner import run_phase_work_manager
-from alice.memory_tools import register_memory_tools
-from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
-from alice.work.runtime import (
-    resume_existing_work,
-    recover_background_work_loop,
-    start_background_work_task,
-    start_work_recovery_task,
-    shutdown_work_runtime,
-    renew_background_work_lease,
-    work_transition_context as _work_transition_context,
-)
-from alice.work.prompts import (
-    _work_phase_plan,
-    _work_generation_prompt,
-)
 from alice.inference import (
     InferenceBusyError,
-    InferenceGate,
     _inference_gate,
     _inference_priority,
     _inference_queue_wait,
-    _last_generation_agent,
-    _last_generation_input_tokens,
-    _last_generation_queue_wait,
 )
-from alice.work.models import (
-    WorkGenerationIncomplete,
-    WorkGenerationResult,
-    PlanOutput,
-    PhaseOutput,
-)
-
 _log_level_name = os.getenv("ALICE_LOG_LEVEL", "INFO").strip().upper()
 _log_level = getattr(logging, _log_level_name, None)
 if not isinstance(_log_level, int):
@@ -180,7 +113,6 @@ from alice.config import (
     APP_MODEL_ID,
     OLLAMA_BASE_URL,
     AGENT_MODEL,
-    SUMMARY_MODEL,
     MEMORY_LLM_MODEL,
     EMBEDDING_MODEL,
     EMBEDDING_DIMENSIONS,
@@ -188,34 +120,22 @@ from alice.config import (
     MEMORY_HISTORY_PATH,
     CHAT_TIMEOUT_SECONDS,
     TELEGRAM_CHAT_TIMEOUT_SECONDS,
-    INFERENCE_QUEUE_TIMEOUT_SECONDS,
-    WORK_GENERATION_TIMEOUT_SECONDS,
-    WORK_LEASE_SECONDS,
     REQUEST_LEASE_SECONDS,
-    WORK_ALLOW_WRITE_TOOLS,
-    WORK_MAX_ACTIVE,
-    WORK_MANAGER_ROUTING_MODE,
-    TOOLS_MODE_MAX_CALLS,
     AGENT_MAX_TOKENS,
     AGENT_REQUEST_LIMIT,
     AGENT_TOOL_CALLS_LIMIT,
     AGENT_CONTEXT_TOKENS,
     AGENT_FIXED_PROMPT_RESERVE_TOKENS,
     AGENT_CONTEXT_SAFETY_TOKENS,
-    WORK_FULL_AGENT_FIXED_PROMPT_TOKENS,
-    WORK_LIGHT_AGENT_FIXED_PROMPT_TOKENS,
     AGENT_PROMPT_BUDGET_TOKENS,
     OUTPUT_TOKEN_LIMIT_MESSAGE,
-    WORK_GENERATION_INCOMPLETE_MESSAGE,
     AGENT_USAGE_LIMIT_MESSAGE,
-    WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS,
 )
 
 
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
-_summary_worker_task: asyncio.Task[None] | None = None
-_work_recovery_task: asyncio.Task[None] | None = None
+_context_checkpoint_worker_task: asyncio.Task[None] | None = None
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
 CONVERSATIONS_MIGRATION_DATABASE_URL = os.getenv(
     "ALICE_CONVERSATIONS_MIGRATION_DATABASE_URL", ""
@@ -302,40 +222,10 @@ def _build_memory_config() -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class ConversationToolContext:
-    """Per-request scope for private transcript retrieval tools and permissions."""
+    """Per-request scope for private transcript retrieval tools."""
 
     conversation_id: UUID | None
     current_sequence: int | None = None
-    background_work: bool = False
-    approved_write_action: dict[str, Any] | None = None
-    interactive_tools_only: bool = False
-
-
-
-
-_BACKGROUND_RESTRICTED_TOOL_NAMES = _SIDE_EFFECT_TOOL_NAMES - frozenset({
-    "create_calendar_event", "update_calendar_event", "cancel_calendar_event",
-    "create_nextcloud_task", "update_nextcloud_task", "cancel_nextcloud_task",
-    "complete_nextcloud_task", "create_nextcloud_folder",
-    "upload_nextcloud_text_file", "move_nextcloud_file",
-})
-
-
-async def _prepare_agent_tools(
-    ctx: RunContext[ConversationToolContext],
-    tool_defs: list[Any],
-) -> list[Any]:
-    """Keep tools mode read-only while allowing autonomous Nextcloud writes in background work."""
-    if ctx.deps.interactive_tools_only:
-        return [tool for tool in tool_defs if tool.name not in _SIDE_EFFECT_TOOL_NAMES]
-    if ctx.deps.background_work and not WORK_ALLOW_WRITE_TOOLS:
-        approved = current_approved_background_write()
-        approved_tool = approved.get("tool") if isinstance(approved, dict) else None
-        return [
-            tool for tool in tool_defs
-            if tool.name not in _BACKGROUND_RESTRICTED_TOOL_NAMES or tool.name == approved_tool
-        ]
-    return tool_defs
 
 
 _model = OllamaModel(
@@ -351,24 +241,17 @@ ALICE_PERSONA = load_alice_persona()
 _agent = Agent(
     _model,
     deps_type=ConversationToolContext,
-    capabilities=[PrepareTools(_prepare_agent_tools)],
     instructions=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
 )
-
-_work_agent = create_work_agent(_model)
 
 
 register_memory_tools(
     _agent,
     get_memory=_require_memory,
     track_tool=track_tool,
-    deny_background_write=deny_background_write,
-    allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
 )
 
-register_nextcloud_tools(
-    _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
-)
+register_nextcloud_tools(_agent, _get_nextcloud_service)
 register_nextcloud_file_tools(_agent, _get_nextcloud_files_service)
 
 @_agent.tool_plain
@@ -497,13 +380,6 @@ async def configure_reminder(
     offsets_minutes: list[int],
 ) -> dict[str, Any]:
     """Configure local reminders for one exact Nextcloud item; offsets are minutes before its due time."""
-    blocked = deny_background_write(
-        "configure_reminder",
-        {"item_url": item_url, "item_type": item_type, "uid": uid, "offsets_minutes": offsets_minutes},
-        allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
-    )
-    if blocked is not None:
-        return blocked
     if _scheduler_store is None:
         return {"status": "unavailable", "message": "Alice's reminder scheduler is unavailable."}
     try:
@@ -528,13 +404,6 @@ async def disable_reminder(
     uid: str,
 ) -> dict[str, Any]:
     """Disable local reminders for one exact Nextcloud item without changing that item."""
-    blocked = deny_background_write(
-        "disable_reminder",
-        {"item_url": item_url, "item_type": item_type, "uid": uid},
-        allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
-    )
-    if blocked is not None:
-        return blocked
     if _scheduler_store is None:
         return {"status": "unavailable", "message": "Alice's reminder scheduler is unavailable."}
     try:
@@ -609,7 +478,7 @@ async def search_conversation_history(
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
-    global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service, _nextcloud_files_service
+    global _memory, _conversation_store, _context_checkpoint_worker_task, _nextcloud_service, _nextcloud_files_service
     global _scheduler_store, _scheduler_worker_task, _telegram_worker_task, _rss_store
     _memory = None
     try:
@@ -725,8 +594,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             )
 
     _conversation_store = None
-    _summary_worker_task = None
-    _work_recovery_task = None
+    _context_checkpoint_worker_task = None
     try:
         if not await asyncio.to_thread(_ollama_model_is_installed, EMBEDDING_MODEL):
             raise RuntimeError(f"Required Ollama embedding model is not installed: {EMBEDDING_MODEL}")
@@ -760,21 +628,32 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await store.close()
         else:
             _conversation_store = store
-            summary_client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
-            _summary_worker_task = asyncio.create_task(
-                summary_worker(store, summary_client, SUMMARY_MODEL, _inference_gate),
-                name="alice-conversation-summary-worker",
-            )
-            _work_recovery_task = start_work_recovery_task(
-                enabled=WORK_ENABLED,
-                store=store,
-                recover_loop=_recover_background_work_loop,
-            )
-            logger.info(
-                "Alice conversation database pool and summary worker initialized "
-                "(summary model: %s).",
-                SUMMARY_MODEL,
-            )
+            checkpoint_model = os.getenv(
+                "ALICE_CONTEXT_CHECKPOINT_MODEL",
+                "gemma4:e2b-it-q4_K_M",
+            ).strip()
+            if (
+                checkpoint_model
+                and checkpoint_model != AGENT_MODEL
+                and await asyncio.to_thread(_ollama_model_is_installed, checkpoint_model)
+            ):
+                _context_checkpoint_worker_task = asyncio.create_task(
+                    ContextCheckpointWorker(
+                        store=store,
+                        inference_gate=_inference_gate,
+                        ollama_base_url=OLLAMA_BASE_URL,
+                        agent_model=AGENT_MODEL,
+                        checkpoint_model=checkpoint_model,
+                    ).run_forever(),
+                    name="alice-context-checkpoint-worker",
+                )
+                logger.info(
+                    "Alice conversation database pool and context checkpoint worker initialized."
+                )
+            else:
+                logger.warning(
+                    "Context checkpoint worker is disabled because its model is missing or matches the conversational model."
+                )
             telegram_token = os.getenv("ALICE_TELEGRAM_BOT_TOKEN", "").strip()
             try:
                 allowed_user_ids = parse_allowed_user_ids(
@@ -793,9 +672,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     process_message=_process_telegram_message,
                     get_offset=store.get_telegram_offset,
                     set_offset=store.set_telegram_offset,
-                    claim_work_delivery=store.claim_telegram_work_delivery if WORK_ENABLED else None,
-                    complete_work_delivery=_complete_telegram_work_delivery if WORK_ENABLED else None,
-                    retry_work_delivery=_retry_telegram_work_delivery if WORK_ENABLED else None,
                     transcribe_audio=transcribe_telegram_audio,
                     synthesize_voice=synthesize_telegram_voice,
                 )
@@ -818,8 +694,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _telegram_worker_task.cancel()
             await asyncio.gather(_telegram_worker_task, return_exceptions=True)
             _telegram_worker_task = None
-        await shutdown_work_runtime(_work_recovery_task)
-        _work_recovery_task = None
         if _scheduler_worker_task is not None:
             _scheduler_worker_task.cancel()
             await asyncio.gather(_scheduler_worker_task, return_exceptions=True)
@@ -828,10 +702,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _scheduler_store.close()
             _scheduler_store = None
         _rss_store = None
-        if _summary_worker_task is not None:
-            _summary_worker_task.cancel()
-            await asyncio.gather(_summary_worker_task, return_exceptions=True)
-            _summary_worker_task = None
+        if _context_checkpoint_worker_task is not None:
+            _context_checkpoint_worker_task.cancel()
+            await asyncio.gather(_context_checkpoint_worker_task, return_exceptions=True)
+            _context_checkpoint_worker_task = None
         if _conversation_store is not None:
             await _conversation_store.close()
             _conversation_store = None
@@ -854,20 +728,6 @@ app = FastAPI(
 
 app.include_router(audio_router, dependencies=[Depends(require_api_key)])
 
-
-
-async def _complete_telegram_work_delivery(delivery_id: str, lease_token: str) -> None:
-    await _require_conversation_store().complete_telegram_work_delivery(
-        UUID(delivery_id), UUID(lease_token)
-    )
-
-
-async def _retry_telegram_work_delivery(
-    delivery_id: str, lease_token: str, error_code: str
-) -> None:
-    await _require_conversation_store().retry_telegram_work_delivery(
-        UUID(delivery_id), UUID(lease_token), error_code=error_code
-    )
 
 
 def _require_conversation_store() -> ConversationStore:
@@ -896,25 +756,13 @@ def _persistent_error(error: Exception) -> HTTPException:
 async def _claim_persistent_turn(request: ChatCompletionRequest) -> TurnClaim:
     store = _require_conversation_store()
     try:
-        content = request.messages[0].content
-        resume_request_id = None
-        if WORK_ENABLED:
-            resume_request_id = await resolve_work_resume_request(
-                store=store,
-                conversation_id=request.conversation_id,
-                user_content=content,
-                parse_clarification=_parse_explicit_work_clarification,
-                request_id=request.request_id,
-                logger=logger,
-            )
         return await store.claim_turn(
             conversation_id=request.conversation_id,
             request_id=request.request_id,
             action=request.conversation_action,
             source="openai-compatible",
             model=request.model,
-            user_content=content,
-            resume_request_id=resume_request_id,
+            user_content=request.messages[0].content,
             lease_seconds=REQUEST_LEASE_SECONDS,
         )
     except ConversationStoreError as error:
@@ -1020,51 +868,6 @@ def _log_persistent_agent_usage(
     )
 
 
-def _model_input_tokens_by_request(messages: list[object]) -> list[int]:
-    """Return input-token counts for each model response captured in a run."""
-    return [
-        int(getattr(getattr(message, "usage", None), "input_tokens", 0) or 0)
-        for message in messages
-        if isinstance(message, ModelResponse)
-    ]
-
-
-def _validation_error_details(error: BaseException) -> tuple[tuple[str, str], ...]:
-    """Extract Pydantic error locations and types only; never expose rejected values."""
-    pending: list[object] = [error]
-    seen: set[int] = set()
-    details_found: set[tuple[str, str]] = set()
-    while pending:
-        candidate = pending.pop()
-        if id(candidate) in seen:
-            continue
-        seen.add(id(candidate))
-        errors_method = getattr(candidate, "errors", None)
-        if callable(errors_method):
-            try:
-                details = errors_method(include_url=False)
-            except TypeError:
-                try:
-                    details = errors_method()
-                except Exception:
-                    details = []
-            except Exception:
-                details = []
-            if isinstance(details, list):
-                for detail in details:
-                    if not isinstance(detail, dict):
-                        continue
-                    location = detail.get("loc", ())
-                    location_text = ".".join(str(part) for part in location) if isinstance(location, (tuple, list)) else str(location)
-                    error_type = str(detail.get("type", "unknown"))
-                    details_found.add((location_text, error_type))
-        for attribute in ("__cause__", "__context__", "cause", "error"):
-            nested = getattr(candidate, attribute, None)
-            if nested is not None and nested is not candidate:
-                pending.append(nested)
-    return tuple(sorted(details_found))
-
-
 def _last_model_finish_reason(messages: list[object]) -> str | None:
     """Return the finish reason from the last model response in a captured run."""
     for message in reversed(messages):
@@ -1102,45 +905,6 @@ def _current_local_time_context() -> str:
 
 
 
-def _extract_validation_field_names(error: BaseException) -> tuple[tuple[str, ...], bool]:
-    """Extract only schema field names and whether validation rejected extra fields."""
-    pending: list[object] = [error]
-    seen: set[int] = set()
-    names: set[str] = set()
-    forbidden = False
-    while pending:
-        candidate = pending.pop()
-        if id(candidate) in seen:
-            continue
-        seen.add(id(candidate))
-        errors_method = getattr(candidate, "errors", None)
-        if callable(errors_method):
-            try:
-                details = errors_method(include_url=False)
-            except TypeError:
-                try:
-                    details = errors_method()
-                except Exception:
-                    details = []
-            except Exception:
-                details = []
-            if isinstance(details, list):
-                for detail in details:
-                    if not isinstance(detail, dict):
-                        continue
-                    location = detail.get("loc", ())
-                    if isinstance(location, (tuple, list)):
-                        names.update(str(part) for part in location if isinstance(part, str))
-                    if detail.get("type") == "extra_forbidden":
-                        forbidden = True
-        for attribute in ("__cause__", "__context__", "cause", "error"):
-            nested = getattr(candidate, attribute, None)
-            if nested is not None and nested is not candidate:
-                pending.append(nested)
-    return tuple(sorted(names)), forbidden
-
-
-
 async def _run_agent_generation(
     prompt: str,
     claim: TurnClaim,
@@ -1149,19 +913,12 @@ async def _run_agent_generation(
     request_id: UUID | None,
     max_tokens: int | None = None,
     phase_label: str = "normal",
-    agent_mode: Literal["light", "full"] | None = None,
-    interactive_tools_only: bool = False,
 ) -> Any:
-    """Run one bounded generation with an explicitly selected tool/persona surface."""
+    """Run one interactive generation through Alice's canonical agent."""
     usage = RunUsage()
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
-    # The secondary generation path is intentionally dormant. Every active
-    # generation uses Alice's canonical agent and shared identity.
-    light_generation = False
-    agent_used = "full"
-    selected_agent = _agent
     agent_output_type = (
         NativeOutput(output_type)
         if isinstance(output_type, type) and issubclass(output_type, BaseModel)
@@ -1170,25 +927,10 @@ async def _run_agent_generation(
     run_settings = {"max_tokens": max_tokens} if max_tokens is not None else None
     queue_wait_seconds = _inference_queue_wait.get()
     generation_timeout = (
-        WORK_GENERATION_TIMEOUT_SECONDS
-        if is_background_work()
-        else (
-            TELEGRAM_CHAT_TIMEOUT_SECONDS
-            if _telegram_generation_context.get()
-            else CHAT_TIMEOUT_SECONDS
-        )
+        TELEGRAM_CHAT_TIMEOUT_SECONDS
+        if _telegram_generation_context.get()
+        else CHAT_TIMEOUT_SECONDS
     )
-    if interactive_tools_only:
-        prompt += (
-            "\n\nTOOLS MODE: Use only read-only tools. Side-effecting tools are "
-            "unavailable. Make no more than "
-            + str(TOOLS_MODE_MAX_CALLS)
-            + " tool calls, reuse returned data, and then answer the user's current request. "
-            "Calendar special case: if the request is solely one calendar lookup covering "
-            "no more than seven consecutive days, call list_calendar_events exactly once "
-            "with that precise interval and do not call any other tool. If a read is not "
-            "necessary, answer directly without tools."
-        )
     try:
         with capture_run_messages() as captured_messages:
             messages = captured_messages
@@ -1196,301 +938,64 @@ async def _run_agent_generation(
                 "usage": usage,
                 "usage_limits": UsageLimits(
                     request_limit=AGENT_REQUEST_LIMIT,
-                    tool_calls_limit=(
-                        TOOLS_MODE_MAX_CALLS if interactive_tools_only
-                        else AGENT_TOOL_CALLS_LIMIT
-                    ),
+                    tool_calls_limit=AGENT_TOOL_CALLS_LIMIT,
                 ),
                 "output_type": agent_output_type,
                 "model_settings": run_settings,
-            }
-            if not light_generation:
-                approved_action = (
-                    current_approved_background_write() if is_background_work() else None
-                )
-                run_kwargs["deps"] = ConversationToolContext(
+                "deps": ConversationToolContext(
                     claim.conversation_id,
                     claim.user_sequence,
-                    background_work=is_background_work(),
-                    approved_write_action=approved_action,
-                    interactive_tools_only=interactive_tools_only,
-                )
-                if approved_action is not None:
-                    prompt += (
-                        "\n\nUSER-APPROVED ACTION: The user explicitly confirmed this exact "
-                        "side effect. Execute only this action once, with the exact approved "
-                        "arguments, and do not substitute or expand it:\n"
-                        + json.dumps(approved_action, ensure_ascii=False)
-                    )
+                ),
+            }
 
             async def generate() -> Any:
                 return await asyncio.wait_for(
-                    selected_agent.run(prompt, **run_kwargs),
+                    _agent.run(prompt, **run_kwargs),
                     timeout=generation_timeout,
                 )
 
             if _inference_priority.get() == "INTERACTIVE":
                 result = await generate()
             else:
-                priority: Literal["INTERACTIVE", "BACKGROUND"] = (
-                    "BACKGROUND" if is_background_work() else "INTERACTIVE"
-                )
                 async with _inference_gate.acquire(
-                    priority,
+                    "INTERACTIVE",
                     request_id=request_id,
                     phase_label=phase_label,
                 ) as waited:
                     queue_wait_seconds = waited
                     result = await generate()
-        _last_generation_queue_wait.set(queue_wait_seconds)
-        _last_generation_agent.set(agent_used)
-        _last_generation_input_tokens.set(usage.input_tokens)
 
-        denied_actions = take_denied_background_writes()
-        if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
-            executed_tool_names = {
-                str(event.get("name"))
-                for event in tool_trace
-                if isinstance(event, dict) and event.get("name")
-            }
-            denied_actions.extend(
-                _background_write_proposals(messages, executed_tool_names)
-            )
-        if denied_actions:
-            raise BackgroundWriteApprovalRequired(denied_actions)
-        unused_approval = (
-            current_approved_background_write()
-            if is_background_work() and not WORK_ALLOW_WRITE_TOOLS
-            else None
-        )
-        if unused_approval is not None:
-            raise BackgroundWriteApprovalRequired([unused_approval])
         if _last_model_finish_reason(messages) == "length":
             termination_reason = "model_finish_reason_length"
-            raise WorkGenerationIncomplete("The model output was truncated.")
-        output = result.output
-        if isinstance(output, (WorkGenerationResult, PhaseOutput, PlanOutput)):
-            output._generation_finish_reason = _last_model_finish_reason(messages)
-            output._generation_output_tokens = usage.output_tokens
-        if isinstance(output, (PhaseOutput, PlanOutput)):
-            output._generation_requests = usage.requests
-            output._generation_input_tokens_by_request = _model_input_tokens_by_request(messages)
-        return output
-    except (
-        OutputTokenLimitExceeded,
-        UsageLimitExceeded,
-        TimeoutError,
-        WorkGenerationIncomplete,
-    ) as error:
-        if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
-            unused_approval = current_approved_background_write()
-            if unused_approval is not None:
-                raise BackgroundWriteApprovalRequired([unused_approval]) from error
-            denied_actions = take_denied_background_writes()
-            executed_tool_names = {
-                str(event.get("name"))
-                for event in tool_trace
-                if isinstance(event, dict) and event.get("name")
-            }
-            denied_actions.extend(
-                _background_write_proposals(messages, executed_tool_names)
-            )
-            if denied_actions:
-                raise BackgroundWriteApprovalRequired(denied_actions) from error
+            raise OutputTokenLimitExceeded("The model output was truncated.")
+        return result.output
+    except (OutputTokenLimitExceeded, UsageLimitExceeded, TimeoutError) as error:
         termination_reason = type(error).__name__
         error.phase_label = phase_label
         error.finish_reason = _last_model_finish_reason(messages)
         error.prompt_tokens = usage.input_tokens
         error.output_tokens = usage.output_tokens
         error.usage_requests = usage.requests
-        error.input_tokens_by_request = _model_input_tokens_by_request(messages)
         if isinstance(error, OutputTokenLimitExceeded):
             error.failure_category = "salida truncada por longitud"
         elif isinstance(error, UsageLimitExceeded):
             error.failure_category = "límite de uso del agente"
-        elif isinstance(error, TimeoutError):
-            error.failure_category = "timeout"
-        elif _last_model_finish_reason(messages) == "length":
-            error.failure_category = "salida truncada por longitud"
         else:
-            error.failure_category = "JSON inválido"
-        raise
-    except UnexpectedModelBehavior as error:
-        if is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
-            unused_approval = current_approved_background_write()
-            if unused_approval is not None:
-                raise BackgroundWriteApprovalRequired([unused_approval]) from error
-            denied_actions = take_denied_background_writes()
-            executed_tool_names = {
-                str(event.get("name"))
-                for event in tool_trace
-                if isinstance(event, dict) and event.get("name")
-            }
-            denied_actions.extend(
-                _background_write_proposals(messages, executed_tool_names)
-            )
-            if denied_actions:
-                raise BackgroundWriteApprovalRequired(denied_actions) from error
-        if isinstance(output_type, type) and issubclass(output_type, BaseModel):
-            termination_reason = type(error).__name__
-            incomplete = WorkGenerationIncomplete(
-                "The model did not return valid structured output."
-            )
-            incomplete.phase_label = phase_label
-            incomplete.finish_reason = _last_model_finish_reason(messages)
-            incomplete.prompt_tokens = usage.input_tokens
-            incomplete.output_tokens = usage.output_tokens
-            incomplete.usage_requests = usage.requests
-            incomplete.input_tokens_by_request = _model_input_tokens_by_request(messages)
-            validation_details = _validation_error_details(error)
-            incomplete.validation_errors = validation_details
-            incomplete.invalid_fields = tuple(sorted({loc.split(".")[-1] for loc, _ in validation_details if loc}))
-            incomplete.failure_category = "JSON inválido"
-            raise incomplete from error
+            error.failure_category = "timeout"
         raise
     finally:
         stop_tool_trace(trace_token)
         _log_persistent_agent_usage(
-            usage, messages, tool_trace, request_id, termination_reason, phase_label,
-            agent_used, queue_wait_seconds,
+            usage,
+            messages,
+            tool_trace,
+            request_id,
+            termination_reason,
+            phase_label,
+            "full",
+            queue_wait_seconds,
         )
-        if is_background_work():
-            logger.info(
-                "Alice Work Manager generation: request_id=%s state=processing "
-                "phase_label=%s agent=%s input_tokens=%d queue_wait_seconds=%.3f",
-                str(request_id) if request_id else "-",
-                phase_label,
-                agent_used,
-                usage.input_tokens,
-                queue_wait_seconds,
-            )
 
-
-
-
-async def _run_legacy_work_manager(
-    *,
-    request: ChatCompletionRequest,
-    claim: TurnClaim,
-    objective: str,
-    initial: WorkGenerationResult | None,
-) -> str:
-    """Inject application dependencies into the legacy Work executor."""
-    return await run_legacy_work_manager(
-        store=_require_conversation_store(),
-        request=request,
-        claim=claim,
-        objective=objective,
-        initial=initial,
-        run_agent_generation=_run_agent_generation,
-        work_generation_prompt=_work_generation_prompt,
-        current_local_time_context=_current_local_time_context,
-        generation_result_type=WorkGenerationResult,
-        incomplete_error_type=WorkGenerationIncomplete,
-        state_error_type=ConversationStoreError,
-        enqueue_summary=enqueue_summary_if_needed,
-        lease_seconds=WORK_LEASE_SECONDS,
-    )
-
-
-async def _run_phase_work_manager(
-    request: ChatCompletionRequest,
-    claim: TurnClaim,
-    objective: str,
-    initial: WorkGenerationResult | None,
-) -> str:
-    """Keep API dependencies in main and delegate the dormant phase engine."""
-    return await run_phase_work_manager(
-        request=request,
-        claim=claim,
-        objective=objective,
-        initial=initial,
-        store=_require_conversation_store(),
-        run_agent_generation=_run_agent_generation,
-        current_local_time_context=_current_local_time_context,
-    )
-
-
-async def _run_work_manager(
-    *,
-    request: ChatCompletionRequest,
-    claim: TurnClaim,
-    initial: WorkGenerationResult | None = None,
-    create_work: bool = True,
-) -> str:
-    """Inject application dependencies into the isolated Work dispatcher."""
-    return await dispatch_work_manager(
-        store=_require_conversation_store(),
-        request=request,
-        claim=claim,
-        initial=initial,
-        create_work=create_work,
-        run_phase=_run_phase_work_manager,
-        run_legacy=_run_legacy_work_manager,
-        state_error=ConversationStoreError,
-    )
-
-
-async def _execute_background_work(
-    *,
-    request: ChatCompletionRequest,
-    claim: TurnClaim,
-    clarification: str | None = None,
-    approved_action: dict[str, Any] | None = None,
-) -> None:
-    """Delegate detached Work execution to its isolated module."""
-    await execute_background_work(
-        store=_require_conversation_store(),
-        request=request,
-        claim=claim,
-        clarification=clarification,
-        approved_action=approved_action,
-        lease_seconds=WORK_LEASE_SECONDS,
-        store_error_type=ConversationStoreError,
-        logger=logger,
-        inference_priority=_inference_priority,
-        inference_queue_wait=_inference_queue_wait,
-        background_scope=background_work_scope,
-        renew_lease=renew_background_work_lease,
-        work_generation_prompt=_work_generation_prompt,
-        current_local_time_context=_current_local_time_context,
-        run_agent_generation=_run_agent_generation,
-        generation_result_type=WorkGenerationResult,
-        run_work_manager=_run_work_manager,
-        work_phase_plan=_work_phase_plan,
-        last_generation_agent=_last_generation_agent,
-        last_generation_input_tokens=_last_generation_input_tokens,
-        last_generation_queue_wait=_last_generation_queue_wait,
-    )
-
-def _start_background_work(
-    *,
-    request: ChatCompletionRequest,
-    claim: TurnClaim,
-    clarification: str | None = None,
-    approved_action: dict[str, Any] | None = None,
-) -> None:
-    """Retain a strong reference to a work task after its chat request returns."""
-    start_background_work_task(
-        execute=_execute_background_work,
-        request=request,
-        claim=claim,
-        clarification=clarification,
-        approved_action=approved_action,
-    )
-
-async def _recover_background_work_loop(store: ConversationStore) -> None:
-    """Poll durable work and delegate reclaimed items to the app worker."""
-    await recover_background_work_loop(
-        store,
-        max_active=WORK_MAX_ACTIVE,
-        lease_seconds=WORK_LEASE_SECONDS,
-        start_work=_start_background_work,
-        make_request=lambda content: ChatCompletionRequest(
-            messages=[ChatMessage(role="user", content=content)]
-        ),
-        logger=logger,
-    )
 
 async def _persistent_completion(
     *,
@@ -1512,225 +1017,129 @@ async def _persistent_completion(
         len(agent_prompt.encode("utf-8")),
     )
 
-    if not request.stream:
-        usage = RunUsage()
-        messages: list[object] = []
-        tool_trace, trace_token = start_tool_trace()
-        termination_reason = "completed"
-        try:
-            if not WORK_ENABLED:
-                content = await run_normal_persistent_turn(
-                    prompt=agent_prompt,
+    if request.stream:
+        async def stream_response():
+            base = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": APP_MODEL_ID,
+            }
+            yield encode_sse({
+                **base,
+                "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+            })
+            try:
+                response = await _persistent_completion(
+                    request=request.model_copy(update={"stream": False}),
                     claim=claim,
-                    request_id=request.request_id,
-                    store=store,
-                    run_generation=_run_agent_generation,
-                    enqueue_summary=enqueue_summary_if_needed,
-                )
-                return _completion_response(
+                    prompt=prompt,
                     completion_id=completion_id,
                     created=created,
-                    content=content,
-                    request_status="completed",
                 )
+                content = response["choices"][0]["message"]["content"]
+                request_status = response.get("alice_request_status", "completed")
+                yield encode_sse({
+                    **base,
+                    "alice_request_status": request_status,
+                    **({"alice_error_code": response["alice_error_code"]} if isinstance(response.get("alice_error_code"), str) else {}),
+                    "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+                })
+                yield encode_sse({
+                    **base,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                })
+                yield encode_sse("[DONE]")
+            except asyncio.CancelledError:
+                raise
+            except HTTPException as error:
+                yield encode_sse({
+                    "error": {
+                        "message": str(error.detail),
+                        "type": "server_error",
+                        "code": "persistent_completion_error",
+                    }
+                })
+                yield encode_sse("[DONE]")
+            except Exception as error:
+                logger.exception(
+                    "Alice persistent streaming completion failed (%s).",
+                    type(error).__name__,
+                )
+                yield encode_sse({
+                    "error": {
+                        "message": "The local model failed or the response could not be stored.",
+                        "type": "server_error",
+                        "code": "model_error",
+                    }
+                })
+                yield encode_sse("[DONE]")
 
-            claim, content = await process_persistent_work_request(
-                store=store,
-                request=request,
-                claim=claim,
-                agent_prompt=agent_prompt,
-                lease_seconds=WORK_LEASE_SECONDS,
-                resume_work=resume_existing_work,
-                parse_clarification=_parse_explicit_work_clarification,
-                start_background_work=_start_background_work,
-                transition_context=_work_transition_context,
-                max_active=WORK_MAX_ACTIVE,
-                routing_mode=WORK_MANAGER_ROUTING_MODE,
-                persona=ALICE_PERSONA,
-                inference_gate=_inference_gate,
-                route_turn=_route_persistent_turn,
-                run_agent_generation=_run_agent_generation,
-                complete_turn=complete_persistent_turn,
-                enqueue_summary=enqueue_summary_if_needed,
-                output_limit_errors=(OutputTokenLimitExceeded, UsageLimitExceeded),
-                capacity_error_type=WorkCapacityReached,
-                store_error_type=ConversationStoreError,
-                logger=logger,
-            )
-        except InferenceBusyError:
-            await store.fail_turn(claim, error_code="inference_busy")
-            return _completion_response(
-                completion_id=completion_id,
-                created=created,
-                content=(
-                    "Alice está ocupada con otra generación. Tu turno no se ejecutó; "
-                    "espera un momento y vuelve a enviarlo."
-                ),
-                request_status="failed",
-                error_code="inference_busy",
-            )
-        except asyncio.CancelledError:
-            await asyncio.shield(
-                store.fail_turn(claim, error_code="client_cancelled")
-            )
-            raise
-        except (OutputTokenLimitExceeded, UsageLimitExceeded, WorkGenerationIncomplete) as error:
-            termination_reason = type(error).__name__
-            if isinstance(error, UsageLimitExceeded):
-                error_code = "agent_usage_limit"
-                content = AGENT_USAGE_LIMIT_MESSAGE
-            elif isinstance(error, WorkGenerationIncomplete):
-                error_code = "work_generation_incomplete"
-                content = WORK_GENERATION_INCOMPLETE_MESSAGE
-            else:
-                error_code = "output_token_limit"
-                content = OUTPUT_TOKEN_LIMIT_MESSAGE
-            logger.warning(
-                "Alice persistent agent stopped before completing the turn: phase_label=%s "
-                "finish_reason=%s prompt_tokens=%s output_tokens=%s error=%s error_detail=%s.",
-                getattr(error, "phase_label", "normal"),
-                getattr(error, "finish_reason", None) or "unavailable",
-                getattr(error, "prompt_tokens", None)
-                if getattr(error, "prompt_tokens", None) is not None else "unavailable",
-                getattr(error, "output_tokens", None)
-                if getattr(error, "output_tokens", None) is not None else "unavailable",
-                type(error).__name__,
-                str(error) if isinstance(error, UsageLimitExceeded) else "-",
-            )
-            await store.fail_turn(claim, error_code=error_code)
-            return _completion_response(
-                completion_id=completion_id,
-                created=created,
-                content=content,
-                request_status="failed",
-            )
-        except HTTPException:
-            await store.fail_turn(claim, error_code="work_context_error")
-            raise
-        except TimeoutError as error:
-            termination_reason = "TimeoutError"
-            logger.warning(
-                "Alice persistent agent stopped before completing the turn: phase_label=%s "
-                "finish_reason=%s prompt_tokens=%s output_tokens=%s error=TimeoutError.",
-                getattr(error, "phase_label", "normal"),
-                getattr(error, "finish_reason", None) or "unavailable",
-                getattr(error, "prompt_tokens", None)
-                if getattr(error, "prompt_tokens", None) is not None else "unavailable",
-                getattr(error, "output_tokens", None)
-                if getattr(error, "output_tokens", None) is not None else "unavailable",
-            )
-            await store.fail_turn(claim, error_code="timeout")
-            raise HTTPException(
-                status_code=504,
-                detail="Local model request timed out.",
-            ) from error
-        except Exception as error:
-            termination_reason = type(error).__name__
-            logger.exception(
-                "Alice persistent chat completion failed (%s).",
-                type(error).__name__,
-            )
-            await store.fail_turn(claim, error_code="model_or_storage_error")
-            if isinstance(error, ConversationStoreError):
-                raise _persistent_error(error) from error
-            raise HTTPException(
-                status_code=503,
-                detail="The local model is unavailable or the response could not be stored.",
-            ) from error
-        finally:
-            stop_tool_trace(trace_token)
-            _log_persistent_agent_usage(
-                usage, messages, tool_trace, request.request_id, termination_reason,
-                phase_label="request-wrapper",
-            )
-        request_status = await store.get_request_status(
-            claim.conversation_id,
-            claim.request_id,
+        return StreamingResponse(
+            stream_response(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-        persisted_work = await store.get_work(
-            claim.conversation_id, claim.request_id
+
+    try:
+        content = await run_normal_persistent_turn(
+            prompt=agent_prompt,
+            claim=claim,
+            request_id=request.request_id,
+            store=store,
+            run_generation=_run_agent_generation,
         )
+        request_status = await store.get_request_status(claim.conversation_id, claim.request_id)
         return _completion_response(
             completion_id=completion_id,
             created=created,
             content=content,
             request_status=request_status,
-            work_request_id=claim.request_id if persisted_work is not None else None,
         )
-
-    async def stream_response():
-        base = {
-            "id": completion_id,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": APP_MODEL_ID,
-        }
-        yield encode_sse({
-            **base,
-            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-        })
-        try:
-            response = await _persistent_completion(
-                request=request.model_copy(update={"stream": False}),
-                claim=claim,
-                prompt=prompt,
-                completion_id=completion_id,
-                created=created,
-            )
-            if not isinstance(response, dict):
-                raise RuntimeError("Persistent non-stream completion returned an invalid response.")
-            content = response["choices"][0]["message"]["content"]
-            request_status = response.get("alice_request_status", "completed")
-            work_request_id = response.get("alice_work_request_id")
-            error_code = response.get("alice_error_code")
-            yield encode_sse({
-                **base,
-                "alice_request_status": request_status,
-                **(
-                    {"alice_error_code": error_code}
-                    if isinstance(error_code, str) else {}
-                ),
-                **(
-                    {"alice_work_request_id": work_request_id}
-                    if isinstance(work_request_id, str) else {}
-                ),
-                "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
-            })
-            yield encode_sse({
-                **base,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            })
-            yield encode_sse("[DONE]")
-        except asyncio.CancelledError:
-            raise
-        except HTTPException as error:
-            yield encode_sse({
-                "error": {
-                    "message": str(error.detail),
-                    "type": "server_error",
-                    "code": "persistent_completion_error",
-                }
-            })
-            yield encode_sse("[DONE]")
-        except Exception as error:
-            logger.exception(
-                "Alice persistent streaming completion failed (%s).",
-                type(error).__name__,
-            )
-            yield encode_sse({
-                "error": {
-                    "message": "The local model failed or the response could not be stored.",
-                    "type": "server_error",
-                    "code": "model_error",
-                }
-            })
-            yield encode_sse("[DONE]")
-
-    return StreamingResponse(
-        stream_response(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    except InferenceBusyError:
+        await store.fail_turn(claim, error_code="inference_busy")
+        return _completion_response(
+            completion_id=completion_id,
+            created=created,
+            content="Alice está ocupada con otra generación. Tu turno no se ejecutó; espera un momento y vuelve a enviarlo.",
+            request_status="failed",
+            error_code="inference_busy",
+        )
+    except asyncio.CancelledError:
+        await asyncio.shield(store.fail_turn(claim, error_code="client_cancelled"))
+        raise
+    except (OutputTokenLimitExceeded, UsageLimitExceeded) as error:
+        error_code = "agent_usage_limit" if isinstance(error, UsageLimitExceeded) else "output_token_limit"
+        content = AGENT_USAGE_LIMIT_MESSAGE if isinstance(error, UsageLimitExceeded) else OUTPUT_TOKEN_LIMIT_MESSAGE
+        logger.warning(
+            "Alice persistent generation stopped: phase=%s finish_reason=%s error=%s.",
+            getattr(error, "phase_label", "normal"),
+            getattr(error, "finish_reason", None) or "unavailable",
+            type(error).__name__,
+        )
+        await store.fail_turn(claim, error_code=error_code)
+        return _completion_response(
+            completion_id=completion_id,
+            created=created,
+            content=content,
+            request_status="failed",
+            error_code=error_code,
+        )
+    except HTTPException:
+        await store.fail_turn(claim, error_code="context_error")
+        raise
+    except TimeoutError as error:
+        await store.fail_turn(claim, error_code="timeout")
+        raise HTTPException(status_code=504, detail="Local model request timed out.") from error
+    except Exception as error:
+        logger.exception("Alice persistent chat completion failed (%s).", type(error).__name__)
+        await store.fail_turn(claim, error_code="model_or_storage_error")
+        if isinstance(error, ConversationStoreError):
+            raise _persistent_error(error) from error
+        raise HTTPException(
+            status_code=503,
+            detail="The local model is unavailable or the response could not be stored.",
+        ) from error
 
 
 @app.get(
@@ -1788,7 +1197,6 @@ async def read_chat_transcript(
                 "request_id": str(message.request_id) if message.request_id else None,
                 "request_status": message.request_status,
                 "request_lease_active": message.request_lease_active,
-                "request_has_work": message.request_has_work,
             }
             for message in messages
         ],
@@ -1825,16 +1233,11 @@ async def create_chat_completion(
                 content=claim.replayed_response or "",
             )
         try:
-            store = _require_conversation_store()
-            existing_work = (
-                await store.get_work(claim.conversation_id, claim.request_id)
-                if claim.resumes_request_id is None
-                else None
+            prompt = await build_stored_prompt(
+                _require_conversation_store(),
+                request.conversation_id,
+                current_sequence=claim.user_sequence,
             )
-            if claim.resumes_request_id is not None or existing_work is not None:
-                prompt = ""
-            else:
-                prompt = await build_stored_prompt(_require_conversation_store(), request.conversation_id)
         except Exception as error:
             logger.exception(
                 "Alice persistent prompt construction failed (%s).",
@@ -1876,28 +1279,33 @@ async def create_chat_completion(
                         ],
                     }
                 )
-                async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                    async with _agent.run_stream(
-                        prompt,
-                        deps=ConversationToolContext(None),
-                    ) as result:
-                        async for delta in result.stream_text(
-                            delta=True,
-                            debounce_by=None,
-                        ):
-                            if delta:
-                                yield encode_sse(
-                                    {
-                                        **base_chunk,
-                                        "choices": [
-                                            {
-                                                "index": 0,
-                                                "delta": {"content": delta},
-                                                "finish_reason": None,
-                                            }
-                                        ],
-                                    }
-                                )
+                async with _inference_gate.acquire(
+                    "INTERACTIVE",
+                    request_id=None,
+                    phase_label="stateless_stream",
+                ):
+                    async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
+                        async with _agent.run_stream(
+                            prompt,
+                            deps=ConversationToolContext(None),
+                        ) as result:
+                            async for delta in result.stream_text(
+                                delta=True,
+                                debounce_by=None,
+                            ):
+                                if delta:
+                                    yield encode_sse(
+                                        {
+                                            **base_chunk,
+                                            "choices": [
+                                                {
+                                                    "index": 0,
+                                                    "delta": {"content": delta},
+                                                    "finish_reason": None,
+                                                }
+                                            ],
+                                        }
+                                    )
                 yield encode_sse(
                     {
                         **base_chunk,
@@ -1910,6 +1318,14 @@ async def create_chat_completion(
                         ],
                     }
                 )
+            except InferenceBusyError:
+                yield encode_sse({
+                    "error": {
+                        "message": "Alice is busy with another generation. Please retry shortly.",
+                        "type": "server_error",
+                        "code": "inference_busy",
+                    }
+                })
             except OutputTokenLimitExceeded as error:
                 logger.warning(
                     "Alice stateless streaming model reached its output/context limit (%s).",
@@ -1967,10 +1383,20 @@ async def create_chat_completion(
         )
 
     try:
-        result = await asyncio.wait_for(
-            _agent.run(prompt, deps=ConversationToolContext(None)),
-            timeout=CHAT_TIMEOUT_SECONDS,
-        )
+        async with _inference_gate.acquire(
+            "INTERACTIVE",
+            request_id=None,
+            phase_label="stateless",
+        ):
+            result = await asyncio.wait_for(
+                _agent.run(prompt, deps=ConversationToolContext(None)),
+                timeout=CHAT_TIMEOUT_SECONDS,
+            )
+    except InferenceBusyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Alice is busy with another generation. Please retry shortly.",
+        ) from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Local model request timed out.") from exc
     except OutputTokenLimitExceeded as exc:

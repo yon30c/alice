@@ -14,7 +14,7 @@ The Modelfile establishes these durable principles:
 - **Personality and judgment:** reasoned opinions, respectful disagreement, curiosity, playful banter when appropriate, and the ability to change her mind.
 - **Initiative and continuity:** relevant curiosity and natural follow-up based on reliable memory and transcript context, without becoming intrusive or pretending to remember.
 - **Honesty:** clear distinction between facts, inferences, preferences, uncertainty, capabilities, and confirmed outcomes.
-- **Capability literacy:** conceptual descriptions of the implemented Nextcloud, reminder, memory, transcript, Telegram, and Work Manager capabilities, including when they are relevant and when not to use them.
+- **Capability literacy:** conceptual descriptions of the implemented Nextcloud, reminder, memory, transcript, Telegram, and conversation-checkpoint capabilities, including when they are relevant and when not to use them.
 
 The Modelfile is not an authorization boundary. It does not grant permissions, expose credentials, define tool schemas, or guarantee that an integration is configured.
 
@@ -24,7 +24,7 @@ Ollama's API gives a runtime system message precedence over the model's default 
 
 Alice Core also includes a short CONVERSATION FIRST runtime section. It reinforces the interaction policy at the application layer: ordinary conversation is the default; tools are used only when they serve the user's actual intent. This is behavioral alignment, not a second personality definition.
 
-Tool registration, schemas, authorization, exact Nextcloud semantics, memory lifecycle, transcript retrieval, untrusted-data handling, context assembly, and Work Manager state transitions remain in Alice Core. Runtime tool definitions and returned results are authoritative over the Modelfile's conceptual descriptions.
+Tool registration, schemas, authorization, exact Nextcloud semantics, memory lifecycle, transcript retrieval, untrusted-data handling, and checkpoint-based context assembly remain in Alice Core. Runtime tool definitions and returned results are authoritative over the Modelfile's conceptual descriptions.
 
 ## Tool literacy included in the Modelfile
 
@@ -38,7 +38,7 @@ The Modelfile documents the purpose and appropriate use of the tools currently i
 | Personal memory | Save, recall, list, update, and forget Alice's durable memories | When continuity or a durable memory operation is useful |
 | Conversation history | Retrieve exact earlier transcript messages | When prior wording, decisions, or cross-session context is needed |
 | Telegram | Receive allowlisted private text/voice messages and reply through the same Alice Core | As an inbound conversation transport; not arbitrary outbound messaging |
-| Work Manager | Orchestrate genuinely long work across bounded generations and checkpoints | When Alice Core determines one normal turn is insufficient |
+| Conversation checkpoints | Preserve useful context across long conversations using validated transcript-derived checkpoints | Automatically, as context maintenance; not as a separate user-facing work mode |
 
 These descriptions are deliberately conceptual. The Modelfile tells Alice how to think about tool selection; Alice Core supplies the actual registered tool schemas, permissions, arguments, and execution. A capability may be unavailable at runtime. In particular, the reminder scheduler currently plans locally but does not deliver notifications, and Telegram does not provide arbitrary outbound messaging.
 
@@ -69,7 +69,7 @@ Test more than whether it can recite its identity. Use realistic conversations:
 4. A playful exchange and a serious/sensitive exchange to check tone adaptation.
 5. A previously discussed project, checking that she uses context only when available and admits when it is not.
 6. A direct calendar/task request, checking that tool use remains accurate and does not leak into unrelated conversation.
-7. Tool calls and structured outputs required by PydanticAI, including Nextcloud, memory, and Work Manager paths.
+7. Tool calls and structured outputs required by PydanticAI, including Nextcloud and memory operations.
 
 The model must preserve tool-calling and structured-output compatibility with the installed Ollama/PydanticAI stack before production activation.
 
@@ -83,7 +83,7 @@ ALICE_AGENT_MODEL=alice-mimo-v2.6:latest
 
 Then restart alice.service during a maintenance window. Repository changes do not edit the private environment file, build the Ollama model, or restart the service.
 
-The summary model remains independently configured by ALICE_SUMMARY_MODEL and defaults to the base mimo-v2.6:latest. The Mem0 extraction model remains independently configured by ALICE_MEMORY_LLM_MODEL (currently mimo-v2.6:latest). The embedding model is also unchanged.
+Gemma 4 E2B is configured separately for conversation-checkpoint generation and is not used for normal chat. The Mem0 extraction model remains independently configured by ALICE_MEMORY_LLM_MODEL (currently mimo-v2.6:latest). EmbeddingGemma remains dedicated to memory embeddings.
 
 ## Rollback
 
@@ -103,4 +103,4 @@ The current code defaults to an 8,192-token agent context and reserves 4,096 tok
 
 ## Validation boundary
 
-Repository work defines the Modelfile, its source-of-truth relationship with Alice Core, and the documented build/activation procedure. The user must build the derived model and verify natural conversation, Spanish tone, tool calls, structured outputs, memory, Nextcloud, Telegram, and normal/Work Manager requests on Debian. Do not describe the model as built, tested, or active until those host-side results are confirmed.
+Repository work defines the Modelfile, its source-of-truth relationship with Alice Core, and the documented build/activation procedure. The user must build the derived model and verify natural conversation, Spanish tone, tool calls, structured outputs, memory, Nextcloud, Telegram, and checkpoint generation on Debian. Do not describe the model as built, tested, or active until those host-side results are confirmed.

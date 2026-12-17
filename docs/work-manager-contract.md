@@ -1,13 +1,13 @@
 # Alice — Contrato técnico v1 (histórico)
 
-> **AVISO — DISEÑO HISTÓRICO:** Este contrato describe el Work Manager v1 anterior. Se ha decidido reemplazarlo desde cero; no debe usarse como especificación del nuevo sistema ni como guía para reparar la arquitectura antigua. La especificación vigente es [Reconstrucción del sistema de trabajo](work-system-rebuild.md). Alice normal permanece independiente y `WORK_ENABLED = False` durante el diseño y la construcción del reemplazo.
+> **AVISO — CONTRATO RETIRADO:** Este documento describe el Work Manager v1 anterior. Sus módulos, recuperación, entrega Telegram y tablas persistentes fueron eliminados. No debe usarse para reparar o reactivar el sistema. La propuesta futura está archivada en [Reconstrucción del sistema de trabajo](work-system-rebuild.md) y no es una especificación activa.
 
 ## Work Manager y Agent Runtime
 
-**Estado:** contrato en implementación incremental; la separación inicial entre conversación y ejecución en segundo plano está incorporada en el código y pendiente de verificación local.  
+**Estado:** retirado. El código y el esquema descritos aquí ya no forman parte de Alice Core.  
 **Alcance:** Alice Core, Alice Desktop y Telegram. Open WebUI queda fuera de este trabajo.
 
-Este documento es el contrato de referencia para la futura implementación. Las secciones 1–5 describen principios generales y contexto existente de Alice. Las secciones 21–41 contienen las decisiones específicas del Work Manager v1 y prevalecen ante cualquier diferencia de interpretación.
+Este documento se conserva únicamente como registro histórico. Las secciones 1–5 describen principios generales y contexto existente de Alice. Las secciones 21–41 contienen las decisiones específicas del Work Manager v1 y prevalecen ante cualquier diferencia de interpretación.
 
 ## 1. Principios generales de Alice
 

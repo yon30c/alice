@@ -1,19 +1,13 @@
 # Roadmap
 
-## Current phase — Work system rebuild
+## Deferred — Future work capability
 
-**Decision accepted; design in progress.** The previous Work Manager is being replaced from scratch. Its code and v1 contract are historical references, not the implementation target. See [Work system rebuild](work-system-rebuild.md).
+The previous background-work subsystem has been removed from Alice Core, Telegram, and the conversation database. No replacement is implemented in this phase. Alice remains a straightforward conversational agent that completes one request before accepting the next. Any future work capability is deferred until explicitly resumed.
 
-- [x] Decide to replace the previous Work Manager rather than continue patching its architecture.
-- [x] Document the goals, principles, responsibilities, lifecycle proposal, per-step state, context policy, budgets, error handling, boundaries and implementation order.
-- [x] Keep Alice normal independent; retain `WORK_ENABLED = False` throughout design and implementation.
-- [ ] Finalize the work lifecycle and state transitions.
-- [ ] Finalize the persisted work/step data contract.
-- [ ] Define per-generation context assembly and token/time/tool budgets.
-- [ ] Define tool error classification, retry rules and no-progress protection.
-- [ ] Implement the new core in isolation, without activating it.
-- [ ] Review integration with Alice Core while preserving the normal conversation path.
-- [ ] Validate on Debian only after review and explicit authorization.
+- [x] Remove the previous Work Manager modules, routing, recovery, and Telegram outbox delivery.
+- [x] Remove its persistence tables and clarification linkage through migration 006.
+- [x] Preserve canonical conversations, requests, transcript messages, and Telegram polling offsets.
+- [ ] Do not implement a replacement until the user explicitly asks to resume that work.
 
 
 ## Completed phase — Mem0 personal memory integration
@@ -57,19 +51,17 @@ The repository now contains the Alice-owned adapter for Mem0 2.2.1, language-neu
 
 ## Completed repository phase — Alice-owned conversation context
 
-**Transactional storage, explicit persistent API path, incremental summaries, and transcript retrieval are implemented in the repository. Host provisioning, token calibration, and client integration remain pending.**
+**Transactional storage, explicit persistent API, transcript retrieval, and semantic checkpoints are implemented in the feature branch. Host provisioning and client integration remain pending.**
 
 - [x] Establish that Alice, not Open WebUI, owns canonical conversation history.
-- [x] Keep transcript history and progressive summaries separate from Mem0 personal memory.
-- [x] Define token-threshold incremental summarization and a tunable recent complete-turn window.
-- [x] Define versioned summaries with sequence coverage and transcript preservation.
+- [x] Keep transcript history, context checkpoints, and Mem0 personal memory separate.
 - [x] Define PostgreSQL full-text search as the initial transcript retrieval approach.
 - [x] Define explicit create/continue request semantics and idempotent turn request IDs.
 - [x] Define no automatic inactivity closure and controlled cross-conversation retrieval.
-- [x] Select a separate PostgreSQL conversation database and least-privilege application role as the design.
-- [x] Draft migration 001 for conversations, requests/idempotency, messages, summaries, and summary jobs.
+- [x] Select a separate PostgreSQL conversation database and least-privilege application role.
+- [x] Preserve migrations 001–005 as immutable history and add migration 006 for retired schema cleanup.
 - [ ] Inspect actual deployed Open WebUI request IDs, chat IDs, payload and retry behavior.
-- [ ] Review and finalize migration 001, indexes, and transaction state machine.
+- [ ] Validate transcript reads, checkpoints, and database grants on Debian.
 - [ ] Provision `alice_conversations` and `alice_chat_app` on Debian after reviewing grants and backups.
 - [x] Accept and document the future operator-driven first-run database bootstrap design (read-only inspection, dry-run plan, explicit provisioning, versioned migrations, least-privilege runtime roles, and verification); implementation remains deferred. See [database bootstrap design](database-bootstrap.md).
 - [ ] Implement and validate the database bootstrap command; do not make normal Alice startup perform privileged provisioning or automatic migrations.
@@ -200,29 +192,23 @@ The user runs tests and host-level validation on Debian. Do not run tests as par
 - [ ] Validate restart recovery, duplicate prevention, timezone handling and service operation on Debian.
 
 
-## Current phase — Context manager
+## Current phase — Context engine integration
 
-**Architecture documented; first bounded-context implementation committed to `main`. Runtime validation remains pending.** See [Context manager](context-management.md). The previous cumulative summarizer design is historical only.
+**Implemented on feature/context-engine-replace-summaries; Debian validation remains pending.** See [Context management](context-management.md).
 
-- [x] Define transcript as immutable source of truth and checkpoints as optional derived context.
-- [x] Define deterministic context selection, optional checkpoint inclusion, and retrieval under demand.
-- [x] Remove synchronous summary generation/compaction from active prompt assembly.
-- [x] Select recent transcript turns by request, not by an arbitrary message count, so a bounded query cannot split a user/assistant turn.
-- [ ] Review checkpoint creation, exact sequence coverage, and atomic version persistence against the new context contract.
-- [ ] Add bounded background compaction for oversized checkpoints without blocking chat or retrying indefinitely.
-- [ ] Ensure a failed/oversized checkpoint can be omitted while recent turns and history retrieval remain usable.
-- [ ] Validate long conversations, missing checkpoints, oversized checkpoints, incomplete requests, and summary worker failures on Debian.
+- [x] Keep the original PostgreSQL transcript as the canonical, immutable source.
+- [x] Add alice-context-engine as a pinned dependency and persist validated checkpoints separately.
+- [x] Add a bounded checkpoint worker that processes only stable, contiguous transcript ranges.
+- [x] Use Gemma 4 E2B only for checkpoint generation; unload MiMo during that background operation and unload Gemma afterward.
+- [x] Give interactive inference priority over checkpoint generation.
+- [x] Build conversation prompts through the context engine, retaining the full transcript for fallback.
+- [x] Remove the old summary worker, summary queue, and summary tables.
+- [x] Remove the old background-work subsystem and Telegram outbox; preserve ordinary conversation and transcript search.
+- [ ] Validate migration 006 and the new context schema on Debian.
+- [ ] Verify Gemma model swapping, GPU memory, voice interaction, and normal MiMo chat on the RTX 3060.
+- [ ] Validate long conversations, missing/oversized checkpoints, incomplete requests, and checkpoint-generation failures.
 
-## Current phase — Conversation summary reliability
-
-**Problem recognized; diagnosis and design documented.** The existing progressive summarizer must be made reliable and economical. Historical failures included input-context overflow, output truncation/incomplete summaries, stale/failed queued jobs, active-job uniqueness conflicts and repeated GPU work. Current persistence of each symptom must be verified before changing implementation. See [Summary system rebuild](summary-system-rebuild.md).
-
-- [x] Record the summary-system objective and historical failure modes.
-- [x] Document lessons from Hermes Agent, OpenClaw, Letta, OpenHands and OpenJarvis that apply to summarization.
-- [ ] Trace enqueue, claim, lease, generation, validation, commit and retry paths in the current implementation.
-- [ ] Compare historical errors with current Debian logs and identify which failures remain.
-- [ ] Verify inference coordination between summarization, normal chat and background work.
-- [ ] Calibrate token estimation against actual Ollama prompt-evaluation metrics.
+Historical summary-system failure modes are retained in [Summary system rebuild](summary-system-rebuild.md) for reference only; the old summarizer is no longer part of the runtime.
 - [ ] Simplify queue/retry/compaction behavior and prevent repeated work without progress.
 - [ ] Validate incremental coverage, compaction, large turns, concurrency, Ollama failures and recovery.
 - [ ] Confirm that a failed summary never replaces the last valid version or compromises the canonical transcript.

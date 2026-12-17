@@ -1,154 +1,81 @@
-# Gestor de contexto de Alice
-
-**Estado:** arquitectura aprobada para implementación progresiva. Todavía no desplegada ni validada en Debian.  
-**Rama:** `main`
+# Gestión del contexto conversacional
 
 ## Objetivo
 
-Alice debe conservar continuidad en conversaciones largas sin enviar el historial completo al modelo y sin depender de una generación de resumen para poder responder. El transcript original es la fuente de verdad; el contexto activo es una selección temporal y reconstruible.
+Mantener conversaciones largas sin enviar todo el historial al modelo en cada turno. PostgreSQL conserva el transcript completo y original; Alice usa checkpoints semánticos validados y una selección acotada de mensajes recientes para construir el prompt.
 
-La responsabilidad de administrar el contexto pertenece a Alice Core, no al modelo.
+El contexto conversacional no es Mem0:
+- PostgreSQL conserva los mensajes y permite búsquedas históricas.
+- alice-context-engine construye y valida checkpoints derivados del transcript.
+- Mem0 conserva recuerdos personales duraderos.
+- EmbeddingGemma se usa para los embeddings de Mem0, no para resumir conversaciones.
+- Phonon y faster-whisper permanecen en el flujo de voz y no participan en la persistencia del contexto.
 
-## Principios no negociables
-
-1. **El transcript es inmutable.** Los mensajes originales nunca se sustituyen, eliminan ni reescriben por una compactación.
-2. **El contexto es una vista.** Se construye de nuevo para cada petición a partir de fuentes persistentes.
-3. **Fallar el mantenimiento no bloquea el chat.** Si una compactación falla, Alice usa el último checkpoint válido y los turnos recientes que quepan. No exige que el usuario espere a que un resumidor termine.
-4. **No resumir por rutina.** Primero se selecciona y poda información que no aporta valor; solo se invoca el modelo cuando hace falta una síntesis.
-5. **Recuperación bajo demanda.** El historial antiguo se consulta mediante la búsqueda existente cuando la conversación lo requiere; no se carga completo por defecto.
-6. **Separación de fuentes.** Transcript, checkpoint conversacional, Mem0 y estado de trabajos son cosas distintas.
-7. **No inventar trazas.** Un mensaje del asistente que afirma haber usado una herramienta no demuestra por sí solo que la herramienta se ejecutó o tuvo éxito.
-
-## Fuentes de información
+## Fuentes y responsabilidades
 
 | Fuente | Contenido | Autoridad |
 |---|---|---|
-| Transcript PostgreSQL | Mensajes originales, orden y estado de cada petición | Fuente canónica |
-| Checkpoint conversacional | Síntesis de segmentos antiguos y cobertura por secuencia | Derivado; nunca sustituye el transcript |
-| Mem0 | Preferencias y conocimiento duradero entre conversaciones | Memoria personal; no representa el estado de esta conversación |
-| Estado de trabajo | Objetivos, resultados, progreso y checkpoints de trabajos | Fuente operativa del trabajo |
-| Historial FTS | Mensajes antiguos recuperados por consulta | Evidencia literal con secuencia y fecha |
+| Transcript PostgreSQL | Mensajes originales, secuencia, request ID y estado | Fuente canónica |
+| Checkpoint conversacional | Síntesis validada de un rango continuo del transcript | Derivado; nunca sustituye el transcript |
+| Mem0 | Recuerdos personales duraderos | Memoria personal independiente |
+| Búsqueda FTS | Recuperación puntual de mensajes antiguos | Consulta del transcript original |
 
-Las trazas estructuradas de herramientas solo podrán añadirse cuando Alice persista realmente eventos de ejecución. Hasta entonces, el gestor distinguirá los resultados confirmados por la aplicación de las afirmaciones textuales del modelo.
+No existe una tabla de resúmenes incrementales ni un estado de trabajos en segundo plano. El sistema antiguo se retira mediante la migración 006.
 
-## Construcción del contexto activo
+## Generación de checkpoints
 
-Para cada turno, Alice construye un presupuesto desde el límite real reservado al prompt del agente. El presupuesto debe contemplar instrucciones, esquemas de herramientas, mensaje actual y margen de seguridad; no se debe asignar todo el espacio disponible al transcript.
+El worker consulta conversaciones cuyo transcript tiene al menos 40 mensajes no cubiertos por el checkpoint actual. Por ciclo procesa hasta 20 conversaciones, y cada checkpoint cubre como máximo 100 mensajes de una secuencia continua. El worker solo inicia checkpoints cuando ninguna conversación ha tenido actividad durante 300 segundos. Así evita cambiar de modelo entre turnos mientras el usuario sigue conversando. Si una conversación nueva llega cuando Gemma ya está generando, el turno interactivo espera a que termine esa generación acotada. Los valores se pueden ajustar con:
 
-Orden de inclusión:
+- ALICE_CONTEXT_CHECKPOINT_MIN_MESSAGES (predeterminado 40).
+- ALICE_CONTEXT_CHECKPOINT_MAX_MESSAGES (predeterminado 100).
+- ALICE_CONTEXT_CHECKPOINT_POLL_SECONDS (predeterminado 30).
+- ALICE_CONTEXT_CHECKPOINT_IDLE_SECONDS (predeterminado 300).
+- ALICE_CONTEXT_CHECKPOINT_TIMEOUT_SECONDS (predeterminado 60).
+- ALICE_CONTEXT_CHECKPOINT_FAILURE_BACKOFF_SECONDS (predeterminado 300).
+- ALICE_CONTEXT_CHECKPOINT_MAX_TOKENS (predeterminado 2048).
+- ALICE_CONTEXT_CHECKPOINT_MAX_PROMPT_CHARS (predeterminado 120000).
 
-1. Instrucciones del agente y definiciones de herramientas (reserva fija de Alice Core).
-2. Mensaje actual completo.
-3. Ventana reciente de turnos completos, en orden cronológico.
-4. Checkpoint conversacional válido, si cabe.
-5. Estado de trabajo activo estrictamente necesario.
-6. Extractos recuperados del historial, solo cuando una consulta los solicite y exista presupuesto.
+Antes de generar, el worker lee los estados de las solicitudes y se detiene antes de la primera que no tenga estado terminal (completed o failed). No resume ni interpreta como terminada una solicitud activa. Incluye los mensajes persistidos de los turnos terminales, valida la continuidad del rango y utiliza el checkpoint anterior como contexto para el siguiente.
 
-El mensaje actual nunca se trunca silenciosamente. Si por sí solo supera el presupuesto admitido, Alice devuelve un error explícito y no inicia generaciones de mantenimiento repetidas.
+Gemma 4 E2B es el modelo dedicado a esta tarea. El worker:
+1. Espera a que no haya una generación interactiva y obtiene la prioridad BACKGROUND del InferenceGate.
+2. Comprueba que el slot compartido del pipeline de voz esté libre y aplaza el checkpoint si STT/TTS ya está activo; libera inmediatamente el semáforo para no bloquear nuevas solicitudes de voz.
+3. Descarga MiMo de Ollama si está cargado.
+4. Genera el checkpoint con Gemma.
+5. Descarga Gemma al terminar, incluso si la generación falla.
+6. Valida y persiste el checkpoint mediante compare-and-swap sobre el checkpoint anterior.
 
-Los turnos se incluyen completos: petición del usuario y respuesta final correspondiente. No se cortan parejas ni se confunden mensajes de progreso con respuestas finales. Los turnos incompletos se conservan en el transcript y se tratan según su estado, pero no se incorporan a un checkpoint como si hubieran terminado.
+La descarga/carga es temporal y exclusiva de esta tarea. Una conversación normal nunca cambia a Gemma: MiMo sigue siendo el modelo conversacional. La memoria EmbeddingGemma y Phonon conservan sus funciones separadas.
 
-## Poda antes de compresión
+La integración usa adaptadores psycopg propios porque Alice utiliza AsyncConnectionPool de psycopg y el paquete del motor ofrece un adaptador PostgreSQL basado en asyncpg. No se crea una segunda conexión ni se duplica el transcript.
 
-La poda es una operación determinista y no utiliza GPU. Puede retirar de la vista activa contenido de bajo valor cuando exista una representación persistente y segura:
+## Construcción del prompt
 
-- resultados de herramientas antiguos que ya no sean necesarios;
-- mensajes de progreso redundantes;
-- duplicados demostrables;
-- referencias de trabajo ya completado que no aporten al turno actual.
+Para cada turno persistente, Alice entrega al motor el transcript original desde el primer mensaje hasta el mensaje actual y el último checkpoint válido. El motor:
+- comprueba que el checkpoint pertenece a la conversación y cubre un prefijo continuo;
+- excluye del contexto los mensajes ya representados por el checkpoint cuando este es válido;
+- conserva turnos completos y el mensaje actual;
+- ajusta el contexto al presupuesto disponible;
+- puede descartar un checkpoint demasiado grande y volver a seleccionar mensajes desde el transcript original.
 
-No se elimina nada del transcript canónico. No se podan mensajes del usuario ni respuestas finales solo porque sean antiguos. No se supone que existan eventos de herramientas si el sistema no los guarda.
+La comprobación final de tokens se realiza después de ensamblar el prompt real. Si el mensaje actual no cabe, Alice devuelve un error de contexto en vez de fingir que ha conservado la información.
 
-## Checkpoints y compactación
+La búsqueda histórica sigue usando PostgreSQL full-text search sobre los mensajes originales. No se añade otro motor de búsqueda ni una base de datos vectorial para el transcript.
 
-Un checkpoint cubre un rango continuo del transcript hasta una secuencia exacta. Se genera usando el checkpoint anterior y un fragmento acotado de turnos completos no cubiertos.
+## Persistencia y concurrencia
 
-Reglas:
+El esquema alice_context contiene checkpoints y una fila head por conversación. Cada checkpoint guarda su rango de secuencias, contenido validado y referencia al checkpoint anterior. La escritura bloquea el head y comprueba que el checkpoint previo esperado siga siendo el actual. Dos workers concurrentes no pueden sobrescribir silenciosamente una cobertura más reciente.
 
-- procesar el rango más antiguo pendiente primero;
-- mantener una ventana reciente sin compactar;
-- guardar la versión nueva de forma atómica;
-- avanzar la cobertura únicamente cuando la generación fue validada y persistida;
-- conservar todas las versiones previas y el transcript;
-- compactar un checkpoint grande como operación separada, sin cambiar su cobertura;
-- nunca pedir al modelo que vuelva a procesar todo el historial acumulado;
-- ante salida truncada, reducir el fragmento o dividirlo; no repetir el mismo prompt;
-- limitar intentos y detener definitivamente los errores permanentes;
-- un trabajo fallido no bloquea el chat ni provoca reintentos automáticos infinitos.
+Los checkpoints son derivados y reconstruibles. Un fallo de generación no provoca reintentos inmediatos: el worker espera el intervalo de backoff configurado antes de volver a intentarlo. Los mensajes originales no se actualizan ni eliminan al crear o validar un checkpoint.
 
-La salida debe preservar hechos, decisiones, restricciones, estado, pendientes, identificadores técnicos y su grado de certeza. Debe distinguir `confirmed`, `reported`, `hypothesis`, `unverified`, `failed` y `resolved` cuando corresponda. Las afirmaciones importantes deben conservar referencias a secuencias de origen cuando sea viable.
+## Migraciones
 
-## Recuperación del historial
+- 001–004 describen la evolución histórica del esquema de conversaciones, resúmenes y Work Manager.
+- 005 añade alice_context.checkpoints y alice_context.checkpoint_heads.
+- 006 elimina conversation_summaries, summary_jobs, conversation_work, telegram_work_outbox y la relación de aclaraciones, preservando conversaciones, solicitudes, mensajes, búsqueda FTS y offsets de Telegram.
 
-Alice ya dispone de búsqueda FTS en PostgreSQL. El gestor debe reutilizarla, no introducir otra base de datos ni un framework de memoria adicional.
+Las migraciones 001–005 no se reescriben porque ya pueden estar registradas en instalaciones existentes. La migración 006 se aplica en orden después de la creación del esquema de checkpoints.
 
-Cuando el usuario haga referencia a algo antiguo, el agente puede consultar el historial. Los resultados recuperados deben incluir secuencia/fecha y presentarse como evidencia histórica, no como hechos actuales automáticamente. Si hay contradicciones, Alice debe señalar la discrepancia y preferir el estado más reciente confirmado, sin borrar la evidencia anterior.
+## Estado de validación
 
-## Fallos y degradación segura
-
-- Checkpoint válido disponible: utilizarlo junto con la ventana reciente.
-- Checkpoint ausente: utilizar solo la ventana reciente y permitir recuperación FTS.
-- Compactación en curso: no bloquear la conversación.
-- Timeout, Ollama ocupado o interrupción: registrar el fallo y aplicar espera limitada.
-- Límite de entrada: reducir el rango de mensajes; no repetir el mismo prompt.
-- Límite de salida: dividir el rango en fragmentos menores.
-- Salida inválida: no persistir ni avanzar cobertura.
-- Conflicto de versión: releer el checkpoint actual y reconstruir el trabajo.
-- Presupuesto insuficiente incluso después de poda: responder con un error claro, sin lanzar un bucle de compactación.
-
-Los logs pueden registrar contadores, secuencias, tokens, duración, tipo de error y resultado. No deben registrar prompts, mensajes, secretos ni contenido privado.
-
-## Implementación por etapas
-
-### Etapa 1 — contexto seguro sin dependencia del resumidor
-
-- Reemplazar el comportamiento que responde HTTP 503 solo porque hay historial antiguo por una selección determinista de turnos recientes que quepan.
-- Mantener el mensaje actual completo y las instrucciones/herramientas dentro del presupuesto.
-- Usar el último checkpoint válido si cabe; si no cabe, no iniciar una compactación síncrona que bloquee la respuesta.
-- Mantener el transcript completo y la búsqueda FTS.
-- Dejar la compactación existente aislada del camino crítico de conversación.
-
-### Etapa 2 — poda determinista
-
-- Identificar qué mensajes/eventos pueden excluirse de la vista activa sin perder información canónica.
-- No inventar ni inferir tool traces.
-- Añadir poda solo para tipos de mensajes cuya semántica esté definida y almacenada.
-
-### Etapa 3 — checkpoints incrementales robustos
-
-- Sustituir el resumidor acumulativo actual por fragmentos pequeños y checkpoints con cobertura exacta.
-- Adaptar el tamaño de fragmento después de errores de entrada/salida.
-- Validar y persistir de forma atómica.
-- Eliminar los caminos de compactación síncrona desde la petición interactiva.
-
-### Etapa 4 — recuperación y memoria
-
-- Mejorar la recuperación FTS con citas internas a secuencias/fechas.
-- Integrar Mem0 solo para conocimiento duradero, no como espejo del transcript.
-- Considerar consolidación diferida de aprendizajes útiles, sin exigirla para completar un turno.
-
-### Etapa 5 — observabilidad y validación
-
-- Medir tokens reales de Ollama, latencia, tamaño de contexto, cobertura, errores y número de generaciones.
-- Validar conversación normal con checkpoints ausentes, antiguos, grandes, fallidos y durante compactación.
-- El usuario ejecuta la validación en Debian; no afirmar éxito de runtime por cambios en GitHub.
-
-## Fuera de alcance
-
-- No instalar Letta, OpenClaw, Hermes, OpenHands u OpenJarvis dentro de Alice.
-- No añadir otra base de datos, vector store ni framework de agentes.
-- No cambiar Ollama ni aumentar el contexto como primera solución.
-- No modificar Mem0 como parte de la primera etapa.
-- No cambiar el comportamiento de Alice normal ni activar Work Manager.
-- No borrar ni reescribir historiales existentes.
-
-## Criterio principal de éxito
-
-Una conversación debe seguir respondiendo aunque no exista un checkpoint, aunque el checkpoint sea demasiado grande o aunque Ollama falle al generar uno. El contexto enviado debe ser pequeño, suficiente y reconstruible; el transcript original debe permanecer intacto.
-## Estado de implementación en `main`
-
-- El ensamblador del prompt ya no ejecuta generación ni compactación de resúmenes. Selecciona turnos recientes completos dentro del presupuesto y puede omitir el checkpoint si no cabe.
-- La consulta de turnos recientes limita por número de peticiones, no por número bruto de mensajes; así no corta una pareja usuario/respuesta al alcanzar el límite SQL.
-- El historial antiguo permanece en PostgreSQL y sigue disponible para recuperación. No se ha añadido otra base de datos ni framework.
-- La creación y compactación automática de checkpoints siguen pendientes. El resumidor actual todavía mantiene su flujo incremental heredado y no se considera validado bajo esta arquitectura.
-- Los cambios en GitHub no equivalen a despliegue ni a validación de runtime.
+La integración está implementada en la rama feature/context-engine-replace-summaries. No se ha afirmado que compile, que las migraciones se hayan aplicado en Debian ni que la generación Gemma se haya validado en la RTX 3060. Esas comprobaciones requieren los logs del host después de desplegar la rama.

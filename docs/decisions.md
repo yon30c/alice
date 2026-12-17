@@ -60,16 +60,14 @@
 
 ## ADR-009 — Alice-owned conversation context
 
-**Status:** design direction; implementation not started.
+**Status:** superseded by ADR-020.
 
-**Decision:** Alice will own canonical conversation transcripts and progressive summaries independently of Open WebUI. Open WebUI and the planned `alice-desktop` client will use the existing authenticated `POST /v1/chat/completions` endpoint.
+**Historical decision:** Alice owns canonical conversation transcripts independently of Open WebUI. The original incremental-summary mechanism described below has been replaced by semantic checkpoints. Open WebUI and the planned `alice-desktop` client will use the existing authenticated `POST /v1/chat/completions` endpoint.
 
 **Principles:**
-- Keep full original messages persistent and immutable; summaries are versioned derivatives, not replacements.
-- Keep conversation transcripts and summaries separate from Mem0 personal memories.
-- Trigger incremental summaries by context/token threshold, not by a fixed message count or every turn.
-- Preserve a tunable window of recent complete turns. An initial 4,000–6,000-token target is provisional and requires measurement with the selected local model and RTX 3060.
-- Track summary version and `covers_through_sequence`; make updates idempotent and concurrency-safe.
+- Keep full original messages persistent and immutable; derived context never replaces them.
+- Keep conversation transcripts and checkpoints separate from Mem0 personal memories.
+- Use validated checkpoints with exact continuous sequence coverage and concurrency-safe head updates.
 - Initially retrieve older exact transcript details with PostgreSQL full-text search. Defer semantic transcript indexing until demonstrated necessary.
 - Keep persistent data on disk/database. VRAM and model KV cache are inference optimizations, not durable memory.
 
@@ -213,27 +211,37 @@
 - She takes natural conversational initiative and maintains continuity using reliable memory and transcript context, without being intrusive or pretending to remember unavailable information.
 - She is honest about being an AI and does not claim human biography or lived experience.
 
-**Capability literacy:** the Modelfile contains conceptual descriptions of the implemented Nextcloud calendar/task tools, local reminder planning, personal memory, conversation-history retrieval, Telegram transport, and Work Manager. It explains their purposes, appropriate use, and limitations. These descriptions do not define schemas or grant authority. Runtime tool registrations, permissions, availability, arguments, and results in Alice Core are authoritative. In particular, the current reminder scheduler plans locally but does not deliver notifications; Telegram is an inbound private-message/reply transport, not arbitrary outbound messaging.
+**Capability literacy:** the Modelfile contains conceptual descriptions of the implemented Nextcloud calendar/task tools, local reminder planning, personal memory, conversation-history retrieval, Telegram transport, and checkpoint-based context. It explains their purposes, appropriate use, and limitations. These descriptions do not define schemas or grant authority. Runtime tool registrations, permissions, availability, arguments, and results in Alice Core are authoritative. In particular, the current reminder scheduler plans locally but does not deliver notifications; Telegram is an inbound private-message/reply transport, not arbitrary outbound messaging.
 
-**Runtime integration:** the Modelfile remains the single source of truth for stable identity and conceptual capability guidance. Since Ollama runtime system messages override the model's default Modelfile SYSTEM, Alice Core loads the SYSTEM block and combines it with operational instructions. Alice Core also reinforces the conversation-first interaction policy at runtime. Tool authorization, schemas, memory lifecycle, transcript retrieval, untrusted-data handling, and Work Manager transitions remain application responsibilities.
+**Runtime integration:** the Modelfile remains the single source of truth for stable identity and conceptual capability guidance. Since Ollama runtime system messages override the model's default Modelfile SYSTEM, Alice Core loads the SYSTEM block and combines it with operational instructions. Alice Core also reinforces the conversation-first interaction policy at runtime. Tool authorization, schemas, memory lifecycle, transcript retrieval, untrusted-data handling, and checkpoint lifecycle remain application responsibilities.
 
 **Reason:** the previous assistant-oriented framing encouraged Alice to treat ordinary conversation as a productivity workflow. Friendship, conversation, personality, and continuity must be central; tools should serve the relationship and the user's intent rather than turn every interaction into a service transaction.
 
-**Activation:** rebuild the derived model explicitly with `ollama create` after confirming the base model exists locally. Validate natural Spanish conversation, tool calling, structured outputs, memory, Nextcloud, Telegram, and normal/Work Manager paths before changing the private `.env`. Keep summary, memory-extraction, and embedding models independent.
+**Activation:** rebuild the derived model explicitly with `ollama create` after confirming the base model exists locally. Validate natural Spanish conversation, tool calling, structured outputs, memory, Nextcloud, Telegram, and checkpoint generation before changing the private `.env`. Keep checkpoint, memory-extraction, and embedding models independent.
 
 **Rollback:** restore `ALICE_AGENT_MODEL=mimo-v2.6:latest` and restart the service under operator control. Do not remove the derived model as part of rollback.
 
 
 ## ADR-018 — Single-generation conversation routing
 
-**Status:** first implementation increment committed; local runtime validation pending.
+**Status:** superseded; the router and background-work paths were removed with the previous subsystem.
 
-**Decision:** for persistent chat turns, combine the routing decision and the immediate user-facing response in one bounded Ollama generation. The router receives Alice's canonical Modelfile identity together with the routing instructions. A normal turn returns its complete conversational answer; a background-work turn returns a brief, contextual acknowledgement that does not claim completion.
-
-The routing schema must represent all three modes named by the instructions: `normal`, `interactive_tool`, and `work`. A single read-only `list_calendar_events` call covering no more than seven consecutive days is the only interactive-tool route. PydanticAI's tool preparation filters the agent's available tools to that explicit allowlist for the turn. Every other tool-dependent request goes to Work Manager. Writes and side effects are never interactive.
+**Historical decision:** the previous routing increment combined route selection and user-facing acknowledgement in one generation. Its `normal`, `interactive_tool`, and `work` modes are no longer implemented. The current conversational agent handles ordinary requests and relevant tools directly.
 
 **Reason:** the previous flow generated a routing decision and then generated the ordinary answer in a second model call. Removing that second call from the normal path reduces avoidable latency and keeps the router aligned with Alice's conversational identity. Keeping the structured schema synchronized with the routing instructions prevents a valid route from being excluded by constrained generation.
 
-**Boundary:** interactive calendar requests still require a separate tool-enabled model generation after routing. Progressive spoken preambles and true token/audio streaming are not part of this increment. The forced `ALICE_WORK_MANAGER_ROUTING_MODE=work` override remains an operator override.
+**Boundary:** this historical routing design is not active and has no operator override.
 
 **Validation:** repository changes are not considered runtime-tested until the user updates and validates Alice on Debian. No tests or deployment are performed through GitHub.
+
+## ADR-020 — Semantic conversation checkpoints and subsystem cleanup
+
+**Status:** implemented on feature/context-engine-replace-summaries; Debian validation pending.
+
+**Decision:** replace the incremental summary worker with alice-context-engine and validated semantic checkpoints. PostgreSQL remains the canonical immutable transcript. Gemma 4 E2B is used only to generate checkpoints; MiMo 2.6 remains the normal conversational model. EmbeddingGemma remains dedicated to Mem0 embeddings, and Phonon remains the speech synthesis pipeline.
+
+The checkpoint worker processes stable contiguous transcript ranges, runs below interactive inference, temporarily unloads MiMo before loading Gemma, and unloads Gemma afterward. Prompt assembly supplies the original transcript and latest valid checkpoint to the context engine so it can recover from an absent or oversized checkpoint.
+
+The old summary worker, summary queue, Work Manager modules, recovery loop, Telegram work outbox, clarification linkage, and their database tables are removed. Migration 006 preserves canonical conversations, requests, messages, Telegram offsets, and full-text search while dropping the retired derived/work state. No replacement background-work mode is implemented in this phase.
+
+**Reason:** keep Alice normal simple and reliable, avoid two competing context systems, and ensure derived checkpoints never become the source of truth for conversation history.
