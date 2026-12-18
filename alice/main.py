@@ -137,6 +137,15 @@ from alice.work.execution import (
     run_legacy_work_manager,
 )
 from alice.work.phase_runner import run_phase_work_manager
+from alice.work.subagents import (
+    SubagentOutput,
+    SubagentRecord,
+    SubagentRecoveryOutput,
+    SubagentRunResult,
+    SubagentTask,
+    SubagentToolCall,
+    execute_subagent_batch,
+)
 from alice.memory_tools import register_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
@@ -211,6 +220,10 @@ from alice.config import (
     WORK_FULL_PHASE_PROMPT_BUDGET_TOKENS,
 )
 
+
+_last_generation_tool_trace: ContextVar[list[SubagentToolCall]] = ContextVar(
+    "alice_last_generation_tool_trace", default=[]
+)
 
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
@@ -1151,17 +1164,18 @@ async def _run_agent_generation(
     phase_label: str = "normal",
     agent_mode: Literal["light", "full"] | None = None,
     interactive_tools_only: bool = False,
+    agent_override: Any | None = None,
 ) -> Any:
     """Run one bounded generation with an explicitly selected tool/persona surface."""
     usage = RunUsage()
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
     termination_reason = "completed"
-    # The secondary generation path is intentionally dormant. Every active
-    # generation uses Alice's canonical agent and shared identity.
+    # Normal turns use Alice's canonical agent; delegated workers may supply
+    # a fresh Agent instance with the same approved tool surface.
     light_generation = False
-    agent_used = "full"
-    selected_agent = _agent
+    agent_used = "subagent" if agent_override is not None else "full"
+    selected_agent = agent_override or _agent
     agent_output_type = (
         NativeOutput(output_type)
         if isinstance(output_type, type) and issubclass(output_type, BaseModel)
@@ -1349,6 +1363,26 @@ async def _run_agent_generation(
             raise incomplete from error
         raise
     finally:
+        _last_generation_tool_trace.set(
+            [
+                SubagentToolCall(
+                    name=str(entry.get("name", "unknown"))[:100],
+                    status=(
+                        entry.get("status")
+                        if entry.get("status") in {"success", "error", "cache_hit", "running"}
+                        else "running"
+                    ),
+                    duration_ms=max(0, int(entry.get("duration_ms", 0) or 0)),
+                    error_type=(
+                        str(entry.get("error_type"))[:100]
+                        if entry.get("error_type") is not None
+                        else None
+                    ),
+                )
+                for entry in tool_trace[:50]
+                if isinstance(entry, dict) and entry.get("name")
+            ]
+        )
         stop_tool_trace(trace_token)
         _log_persistent_agent_usage(
             usage, messages, tool_trace, request_id, termination_reason, phase_label,
@@ -1393,6 +1427,161 @@ async def _run_legacy_work_manager(
     )
 
 
+async def _run_subagent_batch(
+    tasks: list[SubagentTask],
+    *,
+    claim: TurnClaim,
+    request_id: UUID | None,
+    previous_records: list[SubagentRecord],
+    persist: Any,
+) -> list[SubagentRecord]:
+    """Run fresh specialist Agents with Alice's shared tools and inference gate."""
+
+    async def run_child(
+        task: SubagentTask,
+        dependency_outputs: dict[str, SubagentOutput],
+    ) -> SubagentOutput:
+        # PydanticAI toolsets are reusable; each worker gets a fresh Agent and
+        # a fresh run context while retaining Alice's normal tool permissions.
+        child_agent = Agent(
+            _model,
+            deps_type=ConversationToolContext,
+            toolsets=list(_agent.toolsets),
+            capabilities=[PrepareTools(_prepare_agent_tools)],
+            instructions=(
+                "You are a specialist worker delegated by Alice. Work only on the "
+                "assigned objective. Do not attempt to solve the parent objective. "
+                "Use available tools when needed. Report concrete artifacts and only "
+                "list verification steps that you actually performed. Never claim "
+                "that a task or test succeeded without evidence."
+            ),
+        )
+        dependency_context = {
+            key: value.model_dump(mode="json")
+            for key, value in dependency_outputs.items()
+        }
+        prompt = (
+            "SPECIALIST TASK\n"
+            f"ID: {task.id}\nTITLE: {task.title}\n"
+            f"OBJECTIVE:\n{task.objective}\n"
+            f"ACCEPTANCE CRITERIA:\n{task.acceptance_criteria or 'State clearly what can be evidenced.'}\n"
+            f"TOOL USE REQUIRED: {'yes' if task.needs_tools else 'no'}\n"
+            f"INSTRUCTIONS:\n{task.instructions or 'Use your judgment within the objective.'}\n"
+            f"RELEVANT CONTEXT:\n{task.context or 'No additional context.'}\n"
+            "COMPLETED DEPENDENCY RESULTS (JSON):\n"
+            + json.dumps(dependency_context, ensure_ascii=False, separators=(",", ":"))
+            + "\n\nReturn SubagentOutput with status='completed' only if the acceptance "
+            "criteria were met and you can state how they were checked; otherwise use "
+            "status='blocked'. Include a concise summary, concrete artifacts, and at least "
+            "one evidence-based verification item when completed. Never invent artifacts or tests."
+        )
+        try:
+            output = await _run_agent_generation(
+                prompt,
+                claim,
+                output_type=SubagentOutput,
+                request_id=request_id,
+                max_tokens=WORK_PHASE_MAX_TOKENS,
+                phase_label=f"subagent:{task.id}",
+                agent_mode="full",
+                agent_override=child_agent,
+            )
+        except Exception as error:
+            error.subagent_tool_trace = _last_generation_tool_trace.get()
+            raise
+        if not isinstance(output, SubagentOutput):
+            raise WorkGenerationIncomplete(
+                f"Subagent {task.id} returned an invalid structured result."
+            )
+        return SubagentRunResult(
+            output=output,
+            tool_trace=_last_generation_tool_trace.get(),
+        )
+
+    return await execute_subagent_batch(
+        tasks,
+        run_child=run_child,
+        persist=persist,
+        max_concurrency=2,
+        previous_records=previous_records,
+    )
+
+
+async def _run_subagent_recovery(
+    failed_tasks: list[SubagentTask],
+    *,
+    records: list[SubagentRecord],
+    claim: TurnClaim,
+    request_id: UUID | None,
+) -> SubagentRecoveryOutput:
+    """Ask Alice's supervisor to revise failed briefs or request user input."""
+    supervisor_agent = Agent(
+        _model,
+        deps_type=ConversationToolContext,
+        instructions=(
+            "You are Alice's work supervisor. Review failed specialist tasks and decide "
+            "whether a materially revised task brief can resolve each failure. Do not "
+            "claim that work is complete. Retry only with a clearer, narrower, actionable "
+            "brief; if required information or capability is unavailable, ask the user "
+            "or fail explicitly."
+        ),
+    )
+    failure_context = [
+        {
+            "task": {
+                "id": record.task.id,
+                "title": record.task.title,
+                "objective": record.task.objective[:1000],
+                "acceptance_criteria": record.task.acceptance_criteria[:700],
+                "needs_tools": record.task.needs_tools,
+                "instructions": record.task.instructions[:1000],
+                "context": record.task.context[:1200],
+                "depends_on": record.task.depends_on,
+            },
+            "status": record.status,
+            "attempts": record.attempts,
+            "error": (record.error or "")[:800],
+            "tool_trace": [
+                call.model_dump(mode="json") for call in record.tool_trace[:20]
+            ],
+            "output": (
+                {
+                    "summary": record.output.summary[:1000],
+                    "artifacts": record.output.artifacts[:8],
+                    "verification": record.output.verification[:8],
+                }
+                if record.output is not None
+                else None
+            ),
+        }
+        for record in records
+        if record.task.id in {task.id for task in failed_tasks}
+    ]
+    prompt = (
+        "SUBAGENT RECOVERY REVIEW\n"
+        "Failed task records (JSON):\n"
+        + json.dumps(failure_context, ensure_ascii=False, separators=(",", ":"))
+        + "\n\nReturn SubagentRecoveryOutput. Choose retry only when you can materially "
+        "improve the task briefs. For retry, return exactly one replacement task for each "
+        "failed task, preserving its ID but revising the objective, acceptance_criteria, "
+        "instructions, or context. Each replacement must include concrete acceptance_criteria "
+        "and the needs_tools flag. Do not change dependencies to unavailable tasks. Choose ask_user when user input "
+        "or approval is required; otherwise choose fail. Do not invent successful work."
+    )
+    output = await _run_agent_generation(
+        prompt,
+        claim,
+        output_type=SubagentRecoveryOutput,
+        request_id=request_id,
+        max_tokens=WORK_PHASE_MAX_TOKENS,
+        phase_label="subagent-recovery",
+        agent_override=supervisor_agent,
+    )
+    if not isinstance(output, SubagentRecoveryOutput):
+        raise WorkGenerationIncomplete("The subagent supervisor returned an invalid recovery plan.")
+    return output
+
+
 async def _run_phase_work_manager(
     request: ChatCompletionRequest,
     claim: TurnClaim,
@@ -1407,6 +1596,8 @@ async def _run_phase_work_manager(
         initial=initial,
         store=_require_conversation_store(),
         run_agent_generation=_run_agent_generation,
+        run_subagent_batch=_run_subagent_batch,
+        run_subagent_recovery=_run_subagent_recovery,
         current_local_time_context=_current_local_time_context,
     )
 
