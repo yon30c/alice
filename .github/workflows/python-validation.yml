@@ -1,0 +1,34 @@
+name: Python validation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install locked project dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Compile Alice runtime modules
+        run: uv run --frozen python -m py_compile alice/*.py
+
+      - name: Run test suite
+        env:
+          PYTHONPATH: .
+        run: uv run --frozen --with pytest python -m pytest -q
