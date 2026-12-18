@@ -6,7 +6,7 @@ The project favors simple integrations with mature components over custom infras
 
 ## Model instruction boundaries
 
-The derived `alice-mimo-v2.6:latest` model's Modelfile contains stable knowledge that should apply across Alice's interactions: her identity and conversational character, professional judgment, capability literacy, and durable principles for distinguishing facts, inferences, hypotheses, opinions, unknowns, proposals, decisions, and action outcomes. These principles guide the Alice agent model. Background summarization still uses the separate base `mimo-v2.6:latest`, so its compact operation prompt retains the minimum task-specific rules it needs; the Alice-derived model's Modelfile is not inherited by that model.
+The derived `alice-gemma4:latest` model's Modelfile contains stable knowledge that should apply across Alice's interactions: her identity and conversational character, professional judgment, capability literacy, and durable principles for distinguishing facts, inferences, hypotheses, opinions, unknowns, proposals, decisions, and action outcomes. These principles guide the Alice agent model. Background summarization still uses the separate base `mimo-v2.6:latest`, so its compact operation prompt retains the minimum task-specific rules it needs; the Alice-derived model's Modelfile is not inherited by that model.
 
 Alice Core remains authoritative for dynamic context: the current request, retrieved memories and transcript excerpts, active work state, available tools and schemas, permissions, and operation-specific instructions. Summarization prompts therefore provide only the information needed for the current summary (such as the previous summary, the new bounded transcript range, sequence coverage, and the required output structure). The base `mimo-v2.6:latest` remains the configured memory/summarization model; this separation is intentional, and the Alice-derived model is not implicitly used for those background operations.
 
@@ -21,7 +21,7 @@ Alice is designed first as a close, trusted conversational companion and friend,
 | API | FastAPI |
 | Agent/tool integration | PydanticAI |
 | Local inference | Existing Ollama service |
-| Agent model | Ollama-derived `alice-mimo-v2.6:latest`, based on the local MiMo model |
+| Agent model | Ollama-derived `alice-gemma4:latest`, based on Gemma 4 E4B |
 | Stable model foundation | Ollama Modelfile holds Alice's identity, conversational character, and durable knowledge-integrity principles; Alice Core supplies task-specific instructions and all dynamic runtime context |
 | Long-term memory | Mem0 OSS 2.2.1 |
 | Memory LLM | Ollama; currently configured as `mimo-v2.6:latest` |
