@@ -1440,7 +1440,7 @@ async def _run_subagent_batch(
     async def run_child(
         task: SubagentTask,
         dependency_outputs: dict[str, SubagentOutput],
-    ) -> SubagentOutput:
+    ) -> SubagentOutput | SubagentRunResult:
         # PydanticAI toolsets are reusable; each worker gets a fresh Agent and
         # a fresh run context while retaining Alice's normal tool permissions.
         child_agent = Agent(
