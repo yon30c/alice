@@ -54,6 +54,9 @@ if INFERENCE_QUEUE_TIMEOUT_SECONDS < TELEGRAM_CHAT_TIMEOUT_SECONDS + 30:
         f"Telegram generation: {TELEGRAM_CHAT_TIMEOUT_SECONDS:g}s)."
     )
 WORK_LEASE_SECONDS = 390
+WORK_ORCHESTRATOR = os.getenv("ALICE_WORK_ORCHESTRATOR", "legacy").strip().lower()
+if WORK_ORCHESTRATOR not in {"legacy", "langgraph"}:
+    raise RuntimeError("ALICE_WORK_ORCHESTRATOR must be legacy or langgraph.")
 # Persistent chat turns can run the router and then the interactive agent while
 # holding one inference reservation. Keep their request lease separate from the
 # shorter Work Manager lease, which controls background-work recovery.
