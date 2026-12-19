@@ -185,7 +185,7 @@ def _extract_feed_content(raw: bytes) -> dict | None:
         raise RuntimeError("RSS reading requires the optional 'feeds' dependency.") from error
 
     parsed = feedparser.parse(raw)
-    if not parsed.entries:
+    if not parsed.entries and not parsed.version:
         return None
 
     title = str(parsed.feed.get("title", "")).strip() or "Untitled feed"
