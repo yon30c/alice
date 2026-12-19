@@ -27,7 +27,7 @@ class FakeOllama:
 
     async def chat(self, **kwargs):
         self.calls += 1
-        if kwargs.get("tools"):
+        if self.calls == 1 and kwargs.get("tools"):
             message = SimpleNamespace(
                 content="",
                 tool_calls=[
@@ -96,8 +96,6 @@ async def test_langgraph_worker_executes_tools_and_records_evidence():
 
 @pytest.mark.asyncio
 async def test_langgraph_worker_cannot_complete_tool_task_without_tool_execution():
-    client = FakeOllama()
-
     class NoToolCallOllama(FakeOllama):
         async def chat(self, **kwargs):
             self.calls += 1
