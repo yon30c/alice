@@ -13,7 +13,7 @@ from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
 from alice.work.langgraph_runner import run_langgraph_work
 
 
-def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints(capsys):
+def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints():
     """Opt-in live test: real Gemma4 planning/work/finalization, real PG checkpoints.
 
     No Alice production services or side-effecting tools are invoked. Specialist
@@ -92,12 +92,12 @@ def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints(capsys
             assert final_state["final_result"] == result
             assert final_state["completed_count"] >= 1
 
-            print("\\n========== ALICE / GEMMA4 ==========")
+            print("\n========== ALICE / GEMMA4 ==========")
             print(f"Modelo: {alice_main.AGENT_MODEL}")
             print(f"Tareas registradas: {final_state['task_count']}")
             print(f"Tareas completadas: {final_state['completed_count']}")
             print(f"Thread PostgreSQL: {request_id}")
-            print("\\n========== RESULTADO DE ALICE ==========")
+            print("\n========== RESULTADO DE ALICE ==========")
             print(result)
         finally:
             delete_thread = getattr(checkpoint_store.saver, "adelete_thread", None)
