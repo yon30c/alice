@@ -16,6 +16,10 @@ class FakeOllama:
 
     async def chat(self, **kwargs):
         self.calls += 1
+        if "tools" not in kwargs:
+            return SimpleNamespace(
+                message=SimpleNamespace(content="Found alice.", tool_calls=[])
+            )
         if self.calls == 1:
             return SimpleNamespace(
                 message=SimpleNamespace(
