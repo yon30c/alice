@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Mapping
 from uuid import uuid4
 
+from pydantic_ai import ToolOutput
+
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_runtime import GraphPlanOutput, GraphTask, TaskExecution
 
@@ -31,7 +33,8 @@ def test_langgraph_callbacks_use_structured_outputs_and_isolated_agents() -> Non
             assert request_id == request_id_expected
             assert max_tokens == 700
             assert agent_mode == ("full" if agent_override["tools"] else "light")
-            calls.append((output_type, phase_label, agent_override["tools"]))
+            normalized_type = TaskExecution if isinstance(output_type, ToolOutput) else output_type
+            calls.append((normalized_type, phase_label, agent_override["tools"]))
             if output_type is GraphPlanOutput:
                 return GraphPlanOutput(
                     tasks=[
@@ -44,7 +47,7 @@ def test_langgraph_callbacks_use_structured_outputs_and_isolated_agents() -> Non
                         )
                     ]
                 )
-            if output_type is TaskExecution:
+            if output_type is TaskExecution or isinstance(output_type, ToolOutput):
                 return TaskExecution(
                     status="completed",
                     summary="Research completed",
