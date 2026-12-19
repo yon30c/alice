@@ -17,6 +17,26 @@ _approved_action: ContextVar[dict[str, Any] | None] = ContextVar(
 )
 _approval_lock = Lock()
 
+# StructuredTool applies Python defaults before calling the tool coroutine.
+# Normalize the user's proposal with those defaults, then compare the complete
+# argument mapping so a worker cannot smuggle extra, unapproved fields.
+_APPROVED_TOOL_DEFAULTS: dict[str, dict[str, Any]] = {
+    "create_calendar_event": {"description": "", "location": ""},
+    "update_calendar_event": {
+        "summary": None, "start": None, "end": None,
+        "description": None, "location": None,
+    },
+    "delete_calendar_event": {"confirmed": False},
+    "create_nextcloud_task": {"due": None, "description": "", "priority": 5},
+    "update_nextcloud_task": {
+        "summary": None, "due": None, "description": None, "priority": None,
+    },
+    "delete_nextcloud_task": {"confirmed": False},
+    "upload_nextcloud_text_file": {"overwrite": False},
+    "move_nextcloud_file": {"overwrite": False},
+    "delete_nextcloud_file": {"confirmed": False},
+}
+
 
 @contextmanager
 def background_work_scope(
@@ -58,9 +78,14 @@ def deny_background_write(
         if isinstance(expected, dict) and expected.get("tool") == tool_name:
             expected_arguments = expected.get("arguments")
             actual_arguments = arguments or {}
-            if isinstance(expected_arguments, dict) and all(
-                actual_arguments.get(key) == value
-                for key, value in expected_arguments.items()
+            normalized_expected = (
+                {**_APPROVED_TOOL_DEFAULTS.get(tool_name, {}), **expected_arguments}
+                if isinstance(expected_arguments, dict)
+                else None
+            )
+            if (
+                isinstance(normalized_expected, dict)
+                and actual_arguments == normalized_expected
             ):
                 with _approval_lock:
                     if not approval_state.get("used"):
