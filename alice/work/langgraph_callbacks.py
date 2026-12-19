@@ -340,27 +340,65 @@ def build_langgraph_callbacks(
             # correction pass with the exact paths it must inspect. The workspace
             # is durable, so this pass can verify the existing files without
             # recreating them or losing the first attempt's tool evidence.
-            repair_prompt = (
-                prompt
-                + "\n\nWORKSPACE VERIFICATION REPAIR (one final attempt): "
-                + "Your previous attempt wrote these files but did not read them back: "
-                + missing
-                + ". You MUST call read_workspace_file for each exact relative path above, "
-                + "inspect the returned contents against the acceptance criteria, and "
-                + "then return TaskExecution JSON. Do not rewrite files unless inspection "
-                + "shows a concrete defect. Do not claim verification unless the read "
-                + "tool actually succeeds."
+            # Tool selection is model-controlled, but verification itself is an
+            # orchestration invariant. Invoke the scoped read tool deterministically,
+            # then let the model inspect the actual returned contents.
+            read_tool = next(
+                (item for item in tools if item.name == "read_workspace_file"),
+                None,
             )
-            repaired_output, repair_trace = await structured_call(
-                repair_prompt,
-                TaskExecution,
-                phase_label=f"langgraph:worker:{task.id}:verification_repair",
-                worker_tools=True,
-            )
+            if read_tool is None:
+                return TaskExecution(
+                    status="blocked",
+                    summary="No está disponible la herramienta de lectura del workspace.",
+                )
+            repair_trace: list[dict[str, Any]] = []
+            repair_token = None
+            read_results: dict[str, dict[str, Any]] = {}
+            try:
+                repair_trace, repair_token = start_tool_trace()
+                for relative_path in missing_paths:
+                    result = await read_tool.ainvoke({"path": relative_path})
+                    if not isinstance(result, dict) or result.get("status") != "success":
+                        return TaskExecution(
+                            status="blocked",
+                            summary=(
+                                "No se pudo verificar mediante lectura el artefacto "
+                                + relative_path
+                                + ": "
+                                + str(result.get("message", "resultado de lectura inválido"))
+                            ),
+                        )
+                    read_results[relative_path] = result
+            finally:
+                if repair_token is not None:
+                    stop_tool_trace(repair_token)
             tool_trace.extend(repair_trace)
-            if not isinstance(repaired_output, TaskExecution):
-                repaired_output = TaskExecution.model_validate(repaired_output)
-            output = repaired_output
+            read_paths.update(
+                str(item["workspace_path"])
+                for item in repair_trace
+                if item.get("name") == "read_workspace_file"
+                and item.get("status") == "success"
+                and isinstance(item.get("workspace_path"), str)
+            )
+            inspection_prompt = (
+                prompt
+                + "\n\nORCHESTRATOR-VERIFIED FILE READ-BACK (actual tool results):\n"
+                + json.dumps(read_results, ensure_ascii=False, separators=(",", ":"))
+                + "\nInspect these exact contents against the acceptance criteria. "
+                "Return TaskExecution JSON. Do not claim tests or runtime behavior "
+                "were executed unless they actually were. If a concrete defect exists, "
+                "return blocked or decompose with the needed correction."
+            )
+            inspected_output, _ = await structured_call(
+                inspection_prompt,
+                TaskExecution,
+                phase_label=f"langgraph:worker:{task.id}:verification_inspection",
+                worker_tools=False,
+            )
+            if not isinstance(inspected_output, TaskExecution):
+                inspected_output = TaskExecution.model_validate(inspected_output)
+            output = inspected_output
             successful_calls = [
                 item for item in tool_trace
                 if item.get("status") in {"success", "cache_hit"}
@@ -369,12 +407,6 @@ def build_langgraph_callbacks(
                 str(item["workspace_path"])
                 for item in successful_calls
                 if item.get("name") == "write_workspace_file"
-                and isinstance(item.get("workspace_path"), str)
-            }
-            read_paths = {
-                str(item["workspace_path"])
-                for item in successful_calls
-                if item.get("name") == "read_workspace_file"
                 and isinstance(item.get("workspace_path"), str)
             }
             written_artifacts = {
@@ -390,15 +422,7 @@ def build_langgraph_callbacks(
                     status="blocked",
                     summary=(
                         "Se escribieron artefactos, pero no se verificaron mediante "
-                        "lectura tras un intento de autocorrección: " + still_missing
-                    ),
-                )
-            if output.status == "completed" and not successful_calls:
-                return TaskExecution(
-                    status="blocked",
-                    summary=(
-                        "La tarea requería herramientas, pero el intento de "
-                        "verificación no registró ninguna ejecución exitosa."
+                        "lectura: " + still_missing
                     ),
                 )
         if successful_calls and output.status == "completed":
