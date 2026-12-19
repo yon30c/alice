@@ -11,7 +11,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from alice.config import WORK_ORCHESTRATOR
@@ -559,6 +559,47 @@ class ConversationStore:
                     user_sequence=int(user_row["sequence"]),
                 )
 
+    async def _enqueue_telegram_work_delivery(
+        self, connection: Any, claim: TurnClaim, content: str
+    ) -> None:
+        """Queue a terminal or blocking Work message for its originating Telegram chat."""
+        delivery_target = await connection.execute(
+            """
+            SELECT conversation.source, work.work_state
+            FROM alice_chat.conversations AS conversation
+            JOIN alice_chat.conversation_work AS work
+              ON work.conversation_id = conversation.id
+            WHERE conversation.id = %s AND work.request_id = %s
+            """,
+            (claim.conversation_id, claim.request_id),
+        )
+        delivery_row = await delivery_target.fetchone()
+        if delivery_row is None or delivery_row["source"] != "telegram":
+            return
+        work_state = delivery_row["work_state"]
+        chat_id = (
+            work_state.get("telegram_chat_id")
+            if isinstance(work_state, dict) else None
+        )
+        if not isinstance(chat_id, int) or isinstance(chat_id, bool) or chat_id <= 0:
+            return
+        await connection.execute(
+            """
+            INSERT INTO alice_chat.telegram_work_outbox (
+                id, conversation_id, request_id, chat_id, content
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (conversation_id, request_id) DO NOTHING
+            """,
+            (
+                uuid4(),
+                claim.conversation_id,
+                claim.request_id,
+                chat_id,
+                content.strip(),
+            ),
+        )
+
     async def complete_turn(self, claim: TurnClaim, assistant_content: str) -> int:
         """Atomically append the assistant response and complete its request."""
         if claim.is_replay or claim.lease_token is None:
@@ -624,37 +665,9 @@ class ConversationStore:
                     """,
                     (next_sequence, claim.conversation_id),
                 )
-                delivery_target = await connection.execute(
-                    """
-                    SELECT conversation.source, work.work_state
-                    FROM alice_chat.conversations AS conversation
-                    JOIN alice_chat.conversation_work AS work
-                      ON work.conversation_id = conversation.id
-                    WHERE conversation.id = %s AND work.request_id = %s
-                    """,
-                    (claim.conversation_id, claim.request_id),
+                await self._enqueue_telegram_work_delivery(
+                    connection, claim, assistant_content
                 )
-                delivery_row = await delivery_target.fetchone()
-                if delivery_row is not None and delivery_row["source"] == "telegram":
-                    work_state = delivery_row["work_state"]
-                    chat_id = work_state.get("telegram_chat_id") if isinstance(work_state, dict) else None
-                    if isinstance(chat_id, int) and not isinstance(chat_id, bool) and chat_id > 0:
-                        await connection.execute(
-                            """
-                            INSERT INTO alice_chat.telegram_work_outbox (
-                                id, conversation_id, request_id, chat_id, content
-                            )
-                            VALUES (%s, %s, %s, %s, %s)
-                            ON CONFLICT (conversation_id, request_id) DO NOTHING
-                            """,
-                            (
-                                uuid4(),
-                                claim.conversation_id,
-                                claim.request_id,
-                                chat_id,
-                                assistant_content.strip(),
-                            ),
-                        )
 
                 updated = await connection.execute(
                     """
@@ -1184,6 +1197,9 @@ class ConversationStore:
                     """,
                     (next_sequence, claim.conversation_id),
                 )
+                await self._enqueue_telegram_work_delivery(
+                    connection, claim, display_question
+                )
                 return next_sequence
 
     async def fail_work(
@@ -1229,32 +1245,42 @@ class ConversationStore:
                 )
                 if cursor.rowcount != 1:
                     raise TurnLeaseLost("The work request lease is no longer owned.")
-                if failure_message and failure_message.strip():
-                    next_sequence = int(current["last_sequence"]) + 1
-                    await connection.execute(
-                        """
-                        INSERT INTO alice_chat.messages (
-                            id, conversation_id, request_id, sequence,
-                            role, message_type, content
-                        )
-                        VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
-                        """,
-                        (
-                            uuid4(),
-                            claim.conversation_id,
-                            claim.request_id,
-                            next_sequence,
-                            failure_message.strip(),
-                        ),
+                display_failure = (
+                    failure_message.strip()
+                    if isinstance(failure_message, str) and failure_message.strip()
+                    else (
+                        "No pude completar este trabajo por un error interno. "
+                        "Conservé el progreso confirmado para que podamos reintentarlo."
                     )
-                    await connection.execute(
-                        """
-                        UPDATE alice_chat.conversations
-                        SET last_sequence = %s, updated_at = now()
-                        WHERE id = %s
-                        """,
-                        (next_sequence, claim.conversation_id),
+                )
+                next_sequence = int(current["last_sequence"]) + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.messages (
+                        id, conversation_id, request_id, sequence,
+                        role, message_type, content
                     )
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
+                    """,
+                    (
+                        uuid4(),
+                        claim.conversation_id,
+                        claim.request_id,
+                        next_sequence,
+                        display_failure,
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversations
+                    SET last_sequence = %s, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (next_sequence, claim.conversation_id),
+                )
+                await self._enqueue_telegram_work_delivery(
+                    connection, claim, display_failure
+                )
 
     async def fail_turn(self, claim: TurnClaim, *, error_code: str) -> None:
         """Mark a failed attempt retryable without removing its user message."""

@@ -1,18 +1,24 @@
-"""PydanticAI adapters for the LangGraph Work execution graph.
+"""Ollama structured-generation callbacks for the LangGraph Work graph.
 
-The graph owns planning lifecycle, dependencies, decomposition and persistence.
-This module only turns bounded graph inputs into structured model calls.
+LangGraph owns planning, execution, dependencies, retries, and persistence.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from pathlib import Path
+from uuid import UUID
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
-from uuid import UUID
 
 from pydantic import BaseModel
-from pydantic_ai import ToolOutput
+from ollama import AsyncClient
+from langchain_core.messages import HumanMessage
+from langchain_core.tools import BaseTool
+
+from alice.conversation_graph import build_conversation_graph
+from alice.tool_trace import start_tool_trace, stop_tool_trace
 
 from alice.work.langgraph_runtime import (
     GraphPlanOutput,
@@ -21,51 +27,81 @@ from alice.work.langgraph_runtime import (
 )
 
 
-Generate = Callable[..., Awaitable[Any]]
-AgentFactory = Callable[[bool], Any]
 
 
 def build_langgraph_callbacks(
     *,
-    generate: Generate,
-    claim: Any,
+    client: AsyncClient,
+    model: str,
+    tools: Sequence[BaseTool],
+    inference_gate: Any,
     request_id: UUID,
-    agent_factory: AgentFactory,
+    generation_timeout: float,
     max_tokens: int,
 ) -> tuple[
     Callable[[str], Awaitable[Sequence[GraphTask]]],
     Callable[[GraphTask, Mapping[str, Mapping[str, object]]], Awaitable[TaskExecution]],
     Callable[[str, Sequence[Mapping[str, object]]], Awaitable[str]],
 ]:
-    """Create planner, isolated worker, and finalizer callbacks for one work claim."""
+    """Create planner, isolated worker, and finalizer callbacks for a work request."""
 
     async def structured_call(
         prompt: str,
         output_type: type[BaseModel] | type[str],
         *,
         phase_label: str,
-        needs_tools: bool = False,
-    ) -> Any:
-        # Ollama's native JSON-schema output can let the model finish with a
-        # structured response without issuing any filesystem tool calls. For
-        # tool-enabled workers, expose the structured result as an output tool
-        # so function tools and the final TaskExecution share the tool-call path.
-        generation_output_type = (
-            ToolOutput(output_type)
-            if needs_tools and isinstance(output_type, type)
-            and issubclass(output_type, BaseModel)
-            else output_type
-        )
-        return await generate(
-            prompt,
-            claim,
-            output_type=generation_output_type,
-            request_id=request_id,
-            max_tokens=max_tokens,
-            phase_label=phase_label,
-            agent_mode="full" if needs_tools else "light",
-            agent_override=agent_factory(needs_tools),
-        )
+        worker_tools: bool = False,
+    ) -> tuple[Any, list[dict[str, Any]]]:
+        """Run one isolated generation; workers use LangGraph's native ToolNode loop."""
+        trace: list[dict[str, Any]] = []
+        trace_token = None
+        if worker_tools:
+            trace, trace_token = start_tool_trace()
+        try:
+            graph = build_conversation_graph(
+                client=client,
+                model=model,
+                tools=list(tools) if worker_tools else [],
+                system_prompt=(
+                    "You are a specialist worker inside Alice. Execute only the assigned task. "
+                    "Use tools when required. Never invent tool results, files, or verification. "
+                    "Return only the requested JSON object after tool execution."
+                ),
+                options={
+                    "temperature": 0 if output_type is not str else 0.2,
+                    "num_predict": max_tokens,
+                },
+                response_format=(
+                    output_type.model_json_schema()
+                    if output_type is not str
+                    else None
+                ),
+            )
+            async with inference_gate.acquire(
+                "BACKGROUND",
+                request_id=request_id,
+                phase_label=phase_label,
+            ):
+                state = await asyncio.wait_for(
+                    graph.ainvoke({"messages": [HumanMessage(content=prompt)]}),
+                    timeout=generation_timeout,
+                )
+            messages = state.get("messages", [])
+            content = getattr(messages[-1], "content", "") if messages else ""
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError(f"LangGraph {phase_label} returned an empty response.")
+            if output_type is str:
+                return content.strip(), trace
+            try:
+                payload = json.loads(content)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"LangGraph {phase_label} returned invalid JSON: {error.msg}"
+                ) from error
+            return output_type.model_validate(payload), trace
+        finally:
+            if trace_token is not None:
+                stop_tool_trace(trace_token)
 
     async def planner(objective: str) -> Sequence[GraphTask]:
         prompt = (
@@ -87,7 +123,7 @@ def build_langgraph_callbacks(
             "should be decomposed by their worker later. Do not include execution status "
             "or claim any work is complete. Use simple unique IDs such as task_1, task_2."
         )
-        output = await structured_call(
+        output, _ = await structured_call(
             prompt,
             GraphPlanOutput,
             phase_label="langgraph:plan",
@@ -118,7 +154,19 @@ def build_langgraph_callbacks(
             r"filesystem|directorio|carpeta|ruta|inventory\.py|readme\.md)\b",
             positive_objective,
         ))
-        if explicit_tool_request or (file_operation and file_context):
+        explicit_tool_prohibition = bool(re.search(
+            r"\bno\s+(?:\w+\s+){0,2}(?:herramientas?|tools?)\b|"
+            r"\bsin\s+(?:usar\s+)?(?:herramientas?|tools?)\b",
+            objective_text,
+        ))
+        if explicit_tool_prohibition and not explicit_tool_request:
+            # An explicit prohibition is authoritative: a planner must not turn
+            # a reasoning-only request into filesystem or external tool work.
+            output.tasks = [
+                task.model_copy(update={"needs_tools": False})
+                for task in output.tasks
+            ]
+        elif explicit_tool_request or (file_operation and file_context):
             output.tasks = [
                 task.model_copy(update={"needs_tools": True})
                 for task in output.tasks
@@ -132,6 +180,7 @@ def build_langgraph_callbacks(
         dependency_json = json.dumps(
             dependencies, ensure_ascii=False, separators=(",", ":")
         )
+        workspace_task_id = re.sub(r"[^A-Za-z0-9._-]+", "_", task.id).strip("._") or "task"
         prompt = (
             "SPECIALIST WORKER TASK\n"
             f"ID: {task.id}\nTITLE: {task.title}\n"
@@ -146,16 +195,20 @@ def build_langgraph_callbacks(
             "When TOOL USE REQUIRED is yes, tools are mandatory, not optional. You have "
             "been given the tools needed for this task. Call the appropriate tool to "
             "perform the actual operation; do not merely describe code or pretend that "
-            "a file was created. For file tasks, call the write tool with the exact "
-            "relative path, then call the read tool on that same path and inspect the "
-            "returned content. If useful, list the workspace files to confirm the result. "
-            "Never use absolute paths. If TOOL USE REQUIRED is no, do not claim to have "
+            "a file was created. For file tasks, write under "
+            f"tasks/{workspace_task_id}/ using a relative path, then read that exact path "
+            "and inspect the returned content. List the workspace files when useful. "
+            "Never use absolute paths or write outside your task subdirectory. "
+            "If TOOL USE REQUIRED is no, do not claim to have "
             "performed external or filesystem actions.\n"
-            "Return TaskExecution. Use status=completed only after the acceptance criteria "
-            "are met. For a tool-required task, verification must identify the actual "
-            "tool operation and its returned evidence; artifacts must contain real paths "
-            "returned by the tools. If the task is too broad, use status=decompose and "
-            "provide 1 to 12 smaller child briefs. CHILD OUTPUT SCHEMA IS STRICT: every "
+            "Return exactly one TaskExecution state. The states are mutually exclusive: "
+            "completed means the task is finished, verification is non-empty, and children "
+            "is empty; blocked means progress is impossible and children is empty; decompose "
+            "means the task is not complete and children contains 1 to 12 smaller child briefs. "
+            "NEVER combine completed or blocked with children. If more work is needed, choose "
+            "decompose, not completed. For a tool-required task, verification must identify "
+            "the actual tool operation and its returned evidence; artifacts must contain "
+            "real paths returned by the tools. CHILD OUTPUT SCHEMA IS STRICT: every "
             "item in children must be a GraphTask with exactly these fields: id (a unique "
             "short string), title (string), objective (string), acceptance_criteria "
             "(ONE plain string, never an array), depends_on (array of child IDs, usually "
@@ -171,14 +224,94 @@ def build_langgraph_callbacks(
             "status=blocked and explain the exact failure. Never invent actions, tests, "
             "files, tool results, or verification."
         )
-        output = await structured_call(
+        output, tool_trace = await structured_call(
             prompt,
             TaskExecution,
             phase_label=f"langgraph:worker:{task.id}",
-            needs_tools=task.needs_tools,
+            worker_tools=task.needs_tools,
         )
         if not isinstance(output, TaskExecution):
             output = TaskExecution.model_validate(output)
+        successful_calls = [
+            item for item in tool_trace
+            if item.get("status") in {"success", "cache_hit"}
+        ]
+        if task.needs_tools and output.status == "completed" and not successful_calls:
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "La tarea requería herramientas, pero no se registró ninguna "
+                    "ejecución exitosa. " + output.summary[:800]
+                ),
+            )
+        written_paths = {
+            str(item["workspace_path"])
+            for item in successful_calls
+            if item.get("name") == "write_workspace_file"
+            and isinstance(item.get("workspace_path"), str)
+        }
+        task_text = " ".join((
+            task.title, task.objective, task.acceptance_criteria, task.instructions
+        )).casefold()
+        requires_workspace_write = bool(
+            re.search(
+                r"\b(?:create|write|edit|modify|save|generate|implement|build|develop|"
+                r"crear|crea|escribir|escribe|editar|edita|modificar|modifica|guardar|"
+                r"guarda|generar|genera|implementar|desarrollar|construir)\b",
+                task_text,
+            )
+            and re.search(
+                r"\b(?:file|files|archivo|archivos|fichero|ficheros|"
+                r"script|document|documento|readme|module|modulo|code|codigo|código|\.py|\.md)\b",
+                task_text,
+            )
+        )
+        if output.status == "completed" and requires_workspace_write and not written_paths:
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "La tarea exige crear o modificar un artefacto, pero no se registró "
+                    "ninguna escritura real en el workspace."
+                ),
+            )
+        read_paths = {
+            str(item["workspace_path"])
+            for item in successful_calls
+            if item.get("name") == "read_workspace_file"
+            and isinstance(item.get("workspace_path"), str)
+        }
+        written_artifacts = {
+            str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
+            for item in successful_calls
+            if item.get("name") == "write_workspace_file"
+            and isinstance(item.get("workspace_root"), str)
+            and isinstance(item.get("workspace_path"), str)
+        }
+        if output.status == "completed" and written_paths - read_paths:
+            missing = ", ".join(sorted(written_paths - read_paths))
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "Se escribieron artefactos, pero no se verificaron mediante lectura: "
+                    + missing
+                ),
+            )
+        if successful_calls and output.status == "completed":
+            evidence = [
+                f"ToolNode ejecutó {item.get('name')} "
+                f"(status={item.get('status')}, duration_ms={item.get('duration_ms', 0)})."
+                for item in successful_calls
+            ]
+            output = output.model_copy(update={
+                "artifacts": (
+                    sorted(written_artifacts or written_paths)
+                    if written_paths else output.artifacts
+                )[:80],
+                "verification": [*output.verification, *evidence, *[
+                    f"Artefacto {path} escrito y leído de vuelta en el workspace."
+                    for path in sorted(written_artifacts or written_paths)
+                ]][:80],
+            })
         return output
 
     async def finalizer(
@@ -197,7 +330,7 @@ def build_langgraph_callbacks(
             "Return a concise, useful final response in natural Spanish unless the "
             "objective clearly requires another language."
         )
-        output = await structured_call(
+        output, _ = await structured_call(
             prompt,
             str,
             phase_label="langgraph:finalize",

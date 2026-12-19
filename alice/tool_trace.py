@@ -120,8 +120,30 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                         "result_count": result_count,
                         "result_bytes": result_bytes,
                     }
+            result_status = (
+                result.get("status")
+                if isinstance(result, dict)
+                else None
+            )
+            failed_statuses = {
+                "error", "unavailable", "confirmation_required",
+                "failed", "blocked",
+            }
             if entry is not None:
-                entry["status"] = "success"
+                entry["status"] = (
+                    "error" if result_status in failed_statuses else "success"
+                )
+                if result_status in failed_statuses:
+                    entry["error_type"] = str(result_status)
+                if (
+                    result_status == "success"
+                    and name in {"write_workspace_file", "read_workspace_file"}
+                    and isinstance(result, dict)
+                    and isinstance(result.get("path"), str)
+                ):
+                    entry["workspace_path"] = result["path"]
+                    if isinstance(result.get("workspace"), str):
+                        entry["workspace_root"] = result["workspace"]
             return result
         except Exception as error:
             if entry is not None:

@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from pydantic_ai import ToolOutput
 
+from alice.main import _is_structured_output_type
+
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_runtime import GraphPlanOutput, GraphTask, TaskExecution
 
@@ -87,3 +89,43 @@ def test_langgraph_callbacks_use_structured_outputs_and_isolated_agents() -> Non
         ]
 
     asyncio.run(scenario())
+
+
+
+def test_explicit_no_tools_objective_overrides_planner_tool_flag() -> None:
+    async def scenario() -> None:
+        async def generate(prompt, _claim, **kwargs):
+            assert "no solicites herramientas" in prompt
+            return GraphPlanOutput(
+                tasks=[
+                    GraphTask(
+                        id="design",
+                        title="Conceptual design",
+                        objective="Design the data model",
+                        acceptance_criteria="The model is specified",
+                        needs_tools=True,
+                    )
+                ]
+            )
+
+        planner, _, _ = build_langgraph_callbacks(
+            generate=generate,
+            claim=object(),
+            request_id=uuid4(),
+            agent_factory=lambda _needs_tools: object(),
+            max_tokens=700,
+        )
+        tasks = await planner(
+            "Diseña conceptualmente el modelo. No crees archivos y no solicites herramientas."
+        )
+        assert len(tasks) == 1
+        assert tasks[0].needs_tools is False
+
+    asyncio.run(scenario())
+
+
+def test_tool_output_is_recognized_as_structured_generation() -> None:
+    wrapped = ToolOutput(TaskExecution)
+    assert _is_structured_output_type(wrapped)
+    assert _is_structured_output_type(TaskExecution)
+    assert not _is_structured_output_type(str)

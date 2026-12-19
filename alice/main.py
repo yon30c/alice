@@ -23,6 +23,7 @@ os.environ["MEM0_TELEMETRY"] = "false"
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from langchain_core.tools import StructuredTool
 
 from alice.audio import (
     router as audio_router,
@@ -40,6 +41,7 @@ from pydantic_ai import (
     NativeOutput,
     RunContext,
     RunUsage,
+    ToolOutput,
     UsageLimits,
     capture_run_messages,
 )
@@ -67,12 +69,12 @@ from alice.summaries import (
     estimate_tokens,
     summary_worker,
 )
-from alice.nextcloud_files import NextcloudFilesService, register_nextcloud_file_tools
+from alice.nextcloud_files import NextcloudFilesService, build_nextcloud_file_tools
 from alice.nextcloud import (
     NextcloudConfig,
     NextcloudError,
     NextcloudService,
-    register_nextcloud_tools,
+    build_nextcloud_tools,
 )
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
@@ -120,7 +122,7 @@ from alice.api.prompt_context import build_stored_prompt
 from alice.work.context import (
     parse_explicit_work_clarification as _parse_explicit_work_clarification,
 )
-from alice.work.agent import create_work_agent
+from alice.conversation_graph import build_conversation_graph
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
 from alice.work.langgraph_runner import run_langgraph_work
@@ -150,7 +152,8 @@ from alice.work.subagents import (
     SubagentToolCall,
     execute_subagent_batch,
 )
-from alice.memory_tools import register_memory_tools
+from alice.memory_tools import build_memory_tools
+from alice.work.workspace_tools import build_workspace_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
     resume_existing_work,
@@ -358,6 +361,8 @@ async def _prepare_agent_tools(
     return tool_defs
 
 
+_ollama_async_client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
+
 _model = OllamaModel(
     AGENT_MODEL,
     provider=OllamaProvider(base_url=f"{OLLAMA_BASE_URL}/v1"),
@@ -375,21 +380,30 @@ _agent = Agent(
     instructions=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
 )
 
-_work_agent = create_work_agent(_model)
 
 
-register_memory_tools(
-    _agent,
+# The same LangChain tool objects are the source registry for LangGraph.
+# PydanticAI temporarily receives the underlying callables only for legacy
+# structured-output routes while those remaining paths are migrated.
+_langgraph_memory_tools = build_memory_tools(
     get_memory=_require_memory,
     track_tool=track_tool,
     deny_background_write=deny_background_write,
     allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
 )
-
-register_nextcloud_tools(
-    _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+_langgraph_nextcloud_tools = build_nextcloud_tools(
+    _get_nextcloud_service,
+    allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
 )
-register_nextcloud_file_tools(_agent, _get_nextcloud_files_service)
+_langgraph_nextcloud_file_tools = build_nextcloud_file_tools(
+    _get_nextcloud_files_service,
+)
+for _tool in (
+    *_langgraph_memory_tools,
+    *_langgraph_nextcloud_tools,
+    *_langgraph_nextcloud_file_tools,
+):
+    _agent.tool_plain(_tool.coroutine)
 
 @_agent.tool_plain
 @track_tool
@@ -622,6 +636,71 @@ async def search_conversation_history(
             "status": "error",
             "message": "Alice's conversation history search is currently unavailable.",
         }
+
+
+
+
+def _build_langgraph_utility_tools(claim: TurnClaim | None = None) -> list[StructuredTool]:
+    """Adapt Alice's existing public-data and RSS functions to LangGraph tools."""
+    functions = (
+        web_search,
+        search_youtube_videos,
+        read_youtube_transcript,
+        read_web_article,
+        compare_web_sources,
+        discover_rss_feeds,
+        add_rss_feed,
+        list_rss_feeds,
+        check_rss_feeds,
+        remove_rss_feed,
+        read_web_pdf,
+        search_local_documents,
+        read_local_document,
+        configure_reminder,
+        disable_reminder,
+    )
+    if claim is not None:
+        async def search_conversation_history(
+            query: str,
+            scope: Literal["current", "all"] = "current",
+            limit: int = 5,
+        ) -> dict[str, Any]:
+            """Search saved conversation messages, scoped to the current chat by default."""
+            if not query.strip() or not 2 <= len(query.strip()) <= 500:
+                return {"status": "error", "message": "Provide a search query of 2–500 characters."}
+            if not 1 <= limit <= 10:
+                return {"status": "error", "message": "Limit must be between 1 and 10."}
+            if scope not in ("current", "all"):
+                return {"status": "error", "message": "scope must be 'current' or 'all'."}
+            try:
+                store = _require_conversation_store()
+                current_conversation_id = claim.conversation_id
+                conversation_id = current_conversation_id if scope == "current" else None
+                before_sequence = claim.user_sequence if scope == "current" else None
+                exclude_conversation_id = current_conversation_id if scope == "all" else None
+                if scope == "current" and conversation_id is None:
+                    return {"status": "unavailable", "message": "Current conversation search is unavailable."}
+                results = await store.search_messages(
+                    query,
+                    conversation_id=conversation_id,
+                    before_sequence=before_sequence,
+                    exclude_conversation_id=exclude_conversation_id,
+                    limit=limit,
+                )
+                return {"status": "success", "scope": scope, "count": len(results), "results": results}
+            except Exception as error:
+                logger.warning("LangGraph transcript search failed (%s).", type(error).__name__)
+                return {"status": "error", "message": "Conversation history search is unavailable."}
+
+        functions = (*functions, track_tool(search_conversation_history))
+    return [
+        StructuredTool.from_function(
+            coroutine=function,
+            name=function.__name__,
+            description=function.__doc__ or function.__name__,
+        )
+        for function in functions
+    ]
 
 
 
@@ -1066,6 +1145,13 @@ def _model_input_tokens_by_request(messages: list[object]) -> list[int]:
     ]
 
 
+def _is_structured_output_type(output_type: Any) -> bool:
+    """Recognize both native Pydantic outputs and PydanticAI output tools."""
+    return isinstance(output_type, ToolOutput) or (
+        isinstance(output_type, type) and issubclass(output_type, BaseModel)
+    )
+
+
 def _validation_error_details(error: BaseException) -> tuple[tuple[str, str], ...]:
     """Extract Pydantic error locations and types only; never expose rejected values."""
     pending: list[object] = [error]
@@ -1191,6 +1277,75 @@ async def _run_agent_generation(
     agent_override: Any | None = None,
 ) -> Any:
     """Run one bounded generation with an explicitly selected tool/persona surface."""
+    if output_type is str and agent_override is None:
+        tool_trace, trace_token = start_tool_trace()
+        queue_wait_seconds = _inference_queue_wait.get()
+        generation_timeout = (
+            WORK_GENERATION_TIMEOUT_SECONDS
+            if is_background_work()
+            else (
+                TELEGRAM_CHAT_TIMEOUT_SECONDS
+                if _telegram_generation_context.get()
+                else CHAT_TIMEOUT_SECONDS
+            )
+        )
+        if interactive_tools_only:
+            prompt += "\n\nTOOLS MODE: only read-only tools are available for this request. Do not attempt mutations."
+        available_tools = [
+            *_langgraph_memory_tools,
+            *_langgraph_nextcloud_tools,
+            *_langgraph_nextcloud_file_tools,
+            *_build_langgraph_utility_tools(claim=claim),
+        ]
+        if interactive_tools_only:
+            available_tools = [
+                tool for tool in available_tools
+                if tool.name not in _SIDE_EFFECT_TOOL_NAMES
+            ]
+        elif is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
+            approved = current_approved_background_write()
+            approved_tool = approved.get("tool") if isinstance(approved, dict) else None
+            available_tools = [
+                tool for tool in available_tools
+                if tool.name not in _BACKGROUND_RESTRICTED_TOOL_NAMES
+                or tool.name == approved_tool
+            ]
+        graph = build_conversation_graph(
+            client=_ollama_async_client,
+            model=AGENT_MODEL,
+            tools=available_tools,
+            system_prompt=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
+            options={"num_predict": max_tokens or AGENT_MAX_TOKENS},
+        )
+        try:
+            async def invoke_graph() -> Any:
+                return await asyncio.wait_for(
+                    graph.ainvoke(
+                        {"messages": [{"role": "user", "content": prompt}]},
+                        config={"configurable": {"thread_id": str(request_id or claim.request_id)}},
+                    ),
+                    timeout=generation_timeout,
+                )
+            if _inference_priority.get() == "INTERACTIVE":
+                result = await invoke_graph()
+            else:
+                priority: Literal["INTERACTIVE", "BACKGROUND"] = (
+                    "BACKGROUND" if is_background_work() else "INTERACTIVE"
+                )
+                async with _inference_gate.acquire(
+                    priority, request_id=request_id, phase_label=phase_label
+                ) as waited:
+                    queue_wait_seconds = waited
+                    result = await invoke_graph()
+            _last_generation_queue_wait.set(queue_wait_seconds)
+            _last_generation_agent.set("langgraph")
+            messages = result.get("messages", [])
+            output = messages[-1].content if messages else ""
+            return output if isinstance(output, str) else str(output)
+        finally:
+            _last_generation_tool_trace.set(list(tool_trace))
+            stop_tool_trace(trace_token)
+
     usage = RunUsage()
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
@@ -1369,7 +1524,7 @@ async def _run_agent_generation(
             )
             if denied_actions:
                 raise BackgroundWriteApprovalRequired(denied_actions) from error
-        if isinstance(output_type, type) and issubclass(output_type, BaseModel):
+        if _is_structured_output_type(output_type):
             termination_reason = type(error).__name__
             incomplete = WorkGenerationIncomplete(
                 "The model did not return valid structured output."
@@ -1626,22 +1781,6 @@ async def _run_phase_work_manager(
     )
 
 
-def _langgraph_agent_factory(needs_tools: bool) -> Agent:
-    """Create a fresh specialist Agent with only its required tool surface."""
-    return Agent(
-        _model,
-        deps_type=ConversationToolContext,
-        toolsets=list(_agent.toolsets) if needs_tools else [],
-        capabilities=[PrepareTools(_prepare_agent_tools)] if needs_tools else [],
-        instructions=(
-            "You are a specialist worker delegated by Alice. Work only on the "
-            "assigned task, not the overall objective. Use available tools only "
-            "when necessary. Report concrete artifacts and evidence; never invent "
-            "actions, results, or verification."
-        ),
-    )
-
-
 async def _run_langgraph_work_manager(
     *,
     claim: TurnClaim,
@@ -1652,11 +1791,26 @@ async def _run_langgraph_work_manager(
     checkpoint_store = _langgraph_checkpoint_store
     if checkpoint_store is None:
         raise RuntimeError("LangGraph was selected but its PostgreSQL checkpoint store is unavailable.")
+    worker_tools = [
+        tool
+        for tool in (
+            *_langgraph_memory_tools,
+            *_langgraph_nextcloud_tools,
+            *_langgraph_nextcloud_file_tools,
+            *_build_langgraph_utility_tools(claim=claim),
+        )
+        if tool.name not in _SIDE_EFFECT_TOOL_NAMES
+    ]
+    # Work artifacts live outside the repository in a durable, request-scoped
+    # directory. Workers can read shared dependency artifacts but cannot escape it.
+    worker_tools.extend(build_workspace_tools(claim.request_id))
     planner, worker, finalizer = build_langgraph_callbacks(
-        generate=_run_agent_generation,
-        claim=claim,
+        client=_ollama_async_client,
+        model=AGENT_MODEL,
+        tools=worker_tools,
+        inference_gate=_inference_gate,
         request_id=claim.request_id,
-        agent_factory=_langgraph_agent_factory,
+        generation_timeout=WORK_GENERATION_TIMEOUT_SECONDS,
         max_tokens=WORK_PHASE_MAX_TOKENS,
     )
     return await run_langgraph_work(
@@ -2161,27 +2315,31 @@ async def create_chat_completion(
                     }
                 )
                 async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                    async with _agent.run_stream(
-                        prompt,
-                        deps=ConversationToolContext(None),
-                    ) as result:
-                        async for delta in result.stream_text(
-                            delta=True,
-                            debounce_by=None,
-                        ):
-                            if delta:
-                                yield encode_sse(
+                    graph = build_conversation_graph(
+                        client=_ollama_async_client,
+                        model=AGENT_MODEL,
+                        tools=[],
+                        system_prompt=ALICE_PERSONA + "\\n\\n" + ALICE_AGENT_BEHAVIOR,
+                        options={"num_predict": AGENT_MAX_TOKENS},
+                    )
+                    graph_result = await graph.ainvoke(
+                        {"messages": [{"role": "user", "content": prompt}]},
+                        config={"configurable": {"thread_id": completion_id}},
+                    )
+                    answer = graph_result["messages"][-1].content
+                    if answer:
+                        yield encode_sse(
+                            {
+                                **base_chunk,
+                                "choices": [
                                     {
-                                        **base_chunk,
-                                        "choices": [
-                                            {
-                                                "index": 0,
-                                                "delta": {"content": delta},
-                                                "finish_reason": None,
-                                            }
-                                        ],
+                                        "index": 0,
+                                        "delta": {"content": answer},
+                                        "finish_reason": None,
                                     }
-                                )
+                                ],
+                            }
+                        )
                 yield encode_sse(
                     {
                         **base_chunk,
@@ -2251,10 +2409,21 @@ async def create_chat_completion(
         )
 
     try:
-        result = await asyncio.wait_for(
-            _agent.run(prompt, deps=ConversationToolContext(None)),
+        graph = build_conversation_graph(
+            client=_ollama_async_client,
+            model=AGENT_MODEL,
+            tools=[],
+            system_prompt=ALICE_PERSONA + "\\n\\n" + ALICE_AGENT_BEHAVIOR,
+            options={"num_predict": AGENT_MAX_TOKENS},
+        )
+        graph_result = await asyncio.wait_for(
+            graph.ainvoke(
+                {"messages": [{"role": "user", "content": prompt}]},
+                config={"configurable": {"thread_id": completion_id}},
+            ),
             timeout=CHAT_TIMEOUT_SECONDS,
         )
+        answer = graph_result["messages"][-1].content
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Local model request timed out.") from exc
     except OutputTokenLimitExceeded as exc:

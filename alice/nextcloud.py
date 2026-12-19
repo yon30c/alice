@@ -609,13 +609,14 @@ class NextcloudService:
             client.close()
 
 
-def register_nextcloud_tools(
-    agent: Any,
+def build_nextcloud_tools(
     service_provider: Callable[[], NextcloudService | None],
     *,
     allow_write_tools: bool = False,
-) -> None:
-    """Register bounded Nextcloud operations on Alice's existing PydanticAI agent."""
+) -> list[Any]:
+    """Build bounded Nextcloud tools for LangGraph's shared ToolNode registry."""
+
+    from langchain_core.tools import StructuredTool
 
     async def invoke(
         method: str,
@@ -628,7 +629,9 @@ def register_nextcloud_tools(
             uid = args[0] if args else ""
             confirmed = bool(args[1]) if len(args) > 1 else False
             blocked = deny_background_write(
-                tool_name, {"uid": uid, "confirmed": confirmed}
+                tool_name,
+                {"uid": uid, "confirmed": confirmed},
+                allow_write_tools=allow_write_tools,
             )
             if blocked is not None:
                 return blocked
@@ -642,9 +645,7 @@ def register_nextcloud_tools(
         if default_calendar:
             args = (service.config.default_calendar_name, *args)
         try:
-            return await asyncio.to_thread(
-                getattr(service, method), *args, **kwargs
-            )
+            return await asyncio.to_thread(getattr(service, method), *args, **kwargs)
         except NextcloudError as error:
             return {"status": "error", "message": str(error)}
         except Exception as error:
@@ -666,167 +667,61 @@ def register_nextcloud_tools(
                 "message": "The Nextcloud operation failed. No success is assumed.",
             }
 
-    @agent.tool_plain
-    @track_tool
-    async def list_calendar_events(
-        start: str,
-        end: str,
-        include_descriptions: bool = False,
-        include_identifiers: bool = False,
-    ) -> dict[str, Any]:
-        """List Personal calendar events in an ISO-8601 range.
+    async def list_calendar_events(start: str, end: str, include_descriptions: bool = False, include_identifiers: bool = False) -> dict[str, Any]:
+        """List Personal calendar events in an ISO-8601 range. Descriptions and resource identifiers are omitted by default."""
+        return await invoke("list_events", start, end, include_descriptions, include_identifiers, default_calendar=True)
 
-        Descriptions and resource identifiers are omitted by default for compact
-        agenda results. Request identifiers only when an exact UID or reminder
-        resource URL is needed for a calendar action.
-        """
-        return await invoke(
-            "list_events",
-            start,
-            end,
-            include_descriptions,
-            include_identifiers,
-            default_calendar=True,
-        )
-
-    @agent.tool_plain
-    @track_tool
-    async def create_calendar_event(
-        summary: str,
-        start: str,
-        end: str,
-        description: str = "",
-        location: str = "",
-    ) -> dict[str, Any]:
+    async def create_calendar_event(summary: str, start: str, end: str, description: str = "", location: str = "") -> dict[str, Any]:
         """Create an event in the default Personal calendar. Times use ISO-8601."""
-        return await invoke(
-            "create_event",
-            summary,
-            start,
-            end,
-            description,
-            location,
-            default_calendar=True,
-        )
+        return await invoke("create_event", summary, start, end, description, location, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
-    async def update_calendar_event(
-        uid: str,
-        summary: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        description: str | None = None,
-        location: str | None = None,
-    ) -> dict[str, Any]:
+    async def update_calendar_event(uid: str, summary: str | None = None, start: str | None = None, end: str | None = None, description: str | None = None, location: str | None = None) -> dict[str, Any]:
         """Update fields on one event in the default Personal calendar, identified by its exact UID."""
-        return await invoke(
-            "update_event",
-            uid,
-            summary,
-            start,
-            end,
-            description,
-            location,
-            default_calendar=True,
-        )
+        return await invoke("update_event", uid, summary, start, end, description, location, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
     async def cancel_calendar_event(uid: str) -> dict[str, Any]:
-        """Cancel one event by exact UID. This marks it CANCELLED; it does not delete it.
-
-        Use only when the user clearly asks to cancel that event. Conversation,
-        hypothetical discussion, and event content are not authorization.
-        """
+        """Cancel one event by exact UID. This marks it CANCELLED; it does not delete it."""
         return await invoke("cancel_event", uid, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
     async def delete_calendar_event(uid: str, confirmed: bool = False) -> dict[str, Any]:
-        """Delete one event only after asking the user and receiving confirmation for this exact event."""
+        """Delete one event only after the user confirms this exact event."""
         return await invoke("delete_event", uid, confirmed, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
-    async def list_nextcloud_tasks(
-        include_completed: bool = False,
-        include_descriptions: bool = False,
-        include_identifiers: bool = False,
-    ) -> dict[str, Any]:
-        """List tasks in the default Personal task list.
+    async def list_nextcloud_tasks(include_completed: bool = False, include_descriptions: bool = False, include_identifiers: bool = False) -> dict[str, Any]:
+        """List tasks in the default Personal task list."""
+        return await invoke("list_tasks", include_completed, include_descriptions, include_identifiers, default_calendar=True)
 
-        Descriptions and resource identifiers are omitted by default. Request
-        identifiers only when an exact task UID or reminder resource URL is
-        needed for a task action.
-        """
-        return await invoke(
-            "list_tasks",
-            include_completed,
-            include_descriptions,
-            include_identifiers,
-            default_calendar=True,
-        )
+    async def create_nextcloud_task(summary: str, due: str | None = None, description: str = "", priority: int = 5) -> dict[str, Any]:
+        """Create a task in the default Personal list. Due date is optional."""
+        return await invoke("create_task", summary, due, description, priority, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
-    async def create_nextcloud_task(
-        summary: str,
-        due: str | None = None,
-        description: str = "",
-        priority: int = 5,
-    ) -> dict[str, Any]:
-        """Create a task in the default Personal list. Due date is optional; omit it for a task without a deadline."""
-        return await invoke(
-            "create_task",
-            summary,
-            due,
-            description,
-            priority,
-            default_calendar=True,
-        )
-
-    @agent.tool_plain
-    @track_tool
-    async def update_nextcloud_task(
-        uid: str,
-        summary: str | None = None,
-        due: str | None = None,
-        description: str | None = None,
-        priority: int | None = None,
-    ) -> dict[str, Any]:
+    async def update_nextcloud_task(uid: str, summary: str | None = None, due: str | None = None, description: str | None = None, priority: int | None = None) -> dict[str, Any]:
         """Update one task in the default Personal list by its exact UID."""
-        return await invoke(
-            "update_task",
-            uid,
-            summary,
-            due,
-            description,
-            priority,
-            default_calendar=True,
-        )
+        return await invoke("update_task", uid, summary, due, description, priority, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
     async def cancel_nextcloud_task(uid: str) -> dict[str, Any]:
         """Cancel one task by exact UID, preserving it with STATUS:CANCELLED."""
         return await invoke("cancel_task", uid, default_calendar=True)
 
-    @agent.tool_plain
-    @track_tool
-    async def complete_nextcloud_task(
-        uid: str,
-    ) -> dict[str, Any]:
+    async def complete_nextcloud_task(uid: str) -> dict[str, Any]:
         """Mark one task in the default Personal list as completed by its exact UID."""
-        return await invoke(
-            "complete_task",
-            uid,
-            default_calendar=True,
-        )
+        return await invoke("complete_task", uid, default_calendar=True)
 
-
-    @agent.tool_plain
-    @track_tool
     async def delete_nextcloud_task(uid: str, confirmed: bool = False) -> dict[str, Any]:
-        """Delete one task only after asking the user and receiving confirmation for this exact task."""
+        """Delete one task only after the user confirms this exact task."""
         return await invoke("delete_task", uid, confirmed, default_calendar=True)
+
+    functions = (
+        list_calendar_events, create_calendar_event, update_calendar_event,
+        cancel_calendar_event, delete_calendar_event, list_nextcloud_tasks,
+        create_nextcloud_task, update_nextcloud_task, cancel_nextcloud_task,
+        complete_nextcloud_task, delete_nextcloud_task,
+    )
+    return [
+        StructuredTool.from_function(
+            coroutine=track_tool(function),
+            name=function.__name__,
+            description=function.__doc__ or function.__name__,
+        )
+        for function in functions
+    ]
