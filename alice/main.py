@@ -1777,6 +1777,9 @@ async def _run_langgraph_work_manager(
         client=_ollama_async_client,
         model=AGENT_MODEL,
         tools=worker_tools,
+        inference_gate=_inference_gate,
+        request_id=claim.request_id,
+        generation_timeout=WORK_GENERATION_TIMEOUT_SECONDS,
         max_tokens=WORK_PHASE_MAX_TOKENS,
     )
     return await run_langgraph_work(
