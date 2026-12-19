@@ -4,9 +4,11 @@ LangGraph owns planning, execution, dependencies, retries, and persistence.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
+from uuid import UUID
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
@@ -32,6 +34,9 @@ def build_langgraph_callbacks(
     client: AsyncClient,
     model: str,
     tools: Sequence[BaseTool],
+    inference_gate: Any,
+    request_id: UUID,
+    generation_timeout: float,
     max_tokens: int,
 ) -> tuple[
     Callable[[str], Awaitable[Sequence[GraphTask]]],
@@ -72,7 +77,15 @@ def build_langgraph_callbacks(
                     else None
                 ),
             )
-            state = await graph.ainvoke({"messages": [HumanMessage(content=prompt)]})
+            async with inference_gate.acquire(
+                "BACKGROUND",
+                request_id=request_id,
+                phase_label=phase_label,
+            ):
+                state = await asyncio.wait_for(
+                    graph.ainvoke({"messages": [HumanMessage(content=prompt)]}),
+                    timeout=generation_timeout,
+                )
             messages = state.get("messages", [])
             content = getattr(messages[-1], "content", "") if messages else ""
             if not isinstance(content, str) or not content.strip():
