@@ -22,9 +22,9 @@ class WorkOrchestratorSelectionTests(unittest.TestCase):
 
         self.assertEqual(config.WORK_ORCHESTRATOR, "langgraph")
 
-    def test_legacy_can_be_selected_as_an_explicit_rollback(self) -> None:
+    def test_legacy_environment_override_cannot_select_a_new_work_orchestrator(self) -> None:
         config_path = Path(__file__).parents[1] / "alice" / "config.py"
-        spec = importlib.util.spec_from_file_location("alice_test_config_legacy", config_path)
+        spec = importlib.util.spec_from_file_location("alice_test_config_legacy_override", config_path)
         self.assertIsNotNone(spec)
         self.assertIsNotNone(spec.loader)
         config = importlib.util.module_from_spec(spec)
@@ -32,7 +32,7 @@ class WorkOrchestratorSelectionTests(unittest.TestCase):
         with patch.dict(os.environ, {"ALICE_WORK_ORCHESTRATOR": "legacy"}, clear=True):
             spec.loader.exec_module(config)
 
-        self.assertEqual(config.WORK_ORCHESTRATOR, "legacy")
+        self.assertEqual(config.WORK_ORCHESTRATOR, "langgraph")
 
     def test_resume_uses_the_persisted_orchestrator_marker(self) -> None:
         self.assertTrue(is_langgraph_work({"orchestrator": "langgraph"}))
