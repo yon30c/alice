@@ -137,7 +137,8 @@ def build_work_graph(
         objective = state.get("objective", "").strip()
         if not objective:
             raise ValueError("A non-empty work objective is required.")
-        tasks = list(await planner(objective))
+        # Depth is scheduler metadata, not model-authored data.
+        tasks = [task.model_copy(update={"depth": 0}) for task in await planner(objective)]
         if not tasks:
             raise ValueError("The planner returned no executable tasks.")
         _validate_new_tasks(tasks, set())
@@ -289,7 +290,12 @@ def build_work_graph(
         child_ids = {child.id for child in output.children}
         if existing_ids.intersection(child_ids):
             raise ValueError("Task IDs must be unique across the complete work graph.")
-        _validate_new_tasks(output.children, set(), parent=task)
+        # LangGraph assigns hierarchy; models may leave child depth at its default.
+        children = [
+            child.model_copy(update={"depth": task.depth + 1})
+            for child in children
+        ]
+        _validate_new_tasks(children, set(), parent=task)
         child_updates = [
             {
                 **child.model_dump(mode="json"),
