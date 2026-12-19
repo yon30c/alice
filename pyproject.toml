@@ -23,6 +23,12 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.3,<4",
 ]
 
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=1.3,<2",
+]
+
 [project.optional-dependencies]
 scraping = [
     "scrapling==0.5.4",
@@ -63,3 +69,4 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+asyncio_mode = "auto"
