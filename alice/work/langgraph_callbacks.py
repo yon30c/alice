@@ -118,7 +118,19 @@ def build_langgraph_callbacks(
             r"filesystem|directorio|carpeta|ruta|inventory\.py|readme\.md)\b",
             positive_objective,
         ))
-        if explicit_tool_request or (file_operation and file_context):
+        explicit_tool_prohibition = bool(re.search(
+            r"\bno\s+(?:\w+\s+){0,2}(?:herramientas?|tools?)\b|"
+            r"\bsin\s+(?:usar\s+)?(?:herramientas?|tools?)\b",
+            objective_text,
+        ))
+        if explicit_tool_prohibition and not explicit_tool_request:
+            # An explicit prohibition is authoritative: a planner must not turn
+            # a reasoning-only request into filesystem or external tool work.
+            output.tasks = [
+                task.model_copy(update={"needs_tools": False})
+                for task in output.tasks
+            ]
+        elif explicit_tool_request or (file_operation and file_context):
             output.tasks = [
                 task.model_copy(update={"needs_tools": True})
                 for task in output.tasks
