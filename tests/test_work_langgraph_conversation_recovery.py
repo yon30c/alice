@@ -120,7 +120,6 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
                 async with store._pool.connection() as connection:
                     async with connection.transaction():
                         for table in (
-                            "telegram_work_outbox",
                             "summary_jobs",
                             "conversation_summaries",
                             "messages",
