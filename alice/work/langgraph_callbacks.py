@@ -66,8 +66,12 @@ def build_langgraph_callbacks(
                 options={
                     "temperature": 0 if output_type is not str else 0.2,
                     "num_predict": max_tokens,
-                    **({"format": "json"} if output_type is not str else {}),
                 },
+                response_format=(
+                    output_type.model_json_schema()
+                    if output_type is not str
+                    else None
+                ),
             )
             state = await graph.ainvoke({"messages": [HumanMessage(content=prompt)]})
             messages = state.get("messages", [])
