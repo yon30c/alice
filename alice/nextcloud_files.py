@@ -268,6 +268,22 @@ def build_nextcloud_file_tools(
     from langchain_core.tools import StructuredTool
 
     async def invoke(method: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        mutation_specs = {
+            "create_folder": ("create_nextcloud_folder", ("path",)),
+            "upload_file": ("upload_nextcloud_text_file", ("path", "content", "overwrite")),
+            "move_file": ("move_nextcloud_file", ("source", "destination", "overwrite")),
+            "delete_file": ("delete_nextcloud_file", ("path", "confirmed")),
+        }
+        mutation = mutation_specs.get(method)
+        if mutation is not None and is_background_work():
+            tool_name, argument_names = mutation
+            actual_arguments = dict(zip(argument_names, args))
+            actual_arguments.update(kwargs)
+            blocked = deny_background_write(tool_name, actual_arguments)
+            if blocked is not None:
+                return blocked
+            if method == "delete_file":
+                args = (args[0], True, *args[2:])
         service = service_provider()
         if service is None:
             return {"status": "unavailable", "message": "Nextcloud Files is not initialized."}
