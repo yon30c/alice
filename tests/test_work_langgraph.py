@@ -153,6 +153,17 @@ def test_completed_task_execution_requires_verification_evidence() -> None:
         )
 
     blocked = TaskExecution(status="blocked", summary="A required tool is unavailable.")
-    decomposed = TaskExecution(\n        status="decompose",\n        summary="The task needs smaller tasks.",\n        children=[\n            GraphTask(\n                id="child",\n                title="Smaller task",\n                objective="Complete one part of the task",\n                acceptance_criteria="The part is complete and checkable",\n            )\n        ],\n    )
+    decomposed = TaskExecution(
+        status="decompose",
+        summary="The task needs smaller tasks.",
+        children=[
+            GraphTask(
+                id="child",
+                title="Smaller task",
+                objective="Complete one part of the task",
+                acceptance_criteria="The part is complete and checkable",
+            )
+        ],
+    )
     assert blocked.status == "blocked"
     assert decomposed.status == "decompose"
