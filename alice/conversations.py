@@ -609,8 +609,14 @@ class ConversationStore:
             ),
         )
 
-    async def complete_turn(self, claim: TurnClaim, assistant_content: str) -> int:
-        """Atomically append the assistant response and complete its request."""
+    async def complete_turn(
+        self,
+        claim: TurnClaim,
+        assistant_content: str,
+        *,
+        work_state_updates: dict[str, object] | None = None,
+    ) -> int:
+        """Atomically persist final work state, append response, and complete request."""
         if claim.is_replay or claim.lease_token is None:
             raise ValueError("A live turn claim is required.")
         if not assistant_content.strip():
@@ -648,6 +654,34 @@ class ConversationStore:
                     or not row["lease_active"]
                 ):
                     raise TurnLeaseLost("The turn processing lease is no longer owned.")
+
+                if work_state_updates:
+                    work_cursor = await connection.execute(
+                        """
+                        SELECT work_state
+                        FROM alice_chat.conversation_work
+                        WHERE conversation_id = %s AND request_id = %s
+                        FOR UPDATE
+                        """,
+                        (claim.conversation_id, claim.request_id),
+                    )
+                    work_row = await work_cursor.fetchone()
+                    if work_row is None or not isinstance(work_row["work_state"], dict):
+                        raise ConversationStoreError("Final work state could not be persisted.")
+                    final_state = dict(work_row["work_state"])
+                    final_state.update(work_state_updates)
+                    await connection.execute(
+                        """
+                        UPDATE alice_chat.conversation_work
+                        SET work_state = %s::jsonb, updated_at = now()
+                        WHERE conversation_id = %s AND request_id = %s
+                        """,
+                        (
+                            json.dumps(final_state, ensure_ascii=False),
+                            claim.conversation_id,
+                            claim.request_id,
+                        ),
+                    )
 
                 next_sequence = int(current["last_sequence"]) + 1
 
