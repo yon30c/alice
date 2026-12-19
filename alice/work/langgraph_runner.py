@@ -45,6 +45,9 @@ async def run_langgraph_work(
     config = {
         "configurable": {"thread_id": thread_id},
         "max_concurrency": max_concurrency,
+        # A valid 12-task dependency chain exceeds LangGraph's default of 25
+        # supersteps because dispatch runs between task executions.
+        "recursion_limit": 256,
     }
     graph = build_work_graph(
         planner=planner,
