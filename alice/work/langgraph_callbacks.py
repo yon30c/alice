@@ -281,14 +281,6 @@ def build_langgraph_callbacks(
             item for item in tool_trace
             if item.get("status") in {"success", "cache_hit"}
         ]
-        if task.needs_tools and output.status == "completed" and not successful_calls:
-            return TaskExecution(
-                status="blocked",
-                summary=(
-                    "La tarea requería herramientas, pero no se registró ninguna "
-                    "ejecución exitosa. " + output.summary[:800]
-                ),
-            )
         written_paths = {
             str(item["workspace_path"])
             for item in successful_calls
@@ -312,11 +304,60 @@ def build_langgraph_callbacks(
             )
         )
         if output.status == "completed" and requires_workspace_write and not written_paths:
+            # A model can finish its explanation after listing or reading files
+            # without performing the requested write. Give it one bounded,
+            # tool-enabled correction pass before marking the task blocked.
+            write_repair_prompt = (
+                prompt
+                + "\\n\\nMANDATORY FILE-WRITE CORRECTION (one final attempt): "
+                "Your previous response did not create or modify the required artifact. "
+                "You MUST call write_workspace_file now and provide the complete file "
+                "contents for the exact deliverable required by this task. Use a relative "
+                "path under your task directory. Do not merely describe the file or claim "
+                "it exists. After writing, call read_workspace_file on that exact path. "
+                "Then return TaskExecution JSON grounded in the actual tool results."
+            )
+            repaired_output, repair_tool_trace = await structured_call(
+                write_repair_prompt,
+                TaskExecution,
+                phase_label=f"langgraph:worker:{task.id}:write_repair",
+                worker_tools=True,
+            )
+            if not isinstance(repaired_output, TaskExecution):
+                repaired_output = TaskExecution.model_validate(repaired_output)
+            output = repaired_output
+            tool_trace.extend(repair_tool_trace)
+            successful_calls = [
+                item for item in tool_trace
+                if item.get("status") in {"success", "cache_hit"}
+            ]
+            written_paths = {
+                str(item["workspace_path"])
+                for item in successful_calls
+                if item.get("name") == "write_workspace_file"
+                and isinstance(item.get("workspace_path"), str)
+            }
+            written_artifacts = {
+                str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
+                for item in successful_calls
+                if item.get("name") == "write_workspace_file"
+                and isinstance(item.get("workspace_root"), str)
+                and isinstance(item.get("workspace_path"), str)
+            }
+        if task.needs_tools and output.status == "completed" and not successful_calls:
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "La tarea requería herramientas, pero no se registró ninguna "
+                    "ejecución exitosa. " + output.summary[:800]
+                ),
+            )
+        if output.status == "completed" and requires_workspace_write and not written_paths:
             return TaskExecution(
                 status="blocked",
                 summary=(
                     "La tarea exige crear o modificar un artefacto, pero no se registró "
-                    "ninguna escritura real en el workspace."
+                    "ninguna escritura real en el workspace tras un intento de corrección."
                 ),
             )
         read_paths = {
