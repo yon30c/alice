@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -139,6 +139,29 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
             assert delivery is not None
             assert delivery["chat_id"] == 765432109
             assert delivery["content"] == result_text
+
+            # Exercise the durable outbox lease and acknowledgement contract.
+            claimed_delivery = await store.claim_telegram_work_delivery()
+            assert claimed_delivery is not None
+            assert claimed_delivery["chat_id"] == 765432109
+            assert claimed_delivery["content"] == result_text
+            await store.complete_telegram_work_delivery(
+                UUID(claimed_delivery["id"]),
+                __import__("uuid").UUID(claimed_delivery["lease_token"]),
+            )
+            async with store._pool.connection() as connection:
+                delivered_cursor = await connection.execute(
+                    """
+                    SELECT status, delivered_at, lease_token
+                    FROM alice_chat.telegram_work_outbox
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (conversation_id, request_id),
+                )
+                delivered = await delivered_cursor.fetchone()
+            assert delivered["status"] == "delivered"
+            assert delivered["delivered_at"] is not None
+            assert delivered["lease_token"] is None
         finally:
             await shutdown_work_runtime(recovery_task)
             try:
