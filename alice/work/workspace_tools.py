@@ -173,7 +173,54 @@ def build_workspace_tools(workspace_id: UUID) -> list[StructuredTool]:
         except (OSError, UnicodeError, ValueError) as error:
             return {"status": "error", "message": str(error)}
 
-    functions = (list_workspace_files, read_workspace_file, write_workspace_file)
+    async def copy_workspace_file(
+        source_path: str, destination_path: str, overwrite: bool = False
+    ) -> dict[str, Any]:
+        """Copy a UTF-8 text file to another relative path in this request's workspace."""
+        try:
+            source = resolve_path(source_path)
+            destination = resolve_path(destination_path)
+            if not source.is_file():
+                return {"status": "error", "message": "Source workspace file does not exist."}
+            size = source.stat().st_size
+            if size > MAX_WORKSPACE_FILE_BYTES:
+                return {"status": "error", "message": "Workspace copies are limited to 1 MiB per file."}
+            content = await asyncio.to_thread(source.read_text, encoding="utf-8")
+            await asyncio.to_thread(destination.parent.mkdir, parents=True, exist_ok=True)
+            destination = resolve_path(destination_path)
+            if destination.exists() and not overwrite:
+                existing = await asyncio.to_thread(destination.read_text, encoding="utf-8")
+                if existing == content:
+                    return {
+                        "status": "success",
+                        "path": destination.relative_to(root).as_posix(),
+                        "size": size,
+                        "workspace": str(root),
+                        "idempotent_replay": True,
+                    }
+                return {"status": "error", "message": "Destination exists with different content; set overwrite=true to replace it."}
+            await asyncio.to_thread(
+                _write_workspace_file_atomic,
+                destination,
+                content,
+                overwrite=overwrite,
+            )
+            return {
+                "status": "success",
+                "path": destination.relative_to(root).as_posix(),
+                "size": size,
+                "workspace": str(root),
+                "source_path": source.relative_to(root).as_posix(),
+            }
+        except (OSError, UnicodeError, ValueError) as error:
+            return {"status": "error", "message": str(error)}
+
+    functions = (
+        list_workspace_files,
+        read_workspace_file,
+        write_workspace_file,
+        copy_workspace_file,
+    )
     return [
         StructuredTool.from_function(
             coroutine=track_tool(function),
