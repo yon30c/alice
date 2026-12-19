@@ -40,8 +40,10 @@ class _PersistentWorkStore:
     async def renew_work_lease(self, claim, *, lease_seconds):
         return None
 
-    async def complete_turn(self, claim, result):
+    async def complete_turn(self, claim, result, *, work_state_updates=None):
         self.completed.append(result)
+        if work_state_updates:
+            self.work_state.update(work_state_updates)
 
 
 class _Logger:
@@ -167,7 +169,7 @@ def test_postgres_checkpoint_recovery_preserves_exactly_once_write_approval():
             assert resumed is not None
             assert len(started) == 1
             assert started[0]["approved_action"] == action
-            assert store.work_state["pending_write_action"] is None
+            # Approval remains durable until the resumed worker starts;\n            # clearing it here would create a crash window before execution.\n            assert store.work_state["pending_write_action"] == [action]
 
             with background_work_scope(approved_action=started[0]["approved_action"]):
                 result = await run_langgraph_work(
