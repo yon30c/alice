@@ -135,6 +135,13 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                 )
                 if result_status in failed_statuses:
                     entry["error_type"] = str(result_status)
+                if (
+                    result_status == "success"
+                    and name in {"write_workspace_file", "read_workspace_file"}
+                    and isinstance(result, dict)
+                    and isinstance(result.get("path"), str)
+                ):
+                    entry["workspace_path"] = result["path"]
             return result
         except Exception as error:
             if entry is not None:
