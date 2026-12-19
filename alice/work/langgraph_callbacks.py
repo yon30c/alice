@@ -12,7 +12,7 @@ from uuid import UUID
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from ollama import AsyncClient
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import BaseTool
@@ -98,7 +98,52 @@ def build_langgraph_callbacks(
                 raise ValueError(
                     f"LangGraph {phase_label} returned invalid JSON: {error.msg}"
                 ) from error
-            return output_type.model_validate(payload), trace
+            try:
+                return output_type.model_validate(payload), trace
+            except ValidationError:
+                # Small local repair loop for structured worker output. Gemma may
+                # return a completed analysis without the mandatory evidence field.
+                # Ask it to repair only the contract; never manufacture evidence.
+                if output_type is not TaskExecution:
+                    raise
+                repair_prompt = (
+                    prompt
+                    + "\\n\\nSTRUCTURED OUTPUT REPAIR (attempt 2 of 2): "
+                    "Your previous JSON violated the TaskExecution contract. "
+                    "Return a corrected JSON object only. If status is completed, "
+                    "verification MUST contain at least one concrete evidence item "
+                    "grounded in the work you actually described or performed. "
+                    "For reasoning-only work, identify the concrete deliverable "
+                    "present in your summary and how it addresses the stated "
+                    "acceptance criteria. Do not claim tool use, tests, files, or "
+                    "external checks that did not occur. If you cannot support "
+                    "completion, use blocked or decompose as appropriate."
+                )
+                async with inference_gate.acquire(
+                    "BACKGROUND",
+                    request_id=request_id,
+                    phase_label=f"{phase_label}:contract_repair",
+                ):
+                    repaired_state = await asyncio.wait_for(
+                        graph.ainvoke({"messages": [HumanMessage(content=repair_prompt)]}),
+                        timeout=generation_timeout,
+                    )
+                repaired_messages = repaired_state.get("messages", [])
+                repaired_content = (
+                    getattr(repaired_messages[-1], "content", "")
+                    if repaired_messages else ""
+                )
+                if not isinstance(repaired_content, str) or not repaired_content.strip():
+                    raise ValueError(
+                        f"LangGraph {phase_label} contract repair returned an empty response."
+                    )
+                try:
+                    repaired_payload = json.loads(repaired_content)
+                except json.JSONDecodeError as error:
+                    raise ValueError(
+                        f"LangGraph {phase_label} contract repair returned invalid JSON: {error.msg}"
+                    ) from error
+                return output_type.model_validate(repaired_payload), trace
         finally:
             if trace_token is not None:
                 stop_tool_trace(trace_token)
