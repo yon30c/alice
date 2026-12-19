@@ -393,7 +393,7 @@ class ConversationStore:
         clarification_text: str | None = None,
         lease_seconds: int = 300,
     ) -> TurnClaim:
-        """Accept a new user clarification and reacquire the original work lease."""
+        """Accept a clarification or retry request and reacquire the original work lease."""
         if (
             clarification_claim.lease_token is None
             or clarification_claim.resumes_request_id is None
@@ -948,7 +948,7 @@ class ConversationStore:
         self,
         conversation_id: UUID,
     ) -> list[dict[str, object]]:
-        """Return waiting work in one conversation for explicit clarification routing."""
+        """Return waiting work and retryable failed LangGraph jobs for explicit resumption."""
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
