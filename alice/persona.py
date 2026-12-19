@@ -8,7 +8,7 @@ def load_alice_persona() -> str:
     modelfile = (
         Path(__file__).resolve().parent.parent
         / "models"
-        / "alice-mimo-v2.6"
+        / "alice-gemma4"
         / "Modelfile"
     )
     try:
