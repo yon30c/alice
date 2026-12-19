@@ -1225,7 +1225,7 @@ async def _run_agent_generation(
             )
         )
         if interactive_tools_only:
-            prompt += "\n\nTOOLS MODE: read-only tools are currently unavailable in this LangGraph migration slice. Do not claim to have performed an action."
+            prompt += "\n\nTOOLS MODE: only read-only tools are available for this request. Do not attempt mutations."
         available_tools = [
             *_langgraph_memory_tools,
             *_langgraph_nextcloud_tools,
