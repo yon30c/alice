@@ -376,22 +376,10 @@ def build_langgraph_callbacks(
             # A dependency result is passed to downstream workers as durable
             # evidence. Never publish model-authored artifact paths: only paths
             # returned by successful workspace writes may cross that boundary.
-            claimed_artifacts = {
-                str(path).strip()
-                for path in output.artifacts
-                if str(path).strip()
-            }
-            observed_artifacts = written_paths
-            unverified_artifacts = claimed_artifacts - observed_artifacts
-            if unverified_artifacts:
-                return TaskExecution(
-                    status="blocked",
-                    summary=(
-                        "La tarea declaró artefactos que no aparecen en el registro "
-                        "de escrituras exitosas del workspace: "
-                        + ", ".join(sorted(unverified_artifacts)[:12])
-                    ),
-                )
+            # The model's artifact list is advisory, not authoritative. Gemma
+            # occasionally returns a path with a different name/case even after a
+            # real write. Publish only paths observed in successful write calls;
+            # never pass model-invented paths to dependent workers.
             missing_files = []
             for item in successful_calls:
                 if item.get("name") != "write_workspace_file":
