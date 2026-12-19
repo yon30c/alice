@@ -122,6 +122,7 @@ from alice.work.context import (
     parse_explicit_work_clarification as _parse_explicit_work_clarification,
 )
 from alice.work.agent import create_work_agent
+from alice.conversation_graph import build_conversation_graph
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
 from alice.work.langgraph_runner import run_langgraph_work
@@ -358,6 +359,8 @@ async def _prepare_agent_tools(
         ]
     return tool_defs
 
+
+_ollama_async_client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
 
 _model = OllamaModel(
     AGENT_MODEL,
@@ -1199,6 +1202,56 @@ async def _run_agent_generation(
     agent_override: Any | None = None,
 ) -> Any:
     """Run one bounded generation with an explicitly selected tool/persona surface."""
+    if output_type is str and agent_override is None:
+        tool_trace, trace_token = start_tool_trace()
+        queue_wait_seconds = _inference_queue_wait.get()
+        generation_timeout = (
+            WORK_GENERATION_TIMEOUT_SECONDS
+            if is_background_work()
+            else (
+                TELEGRAM_CHAT_TIMEOUT_SECONDS
+                if _telegram_generation_context.get()
+                else CHAT_TIMEOUT_SECONDS
+            )
+        )
+        if interactive_tools_only:
+            prompt += "\n\nTOOLS MODE: read-only tools are currently unavailable in this LangGraph migration slice. Do not claim to have performed an action."
+        graph = build_conversation_graph(
+            client=_ollama_async_client,
+            model=AGENT_MODEL,
+            tools=[],
+            system_prompt=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
+            options={"num_predict": max_tokens or AGENT_MAX_TOKENS},
+        )
+        try:
+            async def invoke_graph() -> Any:
+                return await asyncio.wait_for(
+                    graph.ainvoke(
+                        {"messages": [{"role": "user", "content": prompt}]},
+                        config={"configurable": {"thread_id": str(request_id or claim.request_id)}},
+                    ),
+                    timeout=generation_timeout,
+                )
+            if _inference_priority.get() == "INTERACTIVE":
+                result = await invoke_graph()
+            else:
+                priority: Literal["INTERACTIVE", "BACKGROUND"] = (
+                    "BACKGROUND" if is_background_work() else "INTERACTIVE"
+                )
+                async with _inference_gate.acquire(
+                    priority, request_id=request_id, phase_label=phase_label
+                ) as waited:
+                    queue_wait_seconds = waited
+                    result = await invoke_graph()
+            _last_generation_queue_wait.set(queue_wait_seconds)
+            _last_generation_agent.set("langgraph")
+            messages = result.get("messages", [])
+            output = messages[-1].content if messages else ""
+            return output if isinstance(output, str) else str(output)
+        finally:
+            _last_generation_tool_trace.set(list(tool_trace))
+            stop_tool_trace(trace_token)
+
     usage = RunUsage()
     messages: list[object] = []
     tool_trace, trace_token = start_tool_trace()
