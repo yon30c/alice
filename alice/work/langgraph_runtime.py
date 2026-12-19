@@ -293,7 +293,7 @@ def build_work_graph(
         # LangGraph assigns hierarchy; models may leave child depth at its default.
         children = [
             child.model_copy(update={"depth": task.depth + 1})
-            for child in children
+            for child in output.children
         ]
         _validate_new_tasks(children, set(), parent=task)
         child_updates = [
@@ -305,7 +305,7 @@ def build_work_graph(
                 "status": "pending",
                 "attempts": 0,
             }
-            for child in output.children
+            for child in children
         ]
         parent_update = {
             **task.model_dump(mode="json"),
