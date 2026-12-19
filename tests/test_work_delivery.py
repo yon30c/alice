@@ -4,6 +4,7 @@ import asyncio
 import os
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from alice.conversations import ConversationStore
@@ -112,9 +113,8 @@ def test_background_work_terminal_states_are_persisted_and_queued_for_delivery()
                                         f"DELETE FROM alice_chat.{table} WHERE {column} = %s",
                                         (conversation_id,),
                                     )
-                            except Exception as error:
-                                if type(error).__name__ != "ForeignKeyViolation":
-                                    raise
+                            except psycopg.errors.ForeignKeyViolation:
+                                continue
             await store.close()
 
     asyncio.run(scenario())
