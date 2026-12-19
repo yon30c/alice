@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import unittest
 from unittest.mock import patch
@@ -199,6 +200,10 @@ class WebSearchConfigurationTests(unittest.TestCase):
         self.assertFalse(result["success"])
 
 
+@unittest.skipUnless(
+    importlib.util.find_spec("feedparser"),
+    "feedparser optional dependency is not installed",
+)
 class WebSearchFeedExtractionTests(unittest.TestCase):
     def test_rss_feed_extraction_preserves_titles_dates_and_links(self):
         source = b"""<?xml version="1.0" encoding="UTF-8"?>

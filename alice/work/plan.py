@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from alice.work.models import PlanOutput, WorkGenerationIncomplete, WorkPhase, WORK_MAX_PHASES
+from alice.work.subagents import SubagentTask, validate_task_graph
 
 
 def sanitize_work_plan(plan_output: PlanOutput) -> list[WorkPhase]:
@@ -42,7 +43,31 @@ def sanitize_work_plan(plan_output: PlanOutput) -> list[WorkPhase]:
                     for dependency_id in phase_output.depends_on
                     if type(dependency_id) is int and 1 <= dependency_id < index
                 )),
+                subagents=[
+                    SubagentTask(
+                        id=f"phase{index}-{child.id}",
+                        title=" ".join(child.title.split())[:120],
+                        objective=" ".join(child.objective.split())[:1200],
+                        acceptance_criteria=" ".join(child.acceptance_criteria.split())[:1000],
+                        needs_tools=child.needs_tools,
+                        instructions=" ".join(child.instructions.split())[:1800],
+                        context=" ".join(child.context.split())[:3000],
+                        depends_on=[
+                            f"phase{index}-{dependency_id}"
+                            for dependency_id in dict.fromkeys(child.depends_on)
+                        ],
+                    )
+                    for child in phase_output.subagents
+                ],
                 status="pending",
             )
         )
+        try:
+            validate_task_graph(plan[-1].subagents)
+        except ValueError as error:
+            incomplete = WorkGenerationIncomplete(
+                f"Phase {index} contains an invalid subagent dependency graph."
+            )
+            incomplete.failure_category = "JSON inválido"
+            raise incomplete from error
     return plan

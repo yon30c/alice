@@ -23,12 +23,17 @@ from alice.config import (
 from alice.api.context import phase_conversation_context, enqueue_summary_if_needed
 from alice.conversations import ConversationStoreError
 from alice.summaries import estimate_tokens
+from alice.work.subagents import (
+    SubagentRecord,
+    validate_task_graph,
+)
 from alice.work.models import (
     WorkGenerationIncomplete,
     WorkPhase,
     PlanOutput,
     PhaseOutput,
     FinalOutput,
+    WORK_MAX_PHASES,
 )
 from alice.work.plan import sanitize_work_plan
 from alice.work.prompts import (
@@ -50,6 +55,8 @@ logger = logging.getLogger(__name__)
 async def run_phase_work_manager(
     *, request: Any, claim: Any, objective: str, initial: Any,
     store: Any, run_agent_generation: Any, current_local_time_context: Any,
+    run_subagent_batch: Any = None,
+    run_subagent_recovery: Any = None,
 ) -> str:
     """Plan with a small schema, execute dedicated phase outputs, then consolidate."""
     work = await store.get_work(claim.conversation_id, claim.request_id)
@@ -244,6 +251,182 @@ async def run_phase_work_manager(
             prompt_budget_tokens=phase_prompt_budget,
             time_context=current_local_time_context(),
         )
+        if current.subagents:
+            if run_subagent_batch is None:
+                raise ConversationStoreError(
+                    "The phase plan requires subagents, but no subagent runner is configured."
+                )
+            runs_by_phase = state.get("subagent_runs", {})
+            runs_by_phase = dict(runs_by_phase) if isinstance(runs_by_phase, dict) else {}
+            raw_records = runs_by_phase.get(str(current.id), [])
+            if not isinstance(raw_records, list):
+                raw_records = []
+            previous_records = [
+                SubagentRecord.model_validate(item)
+                for item in raw_records
+                if isinstance(item, dict)
+            ]
+
+            async def persist_subagent_records(records: list[dict[str, object]]) -> None:
+                latest_work = await store.get_work(claim.conversation_id, claim.request_id)
+                if latest_work is None:
+                    raise ConversationStoreError(
+                        "The work state disappeared while a subagent was running."
+                    )
+                latest_state = (
+                    latest_work["work_state"]
+                    if isinstance(latest_work["work_state"], dict)
+                    else {}
+                )
+                latest_runs = latest_state.get("subagent_runs", {})
+                latest_runs = dict(latest_runs) if isinstance(latest_runs, dict) else {}
+                latest_runs[str(current.id)] = records
+                await store.save_work_checkpoint(
+                    claim,
+                    state_updates={"subagent_runs": latest_runs},
+                )
+
+            await store.renew_work_lease(claim, lease_seconds=WORK_LEASE_SECONDS)
+            subagent_records = await run_subagent_batch(
+                current.subagents,
+                claim=claim,
+                request_id=request.request_id,
+                previous_records=previous_records,
+                persist=persist_subagent_records,
+            )
+            incomplete_workers = [
+                record for record in subagent_records
+                if record.status != "completed" or record.output is None
+            ]
+            if incomplete_workers:
+                failed_ids = {record.task.id for record in incomplete_workers}
+                worker_status = [
+                    {
+                        "id": record.task.id,
+                        "status": record.status,
+                        "attempts": record.attempts,
+                        "error": record.error,
+                    }
+                    for record in incomplete_workers
+                ]
+                recovery_rounds = state.get("subagent_recovery_rounds", {})
+                recovery_rounds = (
+                    dict(recovery_rounds) if isinstance(recovery_rounds, dict) else {}
+                )
+                recovery_count = int(recovery_rounds.get(str(current.id), 0))
+                if recovery_count < 1 and run_subagent_recovery is not None:
+                    recovery = await run_subagent_recovery(
+                        [record.task for record in incomplete_workers],
+                        records=subagent_records,
+                        claim=claim,
+                        request_id=request.request_id,
+                    )
+                    if recovery.decision == "ask_user":
+                        question = recovery.question or recovery.reason
+                        await store.pause_work(claim, question)
+                        return question
+                    if recovery.decision == "retry":
+                        replacements = {task.id: task for task in recovery.retry_tasks}
+                        current_tasks = {task.id: task for task in current.subagents}
+                        recovery_error: str | None = None
+                        if set(replacements) != failed_ids:
+                            recovery_error = (
+                                "The recovery plan must replace exactly the failed subagents."
+                            )
+                        elif any(
+                            replacements[task_id] == current_tasks[task_id]
+                            for task_id in failed_ids
+                        ):
+                            recovery_error = (
+                                "The recovery plan did not materially revise failed task briefs."
+                            )
+                        revised_tasks = [
+                            replacements.get(task.id, task)
+                            for task in current.subagents
+                        ]
+                        if recovery_error is None:
+                            try:
+                                validate_task_graph(revised_tasks)
+                            except ValueError as error:
+                                recovery_error = str(error)
+                        if recovery_error is not None:
+                            failure_message = (
+                                "No pude recuperar los subagentes porque el plan de "
+                                "redelegación no era válido: " + recovery_error
+                            )
+                            await store.fail_work(
+                                claim,
+                                error_code="work_subagent_recovery_invalid",
+                                failure_message=failure_message,
+                            )
+                            return failure_message
+
+                        current.subagents = revised_tasks
+                        recovery_rounds[str(current.id)] = recovery_count + 1
+                        await store.save_work_checkpoint(
+                            claim,
+                            state_updates={
+                                "plan": [phase.model_dump(mode="json") for phase in plan],
+                                "subagent_recovery_rounds": recovery_rounds,
+                            },
+                        )
+                        logger.warning(
+                            "Alice Work Manager subagents redelegated: request_id=%s phase_id=%s "
+                            "failed_workers=%s reason=%s",
+                            str(request.request_id),
+                            current.id,
+                            json.dumps(sorted(failed_ids), separators=(",", ":")),
+                            recovery.reason,
+                        )
+                        continue
+
+                failure_message = (
+                    f"No pude completar la fase {current.id} ({current.title}): "
+                    f"{len(incomplete_workers)} subagente(s) siguieron fallando después "
+                    "de la oportunidad de recuperación. Los estados y resultados parciales "
+                    "quedaron guardados."
+                )
+                await store.fail_work(
+                    claim,
+                    error_code="work_subagent_failed",
+                    failure_message=failure_message,
+                )
+                logger.error(
+                    "Alice Work Manager subagent batch failed: request_id=%s phase_id=%s workers=%s",
+                    str(request.request_id),
+                    current.id,
+                    json.dumps(worker_status, ensure_ascii=False, separators=(",", ":")),
+                )
+                return failure_message
+
+            child_results = [
+                {
+                    "id": record.task.id,
+                    "title": record.task.title,
+                    "acceptance_criteria": record.task.acceptance_criteria,
+                    "summary": record.output.summary,
+                    "artifacts": record.output.artifacts,
+                    "verification": record.output.verification,
+                    "tool_trace": [
+                        call.model_dump(mode="json") for call in record.tool_trace
+                    ],
+                }
+                for record in subagent_records
+                if record.output is not None
+            ]
+            child_results_json = json.dumps(
+                child_results, ensure_ascii=False, separators=(",", ":")
+            )[:6000]
+            phase_prompt += (
+                "\n\nCOMPLETED SPECIALIST RESULTS (JSON):\n"
+                + child_results_json
+                + "\nIntegrate these results into the phase result. Check each worker's "
+                "acceptance_criteria against its artifacts, verification, and runtime tool_trace. "
+                "Preserve the distinction between model-reported verification and actual tool calls. "
+                "Do not claim tests or checks passed unless the evidence above says they ran. "
+                "If a criterion is unsupported, do not mark the phase complete."
+            )
+
         included_dependency_ids = [
             phase.id for phase in plan
             if phase.id in current.depends_on and phase.status == "done" and phase.summary

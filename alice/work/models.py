@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
+from alice.work.subagents import SubagentTask
+
 
 WORK_MAX_PHASES = int(os.getenv("ALICE_WORK_MAX_PHASES", "4"))
 if not 2 <= WORK_MAX_PHASES <= 12:
@@ -28,6 +30,7 @@ class WorkPhase(BaseModel):
     done_when: str = Field(min_length=1, max_length=150)
     needs_tools: bool = False
     depends_on: list[int] = Field(default_factory=list)
+    subagents: list[SubagentTask] = Field(default_factory=list, max_length=4)
     status: Literal["pending", "in_progress", "done"] = "pending"
     summary: str | None = Field(default=None, max_length=200)
 
@@ -50,6 +53,21 @@ class LegacyWorkPhase(WorkPhase):
     done_when: str = Field(min_length=1, max_length=300)
 
 
+class PlanSubagentOutput(BaseModel):
+    """Model-authored brief for one independent worker inside a phase."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(min_length=1, max_length=24)
+    title: str = Field(min_length=1, max_length=80)
+    objective: str = Field(min_length=1, max_length=1200)
+    acceptance_criteria: str = Field(min_length=1, max_length=1000)
+    needs_tools: bool = False
+    instructions: str = Field(default="", max_length=1800)
+    context: str = Field(default="", max_length=3000)
+    depends_on: list[str] = Field(default_factory=list, max_length=4)
+
+
 class PlanPhaseOutput(BaseModel):
     """Minimal model-authored phase fields; Alice owns IDs and runtime status."""
 
@@ -60,6 +78,7 @@ class PlanPhaseOutput(BaseModel):
     done_when: str
     needs_tools: bool
     depends_on: list[int] = Field(default_factory=list)
+    subagents: list[PlanSubagentOutput] = Field(default_factory=list, max_length=4)
 
 
 class PlanOutput(BaseModel):

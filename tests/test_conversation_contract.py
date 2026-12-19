@@ -190,16 +190,16 @@ class ProgressiveSummaryTests(unittest.TestCase):
         )
 
     def test_summary_generation_has_a_bounded_output_budget(self) -> None:
-        self.assertEqual(SUMMARY_MAX_TOKENS, 700)
+        self.assertEqual(SUMMARY_MAX_TOKENS, 512)
 
     def test_summary_uses_a_separate_byte_estimate_compaction_threshold(self) -> None:
-        self.assertEqual(SUMMARY_MAX_ESTIMATED_TOKENS, 980)
+        self.assertEqual(SUMMARY_MAX_ESTIMATED_TOKENS, 716)
 
     def test_summary_compaction_prompt_preserves_structured_sections(self) -> None:
         prompt = build_summary_compaction_prompt("Decisión confirmada: usar PostgreSQL.")
         self.assertIn("1. Objetivos y contexto", prompt)
         self.assertIn("6. Datos técnicos relevantes", prompt)
-        self.assertIn("700 tokens", prompt)
+        self.assertIn("512 tokens", prompt)
         smaller_prompt = build_summary_compaction_prompt(
             "Decisión confirmada: usar PostgreSQL.",
             max_tokens=400,

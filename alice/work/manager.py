@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Alice Work is intentionally dormant. Keep its implementation available without
 # allowing startup, routing, or request handling to activate it accidentally.
-WORK_ENABLED = False
+WORK_ENABLED = True
 
 
 async def dispatch_work_manager(
