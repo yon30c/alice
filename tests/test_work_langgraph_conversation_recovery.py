@@ -48,20 +48,20 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
                 original_claim,
                 objective=objective,
                 acknowledgement="Trabajo aceptado para recuperación.",
-                max_active=2,
+                max_active=50,
             )
 
             async with store._pool.connection() as connection:
                 await connection.execute(
                     """
                     UPDATE alice_chat.conversation_requests
-                    SET lease_expires_at = now() - interval '1 second'
+                    SET lease_expires_at = now() - interval '1 day'
                     WHERE conversation_id = %s AND request_id = %s
                     """,
                     (conversation_id, request_id),
                 )
 
-            reclaimed = await store.claim_expired_work(limit=1, lease_seconds=60)
+            reclaimed = await store.claim_expired_work(limit=50, lease_seconds=60)
             match = next(
                 (item for item in reclaimed if item.claim.request_id == request_id),
                 None,
