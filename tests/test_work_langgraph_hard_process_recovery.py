@@ -32,7 +32,7 @@ CLAIM = SimpleNamespace(
 
 def record(event, **data):
     with LEDGER.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps({"event": event, **data}) + "\\n")
+        stream.write(json.dumps({"event": event, **data}) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
 
