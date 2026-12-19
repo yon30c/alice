@@ -313,6 +313,8 @@ def build_work_graph(
                 "id": id_map[child.id],
                 "depends_on": [id_map.get(dep, dep) for dep in child.depends_on],
                 "depth": task.depth + 1,
+                # A worker cannot accidentally strip a capability required by its parent.
+                "needs_tools": task.needs_tools or child.needs_tools,
             })
             for child in output.children
         ]
