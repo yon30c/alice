@@ -775,9 +775,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     )
                 await run_conversation_migrations(CONVERSATIONS_MIGRATION_DATABASE_URL)
             await store.open()
-            if WORK_ORCHESTRATOR == "langgraph":
-                checkpoint_store = LangGraphCheckpointStore(CONVERSATIONS_DATABASE_URL)
-                await checkpoint_store.open()
+            # Keep the checkpoint store available even during a legacy rollback:
+            # already-persisted LangGraph jobs must remain resumable.
+            checkpoint_store = LangGraphCheckpointStore(CONVERSATIONS_DATABASE_URL)
+            await checkpoint_store.open()
         except Exception as error:
             if checkpoint_store is not None:
                 await checkpoint_store.close()
