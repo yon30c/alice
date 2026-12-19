@@ -163,7 +163,11 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
 
             final_state = store.checkpoints[-1]["langgraph"]
             assert final_state["final_result"] == result
-            assert final_state["blocked_count"] == 0\n            assert all(\n                task["status"] in {"completed", "decomposed"}\n                for task in final_state["tasks"]\n            )
+            assert final_state["blocked_count"] == 0
+            assert all(
+                task["status"] in {"completed", "decomposed"}
+                for task in final_state["tasks"]
+            )
 
             print("\n========== ALICE / GEMMA4 / REAL FILE TOOLS ==========")
             print(f"Modelo: {alice_main.AGENT_MODEL}")
