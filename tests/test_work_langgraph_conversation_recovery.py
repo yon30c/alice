@@ -128,10 +128,10 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
                             "conversation_requests",
                         ):
                             has_delete = await connection.execute(
-                                "SELECT has_table_privilege(current_user, %s, 'DELETE')",
+                                "SELECT has_table_privilege(current_user, %s, 'DELETE') AS allowed",
                                 (f"alice_chat.{table}",),
                             )
-                            if not (await has_delete.fetchone())[0]:
+                            if not (await has_delete.fetchone())['allowed']:
                                 continue
                             try:
                                 async with connection.transaction():
@@ -144,9 +144,9 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
                                 continue
 
                         has_delete = await connection.execute(
-                            "SELECT has_table_privilege(current_user, 'alice_chat.conversations', 'DELETE')"
+                            "SELECT has_table_privilege(current_user, 'alice_chat.conversations', 'DELETE') AS allowed"
                         )
-                        if (await has_delete.fetchone())[0]:
+                        if (await has_delete.fetchone())['allowed']:
                             try:
                                 async with connection.transaction():
                                     await connection.execute(
