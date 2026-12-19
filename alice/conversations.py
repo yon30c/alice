@@ -687,10 +687,8 @@ class ConversationStore:
         """Create the single durable work-state row for a claimed request."""
         if claim.lease_token is None or not objective.strip():
             raise ValueError("A live claim and non-empty objective are required.")
-        if telegram_chat_id is not None and (
-            isinstance(telegram_chat_id, bool) or telegram_chat_id <= 0
-        ):
-            raise ValueError("Telegram chat ID must be a positive integer.")
+        if max_active < 1:
+            raise ValueError("max_active must be positive.")
         state = {
             "constraints": [item.strip() for item in (constraints or []) if item.strip()],
             "progress": [],
@@ -700,10 +698,6 @@ class ConversationStore:
             "phase_plan_version": 2,
             "orchestrator": WORK_ORCHESTRATOR,
         }
-        if telegram_chat_id is not None:
-            state["telegram_chat_id"] = telegram_chat_id
-        if max_active < 1:
-            raise ValueError("max_active must be positive.")
         async with self._pool.connection() as connection:
             async with connection.transaction():
                 # Serialize capacity checks globally without adding a schema object.
