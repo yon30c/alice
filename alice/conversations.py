@@ -699,6 +699,7 @@ class ConversationStore:
             "next_step": None,
             # New work rows opt into phase planning; older rows remain legacy-compatible.
             "phase_plan_version": 2,
+            "orchestrator": WORK_ORCHESTRATOR,
         }
         if telegram_chat_id is not None:
             state["telegram_chat_id"] = telegram_chat_id
@@ -784,6 +785,7 @@ class ConversationStore:
             "next_step": None,
             # New work rows opt into phase planning; older rows remain legacy-compatible.
             "phase_plan_version": 2,
+            "orchestrator": WORK_ORCHESTRATOR,
         }
         if telegram_chat_id is not None:
             state["telegram_chat_id"] = telegram_chat_id
