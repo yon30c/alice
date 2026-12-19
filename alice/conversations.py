@@ -324,14 +324,20 @@ class ConversationStore:
                          AND work.request_id = request.request_id
                         WHERE request.conversation_id = %s
                           AND request.request_id = %s
-                          AND request.status = 'waiting'
+                          AND (
+                              request.status = 'waiting'
+                              OR (
+                                  request.status = 'failed'
+                                  AND work.work_state->>'orchestrator' = 'langgraph'
+                              )
+                          )
                         FOR UPDATE OF request
                         """,
                         (conversation_id, resume_request_id),
                     )
                     if await waiting_cursor.fetchone() is None:
                         raise ConversationStoreError(
-                            "The explicitly selected work is not waiting in this conversation."
+                            "The explicitly selected work is not resumable in this conversation."
                         )
 
                 next_sequence = int(conversation["last_sequence"]) + 1
@@ -428,10 +434,13 @@ class ConversationStore:
                     raise TurnLeaseLost("The clarification request lease is no longer owned.")
                 original = await connection.execute(
                     """
-                    SELECT status
-                    FROM alice_chat.conversation_requests
-                    WHERE conversation_id = %s AND request_id = %s
-                    FOR UPDATE
+                    SELECT request.status, work.work_state
+                    FROM alice_chat.conversation_requests AS request
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = request.conversation_id
+                     AND work.request_id = request.request_id
+                    WHERE request.conversation_id = %s AND request.request_id = %s
+                    FOR UPDATE OF request
                     """,
                     (
                         clarification_claim.conversation_id,
@@ -439,21 +448,20 @@ class ConversationStore:
                     ),
                 )
                 original_row = await original.fetchone()
-                if original_row is None or original_row["status"] != "waiting":
-                    raise ConversationStoreError("The referenced work is no longer waiting.")
-                work = await connection.execute(
-                    """
-                    SELECT 1
-                    FROM alice_chat.conversation_work
-                    WHERE conversation_id = %s AND request_id = %s
-                    """,
-                    (
-                        clarification_claim.conversation_id,
-                        clarification_claim.resumes_request_id,
-                    ),
+                original_status = original_row["status"] if original_row is not None else None
+                original_state = (
+                    original_row["work_state"]
+                    if original_row is not None and isinstance(original_row["work_state"], dict)
+                    else {}
                 )
-                if await work.fetchone() is None:
-                    raise ConversationStoreError("The referenced work state is unavailable.")
+                retryable_failure = (
+                    original_status == "failed"
+                    and original_state.get("orchestrator") == "langgraph"
+                )
+                if original_status != "waiting" and not retryable_failure:
+                    raise ConversationStoreError(
+                        "The referenced work is neither waiting nor a retryable LangGraph failure."
+                    )
                 clarification_user = await connection.execute(
                     """
                     SELECT sequence, content
@@ -535,13 +543,14 @@ class ConversationStore:
                         updated_at = now()
                     WHERE conversation_id = %s
                       AND request_id = %s
-                      AND status = 'waiting'
+                      AND status = %s
                     """,
                     (
                         new_lease,
                         lease_seconds,
                         clarification_claim.conversation_id,
                         clarification_claim.resumes_request_id,
+                        original_status,
                     ),
                 )
                 await connection.execute(
@@ -943,13 +952,20 @@ class ConversationStore:
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT request.request_id, work.objective, work.work_state, work.updated_at
+                SELECT request.request_id, work.objective, work.work_state,
+                       request.status, work.updated_at
                 FROM alice_chat.conversation_requests AS request
                 JOIN alice_chat.conversation_work AS work
                   ON work.conversation_id = request.conversation_id
                  AND work.request_id = request.request_id
                 WHERE request.conversation_id = %s
-                  AND request.status = 'waiting'
+                  AND (
+                      request.status = 'waiting'
+                      OR (
+                          request.status = 'failed'
+                          AND work.work_state->>'orchestrator' = 'langgraph'
+                      )
+                  )
                 ORDER BY request.updated_at DESC
                 """,
                 (conversation_id,),
@@ -960,6 +976,7 @@ class ConversationStore:
                 "request_id": row["request_id"],
                 "objective": row["objective"],
                 "work_state": row["work_state"],
+                "status": row["status"],
                 "updated_at": row["updated_at"].isoformat(),
             }
             for row in rows
