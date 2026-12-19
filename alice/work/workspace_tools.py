@@ -84,12 +84,30 @@ def build_workspace_tools(workspace_id: UUID) -> list[StructuredTool]:
         try:
             target = resolve_path(path)
             if target.exists() and not overwrite:
-                return {"status": "error", "message": "File already exists; set overwrite=true to replace it."}
+                existing = await asyncio.to_thread(target.read_text, encoding="utf-8")
+                if existing == content:
+                    return {
+                        "status": "success",
+                        "path": target.relative_to(root).as_posix(),
+                        "size": target.stat().st_size,
+                        "workspace": str(root),
+                        "idempotent_replay": True,
+                    }
+                return {"status": "error", "message": "File already exists with different content; set overwrite=true to replace it."}
             await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
             # Re-resolve after creating parent directories to reject symlink escapes.
             target = resolve_path(path)
             if target.exists() and not overwrite:
-                return {"status": "error", "message": "File already exists; set overwrite=true to replace it."}
+                existing = await asyncio.to_thread(target.read_text, encoding="utf-8")
+                if existing == content:
+                    return {
+                        "status": "success",
+                        "path": target.relative_to(root).as_posix(),
+                        "size": target.stat().st_size,
+                        "workspace": str(root),
+                        "idempotent_replay": True,
+                    }
+                return {"status": "error", "message": "File already exists with different content; set overwrite=true to replace it."}
             await asyncio.to_thread(target.write_text, content, encoding="utf-8")
             return {
                 "status": "success",
