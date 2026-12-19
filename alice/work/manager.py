@@ -24,6 +24,11 @@ logger = logging.getLogger(__name__)
 WORK_ENABLED = True
 
 
+def is_langgraph_work(state: Any) -> bool:
+    """Use the persisted orchestrator marker when resuming background work."""
+    return isinstance(state, dict) and state.get("orchestrator") == "langgraph"
+
+
 async def dispatch_work_manager(
     *,
     store: Any,
@@ -53,6 +58,7 @@ async def dispatch_work_manager(
 
 __all__ = [
     "WORK_ENABLED",
+    "is_langgraph_work",
     "SIDE_EFFECT_TOOL_NAMES",
     "BackgroundWriteApprovalRequired",
     "_background_write_proposals",
