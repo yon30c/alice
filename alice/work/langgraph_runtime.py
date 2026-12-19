@@ -28,6 +28,17 @@ class GraphTask(BaseModel):
     acceptance_criteria: str = Field(min_length=1, max_length=1500)
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     depth: int = Field(default=0, ge=0, le=8)
+    needs_tools: bool = False
+    instructions: str = Field(default="", max_length=1800)
+    context: str = Field(default="", max_length=3000)
+
+
+class GraphPlanOutput(BaseModel):
+    """Model-authored initial task plan; LangGraph owns execution and scheduling."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tasks: list[GraphTask] = Field(min_length=1, max_length=12)
 
 
 class TaskExecution(BaseModel):
@@ -91,6 +102,26 @@ def _validate_new_tasks(
             )
         if len(task.depends_on) != len(set(task.depends_on)):
             raise ValueError(f"Task {task.id!r} has duplicate dependencies.")
+
+    # Validate each planner/decomposer batch as a DAG before it enters the state.
+    by_id = {task.id: task for task in tasks}
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(task_id: str) -> None:
+        if task_id in visiting:
+            raise ValueError("Task dependencies contain a cycle.")
+        if task_id in visited:
+            return
+        visiting.add(task_id)
+        for dependency_id in by_id[task_id].depends_on:
+            if dependency_id in by_id:
+                visit(dependency_id)
+        visiting.remove(task_id)
+        visited.add(task_id)
+
+    for task in tasks:
+        visit(task.id)
 
 
 def build_work_graph(
