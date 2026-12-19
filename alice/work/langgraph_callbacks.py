@@ -250,6 +250,29 @@ def build_langgraph_callbacks(
             if item.get("name") == "write_workspace_file"
             and isinstance(item.get("workspace_path"), str)
         }
+        task_text = " ".join((
+            task.title, task.objective, task.acceptance_criteria, task.instructions
+        )).casefold()
+        requires_workspace_write = bool(
+            re.search(
+                r"\\b(?:create|write|edit|modify|save|generate|crear|escribir|"
+                r"editar|modificar|guardar|generar)\\b",
+                task_text,
+            )
+            and re.search(
+                r"\\b(?:file|files|archivo|archivos|fichero|ficheros|"
+                r"script|document|documento|readme|\.py|\.md)\\b",
+                task_text,
+            )
+        )
+        if output.status == "completed" and requires_workspace_write and not written_paths:
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "La tarea exige crear o modificar un artefacto, pero no se registró "
+                    "ninguna escritura real en el workspace."
+                ),
+            )
         read_paths = {
             str(item["workspace_path"])
             for item in successful_calls
