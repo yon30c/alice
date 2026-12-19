@@ -122,7 +122,6 @@ from alice.api.prompt_context import build_stored_prompt
 from alice.work.context import (
     parse_explicit_work_clarification as _parse_explicit_work_clarification,
 )
-from alice.work.agent import create_work_agent
 from alice.conversation_graph import build_conversation_graph
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
@@ -381,7 +380,6 @@ _agent = Agent(
     instructions=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
 )
 
-_work_agent = create_work_agent(_model)
 
 
 # The same LangChain tool objects are the source registry for LangGraph.
