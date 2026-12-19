@@ -103,6 +103,7 @@ async def execute_background_work(
             lease_seconds=lease_seconds,
             store_error_type=store_error_type,
             logger=logger,
+            owner_task=asyncio.current_task(),
         ),
         name=f"alice-work-lease-{claim.request_id}",
     )
