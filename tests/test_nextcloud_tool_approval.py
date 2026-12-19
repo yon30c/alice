@@ -69,7 +69,16 @@ def test_calendar_mutation_requires_exact_approved_arguments():
         assert result["status"] == "confirmation_required"
         assert service.calls == []
 
+        # Matching the approved required fields is not enough: an extra
+        # non-default location is also a change to the approved action.
         args["summary"] = "Reunión aprobada"
+        args["location"] = "Otra ubicación"
+        with background_work_scope(approved_action=approved):
+            result = await _tool(tools, "create_calendar_event").ainvoke(args)
+        assert result["status"] == "confirmation_required"
+        assert service.calls == []
+
+        args["location"] = ""
         with background_work_scope(approved_action=approved):
             result = await _tool(tools, "create_calendar_event").ainvoke(args)
         assert result["status"] == "created"
@@ -90,6 +99,16 @@ def test_nextcloud_file_mutation_requires_exact_approved_arguments():
             result = await _tool(tools, "upload_nextcloud_text_file").ainvoke({
                 "path": "Reports/other.txt",
                 "content": "approved",
+            })
+        assert result["status"] == "confirmation_required"
+        assert service.calls == []
+
+        # A non-default overwrite flag is an additional, unapproved mutation.
+        with background_work_scope(approved_action=approved):
+            result = await _tool(tools, "upload_nextcloud_text_file").ainvoke({
+                "path": "Reports/approved.txt",
+                "content": "approved",
+                "overwrite": True,
             })
         assert result["status"] == "confirmation_required"
         assert service.calls == []
