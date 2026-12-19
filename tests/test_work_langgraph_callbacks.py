@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from pydantic_ai import ToolOutput
 
+from alice.main import _is_structured_output_type
+
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_runtime import GraphPlanOutput, GraphTask, TaskExecution
 
@@ -87,3 +89,11 @@ def test_langgraph_callbacks_use_structured_outputs_and_isolated_agents() -> Non
         ]
 
     asyncio.run(scenario())
+
+
+
+def test_tool_output_is_recognized_as_structured_generation() -> None:
+    wrapped = ToolOutput(TaskExecution)
+    assert _is_structured_output_type(wrapped)
+    assert _is_structured_output_type(TaskExecution)
+    assert not _is_structured_output_type(str)
