@@ -142,6 +142,8 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                     and isinstance(result.get("path"), str)
                 ):
                     entry["workspace_path"] = result["path"]
+                    if isinstance(result.get("workspace"), str):
+                        entry["workspace_root"] = result["workspace"]
             return result
         except Exception as error:
             if entry is not None:
