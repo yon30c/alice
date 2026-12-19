@@ -33,6 +33,7 @@ from alice.work.models import (
     PlanOutput,
     PhaseOutput,
     FinalOutput,
+    WORK_MAX_PHASES,
 )
 from alice.work.plan import sanitize_work_plan
 from alice.work.prompts import (
