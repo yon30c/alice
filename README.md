@@ -6,9 +6,9 @@ The project favors simple integrations with mature components over custom infras
 
 ## Model instruction boundaries
 
-The derived `alice-gemma4:latest` model's Modelfile contains stable knowledge that should apply across Alice's interactions: her identity and conversational character, professional judgment, capability literacy, and durable principles for distinguishing facts, inferences, hypotheses, opinions, unknowns, proposals, decisions, and action outcomes. These principles guide the Alice agent model. Background summarization still uses the separate base `mimo-v2.6:latest`, so its compact operation prompt retains the minimum task-specific rules it needs; the Alice-derived model's Modelfile is not inherited by that model.
+The derived `alice-gemma4:latest` model's Modelfile contains stable knowledge that should apply across Alice's interactions: her identity and conversational character, professional judgment, capability literacy, and durable principles for distinguishing facts, inferences, hypotheses, opinions, unknowns, proposals, decisions, and action outcomes. These principles guide the Alice agent model. Background summarization also uses `alice-gemma4:latest`; its compact operation prompt retains the minimum task-specific rules it needs.
 
-Alice Core remains authoritative for dynamic context: the current request, retrieved memories and transcript excerpts, active work state, available tools and schemas, permissions, and operation-specific instructions. Summarization prompts therefore provide only the information needed for the current summary (such as the previous summary, the new bounded transcript range, sequence coverage, and the required output structure). The base `mimo-v2.6:latest` remains the configured memory/summarization model; this separation is intentional, and the Alice-derived model is not implicitly used for those background operations.
+Alice Core remains authoritative for dynamic context: the current request, retrieved memories and transcript excerpts, active work state, available tools and schemas, permissions, and operation-specific instructions. Summarization prompts therefore provide only the information needed for the current summary (such as the previous summary, the new bounded transcript range, sequence coverage, and the required output structure). `alice-gemma4:latest` is the configured model for the conversational agent, background summaries, and Mem0 memory extraction. Embeddings remain on `embeddinggemma-2:740m-q8_0`; this is a separate embedding model, not a generative LLM.
 
 
 Alice is designed first as a close, trusted conversational companion and friend, and also as a capable personal assistant. Conversation is the default: she can share ideas, show curiosity, disagree respectfully, joke, and maintain continuity without turning every interaction into an agenda or task. When the user actually asks for help, she uses her capabilities with judgment, respects authorization boundaries, and reports only confirmed outcomes.
@@ -24,7 +24,7 @@ Alice is designed first as a close, trusted conversational companion and friend,
 | Agent model | Ollama-derived `alice-gemma4:latest`, based on Gemma 4 E4B |
 | Stable model foundation | Ollama Modelfile holds Alice's identity, conversational character, and durable knowledge-integrity principles; Alice Core supplies task-specific instructions and all dynamic runtime context |
 | Long-term memory | Mem0 OSS 2.2.1 |
-| Memory LLM | Ollama; currently configured as `mimo-v2.6:latest` |
+| Memory LLM | Ollama; `alice-gemma4:latest` |
 | Embeddings | `embeddinggemma-2:740m-q8_0` |
 | Vector storage | Existing PostgreSQL 17 + pgvector |
 | Mem0 operation history | Local SQLite |
@@ -52,7 +52,7 @@ Memory is integrated directly into Alice through one shared `AliceAsyncMemory` a
 - The embedding model must already exist in Ollama. Alice checks before initializing Mem0 so startup never triggers an implicit model download.
 - If memory is unavailable, chat can continue, but memory tools report failure instead of pretending success.
 
-The current model configuration is provisional until the user performs the planned model comparisons on Debian. Do not download, remove or replace models as part of repository work.
+The active generative model is `alice-gemma4:latest` for chat, summaries, and Mem0 memory extraction. Embeddings remain `embeddinggemma-2:740m-q8_0`. Context Engine's Ollama adapter is model-agnostic: Alice supplies the selected model name when constructing it; the integration must pass `alice-gemma4:latest` rather than hard-code a model. Do not download, remove or replace models as part of repository work.
 
 ## Conversation context
 
