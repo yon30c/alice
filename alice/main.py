@@ -662,7 +662,7 @@ def _build_langgraph_utility_tools(claim: TurnClaim | None = None) -> list[Struc
         disable_reminder,
     )
     if claim is not None:
-        async def search_conversation_history_langgraph(
+        async def search_conversation_history(
             query: str,
             scope: Literal["current", "all"] = "current",
             limit: int = 5,
