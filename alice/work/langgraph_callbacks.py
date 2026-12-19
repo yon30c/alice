@@ -293,6 +293,19 @@ def build_langgraph_callbacks(
         task_text = " ".join((
             task.title, task.objective, task.acceptance_criteria, task.instructions
         )).casefold()
+        requires_workspace_copy = bool(
+            re.search(
+                r"\\b(?:copy|copied|move|moved|organize|organise|copiar|copia|mover|"
+                r"organizar|organiza)\\b",
+                task_text,
+            )
+            and re.search(
+                r"\\b(?:file|files|document|documents|folder|folders|directory|"
+                r"directories|archivo|archivos|documento|documentos|carpeta|carpetas|"
+                r"directorio|directorios)\\b",
+                task_text,
+            )
+        )
         requires_workspace_write = bool(
             re.search(
                 r"\b(?:create|write|edit|modify|save|generate|implement|build|develop|"
@@ -313,7 +326,7 @@ def build_langgraph_callbacks(
         )
         missing_required_write = (
             output.status == "completed"
-            and requires_workspace_write
+            and (requires_workspace_write or requires_workspace_copy)
             and not written_paths
         )
         if missing_required_tool_call or missing_required_write:
@@ -321,7 +334,16 @@ def build_langgraph_callbacks(
             # worker one bounded tool-enabled correction pass, preserving the
             # task's actual requested operation instead of assuming every task
             # is a file-write task.
-            if requires_workspace_write:
+            if requires_workspace_copy:
+                correction = (
+                    "This task requires organizing existing files. First call "
+                    "list_workspace_files to identify the exact source paths. Then call "
+                    "copy_workspace_file for every required source/destination pair, "
+                    "placing destinations in the requested folders. Do not claim a copy "
+                    "occurred without a successful tool result. The orchestrator will "
+                    "read back copied files for verification."
+                )
+            elif requires_workspace_write:
                 correction = (
                     "You MUST call write_workspace_file now and provide the complete "
                     "contents for the exact required artifact. Use a relative path "
