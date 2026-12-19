@@ -242,7 +242,10 @@ def build_langgraph_callbacks(
             "perform the actual operation; do not merely describe code or pretend that "
             "a file was created. For file tasks, write under "
             f"tasks/{workspace_task_id}/ using a relative path, then read that exact path "
-            "and inspect the returned content. List the workspace files when useful. "
+            "and inspect the returned content. You may also use "
+            "copy_workspace_file(source_path, destination_path) to organize an existing "
+            "workspace document into its final folder without rewriting its contents. "
+            "List the workspace files when useful. "
             "Never use absolute paths or write outside your task subdirectory. "
             "If TOOL USE REQUIRED is no, do not claim to have "
             "performed external or filesystem actions.\n"
@@ -284,7 +287,7 @@ def build_langgraph_callbacks(
         written_paths = {
             str(item["workspace_path"])
             for item in successful_calls
-            if item.get("name") == "write_workspace_file"
+            if item.get("name") in {"write_workspace_file", "copy_workspace_file"}
             and isinstance(item.get("workspace_path"), str)
         }
         task_text = " ".join((
@@ -354,13 +357,13 @@ def build_langgraph_callbacks(
             written_paths = {
                 str(item["workspace_path"])
                 for item in successful_calls
-                if item.get("name") == "write_workspace_file"
+                if item.get("name") in {"write_workspace_file", "copy_workspace_file"}
                 and isinstance(item.get("workspace_path"), str)
             }
             written_artifacts = {
                 str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
                 for item in successful_calls
-                if item.get("name") == "write_workspace_file"
+                if item.get("name") in {"write_workspace_file", "copy_workspace_file"}
                 and isinstance(item.get("workspace_root"), str)
                 and isinstance(item.get("workspace_path"), str)
             }
@@ -382,7 +385,7 @@ def build_langgraph_callbacks(
             # never pass model-invented paths to dependent workers.
             missing_files = []
             for item in successful_calls:
-                if item.get("name") != "write_workspace_file":
+                if item.get("name") not in {"write_workspace_file", "copy_workspace_file"}:
                     continue
                 root = item.get("workspace_root")
                 relative_path = item.get("workspace_path")
@@ -416,7 +419,7 @@ def build_langgraph_callbacks(
         written_artifacts = {
             str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
             for item in successful_calls
-            if item.get("name") == "write_workspace_file"
+            if item.get("name") in {"write_workspace_file", "copy_workspace_file"}
             and isinstance(item.get("workspace_root"), str)
             and isinstance(item.get("workspace_path"), str)
         }
@@ -494,13 +497,13 @@ def build_langgraph_callbacks(
             written_paths = {
                 str(item["workspace_path"])
                 for item in successful_calls
-                if item.get("name") == "write_workspace_file"
+                if item.get("name") in {"write_workspace_file", "copy_workspace_file"}
                 and isinstance(item.get("workspace_path"), str)
             }
             written_artifacts = {
                 str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
                 for item in successful_calls
-                if item.get("name") == "write_workspace_file"
+                if item.get("name") in {"write_workspace_file", "copy_workspace_file"}
                 and isinstance(item.get("workspace_root"), str)
                 and isinstance(item.get("workspace_path"), str)
             }
