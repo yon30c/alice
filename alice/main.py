@@ -459,6 +459,11 @@ async def discover_rss_feeds(page_url: str) -> dict[str, Any]:
 @track_tool
 async def add_rss_feed(url: str) -> dict[str, Any]:
     """Subscribe Alice to a public RSS or Atom feed URL."""
+    blocked = deny_background_write(
+        "add_rss_feed", {"url": url}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+    )
+    if blocked is not None:
+        return blocked
     if _rss_store is None:
         return {"status": "unavailable", "message": "RSS storage is unavailable."}
     return await execute_add_rss_feed(_rss_store, url)
@@ -491,6 +496,11 @@ async def check_rss_feeds(feed_id: int | None = None) -> dict[str, Any]:
 @track_tool
 async def remove_rss_feed(feed_id: int) -> dict[str, Any]:
     """Remove one RSS/Atom subscription by its exact feed ID."""
+    blocked = deny_background_write(
+        "remove_rss_feed", {"feed_id": feed_id}, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+    )
+    if blocked is not None:
+        return blocked
     if _rss_store is None:
         return {"status": "unavailable", "message": "RSS storage is unavailable."}
     return await execute_remove_rss_feed(_rss_store, feed_id)
