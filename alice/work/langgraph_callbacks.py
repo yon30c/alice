@@ -88,16 +88,16 @@ def build_langgraph_callbacks(
         # this deterministic guard only preserves the capability surface.
         objective_text = objective.casefold()
         explicit_tool_request = bool(re.search(
-            r"\\b(?:herramientas?|tools?)\\b", objective_text
+            r"\b(?:herramientas?|tools?)\b", objective_text
         ))
         file_operation = bool(re.search(
-            r"\\b(?:crear|crea|escribir|escribe|editar|edita|leer|lee|"
-            r"inspeccionar|listar|create|write|edit|read|inspect|list)\\b",
+            r"\b(?:crear|crea|escribir|escribe|editar|edita|leer|lee|"
+            r"inspeccionar|listar|create|write|edit|read|inspect|list)\b",
             objective_text,
         ))
         file_context = bool(re.search(
-            r"\\b(?:archivo|archivos|fichero|ficheros|file|files|workspace|"
-            r"filesystem|directorio|carpeta|ruta|inventory\\.py|readme\\.md)\\b",
+            r"\b(?:archivo|archivos|fichero|ficheros|file|files|workspace|"
+            r"filesystem|directorio|carpeta|ruta|inventory\.py|readme\.md)\b",
             objective_text,
         ))
         if explicit_tool_request or (file_operation and file_context):
