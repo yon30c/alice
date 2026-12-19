@@ -161,13 +161,14 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
     asyncio.run(scenario())
 
 
-def test_failed_langgraph_work_can_be_explicitly_retried():
+def test_failed_langgraph_work_can_be_explicitly_retried(monkeypatch):
     """A caught worker failure remains resumable without exposing legacy failures."""
     database_url = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "").strip()
     if not database_url:
         pytest.skip("ALICE_CONVERSATIONS_DATABASE_URL is not set.")
 
     async def scenario():
+        monkeypatch.setattr(conversations, "WORK_ORCHESTRATOR", "langgraph")
         conversation_id = uuid4()
         request_id = uuid4()
         store = ConversationStore(database_url)
@@ -223,14 +224,32 @@ def test_failed_langgraph_work_can_be_explicitly_retried():
                         "conversation_work",
                         "conversation_requests",
                     ):
-                        await connection.execute(
-                            f"DELETE FROM alice_chat.{table} WHERE conversation_id = %s",
-                            (conversation_id,),
+                        privilege = await connection.execute(
+                            "SELECT has_table_privilege(current_user, %s, 'DELETE') AS allowed",
+                            (f"alice_chat.{table}",),
                         )
-                    await connection.execute(
-                        "DELETE FROM alice_chat.conversations WHERE id = %s",
-                        (conversation_id,),
+                        if not (await privilege.fetchone())["allowed"]:
+                            continue
+                        try:
+                            async with connection.transaction():
+                                await connection.execute(
+                                    f"DELETE FROM alice_chat.{table} WHERE conversation_id = %s",
+                                    (conversation_id,),
+                                )
+                        except psycopg.errors.ForeignKeyViolation:
+                            continue
+                    privilege = await connection.execute(
+                        "SELECT has_table_privilege(current_user, 'alice_chat.conversations', 'DELETE') AS allowed"
                     )
+                    if (await privilege.fetchone())["allowed"]:
+                        try:
+                            async with connection.transaction():
+                                await connection.execute(
+                                    "DELETE FROM alice_chat.conversations WHERE id = %s",
+                                    (conversation_id,),
+                                )
+                        except psycopg.errors.ForeignKeyViolation:
+                            pass
             await store.close()
 
     asyncio.run(scenario())
