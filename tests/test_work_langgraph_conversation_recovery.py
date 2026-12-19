@@ -194,6 +194,9 @@ def test_failed_langgraph_work_can_be_explicitly_retried(monkeypatch):
             resumable = await store.waiting_work_items(conversation_id)
             assert [str(item["request_id"]) for item in resumable] == [str(request_id)]
             assert resumable[0]["status"] == "failed"
+            recent = await store.recent_conversation_work(conversation_id)
+            assert len(recent) == 1
+            assert recent[0]["status"] == "failed"
 
             # Failed legacy rows remain terminal; only LangGraph checkpoints
             # can be resumed through this explicit retry path.
