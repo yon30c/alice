@@ -333,14 +333,74 @@ def build_langgraph_callbacks(
             and isinstance(item.get("workspace_path"), str)
         }
         if output.status == "completed" and written_paths - read_paths:
-            missing = ", ".join(sorted(written_paths - read_paths))
-            return TaskExecution(
-                status="blocked",
-                summary=(
-                    "Se escribieron artefactos, pero no se verificaron mediante lectura: "
-                    + missing
-                ),
+            missing_paths = sorted(written_paths - read_paths)
+            missing = ", ".join(missing_paths)
+            # A successful write without read-back is an incomplete verification,
+            # not an immediate terminal block. Give the same worker one focused
+            # correction pass with the exact paths it must inspect. The workspace
+            # is durable, so this pass can verify the existing files without
+            # recreating them or losing the first attempt's tool evidence.
+            repair_prompt = (
+                prompt
+                + "\\n\\nWORKSPACE VERIFICATION REPAIR (one final attempt): "
+                + "Your previous attempt wrote these files but did not read them back: "
+                + missing
+                + ". You MUST call read_workspace_file for each exact relative path above, "
+                + "inspect the returned contents against the acceptance criteria, and "
+                + "then return TaskExecution JSON. Do not rewrite files unless inspection "
+                + "shows a concrete defect. Do not claim verification unless the read "
+                + "tool actually succeeds."
             )
+            repaired_output, repair_trace = await structured_call(
+                repair_prompt,
+                TaskExecution,
+                phase_label=f"langgraph:worker:{task.id}:verification_repair",
+                worker_tools=True,
+            )
+            tool_trace.extend(repair_trace)
+            if not isinstance(repaired_output, TaskExecution):
+                repaired_output = TaskExecution.model_validate(repaired_output)
+            output = repaired_output
+            successful_calls = [
+                item for item in tool_trace
+                if item.get("status") in {"success", "cache_hit"}
+            ]
+            written_paths = {
+                str(item["workspace_path"])
+                for item in successful_calls
+                if item.get("name") == "write_workspace_file"
+                and isinstance(item.get("workspace_path"), str)
+            }
+            read_paths = {
+                str(item["workspace_path"])
+                for item in successful_calls
+                if item.get("name") == "read_workspace_file"
+                and isinstance(item.get("workspace_path"), str)
+            }
+            written_artifacts = {
+                str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
+                for item in successful_calls
+                if item.get("name") == "write_workspace_file"
+                and isinstance(item.get("workspace_root"), str)
+                and isinstance(item.get("workspace_path"), str)
+            }
+            if output.status == "completed" and written_paths - read_paths:
+                still_missing = ", ".join(sorted(written_paths - read_paths))
+                return TaskExecution(
+                    status="blocked",
+                    summary=(
+                        "Se escribieron artefactos, pero no se verificaron mediante "
+                        "lectura tras un intento de autocorrección: " + still_missing
+                    ),
+                )
+            if output.status == "completed" and not successful_calls:
+                return TaskExecution(
+                    status="blocked",
+                    summary=(
+                        "La tarea requería herramientas, pero el intento de "
+                        "verificación no registró ninguna ejecución exitosa."
+                    ),
+                )
         if successful_calls and output.status == "completed":
             evidence = [
                 f"ToolNode ejecutó {item.get('name')} "
