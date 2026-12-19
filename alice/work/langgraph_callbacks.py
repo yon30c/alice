@@ -34,7 +34,7 @@ def build_langgraph_callbacks(
     Callable[[GraphTask, Mapping[str, Mapping[str, object]]], Awaitable[TaskExecution]],
     Callable[[str, Sequence[Mapping[str, object]]], Awaitable[str]],
 ]:
-    """Create planner, isolated worker, and finalizer callbacks for one work claim."""
+    """Create planner, isolated worker, and finalizer callbacks for a work request."""
 
     async def structured_call(
         prompt: str,
