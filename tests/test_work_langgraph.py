@@ -142,3 +142,17 @@ def test_graph_plan_output_and_dependency_cycle_validation() -> None:
             await graph.ainvoke({"objective": "Validate a cyclic plan"})
 
     asyncio.run(scenario())
+
+
+
+def test_completed_task_execution_requires_verification_evidence() -> None:
+    with pytest.raises(ValueError, match="verification evidence"):
+        TaskExecution(
+            status="completed",
+            summary="The worker claims the task is complete.",
+        )
+
+    blocked = TaskExecution(status="blocked", summary="A required tool is unavailable.")
+    decomposed = TaskExecution(status="decompose", summary="The task needs smaller tasks.")
+    assert blocked.status == "blocked"
+    assert decomposed.status == "decompose"
