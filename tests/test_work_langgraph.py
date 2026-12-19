@@ -50,7 +50,6 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
                             title="Book model",
                             objective="Define the book model",
                             acceptance_criteria="The model validates book records",
-                            depth=1,
                         ),
                         GraphTask(
                             id="catalog-search",
