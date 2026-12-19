@@ -122,14 +122,34 @@ def build_work_graph(
         if not latest:
             return "blocked"
 
+        def dependency_satisfied(task_id: str, seen: set[str] | None = None) -> bool:
+            seen = set() if seen is None else seen
+            if task_id in seen:
+                return False
+            seen.add(task_id)
+            record = latest.get(task_id)
+            if record is None:
+                return False
+            status = record.get("status")
+            if status == "completed":
+                return True
+            if status != "decomposed":
+                return False
+            children = [
+                str(item["id"]) for item in latest.values()
+                if item.get("parent_id") == task_id and isinstance(item.get("id"), str)
+            ]
+            return bool(children) and all(
+                dependency_satisfied(child_id, seen.copy()) for child_id in children
+            )
+
         pending = [
             item for item in latest.values()
             if item.get("status") == "pending"
         ]
         ready = [
             item for item in pending
-            if all(latest.get(dep, {}).get("status") == "completed"
-                   for dep in item.get("depends_on", []))
+            if all(dependency_satisfied(str(dep)) for dep in item.get("depends_on", []))
         ]
         if ready:
             results_by_id = {
@@ -137,6 +157,24 @@ def build_work_graph(
                 for item in state.get("task_results", [])
                 if isinstance(item.get("task_id"), str)
             }
+
+            def dependency_summary(task_id: str) -> dict[str, object]:
+                record = latest[task_id]
+                direct = results_by_id.get(task_id)
+                if direct is not None:
+                    return direct
+                descendants = [
+                    dependency_summary(str(item["id"]))
+                    for item in latest.values()
+                    if item.get("parent_id") == task_id
+                    and isinstance(item.get("id"), str)
+                ]
+                return {
+                    "task_id": task_id,
+                    "summary": record.get("summary", ""),
+                    "children": descendants,
+                }
+
             sends = []
             for item in ready:
                 task = GraphTask.model_validate({
@@ -144,9 +182,8 @@ def build_work_graph(
                     if key in GraphTask.model_fields
                 })
                 dependencies = {
-                    dep: results_by_id[dep]
+                    dep: dependency_summary(dep)
                     for dep in task.depends_on
-                    if dep in results_by_id
                 }
                 sends.append(Send("execute_task", {
                     "objective": state.get("objective", ""),
@@ -209,7 +246,12 @@ def build_work_graph(
             raise ValueError("Recursive task decomposition exceeded the maximum depth.")
         _validate_new_tasks(output.children, set(), parent=task)
         child_updates = [
-            {**child.model_dump(mode="json"), "status": "pending", "attempts": 0}
+            {
+                **child.model_dump(mode="json"),
+                "parent_id": task.id,
+                "status": "pending",
+                "attempts": 0,
+            }
             for child in output.children
         ]
         parent_update = {
