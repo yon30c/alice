@@ -18,6 +18,11 @@ SIDE_EFFECT_TOOL_NAMES = frozenset(
     }
 )
 
+def read_only_worker_tools(tools: Any) -> list[Any]:
+    """Return only tools explicitly absent from the side-effect denylist."""
+    return [tool for tool in tools if getattr(tool, "name", None) not in SIDE_EFFECT_TOOL_NAMES]
+
+
 def _background_write_proposals(
     messages: list[object], executed_tool_names: set[str]
 ) -> list[dict[str, Any]]:
