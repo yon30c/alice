@@ -223,7 +223,7 @@ def build_langgraph_callbacks(
             item for item in tool_trace
             if item.get("status") in {"success", "cache_hit"}
         ]
-        if task.needs_tools and not successful_calls:
+        if task.needs_tools and output.status == "completed" and not successful_calls:
             return TaskExecution(
                 status="blocked",
                 summary=(
