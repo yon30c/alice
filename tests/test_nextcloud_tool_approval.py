@@ -12,6 +12,7 @@ from alice.tool_permissions import background_work_scope
 class CalendarService:
     def __init__(self):
         self.calls = []
+        self.config = SimpleNamespace(default_calendar_name="Personal")
 
     def create_event(self, *args):
         self.calls.append(("create_event", args))
