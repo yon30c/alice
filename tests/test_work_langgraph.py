@@ -83,8 +83,7 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
         )
 
         assert result["final_result"] == "Inventory system verified."
-        assert seen_dependencies["stock"] == set()
-        assert result["error"] if "error" in result else True
+        assert seen_dependencies["stock"] == {"catalog"}
         statuses = {
             update["id"]: update["status"]
             for update in result["task_updates"]
