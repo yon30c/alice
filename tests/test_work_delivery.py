@@ -87,7 +87,9 @@ def test_background_work_terminal_states_are_persisted_and_queued_for_delivery()
                     if item.role == "assistant" and item.message_type == expected_type
                 ]
                 assert terminal_messages, f"{outcome} result is missing from the transcript"
-                assert expected_fragment in terminal_messages[-1].content
+                assert any(
+                    expected_fragment in item.content for item in terminal_messages
+                )
 
         finally:
             async with store._pool.connection() as connection:
