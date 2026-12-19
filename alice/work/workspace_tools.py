@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -13,6 +15,37 @@ from alice.tool_trace import track_tool
 
 MAX_WORKSPACE_FILE_BYTES = 1_048_576
 MAX_WORKSPACE_LIST_ENTRIES = 200
+
+
+def _write_workspace_file_atomic(target: Path, content: str, *, overwrite: bool) -> None:
+    """Publish a complete file atomically so a hard process exit cannot leave a partial artifact."""
+    temporary_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = temporary.name
+            temporary.write(content)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        if overwrite:
+            os.replace(temporary_path, target)
+            temporary_path = None
+        else:
+            # A hard link publishes the fully-written inode without replacing
+            # a file another worker may have created in the meantime.
+            os.link(temporary_path, target)
+    finally:
+        if temporary_path is not None:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
 
 
 def build_workspace_tools(workspace_id: UUID) -> list[StructuredTool]:
@@ -108,7 +141,29 @@ def build_workspace_tools(workspace_id: UUID) -> list[StructuredTool]:
                         "idempotent_replay": True,
                     }
                 return {"status": "error", "message": "File already exists with different content; set overwrite=true to replace it."}
-            await asyncio.to_thread(target.write_text, content, encoding="utf-8")
+            try:
+                await asyncio.to_thread(
+                    _write_workspace_file_atomic,
+                    target,
+                    content,
+                    overwrite=overwrite,
+                )
+            except FileExistsError:
+                # Another retry may have published the same complete artifact
+                # after our initial existence check.
+                existing = await asyncio.to_thread(target.read_text, encoding="utf-8")
+                if not overwrite and existing == content:
+                    return {
+                        "status": "success",
+                        "path": target.relative_to(root).as_posix(),
+                        "size": target.stat().st_size,
+                        "workspace": str(root),
+                        "idempotent_replay": True,
+                    }
+                return {
+                    "status": "error",
+                    "message": "File already exists with different content; set overwrite=true to replace it.",
+                }
             return {
                 "status": "success",
                 "path": target.relative_to(root).as_posix(),
