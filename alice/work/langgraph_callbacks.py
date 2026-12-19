@@ -342,7 +342,7 @@ def build_langgraph_callbacks(
             # recreating them or losing the first attempt's tool evidence.
             repair_prompt = (
                 prompt
-                + "\\n\\nWORKSPACE VERIFICATION REPAIR (one final attempt): "
+                + "\n\nWORKSPACE VERIFICATION REPAIR (one final attempt): "
                 + "Your previous attempt wrote these files but did not read them back: "
                 + missing
                 + ". You MUST call read_workspace_file for each exact relative path above, "
