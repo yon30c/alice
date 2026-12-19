@@ -190,6 +190,9 @@ async def decide_persistent_turn(
             raise store_error_type(
                 "The Work Manager escalation did not produce a valid acknowledgement."
             )
+        # The interactive generation was abandoned; only the Work acknowledgement
+        # remains meaningful after a successful escalation.
+        normal_result = None
 
     logger.info(
         "Alice request routing decision: request_id=%s mode=%s reason=%s",
