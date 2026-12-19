@@ -255,12 +255,12 @@ def build_langgraph_callbacks(
         )).casefold()
         requires_workspace_write = bool(
             re.search(
-                r"\\b(?:create|write|edit|modify|save|generate|crear|escribir|"
+                r"\b(?:create|write|edit|modify|save|generate|crear|escribir|"
                 r"editar|modificar|guardar|generar)\\b",
                 task_text,
             )
             and re.search(
-                r"\\b(?:file|files|archivo|archivos|fichero|ficheros|"
+                r"\b(?:file|files|archivo|archivos|fichero|ficheros|"
                 r"script|document|documento|readme|\.py|\.md)\\b",
                 task_text,
             )
