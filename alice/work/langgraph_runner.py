@@ -61,7 +61,15 @@ async def run_langgraph_work(
         state = dict(snapshot.values)
         if state.get("final_result"):
             final_result = str(state["final_result"])
-            await store.complete_turn(claim, final_result)
+            await store.complete_turn(
+                claim,
+                final_result,
+                work_state_updates={
+                    "langgraph": _public_state(state, thread_id),
+                    "langgraph_thread_id": thread_id,
+                    "langgraph_status": "completed",
+                },
+            )
             await enqueue_summary(store, claim.conversation_id)
             return final_result
         if snapshot.next:
@@ -129,7 +137,15 @@ async def run_langgraph_work(
 
     final_result = state.get("final_result")
     if isinstance(final_result, str) and final_result.strip():
-        await store.complete_turn(claim, final_result.strip())
+        await store.complete_turn(
+            claim,
+            final_result.strip(),
+            work_state_updates={
+                "langgraph": _public_state(state, thread_id),
+                "langgraph_thread_id": thread_id,
+                "langgraph_status": "completed",
+            },
+        )
         await enqueue_summary(store, claim.conversation_id)
         return final_result.strip()
 
