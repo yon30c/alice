@@ -40,8 +40,8 @@ class Store:
     async def save_work_checkpoint(self, claim, *, state_updates):
         record("conversation_checkpoint", status=state_updates["langgraph_status"])
 
-    async def complete_turn(self, claim, result):
-        record("conversation_completed", result=result)
+    async def complete_turn(self, claim, result, *, work_state_updates=None):
+        record("conversation_completed", result=result, work_state_updates=work_state_updates or {})
 
     async def pause_work(self, claim, question, *, pending_action=None):
         record("conversation_paused", question=question)
