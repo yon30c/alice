@@ -68,12 +68,12 @@ from alice.summaries import (
     estimate_tokens,
     summary_worker,
 )
-from alice.nextcloud_files import NextcloudFilesService, register_nextcloud_file_tools
+from alice.nextcloud_files import NextcloudFilesService, build_nextcloud_file_tools
 from alice.nextcloud import (
     NextcloudConfig,
     NextcloudError,
     NextcloudService,
-    register_nextcloud_tools,
+    build_nextcloud_tools,
 )
 from alice.scheduler import SchedulerStore, SchedulerWorker
 from alice.telegram import TelegramPoller, parse_allowed_user_ids
@@ -152,7 +152,7 @@ from alice.work.subagents import (
     SubagentToolCall,
     execute_subagent_batch,
 )
-from alice.memory_tools import register_memory_tools
+from alice.memory_tools import build_memory_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
     resume_existing_work,
@@ -382,18 +382,28 @@ _agent = Agent(
 _work_agent = create_work_agent(_model)
 
 
-register_memory_tools(
-    _agent,
+# The same LangChain tool objects are the source registry for LangGraph.
+# PydanticAI temporarily receives the underlying callables only for legacy
+# structured-output routes while those remaining paths are migrated.
+_langgraph_memory_tools = build_memory_tools(
     get_memory=_require_memory,
     track_tool=track_tool,
     deny_background_write=deny_background_write,
     allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
 )
-
-register_nextcloud_tools(
-    _agent, _get_nextcloud_service, allow_write_tools=WORK_ALLOW_WRITE_TOOLS
+_langgraph_nextcloud_tools = build_nextcloud_tools(
+    _get_nextcloud_service,
+    allow_write_tools=WORK_ALLOW_WRITE_TOOLS,
 )
-register_nextcloud_file_tools(_agent, _get_nextcloud_files_service)
+_langgraph_nextcloud_file_tools = build_nextcloud_file_tools(
+    _get_nextcloud_files_service,
+)
+for _tool in (
+    *_langgraph_memory_tools,
+    *_langgraph_nextcloud_tools,
+    *_langgraph_nextcloud_file_tools,
+):
+    _agent.tool_plain(_tool.coroutine)
 
 @_agent.tool_plain
 @track_tool
