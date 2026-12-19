@@ -50,7 +50,12 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
                 instructions=(
                     "You are a specialist software engineer. Work only on the assigned task. "
                     "Use the provided workspace tools to create or inspect real files. "
-                    "Never claim an artifact exists until you have written and read it."
+                    "When writing source code, the content argument must be raw, valid source text "
+                    "with real newline characters. Never write escaped JSON representations such "
+                    "as literal backslash-n or backslash-quote sequences. Do not stringify or "
+                    "JSON-encode source code before passing it to the write tool. Read the file "
+                    "back and ensure it is valid Python source. Never claim an artifact exists "
+                    "until you have written and read it."
                 ),
             )
             if needs_tools:
