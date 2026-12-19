@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
-import asyncio
 from langgraph.checkpoint.memory import InMemorySaver
 
 from alice.work.langgraph_runner import run_langgraph_work
@@ -79,13 +79,11 @@ def test_langgraph_runner_persists_and_completes_work():
         assert store.checkpoints[-1]["langgraph_status"] == "completed"
         assert summaries == [claim.conversation_id]
 
-
-    def test_langgraph_runner_pauses_when_a_task_is_blocked():
-        async def scenario():
-
-
     asyncio.run(scenario())
 
+
+def test_langgraph_runner_pauses_when_a_task_is_blocked():
+    async def scenario():
         store = FakeStore()
         checkpoint_store = FakeCheckpointStore()
         claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
@@ -127,6 +125,5 @@ def test_langgraph_runner_persists_and_completes_work():
         assert not store.completed
         assert len(store.paused) == 1
         assert store.checkpoints[-1]["langgraph_status"] == "blocked"
-
 
     asyncio.run(scenario())
