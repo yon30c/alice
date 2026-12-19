@@ -189,7 +189,9 @@ def test_postgres_checkpoint_recovery_preserves_exactly_once_write_approval():
         finally:
             if second_checkpoint_store is not None:
                 try:
-                    await second_checkpoint_store.saver.adelete_thread(thread_id)
+                    delete_thread = getattr(second_checkpoint_store.saver, "adelete_thread", None)
+                    if delete_thread is not None:
+                        await delete_thread(thread_id)
                 finally:
                     await second_checkpoint_store.close()
             else:
