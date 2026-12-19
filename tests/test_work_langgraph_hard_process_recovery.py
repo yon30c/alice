@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -24,9 +25,8 @@ from alice.work.langgraph_runtime import GraphTask, TaskExecution
 MODE = os.environ["ALICE_RECOVERY_PHASE"]
 LEDGER = Path(os.environ["ALICE_RECOVERY_LEDGER"])
 DATABASE_URL = os.environ["ALICE_CONVERSATIONS_DATABASE_URL"]
-THREAD_ID = "e2e-hard-process-restart-langgraph"
 CLAIM = SimpleNamespace(
-    request_id=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+    request_id=UUID(os.environ["ALICE_RECOVERY_THREAD_ID"]),
     conversation_id=UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
 )
 
@@ -97,6 +97,7 @@ async def main():
         if MODE == "crash":
             raise AssertionError(f"Crash phase unexpectedly returned: {result}")
         assert result == "HARD PROCESS RESTART RECOVERED"
+        await checkpoint.saver.adelete_thread(str(CLAIM.request_id))
     finally:
         await checkpoint.close()
 
@@ -119,6 +120,7 @@ def test_hard_process_restart_recovers_postgres_graph_without_replaying_complete
     ledger = tmp_path / "process-events.jsonl"
     env = os.environ.copy()
     env["ALICE_RECOVERY_LEDGER"] = str(ledger)
+    env["ALICE_RECOVERY_THREAD_ID"] = str(uuid4())
     env["PYTHONPATH"] = os.pathsep.join(
         filter(None, [str(Path.cwd()), env.get("PYTHONPATH", "")])
     )
