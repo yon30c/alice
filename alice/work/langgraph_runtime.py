@@ -287,20 +287,39 @@ def build_work_graph(
             for item in state.get("task_updates", [])
             if isinstance(item, Mapping) and isinstance(item.get("id"), str)
         }
-        child_ids = {child.id for child in output.children}
-        if existing_ids.intersection(child_ids):
-            raise ValueError("Task IDs must be unique across the complete work graph.")
-        # LangGraph assigns hierarchy; models may leave child depth at its default.
+        # Child IDs are model-authored labels, not globally reliable identities.
+        # Scope them to the parent so repeated labels (e.g. ":" from Gemma) cannot
+        # collide with tasks created by another worker.
+        original_ids = [child.id for child in output.children]
+        if len(original_ids) != len(set(original_ids)):
+            raise ValueError("Child task IDs must be unique within a decomposition.")
+        used_ids = set(existing_ids)
+        id_map: dict[str, str] = {}
+        for index, original_id in enumerate(original_ids, start=1):
+            candidate = f"{task.id}/{original_id}"
+            if candidate in used_ids:
+                candidate = f"{task.id}/child-{index}"
+            base = candidate
+            suffix = 2
+            while candidate in used_ids:
+                candidate = f"{base}-{suffix}"
+                suffix += 1
+            id_map[original_id] = candidate
+            used_ids.add(candidate)
+
+        # LangGraph owns global identity, hierarchy, and parent linkage.
         children = [
-            child.model_copy(update={"depth": task.depth + 1})
+            child.model_copy(update={
+                "id": id_map[child.id],
+                "depends_on": [id_map.get(dep, dep) for dep in child.depends_on],
+                "depth": task.depth + 1,
+            })
             for child in output.children
         ]
-        _validate_new_tasks(children, set(), parent=task)
+        _validate_new_tasks(children, existing_ids, parent=task)
         child_updates = [
             {
                 **child.model_dump(mode="json"),
-                # Depth and parent linkage are runtime-owned, never model-owned.
-                "depth": task.depth + 1,
                 "parent_id": task.id,
                 "status": "pending",
                 "attempts": 0,
