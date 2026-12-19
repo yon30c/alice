@@ -273,7 +273,6 @@ def build_langgraph_callbacks(
                 "verification": [*output.verification, *evidence, *[
                     f"Artefacto {path} escrito y leído de vuelta en el workspace."
                     for path in sorted(written_artifacts or written_paths)
-                    if Path(path).name
                 ]][:80],
             })
         return output
