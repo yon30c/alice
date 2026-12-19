@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable
 
 SIDE_EFFECT_TOOL_NAMES = frozenset(
     {
-        "configure_reminder", "disable_reminder",
+        "configure_reminder", "disable_reminder", "add_rss_feed", "remove_rss_feed",
         "remember_memory", "update_memory", "forget_memory", "clear_memory",
         "create_calendar_event", "update_calendar_event", "cancel_calendar_event", "delete_calendar_event",
         "create_nextcloud_task", "update_nextcloud_task", "cancel_nextcloud_task",
