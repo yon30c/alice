@@ -78,7 +78,7 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
                 conversation_id=conversation_id,
                 request_id=request_id,
                 action="create",
-                source="test",
+                source="telegram",
                 model="app-recovery-test",
                 user_content=objective,
                 lease_seconds=60,
@@ -87,6 +87,7 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
                 original_claim,
                 objective=objective,
                 acknowledgement="Trabajo aceptado para recuperación de aplicación.",
+                telegram_chat_id=765432109,
                 max_active=50,
             )
 
@@ -124,6 +125,20 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
             assert state["langgraph_status"] == "completed"
             assert state["langgraph"]["final_result"] == result_text
             assert await store.get_request_status(conversation_id, request_id) == "completed"
+
+            async with store._pool.connection() as connection:
+                delivery_cursor = await connection.execute(
+                    """
+                    SELECT chat_id, content
+                    FROM alice_chat.telegram_work_outbox
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (conversation_id, request_id),
+                )
+                delivery = await delivery_cursor.fetchone()
+            assert delivery is not None
+            assert delivery["chat_id"] == 765432109
+            assert delivery["content"] == result_text
         finally:
             await shutdown_work_runtime(recovery_task)
             try:
@@ -134,6 +149,7 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
                 async with store._pool.connection() as connection:
                     async with connection.transaction():
                         for table in (
+                            "telegram_work_outbox",
                             "summary_jobs",
                             "conversation_summaries",
                             "messages",
