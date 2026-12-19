@@ -21,6 +21,7 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
                 title="Catalog",
                 objective="Build the book catalog",
                 acceptance_criteria="Catalog operations work",
+                needs_tools=True,
             ),
             GraphTask(
                 id="stock",
@@ -31,6 +32,7 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
             ),
         ]
         seen_dependencies: dict[str, set[str]] = {}
+        seen_tool_requirements: dict[str, bool] = {}
 
         async def planner(_objective: str):
             return planned
@@ -40,6 +42,7 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
             dependencies: Mapping[str, Mapping[str, object]],
         ) -> TaskExecution:
             seen_dependencies[task.id] = set(dependencies)
+            seen_tool_requirements[task.id] = task.needs_tools
             if task.id == "catalog":
                 return TaskExecution(
                     status="decompose",
@@ -86,6 +89,9 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
 
         assert result["final_result"] == "Inventory system verified."
         assert seen_dependencies["stock"] == {"catalog"}
+        assert seen_tool_requirements["catalog"] is True
+        assert seen_tool_requirements["book-model"] is True
+        assert seen_tool_requirements["catalog-search"] is True
         statuses = {
             update["id"]: update["status"]
             for update in result["task_updates"]
