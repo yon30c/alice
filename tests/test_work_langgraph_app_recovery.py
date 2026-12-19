@@ -60,7 +60,7 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
         async def no_summary(*args):
             return None
 
-        async def fake_callbacks(**kwargs):
+        def fake_callbacks(**kwargs):
             return planner, worker, finalizer
 
         monkeypatch.setattr(conversations, "WORK_ORCHESTRATOR", "langgraph")
