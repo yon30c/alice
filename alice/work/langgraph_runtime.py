@@ -281,10 +281,20 @@ def build_work_graph(
             raise ValueError("A decomposition result must contain child tasks.")
         if task.depth >= 8:
             raise ValueError("Recursive task decomposition exceeded the maximum depth.")
+        existing_ids = {
+            str(item["id"])
+            for item in state.get("task_updates", [])
+            if isinstance(item, Mapping) and isinstance(item.get("id"), str)
+        }
+        child_ids = {child.id for child in output.children}
+        if existing_ids.intersection(child_ids):
+            raise ValueError("Task IDs must be unique across the complete work graph.")
         _validate_new_tasks(output.children, set(), parent=task)
         child_updates = [
             {
                 **child.model_dump(mode="json"),
+                # Depth and parent linkage are runtime-owned, never model-owned.
+                "depth": task.depth + 1,
                 "parent_id": task.id,
                 "status": "pending",
                 "attempts": 0,
