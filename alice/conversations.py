@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+
+from alice.config import WORK_ORCHESTRATOR
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
