@@ -9,13 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-
-from alice.config import WORK_ORCHESTRATOR
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
+from alice.config import WORK_ORCHESTRATOR
 from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
