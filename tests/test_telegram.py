@@ -225,7 +225,7 @@ class TelegramWorkOutboxTests(unittest.IsolatedAsyncioTestCase):
     async def test_outbox_delivery_is_acknowledged_after_all_chunks_are_sent(self):
         poller, claim, complete, retry = self.make_poller()
         content = "x" * 4100
-        claim.return_value["content"] = content
+        claim.side_effect[0]["content"] = content
         sent = []
 
         async def send(chat_id, chunk):
