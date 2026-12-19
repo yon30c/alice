@@ -1687,22 +1687,6 @@ async def _run_phase_work_manager(
     )
 
 
-def _langgraph_agent_factory(needs_tools: bool) -> Agent:
-    """Create a fresh specialist Agent with only its required tool surface."""
-    return Agent(
-        _model,
-        deps_type=ConversationToolContext,
-        toolsets=list(_agent.toolsets) if needs_tools else [],
-        capabilities=[PrepareTools(_prepare_agent_tools)] if needs_tools else [],
-        instructions=(
-            "You are a specialist worker delegated by Alice. Work only on the "
-            "assigned task, not the overall objective. Use available tools only "
-            "when necessary. Report concrete artifacts and evidence; never invent "
-            "actions, results, or verification."
-        ),
-    )
-
-
 async def _run_langgraph_work_manager(
     *,
     claim: TurnClaim,
@@ -1714,10 +1698,10 @@ async def _run_langgraph_work_manager(
     if checkpoint_store is None:
         raise RuntimeError("LangGraph was selected but its PostgreSQL checkpoint store is unavailable.")
     planner, worker, finalizer = build_langgraph_callbacks(
-        generate=_run_agent_generation,
+        client=_ollama_async_client,
+        model=AGENT_MODEL,
         claim=claim,
         request_id=claim.request_id,
-        agent_factory=_langgraph_agent_factory,
         max_tokens=WORK_PHASE_MAX_TOKENS,
     )
     return await run_langgraph_work(
