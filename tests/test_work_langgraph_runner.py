@@ -196,3 +196,79 @@ def test_langgraph_runner_resumes_blocked_task_with_user_clarification():
         assert store.completed == [second]
 
     asyncio.run(scenario())
+
+
+def test_langgraph_runner_resumes_interrupted_worker_from_checkpoint():
+    async def scenario():
+        store = FakeStore()
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        planner_calls = 0
+        worker_calls = 0
+
+        class ApprovalRequired(RuntimeError):
+            pass
+
+        async def planner(objective):
+            nonlocal planner_calls
+            planner_calls += 1
+            return [
+                GraphTask(
+                    id="write-task",
+                    title="Perform approved write",
+                    objective=objective,
+                    acceptance_criteria="The approved write is verified",
+                    needs_tools=True,
+                )
+            ]
+
+        async def worker(task, dependencies):
+            nonlocal worker_calls
+            worker_calls += 1
+            if worker_calls == 1:
+                raise ApprovalRequired("User approval is required.")
+            return TaskExecution(
+                status="completed",
+                summary="Approved write completed.",
+                verification=["The worker confirmed the requested write."],
+            )
+
+        async def finalizer(objective, results):
+            return "La acción aprobada terminó correctamente."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            return None
+
+        try:
+            await run_langgraph_work(
+                store=store,
+                checkpoint_store=checkpoint_store,
+                claim=claim,
+                objective="Perform an approved write",
+                planner=planner,
+                worker=worker,
+                finalizer=finalizer,
+                enqueue_summary=enqueue_summary,
+            )
+        except ApprovalRequired:
+            pass
+        else:
+            raise AssertionError("The first worker attempt should request approval.")
+
+        result = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Perform an approved write",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+        )
+
+        assert result == "La acción aprobada terminó correctamente."
+        assert planner_calls == 1
+        assert worker_calls == 2
+        assert store.completed == [result]
+
+    asyncio.run(scenario())
