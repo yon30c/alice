@@ -4,6 +4,7 @@ import asyncio
 import os
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 import alice.conversations as conversations
@@ -126,14 +127,34 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
                             "conversation_work",
                             "conversation_requests",
                         ):
-                            await connection.execute(
-                                f"DELETE FROM alice_chat.{table} WHERE conversation_id = %s",
-                                (conversation_id,),
+                            has_delete = await connection.execute(
+                                "SELECT has_table_privilege(current_user, %s, 'DELETE')",
+                                (f"alice_chat.{table}",),
                             )
-                        await connection.execute(
-                            "DELETE FROM alice_chat.conversations WHERE id = %s",
-                            (conversation_id,),
+                            if not (await has_delete.fetchone())[0]:
+                                continue
+                            try:
+                                async with connection.transaction():
+                                    await connection.execute(
+                                        f"DELETE FROM alice_chat.{table} WHERE conversation_id = %s",
+                                        (conversation_id,),
+                                    )
+                            except psycopg.errors.ForeignKeyViolation:
+                                # A dependent row is not deletable by this app role.
+                                continue
+
+                        has_delete = await connection.execute(
+                            "SELECT has_table_privilege(current_user, 'alice_chat.conversations', 'DELETE')"
                         )
+                        if (await has_delete.fetchone())[0]:
+                            try:
+                                async with connection.transaction():
+                                    await connection.execute(
+                                        "DELETE FROM alice_chat.conversations WHERE id = %s",
+                                        (conversation_id,),
+                                    )
+                            except psycopg.errors.ForeignKeyViolation:
+                                pass
                 await checkpoints.close()
                 await store.close()
 
