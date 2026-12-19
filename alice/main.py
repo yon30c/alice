@@ -694,7 +694,7 @@ def _build_langgraph_utility_tools(claim: TurnClaim | None = None) -> list[Struc
                 logger.warning("LangGraph transcript search failed (%s).", type(error).__name__)
                 return {"status": "error", "message": "Conversation history search is unavailable."}
 
-        functions = (*functions, search_conversation_history_langgraph)
+        functions = (*functions, track_tool(search_conversation_history))
     return [
         StructuredTool.from_function(
             coroutine=function,
