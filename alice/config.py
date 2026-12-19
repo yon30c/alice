@@ -54,7 +54,7 @@ if INFERENCE_QUEUE_TIMEOUT_SECONDS < TELEGRAM_CHAT_TIMEOUT_SECONDS + 30:
         f"Telegram generation: {TELEGRAM_CHAT_TIMEOUT_SECONDS:g}s)."
     )
 WORK_LEASE_SECONDS = 390
-WORK_ORCHESTRATOR = os.getenv("ALICE_WORK_ORCHESTRATOR", "legacy").strip().lower()
+WORK_ORCHESTRATOR = os.getenv("ALICE_WORK_ORCHESTRATOR", "langgraph").strip().lower()
 if WORK_ORCHESTRATOR not in {"legacy", "langgraph"}:
     raise RuntimeError("ALICE_WORK_ORCHESTRATOR must be legacy or langgraph.")
 REQUEST_LEASE_SECONDS = max(
