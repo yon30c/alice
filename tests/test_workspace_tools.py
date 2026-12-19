@@ -83,6 +83,43 @@ async def test_workspace_tools_write_read_and_list_are_request_scoped(
 
 
 @pytest.mark.asyncio
+async def test_workspace_copy_creates_scoped_destination_without_overwriting(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tools = {tool.name: tool for tool in build_workspace_tools(uuid4())}
+
+    source = await tools["write_workspace_file"].ainvoke({
+        "path": "drafts/meeting.md",
+        "content": "# Meeting\\n15 de enero",
+    })
+    copied = await tools["copy_workspace_file"].ainvoke({
+        "source_path": "drafts/meeting.md",
+        "destination_path": "organized/Meetings/meeting.md",
+    })
+    replay = await tools["copy_workspace_file"].ainvoke({
+        "source_path": "drafts/meeting.md",
+        "destination_path": "organized/Meetings/meeting.md",
+    })
+    conflict = await tools["copy_workspace_file"].ainvoke({
+        "source_path": "drafts/meeting.md",
+        "destination_path": "organized/Meetings/meeting.md",
+        "overwrite": False,
+    })
+
+    assert source["status"] == "success"
+    assert copied["status"] == "success"
+    assert copied["path"] == "organized/Meetings/meeting.md"
+    assert replay["status"] == "success"
+    assert replay["idempotent_replay"] is True
+    assert conflict["status"] == "success"
+    read = await tools["read_workspace_file"].ainvoke({
+        "path": "organized/Meetings/meeting.md",
+    })
+    assert read["content"] == "# Meeting\\n15 de enero"
+
+
+@pytest.mark.asyncio
 async def test_workspace_tools_reject_path_traversal(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     tools = {
