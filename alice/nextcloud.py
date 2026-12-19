@@ -629,7 +629,9 @@ def build_nextcloud_tools(
             uid = args[0] if args else ""
             confirmed = bool(args[1]) if len(args) > 1 else False
             blocked = deny_background_write(
-                tool_name, {"uid": uid, "confirmed": confirmed}
+                tool_name,
+                {"uid": uid, "confirmed": confirmed},
+                allow_write_tools=allow_write_tools,
             )
             if blocked is not None:
                 return blocked
