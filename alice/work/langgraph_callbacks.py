@@ -1,7 +1,6 @@
-"""PydanticAI adapters for the LangGraph Work execution graph.
+"""Ollama structured-generation callbacks for the LangGraph Work graph.
 
-The graph owns planning lifecycle, dependencies, decomposition and persistence.
-This module only turns bounded graph inputs into structured model calls.
+LangGraph owns planning, execution, dependencies, retries, and persistence.
 """
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
-from pydantic_ai import ToolOutput
+from ollama import AsyncClient
 
 from alice.work.langgraph_runtime import (
     GraphPlanOutput,
@@ -21,16 +20,14 @@ from alice.work.langgraph_runtime import (
 )
 
 
-Generate = Callable[..., Awaitable[Any]]
-AgentFactory = Callable[[bool], Any]
 
 
 def build_langgraph_callbacks(
     *,
-    generate: Generate,
+    client: AsyncClient,
+    model: str,
     claim: Any,
     request_id: UUID,
-    agent_factory: AgentFactory,
     max_tokens: int,
 ) -> tuple[
     Callable[[str], Awaitable[Sequence[GraphTask]]],
@@ -46,27 +43,32 @@ def build_langgraph_callbacks(
         phase_label: str,
         needs_tools: bool = False,
     ) -> Any:
-        # Ollama's native JSON-schema output can let the model finish with a
-        # structured response without issuing any filesystem tool calls. For
-        # tool-enabled workers, expose the structured result as an output tool
-        # so function tools and the final TaskExecution share the tool-call path.
-        generation_output_type = (
-            ToolOutput(output_type)
-            if needs_tools and isinstance(output_type, type)
-            and issubclass(output_type, BaseModel)
-            else output_type
+        """Ask Ollama for a schema-constrained result; no secondary agent runtime."""
+        if needs_tools:
+            raise RuntimeError(
+                "This LangGraph worker requires tools, but its LangGraph tool registry is not wired yet."
+            )
+        if output_type is str:
+            response = await client.chat(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                options={"temperature": 0.2, "num_predict": max_tokens},
+            )
+            return response.message.content or ""
+        response = await client.chat(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            format=output_type.model_json_schema(),
+            options={"temperature": 0, "num_predict": max_tokens},
         )
-        return await generate(
-            prompt,
-            claim,
-            output_type=generation_output_type,
-            request_id=request_id,
-            max_tokens=max_tokens,
-            phase_label=phase_label,
-            agent_mode="full" if needs_tools else "light",
-            agent_override=agent_factory(needs_tools),
-        )
-
+        content = response.message.content or ""
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f"LangGraph {phase_label} returned invalid JSON: {error.msg}"
+            ) from error
+        return output_type.model_validate(payload)
     async def planner(objective: str) -> Sequence[GraphTask]:
         prompt = (
             "PLAN THE USER'S COMPLEX WORK. Do not execute tasks.\n"
