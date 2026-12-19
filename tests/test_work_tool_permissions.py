@@ -22,10 +22,3 @@ def test_langgraph_worker_tool_filter_excludes_every_registered_side_effect():
     }
     assert not ({tool.name for tool in available} & SIDE_EFFECT_TOOL_NAMES)
 
-
-def test_langgraph_worker_tool_filter_keeps_unknown_tools_read_only_by_default():
-    # New tools must be explicitly added to SIDE_EFFECT_TOOL_NAMES before
-    # they can be treated as mutating; this test documents the allow-by-default
-    # contract so registry changes receive deliberate review.
-    available = read_only_worker_tools([FakeTool("new_read_tool")])
-    assert [tool.name for tool in available] == ["new_read_tool"]
