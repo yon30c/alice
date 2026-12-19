@@ -23,6 +23,7 @@ os.environ["MEM0_TELEMETRY"] = "false"
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from langchain_core.tools import StructuredTool
 
 from alice.audio import (
     router as audio_router,
@@ -638,6 +639,38 @@ async def search_conversation_history(
         }
 
 
+
+
+def _build_langgraph_utility_tools() -> list[StructuredTool]:
+    """Adapt Alice's existing public-data and RSS functions to LangGraph tools."""
+    functions = (
+        web_search,
+        search_youtube_videos,
+        read_youtube_transcript,
+        read_web_article,
+        compare_web_sources,
+        discover_rss_feeds,
+        add_rss_feed,
+        list_rss_feeds,
+        check_rss_feeds,
+        remove_rss_feed,
+        read_web_pdf,
+        search_local_documents,
+        read_local_document,
+        configure_reminder,
+        disable_reminder,
+    )
+    return [
+        StructuredTool.from_function(
+            coroutine=function,
+            name=function.__name__,
+            description=function.__doc__ or function.__name__,
+        )
+        for function in functions
+    ]
+
+
+_langgraph_utility_tools = _build_langgraph_utility_tools()
 
 
 @asynccontextmanager
