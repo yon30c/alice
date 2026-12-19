@@ -101,8 +101,12 @@ async def test_workspace_copy_creates_scoped_destination_without_overwriting(
         "source_path": "drafts/meeting.md",
         "destination_path": "organized/Meetings/meeting.md",
     })
+    await tools["write_workspace_file"].ainvoke({
+        "path": "drafts/other.md",
+        "content": "Different content",
+    })
     conflict = await tools["copy_workspace_file"].ainvoke({
-        "source_path": "drafts/meeting.md",
+        "source_path": "drafts/other.md",
         "destination_path": "organized/Meetings/meeting.md",
         "overwrite": False,
     })
@@ -112,7 +116,7 @@ async def test_workspace_copy_creates_scoped_destination_without_overwriting(
     assert copied["path"] == "organized/Meetings/meeting.md"
     assert replay["status"] == "success"
     assert replay["idempotent_replay"] is True
-    assert conflict["status"] == "success"
+    assert conflict["status"] == "error"
     read = await tools["read_workspace_file"].ainvoke({
         "path": "organized/Meetings/meeting.md",
     })
