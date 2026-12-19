@@ -44,7 +44,7 @@ def test_lost_lease_cancels_stale_worker_immediately():
         assert store.renew_work_lease.await_count == 1
         assert owner.cancelled()
         assert logger.warnings
-        assert "cancelling the stale worker" in logger.warnings[0][0][0]
+        assert "ownership is uncertain" in logger.warnings[0][0][0]
 
     asyncio.run(scenario())
 
