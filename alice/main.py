@@ -154,6 +154,7 @@ from alice.work.subagents import (
     execute_subagent_batch,
 )
 from alice.memory_tools import build_memory_tools
+from alice.work.workspace_tools import build_workspace_tools
 from alice.persona import ALICE_AGENT_BEHAVIOR, load_alice_persona
 from alice.work.runtime import (
     resume_existing_work,
@@ -1769,6 +1770,9 @@ async def _run_langgraph_work_manager(
         )
         if tool.name not in _SIDE_EFFECT_TOOL_NAMES
     ]
+    # Work artifacts live outside the repository in a durable, request-scoped
+    # directory. Workers can read shared dependency artifacts but cannot escape it.
+    worker_tools.extend(build_workspace_tools(claim.request_id))
     planner, worker, finalizer = build_langgraph_callbacks(
         client=_ollama_async_client,
         model=AGENT_MODEL,
