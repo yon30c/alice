@@ -272,3 +272,55 @@ def test_langgraph_runner_resumes_interrupted_worker_from_checkpoint():
         assert store.completed == [result]
 
     asyncio.run(scenario())
+
+
+def test_langgraph_runner_supports_maximum_initial_dependency_chain():
+    async def scenario():
+        store = FakeStore()
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        worker_calls: list[str] = []
+
+        async def planner(objective):
+            return [
+                GraphTask(
+                    id=f"stage-{index}",
+                    title=f"Stage {index}",
+                    objective=f"Execute stage {index}",
+                    acceptance_criteria=f"Stage {index} is verified",
+                    depends_on=[f"stage-{index - 1}"] if index else [],
+                )
+                for index in range(12)
+            ]
+
+        async def worker(task, dependencies):
+            worker_calls.append(task.id)
+            return TaskExecution(
+                status="completed",
+                summary=f"{task.id} completed",
+                verification=[f"{task.id} verified"],
+            )
+
+        async def finalizer(objective, results):
+            assert len(results) == 12
+            return "Las doce etapas terminaron."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            return None
+
+        result = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Execute the maximum supported initial dependency chain.",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+        )
+
+        assert result == "Las doce etapas terminaron."
+        assert worker_calls == [f"stage-{index}" for index in range(12)]
+        assert store.completed == [result]
+
+    asyncio.run(scenario())
