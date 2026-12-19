@@ -2222,27 +2222,31 @@ async def create_chat_completion(
                     }
                 )
                 async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                    async with _agent.run_stream(
-                        prompt,
-                        deps=ConversationToolContext(None),
-                    ) as result:
-                        async for delta in result.stream_text(
-                            delta=True,
-                            debounce_by=None,
-                        ):
-                            if delta:
-                                yield encode_sse(
+                    graph = build_conversation_graph(
+                        client=_ollama_async_client,
+                        model=AGENT_MODEL,
+                        tools=[],
+                        system_prompt=ALICE_PERSONA + "\\n\\n" + ALICE_AGENT_BEHAVIOR,
+                        options={"num_predict": AGENT_MAX_TOKENS},
+                    )
+                    graph_result = await graph.ainvoke(
+                        {"messages": [{"role": "user", "content": prompt}]},
+                        config={"configurable": {"thread_id": completion_id}},
+                    )
+                    answer = graph_result["messages"][-1].content
+                    if answer:
+                        yield encode_sse(
+                            {
+                                **base_chunk,
+                                "choices": [
                                     {
-                                        **base_chunk,
-                                        "choices": [
-                                            {
-                                                "index": 0,
-                                                "delta": {"content": delta},
-                                                "finish_reason": None,
-                                            }
-                                        ],
+                                        "index": 0,
+                                        "delta": {"content": answer},
+                                        "finish_reason": None,
                                     }
-                                )
+                                ],
+                            }
+                        )
                 yield encode_sse(
                     {
                         **base_chunk,
@@ -2312,10 +2316,21 @@ async def create_chat_completion(
         )
 
     try:
-        result = await asyncio.wait_for(
-            _agent.run(prompt, deps=ConversationToolContext(None)),
+        graph = build_conversation_graph(
+            client=_ollama_async_client,
+            model=AGENT_MODEL,
+            tools=[],
+            system_prompt=ALICE_PERSONA + "\\n\\n" + ALICE_AGENT_BEHAVIOR,
+            options={"num_predict": AGENT_MAX_TOKENS},
+        )
+        graph_result = await asyncio.wait_for(
+            graph.ainvoke(
+                {"messages": [{"role": "user", "content": prompt}]},
+                config={"configurable": {"thread_id": completion_id}},
+            ),
             timeout=CHAT_TIMEOUT_SECONDS,
         )
+        answer = graph_result["messages"][-1].content
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Local model request timed out.") from exc
     except OutputTokenLimitExceeded as exc:
