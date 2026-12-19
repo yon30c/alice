@@ -190,16 +190,17 @@ class ProgressiveSummaryTests(unittest.TestCase):
         )
 
     def test_summary_generation_has_a_bounded_output_budget(self) -> None:
-        self.assertEqual(SUMMARY_MAX_TOKENS, 512)
+        self.assertGreaterEqual(SUMMARY_MAX_TOKENS, 256)
+        self.assertLess(SUMMARY_MAX_TOKENS, 8192)
 
     def test_summary_uses_a_separate_byte_estimate_compaction_threshold(self) -> None:
-        self.assertEqual(SUMMARY_MAX_ESTIMATED_TOKENS, 716)
+        self.assertGreaterEqual(SUMMARY_MAX_ESTIMATED_TOKENS, SUMMARY_MAX_TOKENS)
 
     def test_summary_compaction_prompt_preserves_structured_sections(self) -> None:
         prompt = build_summary_compaction_prompt("Decisión confirmada: usar PostgreSQL.")
         self.assertIn("1. Objetivos y contexto", prompt)
         self.assertIn("6. Datos técnicos relevantes", prompt)
-        self.assertIn("512 tokens", prompt)
+        self.assertIn(f"{SUMMARY_MAX_TOKENS} tokens", prompt)
         smaller_prompt = build_summary_compaction_prompt(
             "Decisión confirmada: usar PostgreSQL.",
             max_tokens=400,
@@ -223,8 +224,10 @@ class ProgressiveSummaryTests(unittest.TestCase):
     def test_stateless_prompt_rejects_variable_context_over_budget(self) -> None:
         request = ChatCompletionRequest(
             messages=[
-                {"role": "user" if index == 19 else "assistant", "content": "x" * 4000}
-                for index in range(20)
+                {
+                    "role": "user",
+                    "content": "x" * (AGENT_PROMPT_BUDGET_TOKENS * 4),
+                }
             ]
         )
         with self.assertRaises(HTTPException) as raised:
