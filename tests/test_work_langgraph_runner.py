@@ -413,3 +413,88 @@ def test_final_checkpoint_is_delivered_without_reexecuting_graph_after_completio
         assert summaries == [claim.conversation_id]
 
     asyncio.run(scenario())
+
+
+
+def test_parallel_worker_recovery_keeps_successful_sibling_checkpointed():
+    async def scenario():
+        store = FakeStore()
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        first_finished = asyncio.Event()
+        calls = {"already-done": 0, "fails-once": 0, "queued": 0}
+        planner_calls = 0
+
+        async def planner(objective):
+            nonlocal planner_calls
+            planner_calls += 1
+            return [
+                GraphTask(
+                    id=task_id,
+                    title=task_id,
+                    objective=f"Execute {task_id}",
+                    acceptance_criteria=f"{task_id} is verified",
+                )
+                for task_id in calls
+            ]
+
+        async def worker(task, dependencies):
+            calls[task.id] += 1
+            if task.id == "already-done":
+                first_finished.set()
+                return TaskExecution(
+                    status="completed",
+                    summary="First parallel worker completed.",
+                    verification=["Its result was returned."],
+                )
+            if task.id == "fails-once" and calls[task.id] == 1:
+                await first_finished.wait()
+                raise ConnectionError("simulated worker interruption")
+            return TaskExecution(
+                status="completed",
+                summary=f"{task.id} completed.",
+                verification=[f"{task.id} was verified."],
+            )
+
+        async def finalizer(objective, results):
+            assert {item["task_id"] for item in results} == set(calls)
+            return "Los tres trabajadores terminaron."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            return None
+
+        try:
+            await run_langgraph_work(
+                store=store,
+                checkpoint_store=checkpoint_store,
+                claim=claim,
+                objective="Run independent workers in parallel.",
+                planner=planner,
+                worker=worker,
+                finalizer=finalizer,
+                enqueue_summary=enqueue_summary,
+                max_concurrency=2,
+            )
+        except ConnectionError:
+            pass
+        else:
+            raise AssertionError("The first parallel run must be interrupted.")
+
+        recovered = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Run independent workers in parallel.",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+            max_concurrency=2,
+        )
+
+        assert recovered == "Los tres trabajadores terminaron."
+        assert planner_calls == 1
+        assert calls == {"already-done": 1, "fails-once": 2, "queued": 1}
+        assert store.completed == [recovered]
+
+    asyncio.run(scenario())
