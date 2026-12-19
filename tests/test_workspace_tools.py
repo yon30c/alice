@@ -76,11 +76,17 @@ async def test_workspace_write_preserves_existing_files_without_overwrite(
         "path": "notes.txt",
         "content": "original",
     })
+    replay = await tools["write_workspace_file"].ainvoke({
+        "path": "notes.txt",
+        "content": "original",
+    })
     second = await tools["write_workspace_file"].ainvoke({
         "path": "notes.txt",
         "content": "replacement",
     })
     assert first["status"] == "success"
+    assert replay["status"] == "success"
+    assert replay["idempotent_replay"] is True
     assert second["status"] == "error"
 
     read = await tools["read_workspace_file"].ainvoke({"path": "notes.txt"})
