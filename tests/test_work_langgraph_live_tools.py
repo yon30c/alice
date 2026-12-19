@@ -121,7 +121,8 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
                 "dentro del workspace. DEBES usar las herramientas para crear archivos. "
                 "Crea inventory.py con una clase Inventory que permita registrar libros "
                 "(ISBN y título), recibir unidades, vender unidades sin permitir stock "
-                "negativo y consultar existencias. Crea README.md con ejemplos de uso. "
+                "negativo y consultar existencias. La venta excesiva debe lanzar ValueError. "
+                "Crea README.md con ejemplos de uso. "
                 "Divide el trabajo en tareas pequeñas y marca needs_tools=true en cada "
                 "tarea que deba crear o inspeccionar archivos. No uses rutas absolutas."
             )
