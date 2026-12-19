@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+
+from alice.work.workspace_tools import build_workspace_tools
+
+
+@pytest.mark.asyncio
+async def test_workspace_tools_write_read_and_list_are_request_scoped(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    first_id = uuid4()
+    second_id = uuid4()
+
+    first_tools = {
+        tool.name: tool for tool in build_workspace_tools(first_id)
+    }
+    second_tools = {
+        tool.name: tool for tool in build_workspace_tools(second_id)
+    }
+
+    written = await first_tools["write_workspace_file"].ainvoke({
+        "path": "tasks/task_1/result.txt",
+        "content": "Alice workspace artifact",
+    })
+    assert written["status"] == "success"
+    assert written["path"] == "tasks/task_1/result.txt"
+
+    read = await first_tools["read_workspace_file"].ainvoke({
+        "path": "tasks/task_1/result.txt",
+    })
+    assert read["status"] == "success"
+    assert read["content"] == "Alice workspace artifact"
+
+    listing = await first_tools["list_workspace_files"].ainvoke({"path": "."})
+    assert listing["status"] == "success"
+    assert any(
+        item["path"] == "tasks/task_1/result.txt"
+        for item in listing["entries"]
+    )
+
+    isolated_read = await second_tools["read_workspace_file"].ainvoke({
+        "path": "tasks/task_1/result.txt",
+    })
+    assert isolated_read["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_workspace_tools_reject_path_traversal(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tools = {
+        tool.name: tool for tool in build_workspace_tools(uuid4())
+    }
+
+    result = await tools["write_workspace_file"].ainvoke({
+        "path": "../../outside.txt",
+        "content": "must not escape",
+    })
+    assert result["status"] == "error"
+    assert not (tmp_path / "outside.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_workspace_write_preserves_existing_files_without_overwrite(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tools = {
+        tool.name: tool for tool in build_workspace_tools(uuid4())
+    }
+
+    first = await tools["write_workspace_file"].ainvoke({
+        "path": "notes.txt",
+        "content": "original",
+    })
+    second = await tools["write_workspace_file"].ainvoke({
+        "path": "notes.txt",
+        "content": "replacement",
+    })
+    assert first["status"] == "success"
+    assert second["status"] == "error"
+
+    read = await tools["read_workspace_file"].ainvoke({"path": "notes.txt"})
+    assert read["content"] == "original"
