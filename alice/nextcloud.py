@@ -624,18 +624,31 @@ def build_nextcloud_tools(
         default_calendar: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        if method in {"delete_event", "delete_task"} and is_background_work():
-            tool_name = "delete_calendar_event" if method == "delete_event" else "delete_nextcloud_task"
-            uid = args[0] if args else ""
-            confirmed = bool(args[1]) if len(args) > 1 else False
+        mutation_specs = {
+            "create_event": ("create_calendar_event", ("summary", "start", "end", "description", "location")),
+            "update_event": ("update_calendar_event", ("uid", "summary", "start", "end", "description", "location")),
+            "cancel_event": ("cancel_calendar_event", ("uid",)),
+            "delete_event": ("delete_calendar_event", ("uid", "confirmed")),
+            "create_task": ("create_nextcloud_task", ("summary", "due", "description", "priority")),
+            "update_task": ("update_nextcloud_task", ("uid", "summary", "due", "description", "priority")),
+            "cancel_task": ("cancel_nextcloud_task", ("uid",)),
+            "complete_task": ("complete_nextcloud_task", ("uid",)),
+            "delete_task": ("delete_nextcloud_task", ("uid", "confirmed")),
+        }
+        mutation = mutation_specs.get(method)
+        if mutation is not None and is_background_work():
+            tool_name, argument_names = mutation
+            actual_arguments = dict(zip(argument_names, args))
+            actual_arguments.update(kwargs)
             blocked = deny_background_write(
                 tool_name,
-                {"uid": uid, "confirmed": confirmed},
+                actual_arguments,
                 allow_write_tools=allow_write_tools,
             )
             if blocked is not None:
                 return blocked
-            args = (uid, True, *args[2:])
+            if method in {"delete_event", "delete_task"}:
+                args = (args[0], True, *args[2:])
         service = service_provider()
         if service is None:
             return {
