@@ -121,6 +121,9 @@ from alice.work.context import (
     parse_explicit_work_clarification as _parse_explicit_work_clarification,
 )
 from alice.work.agent import create_work_agent
+from alice.work.langgraph_callbacks import build_langgraph_callbacks
+from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
+from alice.work.langgraph_runner import run_langgraph_work
 from alice.work.manager import (
     WORK_ENABLED,
     dispatch_work_manager,
@@ -200,6 +203,8 @@ from alice.config import (
     INFERENCE_QUEUE_TIMEOUT_SECONDS,
     WORK_GENERATION_TIMEOUT_SECONDS,
     WORK_LEASE_SECONDS,
+    WORK_ORCHESTRATOR,
+    WORK_PHASE_MAX_TOKENS,
     REQUEST_LEASE_SECONDS,
     WORK_ALLOW_WRITE_TOOLS,
     WORK_MAX_ACTIVE,
@@ -227,6 +232,7 @@ _last_generation_tool_trace: ContextVar[list[SubagentToolCall]] = ContextVar(
 
 _memory: AliceAsyncMemory | None = None
 _conversation_store: ConversationStore | None = None
+_langgraph_checkpoint_store: LangGraphCheckpointStore | None = None
 _summary_worker_task: asyncio.Task[None] | None = None
 _work_recovery_task: asyncio.Task[None] | None = None
 CONVERSATIONS_DATABASE_URL = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "")
@@ -624,7 +630,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize Alice services and their durable background workers."""
     global _memory, _conversation_store, _summary_worker_task, _work_recovery_task, _nextcloud_service, _nextcloud_files_service
     global _scheduler_store, _scheduler_worker_task, _telegram_worker_task, _rss_store
+    global _langgraph_checkpoint_store
     _memory = None
+    _langgraph_checkpoint_store = None
     try:
         await initialize_audio_runtime()
     except Exception as error:
@@ -756,6 +764,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     if CONVERSATIONS_DATABASE_URL:
         store = ConversationStore(CONVERSATIONS_DATABASE_URL)
+        checkpoint_store = None
         try:
             if CONVERSATIONS_AUTO_MIGRATE:
                 if not CONVERSATIONS_MIGRATION_DATABASE_URL:
@@ -765,7 +774,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     )
                 await run_conversation_migrations(CONVERSATIONS_MIGRATION_DATABASE_URL)
             await store.open()
+            if WORK_ORCHESTRATOR == "langgraph":
+                checkpoint_store = LangGraphCheckpointStore(CONVERSATIONS_DATABASE_URL)
+                await checkpoint_store.open()
         except Exception as error:
+            if checkpoint_store is not None:
+                await checkpoint_store.close()
             logger.error(
                 "Alice conversation persistence is unavailable at startup (%s); legacy stateless chat remains available.",
                 type(error).__name__,
@@ -773,6 +787,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await store.close()
         else:
             _conversation_store = store
+            _langgraph_checkpoint_store = checkpoint_store
+            if WORK_ORCHESTRATOR == "langgraph":
+                logger.info(
+                    "Alice LangGraph Work orchestrator initialized with PostgreSQL checkpoints."
+                )
             summary_client = OllamaAsyncClient(host=OLLAMA_BASE_URL)
             _summary_worker_task = asyncio.create_task(
                 summary_worker(store, summary_client, SUMMARY_MODEL, _inference_gate),
@@ -845,6 +864,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _summary_worker_task.cancel()
             await asyncio.gather(_summary_worker_task, return_exceptions=True)
             _summary_worker_task = None
+        if _langgraph_checkpoint_store is not None:
+            await _langgraph_checkpoint_store.close()
+            _langgraph_checkpoint_store = None
         if _conversation_store is not None:
             await _conversation_store.close()
             _conversation_store = None
@@ -1602,20 +1624,85 @@ async def _run_phase_work_manager(
     )
 
 
+def _langgraph_agent_factory(needs_tools: bool) -> Agent:
+    """Create a fresh specialist Agent with only its required tool surface."""
+    return Agent(
+        _model,
+        deps_type=ConversationToolContext,
+        toolsets=list(_agent.toolsets) if needs_tools else [],
+        capabilities=[PrepareTools(_prepare_agent_tools)] if needs_tools else [],
+        instructions=(
+            "You are a specialist worker delegated by Alice. Work only on the "
+            "assigned task, not the overall objective. Use available tools only "
+            "when necessary. Report concrete artifacts and evidence; never invent "
+            "actions, results, or verification."
+        ),
+    )
+
+
+async def _run_langgraph_work_manager(
+    *,
+    claim: TurnClaim,
+    objective: str,
+    clarification: str | None = None,
+) -> str:
+    """Bind Alice's real agents, tool policy, inference gate and PostgreSQL saver."""
+    checkpoint_store = _langgraph_checkpoint_store
+    if checkpoint_store is None:
+        raise RuntimeError("LangGraph was selected but its PostgreSQL checkpoint store is unavailable.")
+    planner, worker, finalizer = build_langgraph_callbacks(
+        generate=_run_agent_generation,
+        claim=claim,
+        request_id=claim.request_id,
+        agent_factory=_langgraph_agent_factory,
+        max_tokens=WORK_PHASE_MAX_TOKENS,
+    )
+    return await run_langgraph_work(
+        store=_require_conversation_store(),
+        checkpoint_store=checkpoint_store,
+        claim=claim,
+        objective=objective,
+        planner=planner,
+        worker=worker,
+        finalizer=finalizer,
+        enqueue_summary=enqueue_summary_if_needed,
+        clarification=clarification,
+        max_concurrency=2,
+    )
+
+
 async def _run_work_manager(
     *,
     request: ChatCompletionRequest,
     claim: TurnClaim,
     initial: WorkGenerationResult | None = None,
     create_work: bool = True,
+    clarification: str | None = None,
 ) -> str:
-    """Inject application dependencies into the isolated Work dispatcher."""
+    """Route newly tagged LangGraph work to the sole graph orchestrator."""
+    store = _require_conversation_store()
+    if WORK_ORCHESTRATOR == "langgraph" and create_work:
+        await store.create_work(
+            claim,
+            objective=request.messages[0].content.strip(),
+        )
+    if WORK_ORCHESTRATOR == "langgraph":
+        work = await store.get_work(claim.conversation_id, claim.request_id)
+        if work is None:
+            raise ConversationStoreError("The persisted work state could not be read.")
+        state = work["work_state"] if isinstance(work["work_state"], dict) else {}
+        if state.get("orchestrator") == "langgraph":
+            return await _run_langgraph_work_manager(
+                claim=claim,
+                objective=str(work["objective"]),
+                clarification=clarification,
+            )
     return await dispatch_work_manager(
-        store=_require_conversation_store(),
+        store=store,
         request=request,
         claim=claim,
         initial=initial,
-        create_work=create_work,
+        create_work=False if WORK_ORCHESTRATOR == "langgraph" else create_work,
         run_phase=_run_phase_work_manager,
         run_legacy=_run_legacy_work_manager,
         state_error=ConversationStoreError,
