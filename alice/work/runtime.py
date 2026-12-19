@@ -239,7 +239,17 @@ async def resume_existing_work(
             content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
 
     if resume_worker:
-        if is_clarification and isinstance(pending_actions, list) and pending_actions:
+        # Keep an approved action in durable state until LangGraph has had a
+        # chance to execute it. Clearing it before the worker starts creates a
+        # crash window: recovery would lose the user's approval even though
+        # the graph may not yet have reached the tool node. A declined action
+        # is safe to clear immediately because it must never be executed.
+        if (
+            is_clarification
+            and isinstance(pending_actions, list)
+            and pending_actions
+            and approved_action is None
+        ):
             await store.save_work_checkpoint(
                 resumed_claim,
                 state_updates={"pending_write_action": None},
