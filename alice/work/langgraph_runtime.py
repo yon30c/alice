@@ -1,6 +1,6 @@
 """LangGraph execution engine for recursively decomposed Alice Work tasks.
 
-PydanticAI remains behind the injected planner, worker, and finalizer callbacks.
+Ollama-backed callbacks are injected for planning, workers, and finalization.
 This module owns graph control flow, dependency scheduling, recursive fan-out,
 and checkpoint-compatible state. Application services (tools, permissions,
 InferenceGate, and the conversation store) are deliberately injected.
