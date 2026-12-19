@@ -120,8 +120,21 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                         "result_count": result_count,
                         "result_bytes": result_bytes,
                     }
+            result_status = (
+                result.get("status")
+                if isinstance(result, dict)
+                else None
+            )
+            failed_statuses = {
+                "error", "unavailable", "confirmation_required",
+                "failed", "blocked",
+            }
             if entry is not None:
-                entry["status"] = "success"
+                entry["status"] = (
+                    "error" if result_status in failed_statuses else "success"
+                )
+                if result_status in failed_statuses:
+                    entry["error_type"] = str(result_status)
             return result
         except Exception as error:
             if entry is not None:
