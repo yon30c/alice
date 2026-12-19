@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 from typing import Any, Callable
-from uuid import UUID
 
-from alice.work.langgraph_runtime import (
-    _latest_tasks,
-    build_work_graph,
-)
+from alice.work.langgraph_runtime import _latest_tasks, build_work_graph
 
 
 def _public_state(state: dict[str, Any], thread_id: str) -> dict[str, object]:
@@ -38,6 +34,7 @@ async def run_langgraph_work(
     worker: Any,
     finalizer: Any,
     enqueue_summary: Callable[..., Any],
+    clarification: str | None = None,
     max_concurrency: int = 2,
 ) -> str:
     """Run or resume one durable graph and bridge its state to conversation_work."""
@@ -66,12 +63,40 @@ async def run_langgraph_work(
             return final_result
         if snapshot.next:
             invocation_input = None
+        elif state.get("error") and clarification and clarification.strip():
+            latest = _latest_tasks(state.get("task_updates", []))
+            blocked = [
+                item for item in latest.values()
+                if item.get("status") == "blocked"
+            ]
+            if not blocked:
+                raise RuntimeError(
+                    "The previous LangGraph attempt ended blocked without a blocked task."
+                )
+            resumed_updates = []
+            for item in blocked:
+                context = str(item.get("context", "")).strip()
+                clarification_context = (
+                    "\n\nUSER CLARIFICATION:\n" + clarification.strip()
+                )
+                resumed_updates.append({
+                    **item,
+                    "status": "pending",
+                    "attempts": int(item.get("attempts", 0)) + 1,
+                    "context": (context + clarification_context)[-3000:],
+                })
+            # Re-enter at dispatch: completed work remains checkpointed and only
+            # previously blocked tasks become runnable with the user's new input.
+            await graph.aupdate_state(
+                config,
+                {"task_updates": resumed_updates, "error": None},
+                as_node="dispatch",
+            )
+            invocation_input = None
         else:
-            # A terminal blocked graph needs a new attempt/thread, never merge a
-            # second plan into the old append-only reducer state.
             raise RuntimeError(
                 "The previous LangGraph attempt ended without a final result. "
-                "A new attempt must be created explicitly."
+                "A user clarification is required to resume a blocked graph."
             )
     else:
         invocation_input = {"objective": objective}
