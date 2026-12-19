@@ -108,7 +108,7 @@ def build_langgraph_callbacks(
                     raise
                 repair_prompt = (
                     prompt
-                    + "\\n\\nSTRUCTURED OUTPUT REPAIR (attempt 2 of 2): "
+                    + "\n\nSTRUCTURED OUTPUT REPAIR (attempt 2 of 2): "
                     "Your previous JSON violated the TaskExecution contract. "
                     "Return a corrected JSON object only. If status is completed, "
                     "verification MUST contain at least one concrete evidence item "
