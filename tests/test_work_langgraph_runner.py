@@ -449,6 +449,9 @@ def test_parallel_worker_recovery_keeps_successful_sibling_checkpointed():
                 )
             if task.id == "fails-once" and calls[task.id] == 1:
                 await first_finished.wait()
+                # Let the successful sibling finish its node write so the
+                # checkpointer can retain it as a pending write in this superstep.
+                await asyncio.sleep(0.05)
                 raise ConnectionError("simulated worker interruption")
             return TaskExecution(
                 status="completed",
