@@ -163,7 +163,7 @@ async def renew_background_work_lease(
         await asyncio.sleep(interval)
         try:
             await store.renew_work_lease(claim, lease_seconds=lease_seconds)
-        except store_error_type as error:
+        except Exception as error:
             logger.warning(
                 "Alice background work lease was lost: request_id=%s error=%s; "
                 "cancelling the stale worker to prevent further side effects.",
