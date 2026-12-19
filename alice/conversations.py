@@ -11,7 +11,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from alice.config import WORK_ORCHESTRATOR
@@ -324,14 +324,20 @@ class ConversationStore:
                          AND work.request_id = request.request_id
                         WHERE request.conversation_id = %s
                           AND request.request_id = %s
-                          AND request.status = 'waiting'
+                          AND (
+                              request.status = 'waiting'
+                              OR (
+                                  request.status = 'failed'
+                                  AND work.work_state->>'orchestrator' = 'langgraph'
+                              )
+                          )
                         FOR UPDATE OF request
                         """,
                         (conversation_id, resume_request_id),
                     )
                     if await waiting_cursor.fetchone() is None:
                         raise ConversationStoreError(
-                            "The explicitly selected work is not waiting in this conversation."
+                            "The explicitly selected work is not resumable in this conversation."
                         )
 
                 next_sequence = int(conversation["last_sequence"]) + 1
@@ -387,7 +393,7 @@ class ConversationStore:
         clarification_text: str | None = None,
         lease_seconds: int = 300,
     ) -> TurnClaim:
-        """Accept a new user clarification and reacquire the original work lease."""
+        """Accept a clarification or retry request and reacquire the original work lease."""
         if (
             clarification_claim.lease_token is None
             or clarification_claim.resumes_request_id is None
@@ -428,10 +434,13 @@ class ConversationStore:
                     raise TurnLeaseLost("The clarification request lease is no longer owned.")
                 original = await connection.execute(
                     """
-                    SELECT status
-                    FROM alice_chat.conversation_requests
-                    WHERE conversation_id = %s AND request_id = %s
-                    FOR UPDATE
+                    SELECT request.status, work.work_state
+                    FROM alice_chat.conversation_requests AS request
+                    JOIN alice_chat.conversation_work AS work
+                      ON work.conversation_id = request.conversation_id
+                     AND work.request_id = request.request_id
+                    WHERE request.conversation_id = %s AND request.request_id = %s
+                    FOR UPDATE OF request
                     """,
                     (
                         clarification_claim.conversation_id,
@@ -439,21 +448,20 @@ class ConversationStore:
                     ),
                 )
                 original_row = await original.fetchone()
-                if original_row is None or original_row["status"] != "waiting":
-                    raise ConversationStoreError("The referenced work is no longer waiting.")
-                work = await connection.execute(
-                    """
-                    SELECT 1
-                    FROM alice_chat.conversation_work
-                    WHERE conversation_id = %s AND request_id = %s
-                    """,
-                    (
-                        clarification_claim.conversation_id,
-                        clarification_claim.resumes_request_id,
-                    ),
+                original_status = original_row["status"] if original_row is not None else None
+                original_state = (
+                    original_row["work_state"]
+                    if original_row is not None and isinstance(original_row["work_state"], dict)
+                    else {}
                 )
-                if await work.fetchone() is None:
-                    raise ConversationStoreError("The referenced work state is unavailable.")
+                retryable_failure = (
+                    original_status == "failed"
+                    and original_state.get("orchestrator") == "langgraph"
+                )
+                if original_status != "waiting" and not retryable_failure:
+                    raise ConversationStoreError(
+                        "The referenced work is neither waiting nor a retryable LangGraph failure."
+                    )
                 clarification_user = await connection.execute(
                     """
                     SELECT sequence, content
@@ -535,13 +543,14 @@ class ConversationStore:
                         updated_at = now()
                     WHERE conversation_id = %s
                       AND request_id = %s
-                      AND status = 'waiting'
+                      AND status = %s
                     """,
                     (
                         new_lease,
                         lease_seconds,
                         clarification_claim.conversation_id,
                         clarification_claim.resumes_request_id,
+                        original_status,
                     ),
                 )
                 await connection.execute(
@@ -559,8 +568,55 @@ class ConversationStore:
                     user_sequence=int(user_row["sequence"]),
                 )
 
-    async def complete_turn(self, claim: TurnClaim, assistant_content: str) -> int:
-        """Atomically append the assistant response and complete its request."""
+    async def _enqueue_telegram_work_delivery(
+        self, connection: Any, claim: TurnClaim, content: str
+    ) -> None:
+        """Queue a terminal or blocking Work message for its originating Telegram chat."""
+        delivery_target = await connection.execute(
+            """
+            SELECT conversation.source, work.work_state
+            FROM alice_chat.conversations AS conversation
+            JOIN alice_chat.conversation_work AS work
+              ON work.conversation_id = conversation.id
+            WHERE conversation.id = %s AND work.request_id = %s
+            """,
+            (claim.conversation_id, claim.request_id),
+        )
+        delivery_row = await delivery_target.fetchone()
+        if delivery_row is None or delivery_row["source"] != "telegram":
+            return
+        work_state = delivery_row["work_state"]
+        chat_id = (
+            work_state.get("telegram_chat_id")
+            if isinstance(work_state, dict) else None
+        )
+        if not isinstance(chat_id, int) or isinstance(chat_id, bool) or chat_id <= 0:
+            return
+        await connection.execute(
+            """
+            INSERT INTO alice_chat.telegram_work_outbox (
+                id, conversation_id, request_id, chat_id, content
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (conversation_id, request_id) DO NOTHING
+            """,
+            (
+                uuid4(),
+                claim.conversation_id,
+                claim.request_id,
+                chat_id,
+                content.strip(),
+            ),
+        )
+
+    async def complete_turn(
+        self,
+        claim: TurnClaim,
+        assistant_content: str,
+        *,
+        work_state_updates: dict[str, object] | None = None,
+    ) -> int:
+        """Atomically persist final work state, append response, and complete request."""
         if claim.is_replay or claim.lease_token is None:
             raise ValueError("A live turn claim is required.")
         if not assistant_content.strip():
@@ -599,6 +655,34 @@ class ConversationStore:
                 ):
                     raise TurnLeaseLost("The turn processing lease is no longer owned.")
 
+                if work_state_updates:
+                    work_cursor = await connection.execute(
+                        """
+                        SELECT work_state
+                        FROM alice_chat.conversation_work
+                        WHERE conversation_id = %s AND request_id = %s
+                        FOR UPDATE
+                        """,
+                        (claim.conversation_id, claim.request_id),
+                    )
+                    work_row = await work_cursor.fetchone()
+                    if work_row is None or not isinstance(work_row["work_state"], dict):
+                        raise ConversationStoreError("Final work state could not be persisted.")
+                    final_state = dict(work_row["work_state"])
+                    final_state.update(work_state_updates)
+                    await connection.execute(
+                        """
+                        UPDATE alice_chat.conversation_work
+                        SET work_state = %s::jsonb, updated_at = now()
+                        WHERE conversation_id = %s AND request_id = %s
+                        """,
+                        (
+                            json.dumps(final_state, ensure_ascii=False),
+                            claim.conversation_id,
+                            claim.request_id,
+                        ),
+                    )
+
                 next_sequence = int(current["last_sequence"]) + 1
 
                 await connection.execute(
@@ -624,37 +708,9 @@ class ConversationStore:
                     """,
                     (next_sequence, claim.conversation_id),
                 )
-                delivery_target = await connection.execute(
-                    """
-                    SELECT conversation.source, work.work_state
-                    FROM alice_chat.conversations AS conversation
-                    JOIN alice_chat.conversation_work AS work
-                      ON work.conversation_id = conversation.id
-                    WHERE conversation.id = %s AND work.request_id = %s
-                    """,
-                    (claim.conversation_id, claim.request_id),
+                await self._enqueue_telegram_work_delivery(
+                    connection, claim, assistant_content
                 )
-                delivery_row = await delivery_target.fetchone()
-                if delivery_row is not None and delivery_row["source"] == "telegram":
-                    work_state = delivery_row["work_state"]
-                    chat_id = work_state.get("telegram_chat_id") if isinstance(work_state, dict) else None
-                    if isinstance(chat_id, int) and not isinstance(chat_id, bool) and chat_id > 0:
-                        await connection.execute(
-                            """
-                            INSERT INTO alice_chat.telegram_work_outbox (
-                                id, conversation_id, request_id, chat_id, content
-                            )
-                            VALUES (%s, %s, %s, %s, %s)
-                            ON CONFLICT (conversation_id, request_id) DO NOTHING
-                            """,
-                            (
-                                uuid4(),
-                                claim.conversation_id,
-                                claim.request_id,
-                                chat_id,
-                                assistant_content.strip(),
-                            ),
-                        )
 
                 updated = await connection.execute(
                     """
@@ -926,17 +982,24 @@ class ConversationStore:
         self,
         conversation_id: UUID,
     ) -> list[dict[str, object]]:
-        """Return waiting work in one conversation for explicit clarification routing."""
+        """Return waiting work and retryable failed LangGraph jobs for explicit resumption."""
         async with self._pool.connection() as connection:
             cursor = await connection.execute(
                 """
-                SELECT request.request_id, work.objective, work.work_state, work.updated_at
+                SELECT request.request_id, work.objective, work.work_state,
+                       request.status, work.updated_at
                 FROM alice_chat.conversation_requests AS request
                 JOIN alice_chat.conversation_work AS work
                   ON work.conversation_id = request.conversation_id
                  AND work.request_id = request.request_id
                 WHERE request.conversation_id = %s
-                  AND request.status = 'waiting'
+                  AND (
+                      request.status = 'waiting'
+                      OR (
+                          request.status = 'failed'
+                          AND work.work_state->>'orchestrator' = 'langgraph'
+                      )
+                  )
                 ORDER BY request.updated_at DESC
                 """,
                 (conversation_id,),
@@ -947,6 +1010,7 @@ class ConversationStore:
                 "request_id": row["request_id"],
                 "objective": row["objective"],
                 "work_state": row["work_state"],
+                "status": row["status"],
                 "updated_at": row["updated_at"].isoformat(),
             }
             for row in rows
@@ -1184,6 +1248,9 @@ class ConversationStore:
                     """,
                     (next_sequence, claim.conversation_id),
                 )
+                await self._enqueue_telegram_work_delivery(
+                    connection, claim, display_question
+                )
                 return next_sequence
 
     async def fail_work(
@@ -1229,32 +1296,42 @@ class ConversationStore:
                 )
                 if cursor.rowcount != 1:
                     raise TurnLeaseLost("The work request lease is no longer owned.")
-                if failure_message and failure_message.strip():
-                    next_sequence = int(current["last_sequence"]) + 1
-                    await connection.execute(
-                        """
-                        INSERT INTO alice_chat.messages (
-                            id, conversation_id, request_id, sequence,
-                            role, message_type, content
-                        )
-                        VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
-                        """,
-                        (
-                            uuid4(),
-                            claim.conversation_id,
-                            claim.request_id,
-                            next_sequence,
-                            failure_message.strip(),
-                        ),
+                display_failure = (
+                    failure_message.strip()
+                    if isinstance(failure_message, str) and failure_message.strip()
+                    else (
+                        "No pude completar este trabajo por un error interno. "
+                        "Conservé el progreso confirmado para que podamos reintentarlo."
                     )
-                    await connection.execute(
-                        """
-                        UPDATE alice_chat.conversations
-                        SET last_sequence = %s, updated_at = now()
-                        WHERE id = %s
-                        """,
-                        (next_sequence, claim.conversation_id),
+                )
+                next_sequence = int(current["last_sequence"]) + 1
+                await connection.execute(
+                    """
+                    INSERT INTO alice_chat.messages (
+                        id, conversation_id, request_id, sequence,
+                        role, message_type, content
                     )
+                    VALUES (%s, %s, %s, %s, 'assistant', 'assistant_progress', %s)
+                    """,
+                    (
+                        uuid4(),
+                        claim.conversation_id,
+                        claim.request_id,
+                        next_sequence,
+                        display_failure,
+                    ),
+                )
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversations
+                    SET last_sequence = %s, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (next_sequence, claim.conversation_id),
+                )
+                await self._enqueue_telegram_work_delivery(
+                    connection, claim, display_failure
+                )
 
     async def fail_turn(self, claim: TurnClaim, *, error_code: str) -> None:
         """Mark a failed attempt retryable without removing its user message."""
@@ -1404,14 +1481,20 @@ class ConversationStore:
                   ON request.conversation_id = work.conversation_id
                  AND request.request_id = work.request_id
                 WHERE work.conversation_id = %s
-                  AND request.status IN ('processing', 'waiting', 'completed')
+                  AND (
+                      request.status IN ('processing', 'waiting', 'completed')
+                      OR (
+                          request.status = 'failed'
+                          AND work.work_state->>'orchestrator' = 'langgraph'
+                      )
+                  )
                   AND (
                       request.status <> 'processing'
                       OR request.lease_expires_at > now()
                   )
                   AND work.updated_at > now() - interval '7 days'
                 ORDER BY
-                    CASE WHEN request.status IN ('processing', 'waiting') THEN 0 ELSE 1 END,
+                    CASE WHEN request.status IN ('processing', 'waiting', 'failed') THEN 0 ELSE 1 END,
                     work.updated_at DESC
                 LIMIT %s
                 """,

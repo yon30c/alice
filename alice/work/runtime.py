@@ -155,27 +155,27 @@ async def renew_background_work_lease(
     lease_seconds: int,
     store_error_type: type[Exception],
     logger: Any,
+    owner_task: asyncio.Task[Any] | None = None,
 ) -> None:
-    """Renew a detached work claim until it is lost or the task is cancelled."""
+    """Renew a detached work claim and stop its owner immediately if fenced out."""
     interval = max(15, min(60, lease_seconds // 3))
     while True:
         await asyncio.sleep(interval)
         try:
             await store.renew_work_lease(claim, lease_seconds=lease_seconds)
-        except store_error_type as error:
-            logger.warning(
-                "Alice background work lease could not be renewed: request_id=%s error=%s",
-                claim.request_id,
-                type(error).__name__,
-            )
-            return
         except Exception as error:
+            # A renewal failure does not prove the lease was stolen, but it
+            # means this process can no longer prove ownership. Fail closed:
+            # stop the owner before it can perform more work or side effects.
             logger.warning(
-                "Alice background work lease renewal failed temporarily: "
-                "request_id=%s error=%s",
+                "Alice background work lease could not be renewed: request_id=%s "
+                "error=%s; cancelling the worker because ownership is uncertain.",
                 claim.request_id,
                 type(error).__name__,
             )
+            if owner_task is not None and owner_task is not asyncio.current_task():
+                owner_task.cancel("background work lease ownership uncertain")
+            return
 
 async def resume_existing_work(
     *,
@@ -239,7 +239,17 @@ async def resume_existing_work(
             content = "Necesito una respuesta explícita: CONFIRMO o CANCELAR."
 
     if resume_worker:
-        if is_clarification and isinstance(pending_actions, list) and pending_actions:
+        # Keep an approved action in durable state until LangGraph has had a
+        # chance to execute it. Clearing it before the worker starts creates a
+        # crash window: recovery would lose the user's approval even though
+        # the graph may not yet have reached the tool node. A declined action
+        # is safe to clear immediately because it must never be executed.
+        if (
+            is_clarification
+            and isinstance(pending_actions, list)
+            and pending_actions
+            and approved_action is None
+        ):
             await store.save_work_checkpoint(
                 resumed_claim,
                 state_updates={"pending_write_action": None},

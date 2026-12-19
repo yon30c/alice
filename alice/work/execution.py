@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable
 
 SIDE_EFFECT_TOOL_NAMES = frozenset(
     {
-        "configure_reminder", "disable_reminder",
+        "configure_reminder", "disable_reminder", "add_rss_feed", "remove_rss_feed",
         "remember_memory", "update_memory", "forget_memory", "clear_memory",
         "create_calendar_event", "update_calendar_event", "cancel_calendar_event", "delete_calendar_event",
         "create_nextcloud_task", "update_nextcloud_task", "cancel_nextcloud_task",
@@ -17,6 +17,11 @@ SIDE_EFFECT_TOOL_NAMES = frozenset(
         "delete_nextcloud_file", "send_nextcloud_file_to_telegram",
     }
 )
+
+def read_only_worker_tools(tools: Any) -> list[Any]:
+    """Return only tools explicitly absent from the side-effect denylist."""
+    return [tool for tool in tools if getattr(tool, "name", None) not in SIDE_EFFECT_TOOL_NAMES]
+
 
 def _background_write_proposals(
     messages: list[object], executed_tool_names: set[str]
@@ -103,6 +108,7 @@ async def execute_background_work(
             lease_seconds=lease_seconds,
             store_error_type=store_error_type,
             logger=logger,
+            owner_task=asyncio.current_task(),
         ),
         name=f"alice-work-lease-{claim.request_id}",
     )

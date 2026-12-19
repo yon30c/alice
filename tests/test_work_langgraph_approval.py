@@ -40,8 +40,10 @@ class _Store:
         if pending_action is not None:
             self.work_state["pending_write_action"] = pending_action
 
-    async def complete_turn(self, claim, result):
+    async def complete_turn(self, claim, result, *, work_state_updates=None):
         self.completed.append(result)
+        if work_state_updates:
+            self.work_state.update(work_state_updates)
 
 
 class _CheckpointStore:
@@ -169,7 +171,7 @@ def test_resume_existing_langgraph_work_passes_confirmed_action_to_worker():
         assert result is not None
         assert len(started) == 1
         assert started[0]["approved_action"] == action
-        assert store.work_state["pending_write_action"] is None
+        assert store.work_state["pending_write_action"] == [action]
 
     asyncio.run(scenario())
 

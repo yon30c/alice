@@ -13,9 +13,10 @@ def _background_work_context(items: list[dict[str, object]]) -> str | None:
         return None
     lines = [
         "BACKGROUND WORK (recent work in this conversation; use this context to answer status and result questions):",
-        "Never resume or modify waiting work merely because it exists. Resume only when the user's message explicitly starts with "
-        "'ACLARACIÓN: <answer>' for the sole waiting work, or 'ACLARACIÓN #<first 8 hex characters of request ID>: <answer>' "
-        "when selecting among several waiting works. Otherwise continue normal conversation and do not resume execution."
+        "Never resume or modify work merely because it exists. Resume only when the user's message explicitly starts with "
+        "'ACLARACIÓN: <answer>' for the sole waiting or retryable failed LangGraph work, or "
+        "'ACLARACIÓN #<first 8 hex characters of request ID>: <answer>' when selecting among several resumable works. "
+        "A failed LangGraph work can be retried by sending 'ACLARACIÓN: REINTENTAR'. Otherwise continue normal conversation."
     ]
     for item in items[:3]:
         state = item.get("work_state")

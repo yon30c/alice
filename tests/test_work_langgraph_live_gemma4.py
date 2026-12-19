@@ -60,8 +60,10 @@ def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints():
             async def save_work_checkpoint(self, _claim, *, state_updates):
                 self.checkpoints.append(state_updates)
 
-            async def complete_turn(self, _claim, content):
+            async def complete_turn(self, _claim, content, *, work_state_updates=None):
                 self.completed = content
+                if work_state_updates:
+                    self.checkpoints.append({"langgraph": work_state_updates.get("langgraph", {})})
 
             async def pause_work(self, _claim, content):
                 self.paused = content
@@ -71,10 +73,12 @@ def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints():
         await checkpoint_store.open()
         try:
             planner, worker, finalizer = build_langgraph_callbacks(
-                generate=alice_main._run_agent_generation,
-                claim=claim,
+                client=alice_main._ollama_async_client,
+                model=alice_main.AGENT_MODEL,
+                tools=[],
+                inference_gate=alice_main._inference_gate,
                 request_id=request_id,
-                agent_factory=lambda _needs_tools: alice_main._langgraph_agent_factory(False),
+                generation_timeout=alice_main.WORK_GENERATION_TIMEOUT_SECONDS,
                 max_tokens=alice_main.WORK_PHASE_MAX_TOKENS,
             )
             result = await run_langgraph_work(

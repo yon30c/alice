@@ -15,12 +15,19 @@ class FakeStore:
         self.checkpoints: list[dict[str, object]] = []
         self.completed: list[str] = []
         self.paused: list[str] = []
+        self.final_state_updates: list[dict[str, object]] = []
+        self.fail_first_completion = False
 
     async def save_work_checkpoint(self, claim, *, state_updates):
         self.checkpoints.append(state_updates)
 
-    async def complete_turn(self, claim, result):
+    async def complete_turn(self, claim, result, *, work_state_updates=None):
+        if self.fail_first_completion:
+            self.fail_first_completion = False
+            raise ConnectionError("simulated crash before conversation completion")
         self.completed.append(result)
+        if work_state_updates:
+            self.final_state_updates.append(work_state_updates)
 
     async def pause_work(self, claim, question):
         self.paused.append(question)
@@ -270,5 +277,227 @@ def test_langgraph_runner_resumes_interrupted_worker_from_checkpoint():
         assert planner_calls == 1
         assert worker_calls == 2
         assert store.completed == [result]
+
+    asyncio.run(scenario())
+
+
+def test_langgraph_runner_supports_maximum_initial_dependency_chain():
+    async def scenario():
+        store = FakeStore()
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        worker_calls: list[str] = []
+
+        async def planner(objective):
+            return [
+                GraphTask(
+                    id=f"stage-{index}",
+                    title=f"Stage {index}",
+                    objective=f"Execute stage {index}",
+                    acceptance_criteria=f"Stage {index} is verified",
+                    depends_on=[f"stage-{index - 1}"] if index else [],
+                )
+                for index in range(12)
+            ]
+
+        async def worker(task, dependencies):
+            worker_calls.append(task.id)
+            return TaskExecution(
+                status="completed",
+                summary=f"{task.id} completed",
+                verification=[f"{task.id} verified"],
+            )
+
+        async def finalizer(objective, results):
+            assert len(results) == 12
+            return "Las doce etapas terminaron."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            return None
+
+        result = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Execute the maximum supported initial dependency chain.",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+        )
+
+        assert result == "Las doce etapas terminaron."
+        assert worker_calls == [f"stage-{index}" for index in range(12)]
+        assert store.completed == [result]
+
+    asyncio.run(scenario())
+
+
+def test_final_checkpoint_is_delivered_without_reexecuting_graph_after_completion_failure():
+    async def scenario():
+        store = FakeStore()
+        store.fail_first_completion = True
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        planner_calls = 0
+        worker_calls = 0
+        finalizer_calls = 0
+        summaries = []
+
+        async def planner(objective):
+            nonlocal planner_calls
+            planner_calls += 1
+            return [
+                GraphTask(
+                    id="durable-final",
+                    title="Create durable final result",
+                    objective=objective,
+                    acceptance_criteria="The result is checkpointed",
+                )
+            ]
+
+        async def worker(task, dependencies):
+            nonlocal worker_calls
+            worker_calls += 1
+            return TaskExecution(
+                status="completed",
+                summary="Work completed before simulated process failure.",
+                verification=["The worker completed once."],
+            )
+
+        async def finalizer(objective, results):
+            nonlocal finalizer_calls
+            finalizer_calls += 1
+            return "Resultado recuperado desde el checkpoint."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            summaries.append(conversation_id)
+
+        try:
+            await run_langgraph_work(
+                store=store,
+                checkpoint_store=checkpoint_store,
+                claim=claim,
+                objective="Finish and persist the final response.",
+                planner=planner,
+                worker=worker,
+                finalizer=finalizer,
+                enqueue_summary=enqueue_summary,
+            )
+        except ConnectionError:
+            pass
+        else:
+            raise AssertionError("The simulated completion failure must propagate.")
+
+        assert store.checkpoints[-1]["langgraph_status"] == "completed"
+        assert not store.completed
+
+        recovered = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Finish and persist the final response.",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+        )
+
+        assert recovered == "Resultado recuperado desde el checkpoint."
+        assert planner_calls == 1
+        assert worker_calls == 1
+        assert finalizer_calls == 1
+        assert store.completed == [recovered]
+        assert store.final_state_updates[-1]["langgraph_status"] == "completed"
+        assert store.final_state_updates[-1]["langgraph"]["final_result"] == recovered
+        assert summaries == [claim.conversation_id]
+
+    asyncio.run(scenario())
+
+
+
+def test_parallel_worker_recovery_keeps_successful_sibling_checkpointed():
+    async def scenario():
+        store = FakeStore()
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        first_finished = asyncio.Event()
+        calls = {"already-done": 0, "fails-once": 0, "queued": 0}
+        planner_calls = 0
+
+        async def planner(objective):
+            nonlocal planner_calls
+            planner_calls += 1
+            return [
+                GraphTask(
+                    id=task_id,
+                    title=task_id,
+                    objective=f"Execute {task_id}",
+                    acceptance_criteria=f"{task_id} is verified",
+                )
+                for task_id in calls
+            ]
+
+        async def worker(task, dependencies):
+            calls[task.id] += 1
+            if task.id == "already-done":
+                first_finished.set()
+                return TaskExecution(
+                    status="completed",
+                    summary="First parallel worker completed.",
+                    verification=["Its result was returned."],
+                )
+            if task.id == "fails-once" and calls[task.id] == 1:
+                await first_finished.wait()
+                # Let the successful sibling finish its node write so the
+                # checkpointer can retain it as a pending write in this superstep.
+                await asyncio.sleep(0.05)
+                raise ConnectionError("simulated worker interruption")
+            return TaskExecution(
+                status="completed",
+                summary=f"{task.id} completed.",
+                verification=[f"{task.id} was verified."],
+            )
+
+        async def finalizer(objective, results):
+            assert {item["task_id"] for item in results} == set(calls)
+            return "Los tres trabajadores terminaron."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            return None
+
+        try:
+            await run_langgraph_work(
+                store=store,
+                checkpoint_store=checkpoint_store,
+                claim=claim,
+                objective="Run independent workers in parallel.",
+                planner=planner,
+                worker=worker,
+                finalizer=finalizer,
+                enqueue_summary=enqueue_summary,
+                max_concurrency=2,
+            )
+        except ConnectionError:
+            pass
+        else:
+            raise AssertionError("The first parallel run must be interrupted.")
+
+        recovered = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Run independent workers in parallel.",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+            max_concurrency=2,
+        )
+
+        assert recovered == "Los tres trabajadores terminaron."
+        assert planner_calls == 1
+        assert calls == {"already-done": 1, "fails-once": 2, "queued": 1}
+        assert store.completed == [recovered]
 
     asyncio.run(scenario())

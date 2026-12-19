@@ -260,8 +260,30 @@ class NextcloudFilesService:
         return {"status": "deleted", "path": path.strip("/")}
 
 
-def register_nextcloud_file_tools(agent: Any, service_provider: Callable[[], NextcloudFilesService | None]) -> None:
+def build_nextcloud_file_tools(
+    service_provider: Callable[[], NextcloudFilesService | None],
+) -> list[Any]:
+    """Build Nextcloud Files tools for LangGraph's shared ToolNode registry."""
+
+    from langchain_core.tools import StructuredTool
+
     async def invoke(method: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        mutation_specs = {
+            "create_folder": ("create_nextcloud_folder", ("path",)),
+            "upload_file": ("upload_nextcloud_text_file", ("path", "content", "overwrite")),
+            "move_file": ("move_nextcloud_file", ("source", "destination", "overwrite")),
+            "delete_file": ("delete_nextcloud_file", ("path", "confirmed")),
+        }
+        mutation = mutation_specs.get(method)
+        if mutation is not None and is_background_work():
+            tool_name, argument_names = mutation
+            actual_arguments = dict(zip(argument_names, args))
+            actual_arguments.update(kwargs)
+            blocked = deny_background_write(tool_name, actual_arguments)
+            if blocked is not None:
+                return blocked
+            if method == "delete_file":
+                args = (args[0], True, *args[2:])
         service = service_provider()
         if service is None:
             return {"status": "unavailable", "message": "Nextcloud Files is not initialized."}
@@ -273,113 +295,80 @@ def register_nextcloud_file_tools(agent: Any, service_provider: Callable[[], Nex
             logger.error("Nextcloud Files operation %s failed (%s): %s", method, type(error).__name__, traceback.format_exc())
             return {"status": "error", "message": "Nextcloud Files operation failed. No success is assumed."}
 
-    @agent.tool_plain
-    @track_tool
     async def list_nextcloud_files(path: str = "") -> dict[str, Any]:
         """List files and folders in a relative path inside the user's Nextcloud Files."""
         return await invoke("list_folder", path)
 
-    @agent.tool_plain
-    @track_tool
     async def search_nextcloud_files(query: str, path: str = "", max_results: int = 100) -> dict[str, Any]:
         """Search file and folder names recursively within Nextcloud Files."""
         return await invoke("search_files", query, path, max_results)
 
-    @agent.tool_plain
-    @track_tool
     async def list_nextcloud_photos(path: str = "", max_results: int = 200) -> dict[str, Any]:
         """Inventory image files recursively by path, size and modified time; does not download or alter photos."""
         return await invoke("list_photos", path, max_results)
 
-    @agent.tool_plain
-    @track_tool
     async def get_nextcloud_file_metadata(path: str) -> dict[str, Any]:
         """Get metadata for one exact Nextcloud file or folder path."""
         return await invoke("file_metadata", path)
 
-    @agent.tool_plain
-    @track_tool
     async def read_nextcloud_office_document(path: str, max_chars: int = 12000) -> dict[str, Any]:
         """Extract bounded text from a DOCX, XLSX, XLSM, or PPTX file in Nextcloud."""
         return await invoke("read_office_document", path, max_chars)
 
-    @agent.tool_plain
-    @track_tool
     async def read_nextcloud_text_file(path: str) -> dict[str, Any]:
         """Read a small UTF-8 text file (up to configured size limit) from Nextcloud."""
         return await invoke("read_file", path)
 
-    @agent.tool_plain
-    @track_tool
     async def create_nextcloud_folder(path: str) -> dict[str, Any]:
         """Create a folder in Nextcloud Files. Parent folders must already exist."""
         return await invoke("create_folder", path)
 
-    @agent.tool_plain
-    @track_tool
     async def upload_nextcloud_text_file(path: str, content: str, overwrite: bool = False) -> dict[str, Any]:
         """Upload UTF-8 text content. Existing files are preserved unless overwrite=true is explicitly requested."""
         return await invoke("upload_file", path, content, overwrite)
 
-    @agent.tool_plain
-    @track_tool
     async def move_nextcloud_file(source: str, destination: str, overwrite: bool = False) -> dict[str, Any]:
         """Move or rename a file/folder inside Nextcloud. Existing destinations are preserved unless overwrite=true."""
         return await invoke("move_file", source, destination, overwrite)
 
-    @agent.tool_plain
-    @track_tool
-    async def send_nextcloud_file_to_telegram(
-        path: str, caption: str = ""
-    ) -> dict[str, Any]:
+    async def send_nextcloud_file_to_telegram(path: str, caption: str = "") -> dict[str, Any]:
         """Send one exact Nextcloud file to the user's configured private Telegram chat."""
         service = service_provider()
         if service is None:
             return {"status": "unavailable", "message": "Nextcloud Files is not initialized."}
         if is_background_work():
-            return {
-                "status": "unavailable",
-                "message": "File delivery is available only during a direct conversation.",
-            }
+            return {"status": "unavailable", "message": "File delivery is available only during a direct conversation."}
         try:
-            filename, content_type, payload = await asyncio.to_thread(
-                service.download_file, path
-            )
-            delivery = await asyncio.to_thread(
-                send_document_to_authorized_user,
-                filename,
-                payload,
-                content_type,
-                caption,
-            )
-            return {
-                "status": "sent",
-                "path": path.strip("/"),
-                "filename": filename,
-                "size": len(payload),
-                **delivery,
-            }
+            filename, content_type, payload = await asyncio.to_thread(service.download_file, path)
+            delivery = await asyncio.to_thread(send_document_to_authorized_user, filename, payload, content_type, caption)
+            return {"status": "sent", "path": path.strip("/"), "filename": filename, "size": len(payload), **delivery}
         except (NextcloudError, TelegramDeliveryError) as error:
             return {"status": "error", "message": str(error)}
         except Exception as error:
-            logger.warning(
-                "Nextcloud-to-Telegram delivery failed (%s).",
-                type(error).__name__,
-            )
-            return {
-                "status": "error",
-                "message": "The file could not be delivered. No successful send is assumed.",
-            }
+            logger.warning("Nextcloud-to-Telegram delivery failed (%s).", type(error).__name__)
+            return {"status": "error", "message": "The file could not be delivered. No successful send is assumed."}
 
-    @agent.tool_plain
-    @track_tool
     async def delete_nextcloud_file(path: str, confirmed: bool = False) -> dict[str, Any]:
-        """Delete a file/folder only after the user explicitly confirms this exact path. First call without confirmed; after user confirmation call again with confirmed=true."""
+        """Delete a file/folder only after the user explicitly confirms this exact path."""
         if is_background_work():
-            blocked = deny_background_write(
-                "delete_nextcloud_file", {"path": path, "confirmed": confirmed}
-            )
+            blocked = deny_background_write("delete_nextcloud_file", {"path": path, "confirmed": confirmed})
             if blocked is not None:
                 return blocked
             confirmed = True
         return await invoke("delete_file", path, confirmed)
+
+    functions = (
+        list_nextcloud_files, search_nextcloud_files, list_nextcloud_photos,
+        get_nextcloud_file_metadata, read_nextcloud_office_document,
+        read_nextcloud_text_file, create_nextcloud_folder,
+        upload_nextcloud_text_file, move_nextcloud_file,
+        send_nextcloud_file_to_telegram, delete_nextcloud_file,
+    )
+    return [
+        StructuredTool.from_function(
+            coroutine=track_tool(function),
+            name=function.__name__,
+            description=function.__doc__ or function.__name__,
+        )
+        for function in functions
+    ]

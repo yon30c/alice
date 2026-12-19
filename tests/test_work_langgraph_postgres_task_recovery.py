@@ -23,8 +23,10 @@ class _ConversationStore:
     async def save_work_checkpoint(self, claim, *, state_updates):
         self.saved.append(dict(state_updates))
 
-    async def complete_turn(self, claim, result):
+    async def complete_turn(self, claim, result, *, work_state_updates=None):
         self.completed.append(result)
+        if work_state_updates:
+            self.saved.append(dict(work_state_updates))
 
     async def pause_work(self, claim, question, *, pending_action=None):
         self.paused.append(question)

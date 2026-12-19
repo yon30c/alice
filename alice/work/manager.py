@@ -313,7 +313,7 @@ async def resolve_work_resume_request(
     request_id: UUID | None,
     logger: Any,
 ) -> UUID | None:
-    """Match an explicit clarification to exactly one waiting Work item."""
+    """Match an explicit clarification to exactly one resumable Work item."""
     explicit_clarification = parse_clarification(user_content)
     if explicit_clarification is None:
         return None
@@ -333,7 +333,7 @@ async def resolve_work_resume_request(
         return UUID(str(candidates[0]["request_id"]))
 
     logger.info(
-        "Alice clarification was not linked: request_id=%s waiting_work_count=%d "
+        "Alice clarification was not linked: request_id=%s resumable_work_count=%d "
         "requested_work_id=%s",
         request_id,
         len(waiting),

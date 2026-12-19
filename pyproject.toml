@@ -18,8 +18,15 @@ dependencies = [
     "pgvector>=0.3,<1",
     "caldav==2.1.1",
     "httpx>=0.27,<1",
+    "langchain-core>=1.2,<2",
     "langgraph>=1.3,<2",
     "langgraph-checkpoint-postgres>=3.3,<4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=1.3,<2",
 ]
 
 [project.optional-dependencies]
@@ -62,3 +69,5 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

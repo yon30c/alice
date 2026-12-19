@@ -239,6 +239,20 @@ class WebSearchFeedExtractionTests(unittest.TestCase):
         self.assertIn("https://example.org/post", result["content"])
         self.assertIn("2026-12-14T10:00:00Z", result["content"])
 
+    def test_empty_valid_rss_feed_is_preserved(self):
+        source = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0">
+          <channel>
+            <title>arXiv cs.AI</title>
+            <link>https://arxiv.org/</link>
+            <description>AI research updates</description>
+          </channel>
+        </rss>"""
+        result = _extract_feed_content(source)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["title"], "arXiv cs.AI")
+        self.assertIn("Entries: 0", result["content"])
+
     def test_non_feed_xml_returns_none(self):
         self.assertIsNone(_extract_feed_content(b"<root><message>not a feed</message></root>"))
 
