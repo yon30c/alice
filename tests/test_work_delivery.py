@@ -92,26 +92,29 @@ def test_background_work_terminal_states_are_persisted_and_queued_for_delivery()
             async with store._pool.connection() as connection:
                 async with connection.transaction():
                     for conversation_id, _ in created:
-                        await connection.execute(
-                            "DELETE FROM alice_chat.telegram_work_outbox WHERE conversation_id = %s",
-                            (conversation_id,),
-                        )
-                        await connection.execute(
-                            "DELETE FROM alice_chat.messages WHERE conversation_id = %s",
-                            (conversation_id,),
-                        )
-                        await connection.execute(
-                            "DELETE FROM alice_chat.conversation_work WHERE conversation_id = %s",
-                            (conversation_id,),
-                        )
-                        await connection.execute(
-                            "DELETE FROM alice_chat.conversation_requests WHERE conversation_id = %s",
-                            (conversation_id,),
-                        )
-                        await connection.execute(
-                            "DELETE FROM alice_chat.conversations WHERE id = %s",
-                            (conversation_id,),
-                        )
+                        for table in (
+                            "telegram_work_outbox",
+                            "messages",
+                            "conversation_work",
+                            "conversation_requests",
+                            "conversations",
+                        ):
+                            privilege = await connection.execute(
+                                "SELECT has_table_privilege(current_user, %s, 'DELETE') AS allowed",
+                                (f"alice_chat.{table}",),
+                            )
+                            if not (await privilege.fetchone())["allowed"]:
+                                continue
+                            column = "id" if table == "conversations" else "conversation_id"
+                            try:
+                                async with connection.transaction():
+                                    await connection.execute(
+                                        f"DELETE FROM alice_chat.{table} WHERE {column} = %s",
+                                        (conversation_id,),
+                                    )
+                            except Exception as error:
+                                if type(error).__name__ != "ForeignKeyViolation":
+                                    raise
             await store.close()
 
     asyncio.run(scenario())
