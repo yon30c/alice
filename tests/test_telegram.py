@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -252,7 +253,7 @@ class TelegramWorkOutboxTests(unittest.IsolatedAsyncioTestCase):
         poller, claim, complete, retry = self.make_poller()
         with patch.object(
             poller, "_send_message", new_callable=AsyncMock,
-            side_effect=__import__("asyncio").CancelledError,
+            side_effect=asyncio.CancelledError,
         ):
             with self.assertRaises(__import__("asyncio").CancelledError):
                 await poller._deliver_pending_work()
