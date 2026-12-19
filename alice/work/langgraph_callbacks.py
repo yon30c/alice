@@ -168,6 +168,7 @@ def build_langgraph_callbacks(
         dependency_json = json.dumps(
             dependencies, ensure_ascii=False, separators=(",", ":")
         )
+        workspace_task_id = re.sub(r"[^A-Za-z0-9._-]+", "_", task.id).strip("._") or "task"
         prompt = (
             "SPECIALIST WORKER TASK\n"
             f"ID: {task.id}\nTITLE: {task.title}\n"
@@ -182,10 +183,11 @@ def build_langgraph_callbacks(
             "When TOOL USE REQUIRED is yes, tools are mandatory, not optional. You have "
             "been given the tools needed for this task. Call the appropriate tool to "
             "perform the actual operation; do not merely describe code or pretend that "
-            "a file was created. For file tasks, call the write tool with the exact "
-            "relative path, then call the read tool on that same path and inspect the "
-            "returned content. If useful, list the workspace files to confirm the result. "
-            "Never use absolute paths. If TOOL USE REQUIRED is no, do not claim to have "
+            "a file was created. For file tasks, write under "
+            f"tasks/{workspace_task_id}/ using a relative path, then read that exact path "
+            "and inspect the returned content. List the workspace files when useful. "
+            "Never use absolute paths or write outside your task subdirectory. "
+            "If TOOL USE REQUIRED is no, do not claim to have "
             "performed external or filesystem actions.\n"
             "Return exactly one TaskExecution state. The states are mutually exclusive: "
             "completed means the task is finished, verification is non-empty, and children "
@@ -230,6 +232,27 @@ def build_langgraph_callbacks(
                     "ejecución exitosa. " + output.summary[:800]
                 ),
             )
+        written_paths = {
+            str(item["workspace_path"])
+            for item in successful_calls
+            if item.get("name") == "write_workspace_file"
+            and isinstance(item.get("workspace_path"), str)
+        }
+        read_paths = {
+            str(item["workspace_path"])
+            for item in successful_calls
+            if item.get("name") == "read_workspace_file"
+            and isinstance(item.get("workspace_path"), str)
+        }
+        if output.status == "completed" and written_paths - read_paths:
+            missing = ", ".join(sorted(written_paths - read_paths))
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "Se escribieron artefactos, pero no se verificaron mediante lectura: "
+                    + missing
+                ),
+            )
         if successful_calls and output.status == "completed":
             evidence = [
                 f"ToolNode ejecutó {item.get('name')} "
@@ -237,7 +260,11 @@ def build_langgraph_callbacks(
                 for item in successful_calls
             ]
             output = output.model_copy(update={
-                "verification": [*output.verification, *evidence][:80]
+                "artifacts": list(dict.fromkeys([*output.artifacts, *sorted(written_paths)]))[:80],
+                "verification": [*output.verification, *evidence, *[
+                    f"Artefacto {path} escrito y leído de vuelta en el workspace."
+                    for path in sorted(written_paths & read_paths)
+                ]][:80],
             })
         return output
 
