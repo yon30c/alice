@@ -105,6 +105,10 @@ async def run_langgraph_work(
         invocation_input,
         config=config,
         stream_mode="values",
+        # A hard process exit must not outrun an asynchronously persisted
+        # checkpoint from a completed task. Sync durability commits each
+        # superstep before the graph advances to the next one.
+        durability="sync",
     ):
         state = dict(state_value)
         await store.save_work_checkpoint(
