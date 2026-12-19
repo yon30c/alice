@@ -6,6 +6,7 @@ This module only turns bounded graph inputs into structured model calls.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
@@ -82,6 +83,28 @@ def build_langgraph_callbacks(
         )
         if not isinstance(output, GraphPlanOutput):
             output = GraphPlanOutput.model_validate(output)
+        # Do not let a planner silently downgrade an objective that explicitly
+        # requires filesystem/tool work. The model still decides decomposition;
+        # this deterministic guard only preserves the capability surface.
+        objective_text = objective.casefold()
+        explicit_tool_request = bool(re.search(
+            r"\\b(?:herramientas?|tools?)\\b", objective_text
+        ))
+        file_operation = bool(re.search(
+            r"\\b(?:crear|crea|escribir|escribe|editar|edita|leer|lee|"
+            r"inspeccionar|listar|create|write|edit|read|inspect|list)\\b",
+            objective_text,
+        ))
+        file_context = bool(re.search(
+            r"\\b(?:archivo|archivos|fichero|ficheros|file|files|workspace|"
+            r"filesystem|directorio|carpeta|ruta|inventory\\.py|readme\\.md)\\b",
+            objective_text,
+        ))
+        if explicit_tool_request or (file_operation and file_context):
+            output.tasks = [
+                task.model_copy(update={"needs_tools": True})
+                for task in output.tasks
+            ]
         return output.tasks
 
     async def worker(
