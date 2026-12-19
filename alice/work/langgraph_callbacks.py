@@ -295,12 +295,12 @@ def build_langgraph_callbacks(
         )).casefold()
         requires_workspace_copy = bool(
             re.search(
-                r"\\b(?:copy|copied|move|moved|organize|organise|copiar|copia|mover|"
+                r"\b(?:copy|copied|move|moved|organize|organise|copiar|copia|mover|"
                 r"organizar|organiza)\\b",
                 task_text,
             )
             and re.search(
-                r"\\b(?:file|files|document|documents|folder|folders|directory|"
+                r"\b(?:file|files|document|documents|folder|folders|directory|"
                 r"directories|archivo|archivos|documento|documentos|carpeta|carpetas|"
                 r"directorio|directorios)\\b",
                 task_text,
