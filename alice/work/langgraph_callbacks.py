@@ -8,7 +8,6 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
-from uuid import UUID
 
 from pydantic import BaseModel
 from ollama import AsyncClient
@@ -31,8 +30,7 @@ def build_langgraph_callbacks(
     *,
     client: AsyncClient,
     model: str,
-    tools: Sequence[BaseTool] = (),
-    request_id: UUID,
+    tools: Sequence[BaseTool],
     max_tokens: int,
 ) -> tuple[
     Callable[[str], Awaitable[Sequence[GraphTask]]],
