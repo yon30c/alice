@@ -147,7 +147,7 @@ def test_app_recovery_loop_resumes_langgraph_through_real_background_worker(monk
             assert claimed_delivery["content"] == result_text
             await store.complete_telegram_work_delivery(
                 UUID(claimed_delivery["id"]),
-                __import__("uuid").UUID(claimed_delivery["lease_token"]),
+                UUID(claimed_delivery["lease_token"]),
             )
             async with store._pool.connection() as connection:
                 delivered_cursor = await connection.execute(
