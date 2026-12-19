@@ -98,18 +98,25 @@ def build_langgraph_callbacks(
         # requires filesystem/tool work. The model still decides decomposition;
         # this deterministic guard only preserves the capability surface.
         objective_text = objective.casefold()
+        # Ignore explicitly negated actions ("no crees archivos", "no uses
+        # herramientas"). A keyword-only check misclassified this test objective
+        # as tool-required even though it explicitly forbids all side effects.
+        positive_objective = re.sub(r"\bno\s+\w+\b", "", objective_text)
         explicit_tool_request = bool(re.search(
-            r"\b(?:herramientas?|tools?)\b", objective_text
+            r"\b(?:usa|usar|utiliza|utilizar|necesito|requiere|requieren)\s+"
+            r"(?:las?\s+)?(?:herramientas?|tools?)\b|"
+            r"\b(?:tool-enabled|tool use required)\b",
+            positive_objective,
         ))
         file_operation = bool(re.search(
             r"\b(?:crear|crea|escribir|escribe|editar|edita|leer|lee|"
             r"inspeccionar|listar|create|write|edit|read|inspect|list)\b",
-            objective_text,
+            positive_objective,
         ))
         file_context = bool(re.search(
             r"\b(?:archivo|archivos|fichero|ficheros|file|files|workspace|"
             r"filesystem|directorio|carpeta|ruta|inventory\.py|readme\.md)\b",
-            objective_text,
+            positive_objective,
         ))
         if explicit_tool_request or (file_operation and file_context):
             output.tasks = [
