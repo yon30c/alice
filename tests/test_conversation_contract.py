@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -223,15 +224,14 @@ class ProgressiveSummaryTests(unittest.TestCase):
 
     def test_stateless_prompt_rejects_variable_context_over_budget(self) -> None:
         request = ChatCompletionRequest(
-            messages=[
-                {
-                    "role": "user",
-                    "content": "x" * (AGENT_PROMPT_BUDGET_TOKENS * 4),
-                }
-            ]
+            messages=[{"role": "user", "content": "x" * 400}]
         )
-        with self.assertRaises(HTTPException) as raised:
-            build_prompt(request)
+        with patch(
+            "alice.api.formatting.AGENT_PROMPT_BUDGET_TOKENS",
+            100,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                build_prompt(request)
         self.assertEqual(raised.exception.status_code, 413)
 
     def test_prompt_keeps_summary_complete_turns_and_current_user_message(self) -> None:
