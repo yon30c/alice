@@ -164,22 +164,18 @@ async def renew_background_work_lease(
         try:
             await store.renew_work_lease(claim, lease_seconds=lease_seconds)
         except Exception as error:
+            # A renewal failure does not prove the lease was stolen, but it
+            # means this process can no longer prove ownership. Fail closed:
+            # stop the owner before it can perform more work or side effects.
             logger.warning(
-                "Alice background work lease was lost: request_id=%s error=%s; "
-                "cancelling the stale worker to prevent further side effects.",
+                "Alice background work lease could not be renewed: request_id=%s "
+                "error=%s; cancelling the worker because ownership is uncertain.",
                 claim.request_id,
                 type(error).__name__,
             )
             if owner_task is not None and owner_task is not asyncio.current_task():
-                owner_task.cancel("background work lease lost")
+                owner_task.cancel("background work lease ownership uncertain")
             return
-        except Exception as error:
-            logger.warning(
-                "Alice background work lease renewal failed temporarily: "
-                "request_id=%s error=%s",
-                claim.request_id,
-                type(error).__name__,
-            )
 
 async def resume_existing_work(
     *,
