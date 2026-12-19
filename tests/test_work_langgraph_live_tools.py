@@ -8,17 +8,18 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from pydantic_ai import Agent
 
 from alice import main as alice_main
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
 from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
 from alice.work.langgraph_runner import run_langgraph_work
-from alice.main import ConversationToolContext
+from alice.work.workspace_tools import build_workspace_tools
 
 
-def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None:
-    """Real Gemma4 + real PydanticAI file tools + PostgreSQL, confined to tmp_path."""
+def test_live_gemma4_builds_and_verifies_inventory_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Real Gemma4 + LangGraph workspace tools + PostgreSQL, confined to tmp_path."""
     if os.getenv("ALICE_LIVE_GEMMA4_TOOLS_E2E") != "1":
         pytest.skip("Set ALICE_LIVE_GEMMA4_TOOLS_E2E=1 to run the live tool E2E test.")
 
@@ -31,66 +32,16 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
             f"Configured Alice model is not installed: {alice_main.AGENT_MODEL}"
         )
 
-        workspace = (tmp_path / "alice-inventory-workspace").resolve()
-        workspace.mkdir(parents=True)
-        tool_calls: list[str] = []
-
-        def safe_path(relative_path: str) -> Path:
-            candidate = (workspace / relative_path).resolve()
-            if candidate != workspace and workspace not in candidate.parents:
-                raise ValueError("Path escapes the isolated workspace.")
-            if candidate == workspace:
-                raise ValueError("A file path is required.")
-            return candidate
-
-        def make_agent(needs_tools: bool) -> Agent:
-            agent = Agent(
-                alice_main._model,
-                deps_type=ConversationToolContext,
-                instructions=(
-                    "You are a specialist software engineer. Work only on the assigned task. "
-                    "Use the provided workspace tools to create or inspect real files. "
-                    "When writing source code, the content argument must be raw, valid source text "
-                    "with real newline characters. Never write escaped JSON representations such "
-                    "as literal backslash-n or backslash-quote sequences. Do not stringify or "
-                    "JSON-encode source code before passing it to the write tool. Read the file "
-                    "back and ensure it is valid Python source. Never claim an artifact exists "
-                    "until you have written and read it. Store every stock quantity as a Python int, "
-                    "never as a string. receive and sell must reject non-integer or non-positive "
-                    "quantities, and arithmetic must always remain integer arithmetic."
-                ),
-            )
-            if needs_tools:
-                @agent.tool_plain
-                def write_workspace_file(path: str, content: str) -> dict[str, str]:
-                    """Write UTF-8 text to a relative path inside the isolated workspace."""
-                    target = safe_path(path)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(content, encoding="utf-8")
-                    tool_calls.append("write:" + path)
-                    return {"status": "written", "path": path, "bytes": str(target.stat().st_size)}
-
-                @agent.tool_plain
-                def read_workspace_file(path: str) -> dict[str, str]:
-                    """Read a UTF-8 text file from the isolated workspace."""
-                    target = safe_path(path)
-                    if not target.is_file():
-                        return {"status": "not_found", "path": path}
-                    tool_calls.append("read:" + path)
-                    return {"status": "read", "path": path, "content": target.read_text(encoding="utf-8")}
-
-                @agent.tool_plain
-                def list_workspace_files() -> dict[str, list[str]]:
-                    """List files currently present in the isolated workspace."""
-                    tool_calls.append("list")
-                    return {"files": sorted(
-                        path.relative_to(workspace).as_posix()
-                        for path in workspace.rglob("*") if path.is_file()
-                    )}
-            return agent
-
+        # Workspace tools resolve their root from Path.home(); isolate HOME so
+        # this opt-in test cannot touch a real Alice workspace.
+        monkeypatch.setenv("HOME", str(tmp_path))
         conversation_id = uuid4()
         request_id = uuid4()
+        workspace = (
+            tmp_path / ".local" / "share" / "alice" / "workspaces" / str(request_id)
+        ).resolve()
+        tools = build_workspace_tools(request_id)
+
         claim = SimpleNamespace(
             conversation_id=conversation_id,
             request_id=request_id,
@@ -117,10 +68,12 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
         await checkpoint_store.open()
         try:
             planner, worker, finalizer = build_langgraph_callbacks(
-                generate=alice_main._run_agent_generation,
-                claim=claim,
+                client=alice_main._ollama_async_client,
+                model=alice_main.AGENT_MODEL,
+                tools=tools,
+                inference_gate=alice_main._inference_gate,
                 request_id=request_id,
-                agent_factory=make_agent,
+                generation_timeout=alice_main.WORK_GENERATION_TIMEOUT_SECONDS,
                 max_tokens=alice_main.WORK_PHASE_MAX_TOKENS,
             )
             objective = (
@@ -160,7 +113,6 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
             assert store.paused is None
             assert module_path.is_file(), "Gemma4 did not create inventory.py."
             assert readme_path.is_file(), "Gemma4 did not create README.md."
-            assert tool_calls, "No isolated workspace tool was called."
 
             spec = importlib.util.spec_from_file_location("alice_live_inventory", module_path)
             assert spec is not None and spec.loader is not None
@@ -185,10 +137,9 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
                 for task in final_state["tasks"]
             )
 
-            print("\n========== ALICE / GEMMA4 / REAL FILE TOOLS ==========")
+            print("\n========== ALICE / GEMMA4 / REAL LANGGRAPH TOOLS ==========")
             print(f"Modelo: {alice_main.AGENT_MODEL}")
             print(f"Tareas completadas: {final_state['completed_count']}/{final_state['task_count']}")
-            print(f"Llamadas a herramientas: {len(tool_calls)}")
             print(f"Workspace: {workspace}")
             print(f"Archivos: {', '.join(sorted(p.name for p in workspace.iterdir() if p.is_file()))}")
             print("\n========== RESULTADO DE ALICE ==========")
