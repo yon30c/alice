@@ -137,6 +137,7 @@ from alice.work.manager import (
 from alice.work.routing import _route_persistent_turn
 from alice.work.execution import (
     SIDE_EFFECT_TOOL_NAMES as _SIDE_EFFECT_TOOL_NAMES,
+    read_only_worker_tools,
     _background_write_proposals,
     BackgroundWriteApprovalRequired,
     execute_background_work,
@@ -1791,16 +1792,12 @@ async def _run_langgraph_work_manager(
     checkpoint_store = _langgraph_checkpoint_store
     if checkpoint_store is None:
         raise RuntimeError("LangGraph was selected but its PostgreSQL checkpoint store is unavailable.")
-    worker_tools = [
-        tool
-        for tool in (
-            *_langgraph_memory_tools,
-            *_langgraph_nextcloud_tools,
-            *_langgraph_nextcloud_file_tools,
-            *_build_langgraph_utility_tools(claim=claim),
-        )
-        if tool.name not in _SIDE_EFFECT_TOOL_NAMES
-    ]
+    worker_tools = read_only_worker_tools((
+        *_langgraph_memory_tools,
+        *_langgraph_nextcloud_tools,
+        *_langgraph_nextcloud_file_tools,
+        *_build_langgraph_utility_tools(claim=claim),
+    ))
     # Work artifacts live outside the repository in a durable, request-scoped
     # directory. Workers can read shared dependency artifacts but cannot escape it.
     worker_tools.extend(build_workspace_tools(claim.request_id))
