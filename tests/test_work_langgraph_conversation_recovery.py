@@ -195,6 +195,28 @@ def test_failed_langgraph_work_can_be_explicitly_retried(monkeypatch):
             assert [str(item["request_id"]) for item in resumable] == [str(request_id)]
             assert resumable[0]["status"] == "failed"
 
+            # Failed legacy rows remain terminal; only LangGraph checkpoints
+            # can be resumed through this explicit retry path.
+            async with store._pool.connection() as connection:
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_work
+                    SET work_state = jsonb_set(work_state, '{orchestrator}', '"legacy"')
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (conversation_id, request_id),
+                )
+            assert await store.waiting_work_items(conversation_id) == []
+            async with store._pool.connection() as connection:
+                await connection.execute(
+                    """
+                    UPDATE alice_chat.conversation_work
+                    SET work_state = jsonb_set(work_state, '{orchestrator}', '"langgraph"')
+                    WHERE conversation_id = %s AND request_id = %s
+                    """,
+                    (conversation_id, request_id),
+                )
+
             clarification_claim = await store.claim_turn(
                 conversation_id=conversation_id,
                 request_id=uuid4(),
