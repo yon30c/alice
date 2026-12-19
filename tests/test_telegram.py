@@ -198,5 +198,68 @@ class TelegramVoiceFlowTests(unittest.IsolatedAsyncioTestCase):
         poller._process_message.assert_not_awaited()
 
 
+class TelegramWorkOutboxTests(unittest.IsolatedAsyncioTestCase):
+    def make_poller(self):
+        claim = AsyncMock(return_value={
+            "id": "delivery-1",
+            "lease_token": "lease-1",
+            "chat_id": 123456789,
+            "content": "resultado persistido",
+        })
+        complete = AsyncMock()
+        retry = AsyncMock()
+        poller = TelegramPoller(
+            "test-token",
+            frozenset({123456789}),
+            process_message=AsyncMock(),
+            get_offset=AsyncMock(return_value=0),
+            set_offset=AsyncMock(),
+            claim_work_delivery=claim,
+            complete_work_delivery=complete,
+            retry_work_delivery=retry,
+        )
+        return poller, claim, complete, retry
+
+    async def test_outbox_delivery_is_acknowledged_after_all_chunks_are_sent(self):
+        poller, claim, complete, retry = self.make_poller()
+        content = "x" * 4100
+        claim.return_value["content"] = content
+        sent = []
+
+        async def send(chat_id, chunk):
+            sent.append((chat_id, chunk))
+
+        with patch.object(poller, "_send_message", side_effect=send):
+            await poller._deliver_pending_work()
+
+        self.assertEqual([chat for chat, _ in sent], [123456789, 123456789])
+        self.assertEqual("".join(chunk for _, chunk in sent), content)
+        complete.assert_awaited_once_with("delivery-1", "lease-1")
+        retry.assert_not_awaited()
+
+    async def test_outbox_delivery_failure_releases_lease_for_retry(self):
+        poller, claim, complete, retry = self.make_poller()
+        with patch.object(
+            poller, "_send_message", new_callable=AsyncMock,
+            side_effect=RuntimeError("Telegram unavailable"),
+        ):
+            await poller._deliver_pending_work()
+
+        complete.assert_not_awaited()
+        retry.assert_awaited_once_with("delivery-1", "lease-1", "RuntimeError")
+
+    async def test_outbox_cancellation_leaves_delivery_for_lease_recovery(self):
+        poller, claim, complete, retry = self.make_poller()
+        with patch.object(
+            poller, "_send_message", new_callable=AsyncMock,
+            side_effect=__import__("asyncio").CancelledError,
+        ):
+            with self.assertRaises(__import__("asyncio").CancelledError):
+                await poller._deliver_pending_work()
+
+        complete.assert_not_awaited()
+        retry.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
