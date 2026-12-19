@@ -1226,10 +1226,28 @@ async def _run_agent_generation(
         )
         if interactive_tools_only:
             prompt += "\n\nTOOLS MODE: read-only tools are currently unavailable in this LangGraph migration slice. Do not claim to have performed an action."
+        available_tools = [
+            *_langgraph_memory_tools,
+            *_langgraph_nextcloud_tools,
+            *_langgraph_nextcloud_file_tools,
+        ]
+        if interactive_tools_only:
+            available_tools = [
+                tool for tool in available_tools
+                if tool.name not in _SIDE_EFFECT_TOOL_NAMES
+            ]
+        elif is_background_work() and not WORK_ALLOW_WRITE_TOOLS:
+            approved = current_approved_background_write()
+            approved_tool = approved.get("tool") if isinstance(approved, dict) else None
+            available_tools = [
+                tool for tool in available_tools
+                if tool.name not in _BACKGROUND_RESTRICTED_TOOL_NAMES
+                or tool.name == approved_tool
+            ]
         graph = build_conversation_graph(
             client=_ollama_async_client,
             model=AGENT_MODEL,
-            tools=[],
+            tools=available_tools,
             system_prompt=ALICE_PERSONA + "\n\n" + ALICE_AGENT_BEHAVIOR,
             options={"num_predict": max_tokens or AGENT_MAX_TOKENS},
         )
