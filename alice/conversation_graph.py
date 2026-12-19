@@ -6,6 +6,7 @@ supplies LangChain-compatible tools; LangGraph owns model/tool routing.
 from __future__ import annotations
 
 from typing import Annotated, Any, TypedDict
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
@@ -57,7 +58,7 @@ def _as_ai_message(response: Any) -> AIMessage:
             {
                 "name": function.name,
                 "args": arguments,
-                "id": f"ollama_call_{index}",
+                "id": f"ollama_call_{uuid4().hex}_{index}",
                 "type": "tool_call",
             }
         )
