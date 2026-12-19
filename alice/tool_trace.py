@@ -137,7 +137,7 @@ def track_tool(function: Callable[..., Any]) -> Callable[..., Any]:
                     entry["error_type"] = str(result_status)
                 if (
                     result_status == "success"
-                    and name in {"write_workspace_file", "read_workspace_file"}
+                    and name in {"write_workspace_file", "copy_workspace_file", "read_workspace_file"}
                     and isinstance(result, dict)
                     and isinstance(result.get("path"), str)
                 ):
