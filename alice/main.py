@@ -642,7 +642,7 @@ async def search_conversation_history(
 
 
 
-def _build_langgraph_utility_tools() -> list[StructuredTool]:
+def _build_langgraph_utility_tools(claim: TurnClaim | None = None) -> list[StructuredTool]:
     """Adapt Alice's existing public-data and RSS functions to LangGraph tools."""
     functions = (
         web_search,
@@ -661,6 +661,40 @@ def _build_langgraph_utility_tools() -> list[StructuredTool]:
         configure_reminder,
         disable_reminder,
     )
+    if claim is not None:
+        async def search_conversation_history_langgraph(
+            query: str,
+            scope: Literal["current", "all"] = "current",
+            limit: int = 5,
+        ) -> dict[str, Any]:
+            """Search saved conversation messages, scoped to the current chat by default."""
+            if not query.strip() or not 2 <= len(query.strip()) <= 500:
+                return {"status": "error", "message": "Provide a search query of 2–500 characters."}
+            if not 1 <= limit <= 10:
+                return {"status": "error", "message": "Limit must be between 1 and 10."}
+            if scope not in ("current", "all"):
+                return {"status": "error", "message": "scope must be 'current' or 'all'."}
+            try:
+                store = _require_conversation_store()
+                current_conversation_id = claim.conversation_id
+                conversation_id = current_conversation_id if scope == "current" else None
+                before_sequence = claim.user_sequence if scope == "current" else None
+                exclude_conversation_id = current_conversation_id if scope == "all" else None
+                if scope == "current" and conversation_id is None:
+                    return {"status": "unavailable", "message": "Current conversation search is unavailable."}
+                results = await store.search_messages(
+                    query,
+                    conversation_id=conversation_id,
+                    before_sequence=before_sequence,
+                    exclude_conversation_id=exclude_conversation_id,
+                    limit=limit,
+                )
+                return {"status": "success", "scope": scope, "count": len(results), "results": results}
+            except Exception as error:
+                logger.warning("LangGraph transcript search failed (%s).", type(error).__name__)
+                return {"status": "error", "message": "Conversation history search is unavailable."}
+
+        functions = (*functions, search_conversation_history_langgraph)
     return [
         StructuredTool.from_function(
             coroutine=function,
@@ -671,7 +705,6 @@ def _build_langgraph_utility_tools() -> list[StructuredTool]:
     ]
 
 
-_langgraph_utility_tools = _build_langgraph_utility_tools()
 
 
 @asynccontextmanager
@@ -1264,7 +1297,7 @@ async def _run_agent_generation(
             *_langgraph_memory_tools,
             *_langgraph_nextcloud_tools,
             *_langgraph_nextcloud_file_tools,
-            *_langgraph_utility_tools,
+            *_build_langgraph_utility_tools(claim=claim),
         ]
         if interactive_tools_only:
             available_tools = [
