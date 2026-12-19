@@ -134,7 +134,7 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
                 "atributo privado como _books o _inventory; NUNCA uses stock como nombre "
                 "de atributo o diccionario, porque debe ser el método. Ningún atributo de "
                 "instancia puede ocultar add_book, receive, sell o stock. "
-                "No agregues un parámetro quantity a add_book. " "
+                "No agregues un parámetro quantity a add_book. "
                 "Representa cada libro con un registro privado cuyo campo stock sea un int, "
                 "inicializado exactamente en 0. receive debe sumar int(quantity) validado "
                 "al stock numérico, nunca concatenar cadenas. "
