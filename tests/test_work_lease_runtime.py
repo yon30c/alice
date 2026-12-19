@@ -40,6 +40,7 @@ def test_lost_lease_cancels_stale_worker_immediately():
                 owner_task=owner,
             )
 
+        await asyncio.gather(owner, return_exceptions=True)
         assert store.renew_work_lease.await_count == 1
         assert owner.cancelled()
         assert logger.warnings
