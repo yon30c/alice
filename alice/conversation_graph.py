@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Annotated, Any, TypedDict
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, StateGraph
@@ -90,7 +90,12 @@ def build_conversation_graph(
         }
         if tool_schemas:
             kwargs["tools"] = tool_schemas
-        if response_format is not None:
+        if response_format is not None and (
+            not tool_schemas
+            or any(isinstance(item, ToolMessage) for item in state["messages"])
+        ):
+            # Keep the initial tool-selection turn unconstrained. Once tools have
+            # returned evidence, constrain the worker's final structured output.
             kwargs["format"] = response_format
         response = await client.chat(**kwargs)
         return {"messages": [_as_ai_message(response)]}
