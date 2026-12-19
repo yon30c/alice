@@ -1759,10 +1759,20 @@ async def _run_langgraph_work_manager(
     checkpoint_store = _langgraph_checkpoint_store
     if checkpoint_store is None:
         raise RuntimeError("LangGraph was selected but its PostgreSQL checkpoint store is unavailable.")
+    worker_tools = [
+        tool
+        for tool in (
+            *_langgraph_memory_tools,
+            *_langgraph_nextcloud_tools,
+            *_langgraph_nextcloud_file_tools,
+            *_langgraph_utility_tools,
+        )
+        if tool.name not in _SIDE_EFFECT_TOOL_NAMES
+    ]
     planner, worker, finalizer = build_langgraph_callbacks(
         client=_ollama_async_client,
         model=AGENT_MODEL,
-        claim=claim,
+        tools=worker_tools,
         request_id=claim.request_id,
         max_tokens=WORK_PHASE_MAX_TOKENS,
     )
