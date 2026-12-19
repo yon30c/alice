@@ -55,7 +55,9 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
                     "as literal backslash-n or backslash-quote sequences. Do not stringify or "
                     "JSON-encode source code before passing it to the write tool. Read the file "
                     "back and ensure it is valid Python source. Never claim an artifact exists "
-                    "until you have written and read it."
+                    "until you have written and read it. Store every stock quantity as a Python int, "
+                    "never as a string. receive and sell must reject non-integer or non-positive "
+                    "quantities, and arithmetic must always remain integer arithmetic."
                 ),
             )
             if needs_tools:
@@ -132,7 +134,10 @@ def test_live_gemma4_builds_and_verifies_inventory_files(tmp_path: Path) -> None
                 "atributo privado como _books o _inventory; NUNCA uses stock como nombre "
                 "de atributo o diccionario, porque debe ser el método. Ningún atributo de "
                 "instancia puede ocultar add_book, receive, sell o stock. "
-                "No agregues un parámetro quantity a add_book. "
+                "No agregues un parámetro quantity a add_book. " "
+                "Representa cada libro con un registro privado cuyo campo stock sea un int, "
+                "inicializado exactamente en 0. receive debe sumar int(quantity) validado "
+                "al stock numérico, nunca concatenar cadenas. "
                 "Crea README.md con ejemplos de uso. "
                 "Divide el trabajo en tareas pequeñas y marca needs_tools=true en cada "
                 "tarea que deba crear o inspeccionar archivos. No uses rutas absolutas."
