@@ -12,6 +12,11 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from ollama import AsyncClient
+from langchain_core.messages import HumanMessage
+from langchain_core.tools import BaseTool
+
+from alice.conversation_graph import build_conversation_graph
+from alice.tool_trace import start_tool_trace, stop_tool_trace
 
 from alice.work.langgraph_runtime import (
     GraphPlanOutput,
@@ -26,7 +31,7 @@ def build_langgraph_callbacks(
     *,
     client: AsyncClient,
     model: str,
-    claim: Any,
+    tools: Sequence[BaseTool] = (),
     request_id: UUID,
     max_tokens: int,
 ) -> tuple[
@@ -41,34 +46,47 @@ def build_langgraph_callbacks(
         output_type: type[BaseModel] | type[str],
         *,
         phase_label: str,
-        needs_tools: bool = False,
-    ) -> Any:
-        """Ask Ollama for a schema-constrained result; no secondary agent runtime."""
-        if needs_tools:
-            raise RuntimeError(
-                "This LangGraph worker requires tools, but its LangGraph tool registry is not wired yet."
-            )
-        if output_type is str:
-            response = await client.chat(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                options={"temperature": 0.2, "num_predict": max_tokens},
-            )
-            return response.message.content or ""
-        response = await client.chat(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            format=output_type.model_json_schema(),
-            options={"temperature": 0, "num_predict": max_tokens},
-        )
-        content = response.message.content or ""
+        worker_tools: bool = False,
+    ) -> tuple[Any, list[dict[str, Any]]]:
+        """Run one isolated generation; workers use LangGraph's native ToolNode loop."""
+        trace: list[dict[str, Any]] = []
+        trace_token = None
+        if worker_tools:
+            trace, trace_token = start_tool_trace()
         try:
-            payload = json.loads(content)
-        except json.JSONDecodeError as error:
-            raise ValueError(
-                f"LangGraph {phase_label} returned invalid JSON: {error.msg}"
-            ) from error
-        return output_type.model_validate(payload)
+            graph = build_conversation_graph(
+                client=client,
+                model=model,
+                tools=list(tools) if worker_tools else [],
+                system_prompt=(
+                    "You are a specialist worker inside Alice. Execute only the assigned task. "
+                    "Use tools when required. Never invent tool results, files, or verification. "
+                    "Return only the requested JSON object after tool execution."
+                ),
+                options={
+                    "temperature": 0 if output_type is not str else 0.2,
+                    "num_predict": max_tokens,
+                    **({"format": "json"} if output_type is not str else {}),
+                },
+            )
+            state = await graph.ainvoke({"messages": [HumanMessage(content=prompt)]})
+            messages = state.get("messages", [])
+            content = getattr(messages[-1], "content", "") if messages else ""
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError(f"LangGraph {phase_label} returned an empty response.")
+            if output_type is str:
+                return content.strip(), trace
+            try:
+                payload = json.loads(content)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"LangGraph {phase_label} returned invalid JSON: {error.msg}"
+                ) from error
+            return output_type.model_validate(payload), trace
+        finally:
+            if trace_token is not None:
+                stop_tool_trace(trace_token)
+
     async def planner(objective: str) -> Sequence[GraphTask]:
         prompt = (
             "PLAN THE USER'S COMPLEX WORK. Do not execute tasks.\n"
@@ -89,7 +107,7 @@ def build_langgraph_callbacks(
             "should be decomposed by their worker later. Do not include execution status "
             "or claim any work is complete. Use simple unique IDs such as task_1, task_2."
         )
-        output = await structured_call(
+        output, _ = await structured_call(
             prompt,
             GraphPlanOutput,
             phase_label="langgraph:plan",
@@ -188,14 +206,35 @@ def build_langgraph_callbacks(
             "status=blocked and explain the exact failure. Never invent actions, tests, "
             "files, tool results, or verification."
         )
-        output = await structured_call(
+        output, tool_trace = await structured_call(
             prompt,
             TaskExecution,
             phase_label=f"langgraph:worker:{task.id}",
-            needs_tools=task.needs_tools,
+            worker_tools=task.needs_tools,
         )
         if not isinstance(output, TaskExecution):
             output = TaskExecution.model_validate(output)
+        successful_calls = [
+            item for item in tool_trace
+            if item.get("status") in {"success", "cache_hit"}
+        ]
+        if task.needs_tools and not successful_calls:
+            return TaskExecution(
+                status="blocked",
+                summary=(
+                    "La tarea requería herramientas, pero no se registró ninguna "
+                    "ejecución exitosa. " + output.summary[:800]
+                ),
+            )
+        if successful_calls and output.status == "completed":
+            evidence = [
+                f"ToolNode ejecutó {item.get('name')} "
+                f"(status={item.get('status')}, duration_ms={item.get('duration_ms', 0)})."
+                for item in successful_calls
+            ]
+            output = output.model_copy(update={
+                "verification": [*output.verification, *evidence][:80]
+            })
         return output
 
     async def finalizer(
@@ -214,7 +253,7 @@ def build_langgraph_callbacks(
             "Return a concise, useful final response in natural Spanish unless the "
             "objective clearly requires another language."
         )
-        output = await structured_call(
+        output, _ = await structured_call(
             prompt,
             str,
             phase_label="langgraph:finalize",
