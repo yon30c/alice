@@ -53,9 +53,16 @@ class TaskExecution(BaseModel):
     children: list[GraphTask] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
-    def completed_tasks_require_verification(self) -> "TaskExecution":
-        if self.status == "completed" and not self.verification:
-            raise ValueError("Completed tasks require verification evidence.")
+    def validate_status_contract(self) -> "TaskExecution":
+        if self.status == "completed":
+            if not self.verification:
+                raise ValueError("Completed tasks require verification evidence.")
+            if self.children:
+                raise ValueError("Completed tasks cannot include child tasks; use status='decompose'.")
+        elif self.status == "blocked" and self.children:
+            raise ValueError("Blocked tasks cannot include child tasks.")
+        elif self.status == "decompose" and not self.children:
+            raise ValueError("Decomposed tasks must include at least one child task.")
         return self
 
 
