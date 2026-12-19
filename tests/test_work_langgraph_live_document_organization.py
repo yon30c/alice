@@ -135,8 +135,13 @@ def test_live_gemma4_organizes_notes_into_documents(
                 if path.is_file() and "entrada" not in path.relative_to(workspace).parts
             ]
             markdown_files = [path for path in created_files if path.suffix.lower() == ".md"]
-            assert store.completed == result
-            assert store.paused is None
+
+            assert store.paused is None, (
+                f"Alice pausó el trabajo:\n{store.paused}"
+            )
+            assert store.completed == result, (
+                f"El resultado no fue persistido como completado:\n{result}"
+            )
             assert len(markdown_files) >= 4, (
                 "Expected three organized documents plus an index/README; "
                 f"found: {[p.relative_to(workspace).as_posix() for p in markdown_files]}"
