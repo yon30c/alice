@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 
+import pytest
+
 from alice.work.langgraph_runtime import (
+    GraphPlanOutput,
     GraphTask,
     TaskExecution,
     build_work_graph,
@@ -94,5 +97,43 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
             "book-model": "completed",
             "catalog-search": "completed",
         }
+
+    asyncio.run(scenario())
+
+
+
+def test_graph_plan_output_and_dependency_cycle_validation() -> None:
+    async def scenario() -> None:
+        tasks = [
+            GraphTask(
+                id="a",
+                title="Task A",
+                objective="Do A",
+                acceptance_criteria="A is verified",
+                depends_on=["b"],
+            ),
+            GraphTask(
+                id="b",
+                title="Task B",
+                objective="Do B",
+                acceptance_criteria="B is verified",
+                depends_on=["a"],
+            ),
+        ]
+        plan = GraphPlanOutput(tasks=tasks)
+        assert len(plan.tasks) == 2
+
+        async def planner(_objective: str):
+            return plan.tasks
+
+        async def worker(_task: GraphTask, _dependencies):
+            raise AssertionError("A cyclic plan must be rejected before dispatch.")
+
+        async def finalizer(_objective: str, _results):
+            raise AssertionError("A cyclic plan must not be finalized.")
+
+        graph = build_work_graph(planner=planner, worker=worker, finalizer=finalizer)
+        with pytest.raises(ValueError, match="cycle"):
+            await graph.ainvoke({"objective": "Validate a cyclic plan"})
 
     asyncio.run(scenario())
