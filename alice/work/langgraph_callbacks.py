@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
@@ -242,6 +243,13 @@ def build_langgraph_callbacks(
             if item.get("name") == "read_workspace_file"
             and isinstance(item.get("workspace_path"), str)
         }
+        written_artifacts = {
+            str(Path(str(item["workspace_root"])) / str(item["workspace_path"]))
+            for item in successful_calls
+            if item.get("name") == "write_workspace_file"
+            and isinstance(item.get("workspace_root"), str)
+            and isinstance(item.get("workspace_path"), str)
+        }
         if output.status == "completed" and written_paths - read_paths:
             missing = ", ".join(sorted(written_paths - read_paths))
             return TaskExecution(
@@ -259,11 +267,13 @@ def build_langgraph_callbacks(
             ]
             output = output.model_copy(update={
                 "artifacts": (
-                    sorted(written_paths) if written_paths else output.artifacts
+                    sorted(written_artifacts or written_paths)
+                    if written_paths else output.artifacts
                 )[:80],
                 "verification": [*output.verification, *evidence, *[
                     f"Artefacto {path} escrito y leído de vuelta en el workspace."
-                    for path in sorted(written_paths & read_paths)
+                    for path in sorted(written_artifacts or written_paths)
+                    if Path(path).name
                 ]][:80],
             })
         return output
