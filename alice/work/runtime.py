@@ -155,8 +155,9 @@ async def renew_background_work_lease(
     lease_seconds: int,
     store_error_type: type[Exception],
     logger: Any,
+    owner_task: asyncio.Task[Any] | None = None,
 ) -> None:
-    """Renew a detached work claim until it is lost or the task is cancelled."""
+    """Renew a detached work claim and stop its owner immediately if fenced out."""
     interval = max(15, min(60, lease_seconds // 3))
     while True:
         await asyncio.sleep(interval)
@@ -164,10 +165,13 @@ async def renew_background_work_lease(
             await store.renew_work_lease(claim, lease_seconds=lease_seconds)
         except store_error_type as error:
             logger.warning(
-                "Alice background work lease could not be renewed: request_id=%s error=%s",
+                "Alice background work lease was lost: request_id=%s error=%s; "
+                "cancelling the stale worker to prevent further side effects.",
                 claim.request_id,
                 type(error).__name__,
             )
+            if owner_task is not None and owner_task is not asyncio.current_task():
+                owner_task.cancel("background work lease lost")
             return
         except Exception as error:
             logger.warning(
