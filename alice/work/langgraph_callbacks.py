@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
+from pydantic_ai import ToolOutput
 
 from alice.work.langgraph_runtime import (
     GraphPlanOutput,
@@ -45,10 +46,20 @@ def build_langgraph_callbacks(
         phase_label: str,
         needs_tools: bool = False,
     ) -> Any:
+        # Ollama's native JSON-schema output can let the model finish with a
+        # structured response without issuing any filesystem tool calls. For
+        # tool-enabled workers, expose the structured result as an output tool
+        # so function tools and the final TaskExecution share the tool-call path.
+        generation_output_type = (
+            ToolOutput(output_type)
+            if needs_tools and isinstance(output_type, type)
+            and issubclass(output_type, BaseModel)
+            else output_type
+        )
         return await generate(
             prompt,
             claim,
-            output_type=output_type,
+            output_type=generation_output_type,
             request_id=request_id,
             max_tokens=max_tokens,
             phase_label=phase_label,
