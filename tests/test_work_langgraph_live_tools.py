@@ -107,12 +107,20 @@ def test_live_gemma4_builds_and_verifies_inventory_files(
                 max_concurrency=1,
             )
 
-            module_path = workspace / "inventory.py"
-            readme_path = workspace / "README.md"
+            inventory_paths = list(workspace.rglob("inventory.py"))
+            readme_paths = list(workspace.rglob("README.md"))
             assert store.completed == result
             assert store.paused is None
-            assert module_path.is_file(), "Gemma4 did not create inventory.py."
-            assert readme_path.is_file(), "Gemma4 did not create README.md."
+            assert len(inventory_paths) == 1, (
+                f"Expected one inventory.py artifact, found: {inventory_paths}"
+            )
+            assert len(readme_paths) == 1, (
+                f"Expected one README.md artifact, found: {readme_paths}"
+            )
+            module_path = inventory_paths[0]
+            readme_path = readme_paths[0]
+            assert module_path.is_file()
+            assert readme_path.is_file()
 
             spec = importlib.util.spec_from_file_location("alice_live_inventory", module_path)
             assert spec is not None and spec.loader is not None
