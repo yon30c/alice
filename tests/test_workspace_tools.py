@@ -1,5 +1,47 @@
 from __future__ import annotations
 
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from alice.work.workspace_tools import (
+    _write_workspace_file_atomic,
+    build_workspace_tools,
+)
+
+
+def test_workspace_atomic_overwrite_keeps_previous_file_if_publish_fails(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "artifact.txt"
+    target.write_text("previous complete artifact", encoding="utf-8")
+
+    def fail_replace(source, destination):
+        raise OSError("simulated publish failure")
+
+    monkeypatch.setattr("alice.work.workspace_tools.os.replace", fail_replace)
+
+    with pytest.raises(OSError, match="simulated publish failure"):
+        _write_workspace_file_atomic(
+            target, "new artifact", overwrite=True
+        )
+
+    assert target.read_text(encoding="utf-8") == "previous complete artifact"
+    assert list(tmp_path.glob(".artifact.txt.*.tmp")) == []
+
+
+def test_workspace_atomic_write_publishes_complete_file(tmp_path):
+    target = tmp_path / "artifact.txt"
+
+    _write_workspace_file_atomic(target, "complete artifact", overwrite=False)
+
+    assert target.read_text(encoding="utf-8") == "complete artifact"
+    assert list(tmp_path.glob(".artifact.txt.*.tmp")) == []
+
+
+from __future__ import annotations
+
 from uuid import uuid4
 
 import pytest
