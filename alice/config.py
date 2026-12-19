@@ -7,8 +7,8 @@ from pathlib import Path
 APP_MODEL_ID = "alice-local"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 AGENT_MODEL = os.getenv("ALICE_AGENT_MODEL", "alice-gemma4:latest")
-SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", "mimo-v2.6:latest")
-MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "mimo-v2.6:latest")
+SUMMARY_MODEL = os.getenv("ALICE_SUMMARY_MODEL", "alice-gemma4:latest")
+MEMORY_LLM_MODEL = os.getenv("ALICE_MEMORY_LLM_MODEL", "alice-gemma4:latest")
 EMBEDDING_MODEL = os.getenv("ALICE_EMBEDDING_MODEL", "embeddinggemma-2:740m-q8_0")
 EMBEDDING_DIMENSIONS = 768
 MEMORY_DATABASE_URL = os.getenv("MEM0_DATABASE_URL", "")
@@ -57,9 +57,6 @@ WORK_LEASE_SECONDS = 390
 WORK_ORCHESTRATOR = os.getenv("ALICE_WORK_ORCHESTRATOR", "legacy").strip().lower()
 if WORK_ORCHESTRATOR not in {"legacy", "langgraph"}:
     raise RuntimeError("ALICE_WORK_ORCHESTRATOR must be legacy or langgraph.")
-# Persistent chat turns can run the router and then the interactive agent while
-# holding one inference reservation. Keep their request lease separate from the
-# shorter Work Manager lease, which controls background-work recovery.
 REQUEST_LEASE_SECONDS = max(
     WORK_LEASE_SECONDS,
     math.ceil(
