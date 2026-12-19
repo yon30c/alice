@@ -210,6 +210,7 @@ def test_failed_langgraph_work_can_be_explicitly_retried(monkeypatch):
                     (conversation_id, request_id),
                 )
             assert await store.waiting_work_items(conversation_id) == []
+            assert await store.recent_conversation_work(conversation_id) == []
             async with store._pool.connection() as connection:
                 await connection.execute(
                     """
