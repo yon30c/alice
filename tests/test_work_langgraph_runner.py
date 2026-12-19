@@ -15,12 +15,19 @@ class FakeStore:
         self.checkpoints: list[dict[str, object]] = []
         self.completed: list[str] = []
         self.paused: list[str] = []
+        self.final_state_updates: list[dict[str, object]] = []
+        self.fail_first_completion = False
 
     async def save_work_checkpoint(self, claim, *, state_updates):
         self.checkpoints.append(state_updates)
 
-    async def complete_turn(self, claim, result):
+    async def complete_turn(self, claim, result, *, work_state_updates=None):
+        if self.fail_first_completion:
+            self.fail_first_completion = False
+            raise ConnectionError("simulated crash before conversation completion")
         self.completed.append(result)
+        if work_state_updates:
+            self.final_state_updates.append(work_state_updates)
 
     async def pause_work(self, claim, question):
         self.paused.append(question)
@@ -322,5 +329,87 @@ def test_langgraph_runner_supports_maximum_initial_dependency_chain():
         assert result == "Las doce etapas terminaron."
         assert worker_calls == [f"stage-{index}" for index in range(12)]
         assert store.completed == [result]
+
+    asyncio.run(scenario())
+
+
+def test_final_checkpoint_is_delivered_without_reexecuting_graph_after_completion_failure():
+    async def scenario():
+        store = FakeStore()
+        store.fail_first_completion = True
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        planner_calls = 0
+        worker_calls = 0
+        finalizer_calls = 0
+        summaries = []
+
+        async def planner(objective):
+            nonlocal planner_calls
+            planner_calls += 1
+            return [
+                GraphTask(
+                    id="durable-final",
+                    title="Create durable final result",
+                    objective=objective,
+                    acceptance_criteria="The result is checkpointed",
+                )
+            ]
+
+        async def worker(task, dependencies):
+            nonlocal worker_calls
+            worker_calls += 1
+            return TaskExecution(
+                status="completed",
+                summary="Work completed before simulated process failure.",
+                verification=["The worker completed once."],
+            )
+
+        async def finalizer(objective, results):
+            nonlocal finalizer_calls
+            finalizer_calls += 1
+            return "Resultado recuperado desde el checkpoint."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            summaries.append(conversation_id)
+
+        try:
+            await run_langgraph_work(
+                store=store,
+                checkpoint_store=checkpoint_store,
+                claim=claim,
+                objective="Finish and persist the final response.",
+                planner=planner,
+                worker=worker,
+                finalizer=finalizer,
+                enqueue_summary=enqueue_summary,
+            )
+        except ConnectionError:
+            pass
+        else:
+            raise AssertionError("The simulated completion failure must propagate.")
+
+        assert store.checkpoints[-1]["langgraph_status"] == "completed"
+        assert not store.completed
+
+        recovered = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Finish and persist the final response.",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+        )
+
+        assert recovered == "Resultado recuperado desde el checkpoint."
+        assert planner_calls == 1
+        assert worker_calls == 1
+        assert finalizer_calls == 1
+        assert store.completed == [recovered]
+        assert store.final_state_updates[-1]["langgraph_status"] == "completed"
+        assert store.final_state_updates[-1]["langgraph"]["final_result"] == recovered
+        assert summaries == [claim.conversation_id]
 
     asyncio.run(scenario())
