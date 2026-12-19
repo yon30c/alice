@@ -35,11 +35,15 @@ def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints():
         conversation_id = uuid4()
         request_id = uuid4()
         objective = (
-            "Diseña un pequeño sistema de inventario para una librería. "
+            "Diseña conceptualmente un pequeño sistema de inventario para una librería. "
+            "Esta prueba es exclusivamente de análisis y diseño: no crees archivos, "
+            "no subas documentos, no consultes aplicaciones ni servicios externos, "
+            "y no solicites herramientas. Todas las tareas deben poder completarse "
+            "mediante razonamiento y especificaciones textuales. "
             "Divide el trabajo en tareas independientes cuando tenga sentido. "
-            "Define el modelo de libro y las operaciones esenciales del catálogo; "
-            "después define cómo controlar existencias y validar movimientos. "
-            "Entrega decisiones concretas, reglas de negocio y criterios verificables."
+            "Define el modelo de libro, las operaciones del catálogo, el control "
+            "de existencias y las reglas de validación. Entrega decisiones concretas "
+            "y criterios verificables."
         )
         claim = SimpleNamespace(
             conversation_id=conversation_id,
@@ -70,7 +74,7 @@ def test_live_gemma4_executes_langgraph_work_against_postgres_checkpoints():
                 generate=alice_main._run_agent_generation,
                 claim=claim,
                 request_id=request_id,
-                agent_factory=alice_main._langgraph_agent_factory,
+                agent_factory=lambda _needs_tools: alice_main._langgraph_agent_factory(False),
                 max_tokens=alice_main.WORK_PHASE_MAX_TOKENS,
             )
             result = await run_langgraph_work(
