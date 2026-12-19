@@ -303,24 +303,44 @@ def build_langgraph_callbacks(
                 task_text,
             )
         )
-        if output.status == "completed" and requires_workspace_write and not written_paths:
-            # A model can finish its explanation after listing or reading files
-            # without performing the requested write. Give it one bounded,
-            # tool-enabled correction pass before marking the task blocked.
+        missing_required_tool_call = (
+            output.status == "completed"
+            and task.needs_tools
+            and not successful_calls
+        )
+        missing_required_write = (
+            output.status == "completed"
+            and requires_workspace_write
+            and not written_paths
+        )
+        if missing_required_tool_call or missing_required_write:
+            # A completed narrative is not evidence of an operation. Give the
+            # worker one bounded tool-enabled correction pass, preserving the
+            # task's actual requested operation instead of assuming every task
+            # is a file-write task.
+            if requires_workspace_write:
+                correction = (
+                    "You MUST call write_workspace_file now and provide the complete "
+                    "contents for the exact required artifact. Use a relative path "
+                    "under your task directory. Do not merely describe or claim a file "
+                    "exists. Then call read_workspace_file on that exact path."
+                )
+            else:
+                correction = (
+                    "You MUST use the appropriate available tool to perform the exact "
+                    "operation required by this task. Do not merely describe the action "
+                    "or claim it happened. Use the returned tool result as evidence."
+                )
             write_repair_prompt = (
                 prompt
-                + "\\n\\nMANDATORY FILE-WRITE CORRECTION (one final attempt): "
-                "Your previous response did not create or modify the required artifact. "
-                "You MUST call write_workspace_file now and provide the complete file "
-                "contents for the exact deliverable required by this task. Use a relative "
-                "path under your task directory. Do not merely describe the file or claim "
-                "it exists. After writing, call read_workspace_file on that exact path. "
-                "Then return TaskExecution JSON grounded in the actual tool results."
+                + "\n\nMANDATORY TOOL-EXECUTION CORRECTION (one final attempt): "
+                + correction
+                + " Return TaskExecution JSON grounded in actual tool results."
             )
             repaired_output, repair_tool_trace = await structured_call(
                 write_repair_prompt,
                 TaskExecution,
-                phase_label=f"langgraph:worker:{task.id}:write_repair",
+                phase_label=f"langgraph:worker:{task.id}:tool_repair",
                 worker_tools=True,
             )
             if not isinstance(repaired_output, TaskExecution):
@@ -349,7 +369,7 @@ def build_langgraph_callbacks(
                 status="blocked",
                 summary=(
                     "La tarea requería herramientas, pero no se registró ninguna "
-                    "ejecución exitosa. " + output.summary[:800]
+                    "ejecución exitosa tras un intento de corrección. " + output.summary[:800]
                 ),
             )
         if output.status == "completed" and requires_workspace_write and not written_paths:
