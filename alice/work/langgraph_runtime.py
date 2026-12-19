@@ -1,0 +1,256 @@
+"""LangGraph execution engine for recursively decomposed Alice Work tasks.
+
+PydanticAI remains behind the injected planner, worker, and finalizer callbacks.
+This module owns graph control flow, dependency scheduling, recursive fan-out,
+and checkpoint-compatible state. Application services (tools, permissions,
+InferenceGate, and the conversation store) are deliberately injected.
+"""
+
+from __future__ import annotations
+
+import operator
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Annotated, Literal, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class GraphTask(BaseModel):
+    """A bounded task brief; children receive only their own brief and dependencies."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(min_length=1, max_length=96)
+    title: str = Field(min_length=1, max_length=120)
+    objective: str = Field(min_length=1, max_length=3000)
+    acceptance_criteria: str = Field(min_length=1, max_length=1500)
+    depends_on: list[str] = Field(default_factory=list, max_length=24)
+    depth: int = Field(default=0, ge=0, le=8)
+
+
+class TaskExecution(BaseModel):
+    """A worker's verified result or an explicit request for further decomposition."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    status: Literal["completed", "blocked", "decompose"]
+    summary: str = Field(min_length=1, max_length=5000)
+    artifacts: list[str] = Field(default_factory=list, max_length=80)
+    verification: list[str] = Field(default_factory=list, max_length=80)
+    children: list[GraphTask] = Field(default_factory=list, max_length=12)
+
+
+class WorkGraphState(TypedDict, total=False):
+    objective: str
+    task_updates: Annotated[list[dict[str, object]], operator.add]
+    task_results: Annotated[list[dict[str, object]], operator.add]
+    final_result: str
+    error: str
+
+
+Planner = Callable[[str], Awaitable[Sequence[GraphTask]]]
+Worker = Callable[
+    [GraphTask, Mapping[str, Mapping[str, object]]],
+    Awaitable[TaskExecution],
+]
+Finalizer = Callable[[str, Sequence[Mapping[str, object]]], Awaitable[str]]
+
+
+def _latest_tasks(updates: Sequence[Mapping[str, object]]) -> dict[str, dict[str, object]]:
+    latest: dict[str, dict[str, object]] = {}
+    for update in updates:
+        task_id = update.get("id")
+        if isinstance(task_id, str):
+            latest[task_id] = dict(update)
+    return latest
+
+
+def _validate_new_tasks(
+    tasks: Sequence[GraphTask],
+    known_ids: set[str],
+    *,
+    parent: GraphTask | None = None,
+) -> None:
+    ids = [task.id for task in tasks]
+    if len(ids) != len(set(ids)) or known_ids.intersection(ids):
+        raise ValueError("Task IDs must be unique across the complete work graph.")
+    available = known_ids | set(ids)
+    for task in tasks:
+        if task.depth > 8:
+            raise ValueError("Recursive task decomposition exceeded the maximum depth.")
+        if parent is not None and task.depth != parent.depth + 1:
+            raise ValueError("A child task must be exactly one level below its parent.")
+        if task.id in task.depends_on:
+            raise ValueError(f"Task {task.id!r} cannot depend on itself.")
+        unknown = set(task.depends_on) - available
+        if unknown:
+            raise ValueError(
+                f"Task {task.id!r} has unknown dependencies: {', '.join(sorted(unknown))}."
+            )
+        if len(task.depends_on) != len(set(task.depends_on)):
+            raise ValueError(f"Task {task.id!r} has duplicate dependencies.")
+
+
+def build_work_graph(
+    *,
+    planner: Planner,
+    worker: Worker,
+    finalizer: Finalizer,
+    checkpointer: object | None = None,
+):
+    """Compile the task graph; pass AsyncPostgresSaver for durable production runs."""
+
+    async def plan_node(state: WorkGraphState) -> dict[str, object]:
+        objective = state.get("objective", "").strip()
+        if not objective:
+            raise ValueError("A non-empty work objective is required.")
+        tasks = list(await planner(objective))
+        if not tasks:
+            raise ValueError("The planner returned no executable tasks.")
+        _validate_new_tasks(tasks, set())
+        return {
+            "task_updates": [
+                {**task.model_dump(mode="json"), "status": "pending", "attempts": 0}
+                for task in tasks
+            ]
+        }
+
+    def dispatch(state: WorkGraphState):
+        latest = _latest_tasks(state.get("task_updates", []))
+        if not latest:
+            return "blocked"
+
+        pending = [
+            item for item in latest.values()
+            if item.get("status") == "pending"
+        ]
+        ready = [
+            item for item in pending
+            if all(latest.get(dep, {}).get("status") == "completed"
+                   for dep in item.get("depends_on", []))
+        ]
+        if ready:
+            results_by_id = {
+                str(item["task_id"]): item
+                for item in state.get("task_results", [])
+                if isinstance(item.get("task_id"), str)
+            }
+            sends = []
+            for item in ready:
+                task = GraphTask.model_validate({
+                    key: value for key, value in item.items()
+                    if key in GraphTask.model_fields
+                })
+                dependencies = {
+                    dep: results_by_id[dep]
+                    for dep in task.depends_on
+                    if dep in results_by_id
+                }
+                sends.append(Send("execute_task", {
+                    "objective": state.get("objective", ""),
+                    "task": task.model_dump(mode="json"),
+                    "dependency_results": dependencies,
+                }))
+            return sends
+
+        unresolved = [
+            item for item in latest.values()
+            if item.get("status") in {"pending", "running"}
+        ]
+        if unresolved:
+            return "blocked"
+        if any(item.get("status") == "blocked" for item in latest.values()):
+            return "blocked"
+        return "finalize"
+
+    async def execute_task(state: dict[str, object]) -> dict[str, object]:
+        task = GraphTask.model_validate(state["task"])
+        dependencies = state.get("dependency_results", {})
+        if not isinstance(dependencies, Mapping):
+            raise ValueError("Dependency results must be a mapping.")
+        output = await worker(task, dependencies)
+        if output.status == "completed":
+            if not output.verification:
+                raise ValueError(
+                    f"Task {task.id!r} cannot complete without verification evidence."
+                )
+            if output.children:
+                raise ValueError("A completed task cannot also return child tasks.")
+            update = {
+                **task.model_dump(mode="json"),
+                "status": "completed",
+                "attempts": 1,
+                "summary": output.summary,
+            }
+            result = {
+                "task_id": task.id,
+                "summary": output.summary,
+                "artifacts": output.artifacts,
+                "verification": output.verification,
+            }
+            return {"task_updates": [update], "task_results": [result]}
+
+        if output.status == "blocked":
+            if output.children:
+                raise ValueError("A blocked task cannot also return child tasks.")
+            update = {
+                **task.model_dump(mode="json"),
+                "status": "blocked",
+                "attempts": 1,
+                "summary": output.summary,
+            }
+            return {"task_updates": [update]}
+
+        if not output.children:
+            raise ValueError("A decomposition result must contain child tasks.")
+        if task.depth >= 8:
+            raise ValueError("Recursive task decomposition exceeded the maximum depth.")
+        _validate_new_tasks(output.children, set(), parent=task)
+        child_updates = [
+            {**child.model_dump(mode="json"), "status": "pending", "attempts": 0}
+            for child in output.children
+        ]
+        parent_update = {
+            **task.model_dump(mode="json"),
+            "status": "decomposed",
+            "attempts": 1,
+            "summary": output.summary,
+        }
+        return {"task_updates": [parent_update, *child_updates]}
+
+    async def finalize_node(state: WorkGraphState) -> dict[str, object]:
+        results = state.get("task_results", [])
+        final = await finalizer(state.get("objective", ""), results)
+        if not isinstance(final, str) or not final.strip():
+            raise ValueError("The work finalizer returned an empty result.")
+        return {"final_result": final.strip()}
+
+    def blocked_node(state: WorkGraphState) -> dict[str, object]:
+        latest = _latest_tasks(state.get("task_updates", []))
+        blocked = [
+            f"{item.get('id')}: {item.get('summary', 'dependency blocked')}"
+            for item in latest.values()
+            if item.get("status") == "blocked"
+        ]
+        if not blocked:
+            blocked = ["No runnable task remains; inspect task dependencies and checkpoints."]
+        return {"error": "\n".join(blocked)}
+
+    builder = StateGraph(WorkGraphState)
+    builder.add_node("plan", plan_node)
+    builder.add_node("execute_task", execute_task)
+    builder.add_node("finalize", finalize_node)
+    builder.add_node("blocked", blocked_node)
+    builder.add_edge(START, "plan")
+    builder.add_edge("plan", "dispatch")
+    builder.add_conditional_edges(
+        "dispatch",
+        dispatch,
+        ["execute_task", "finalize", "blocked"],
+    )
+    builder.add_edge("execute_task", "dispatch")
+    builder.add_edge("finalize", END)
+    builder.add_edge("blocked", END)
+    return builder.compile(checkpointer=checkpointer)
