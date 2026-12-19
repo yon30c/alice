@@ -188,6 +188,7 @@ def build_work_graph(
                 sends.append(Send("execute_task", {
                     "objective": state.get("objective", ""),
                     "task": task.model_dump(mode="json"),
+                    "parent_id": item.get("parent_id"),
                     "dependency_results": dependencies,
                 }))
             return sends
@@ -204,6 +205,7 @@ def build_work_graph(
 
     async def execute_task(state: dict[str, object]) -> dict[str, object]:
         task = GraphTask.model_validate(state["task"])
+        parent_id = state.get("parent_id")
         dependencies = state.get("dependency_results", {})
         if not isinstance(dependencies, Mapping):
             raise ValueError("Dependency results must be a mapping.")
@@ -221,6 +223,8 @@ def build_work_graph(
                 "attempts": 1,
                 "summary": output.summary,
             }
+            if isinstance(parent_id, str):
+                update["parent_id"] = parent_id
             result = {
                 "task_id": task.id,
                 "summary": output.summary,
@@ -238,6 +242,8 @@ def build_work_graph(
                 "attempts": 1,
                 "summary": output.summary,
             }
+            if isinstance(parent_id, str):
+                update["parent_id"] = parent_id
             return {"task_updates": [update]}
 
         if not output.children:
@@ -260,6 +266,8 @@ def build_work_graph(
             "attempts": 1,
             "summary": output.summary,
         }
+        if isinstance(parent_id, str):
+            parent_update["parent_id"] = parent_id
         return {"task_updates": [parent_update, *child_updates]}
 
     async def finalize_node(state: WorkGraphState) -> dict[str, object]:
