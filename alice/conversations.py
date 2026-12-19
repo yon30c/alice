@@ -1447,14 +1447,20 @@ class ConversationStore:
                   ON request.conversation_id = work.conversation_id
                  AND request.request_id = work.request_id
                 WHERE work.conversation_id = %s
-                  AND request.status IN ('processing', 'waiting', 'completed')
+                  AND (
+                      request.status IN ('processing', 'waiting', 'completed')
+                      OR (
+                          request.status = 'failed'
+                          AND work.work_state->>'orchestrator' = 'langgraph'
+                      )
+                  )
                   AND (
                       request.status <> 'processing'
                       OR request.lease_expires_at > now()
                   )
                   AND work.updated_at > now() - interval '7 days'
                 ORDER BY
-                    CASE WHEN request.status IN ('processing', 'waiting') THEN 0 ELSE 1 END,
+                    CASE WHEN request.status IN ('processing', 'waiting', 'failed') THEN 0 ELSE 1 END,
                     work.updated_at DESC
                 LIMIT %s
                 """,
