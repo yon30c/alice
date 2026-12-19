@@ -240,6 +240,7 @@ def build_work_graph(
 
     builder = StateGraph(WorkGraphState)
     builder.add_node("plan", plan_node)
+    builder.add_node("dispatch", lambda state: {})
     builder.add_node("execute_task", execute_task)
     builder.add_node("finalize", finalize_node)
     builder.add_node("blocked", blocked_node)
