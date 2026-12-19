@@ -47,3 +47,28 @@ def test_lost_lease_cancels_stale_worker_immediately():
         assert "cancelling the stale worker" in logger.warnings[0][0][0]
 
     asyncio.run(scenario())
+
+
+def test_heartbeat_database_error_also_stops_worker_fail_closed():
+    async def scenario():
+        store = SimpleNamespace(
+            renew_work_lease=AsyncMock(side_effect=ConnectionError("database unavailable"))
+        )
+        logger = Logger()
+        owner = asyncio.create_task(_wait_forever(), name="uncertain-lease-owner")
+        with patch("alice.work.runtime.asyncio.sleep", new_callable=AsyncMock):
+            await renew_background_work_lease(
+                store,
+                SimpleNamespace(request_id="request-456"),
+                lease_seconds=90,
+                store_error_type=LeaseLost,
+                logger=logger,
+                owner_task=owner,
+            )
+
+        await asyncio.gather(owner, return_exceptions=True)
+        assert owner.cancelled()
+        assert store.renew_work_lease.await_count == 1
+        assert logger.warnings
+
+    asyncio.run(scenario())
