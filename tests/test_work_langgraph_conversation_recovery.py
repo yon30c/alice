@@ -159,3 +159,78 @@ def test_conversation_store_reclaims_expired_langgraph_work_and_completes_it(mon
                 await store.close()
 
     asyncio.run(scenario())
+
+
+def test_failed_langgraph_work_can_be_explicitly_retried():
+    """A caught worker failure remains resumable without exposing legacy failures."""
+    database_url = os.getenv("ALICE_CONVERSATIONS_DATABASE_URL", "").strip()
+    if not database_url:
+        pytest.skip("ALICE_CONVERSATIONS_DATABASE_URL is not set.")
+
+    async def scenario():
+        conversation_id = uuid4()
+        request_id = uuid4()
+        store = ConversationStore(database_url)
+        await store.open()
+        try:
+            original_claim = await store.claim_turn(
+                conversation_id=conversation_id,
+                request_id=request_id,
+                action="create",
+                source="test",
+                model="retry-test",
+                user_content="Run a LangGraph task that may need retrying.",
+                lease_seconds=60,
+            )
+            await store.start_work(
+                original_claim,
+                objective="Retry a failed LangGraph task.",
+                acknowledgement="Trabajo aceptado.",
+                max_active=50,
+            )
+            await store.fail_work(original_claim, error_code="background_work_error")
+
+            resumable = await store.waiting_work_items(conversation_id)
+            assert [str(item["request_id"]) for item in resumable] == [str(request_id)]
+            assert resumable[0]["status"] == "failed"
+
+            clarification_claim = await store.claim_turn(
+                conversation_id=conversation_id,
+                request_id=uuid4(),
+                action="append",
+                source="test",
+                model="retry-test",
+                user_content="ACLARACIÓN: REINTENTAR",
+                resume_request_id=request_id,
+                lease_seconds=60,
+            )
+            resumed_claim = await store.resume_waiting_work(
+                clarification_claim,
+                clarification_text="REINTENTAR",
+                lease_seconds=60,
+            )
+            assert resumed_claim.request_id == request_id
+            assert resumed_claim.lease_token is not None
+            assert await store.get_request_status(conversation_id, request_id) == "processing"
+            state = (await store.get_work(conversation_id, request_id))["work_state"]
+            assert state["clarifications"][-1] == "REINTENTAR"
+        finally:
+            async with store._pool.connection() as connection:
+                async with connection.transaction():
+                    for table in (
+                        "telegram_work_outbox",
+                        "messages",
+                        "conversation_work",
+                        "conversation_requests",
+                    ):
+                        await connection.execute(
+                            f"DELETE FROM alice_chat.{table} WHERE conversation_id = %s",
+                            (conversation_id,),
+                        )
+                    await connection.execute(
+                        "DELETE FROM alice_chat.conversations WHERE id = %s",
+                        (conversation_id,),
+                    )
+            await store.close()
+
+    asyncio.run(scenario())
