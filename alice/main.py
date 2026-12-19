@@ -126,6 +126,7 @@ from alice.work.langgraph_checkpoint import LangGraphCheckpointStore
 from alice.work.langgraph_runner import run_langgraph_work
 from alice.work.manager import (
     WORK_ENABLED,
+    is_langgraph_work,
     dispatch_work_manager,
     process_persistent_work_request,
     resolve_work_resume_request,
@@ -1681,28 +1682,32 @@ async def _run_work_manager(
 ) -> str:
     """Route newly tagged LangGraph work to the sole graph orchestrator."""
     store = _require_conversation_store()
-    if WORK_ORCHESTRATOR == "langgraph" and create_work:
+    if create_work and WORK_ORCHESTRATOR == "langgraph":
         await store.create_work(
             claim,
             objective=request.messages[0].content.strip(),
         )
-    if WORK_ORCHESTRATOR == "langgraph":
+
+    # The persisted marker wins over the current default so graph jobs remain
+    # resumable even if the deployment temporarily overrides the default.
+    if not create_work or WORK_ORCHESTRATOR == "langgraph":
         work = await store.get_work(claim.conversation_id, claim.request_id)
         if work is None:
             raise ConversationStoreError("The persisted work state could not be read.")
         state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-        if state.get("orchestrator") == "langgraph":
+        if is_langgraph_work(state):
             return await _run_langgraph_work_manager(
                 claim=claim,
                 objective=str(work["objective"]),
                 clarification=clarification,
             )
+
     return await dispatch_work_manager(
         store=store,
         request=request,
         claim=claim,
         initial=initial,
-        create_work=False if WORK_ORCHESTRATOR == "langgraph" else create_work,
+        create_work=create_work and WORK_ORCHESTRATOR != "langgraph",
         run_phase=_run_phase_work_manager,
         run_legacy=_run_legacy_work_manager,
         state_error=ConversationStoreError,
