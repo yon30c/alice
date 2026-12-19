@@ -113,7 +113,10 @@ async def execute_background_work(
                 if work is None:
                     raise store_error_type("The persisted background work state is unavailable.")
                 state = work["work_state"] if isinstance(work["work_state"], dict) else {}
-                phase_managed = state.get("phase_plan_version") in {1, 2}
+                phase_managed = (
+                    state.get("orchestrator") == "langgraph"
+                    or state.get("phase_plan_version") in {1, 2}
+                )
                 initial: generation_result_type | None = None
                 if not phase_managed:
                     continuation_prompt = work_generation_prompt(
@@ -143,6 +146,7 @@ async def execute_background_work(
                     claim=claim,
                     initial=initial,
                     create_work=False,
+                    clarification=clarification,
                 )
                 final_status = await store.get_request_status(
                     claim.conversation_id, claim.request_id
