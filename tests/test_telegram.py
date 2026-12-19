@@ -201,12 +201,13 @@ class TelegramVoiceFlowTests(unittest.IsolatedAsyncioTestCase):
 
 class TelegramWorkOutboxTests(unittest.IsolatedAsyncioTestCase):
     def make_poller(self):
-        claim = AsyncMock(return_value={
+        delivery = {
             "id": "delivery-1",
             "lease_token": "lease-1",
             "chat_id": 123456789,
             "content": "resultado persistido",
-        })
+        }
+        claim = AsyncMock(side_effect=[delivery, None])
         complete = AsyncMock()
         retry = AsyncMock()
         poller = TelegramPoller(
