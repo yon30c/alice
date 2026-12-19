@@ -40,6 +40,7 @@ from pydantic_ai import (
     NativeOutput,
     RunContext,
     RunUsage,
+    ToolOutput,
     UsageLimits,
     capture_run_messages,
 )
@@ -1066,6 +1067,13 @@ def _model_input_tokens_by_request(messages: list[object]) -> list[int]:
     ]
 
 
+def _is_structured_output_type(output_type: Any) -> bool:
+    """Recognize both native Pydantic outputs and PydanticAI output tools."""
+    return isinstance(output_type, ToolOutput) or (
+        isinstance(output_type, type) and issubclass(output_type, BaseModel)
+    )
+
+
 def _validation_error_details(error: BaseException) -> tuple[tuple[str, str], ...]:
     """Extract Pydantic error locations and types only; never expose rejected values."""
     pending: list[object] = [error]
@@ -1369,7 +1377,7 @@ async def _run_agent_generation(
             )
             if denied_actions:
                 raise BackgroundWriteApprovalRequired(denied_actions) from error
-        if isinstance(output_type, type) and issubclass(output_type, BaseModel):
+        if _is_structured_output_type(output_type):
             termination_reason = type(error).__name__
             incomplete = WorkGenerationIncomplete(
                 "The model did not return valid structured output."
