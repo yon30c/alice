@@ -258,7 +258,9 @@ def build_langgraph_callbacks(
                 for item in successful_calls
             ]
             output = output.model_copy(update={
-                "artifacts": list(dict.fromkeys([*output.artifacts, *sorted(written_paths)]))[:80],
+                "artifacts": (
+                    sorted(written_paths) if written_paths else output.artifacts
+                )[:80],
                 "verification": [*output.verification, *evidence, *[
                     f"Artefacto {path} escrito y leído de vuelta en el workspace."
                     for path in sorted(written_paths & read_paths)
