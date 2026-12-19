@@ -18,6 +18,9 @@ class Logger:
     def warning(self, *args, **kwargs):
         self.warnings.append((args, kwargs))
 
+    def info(self, *args, **kwargs):
+        pass
+
 
 async def _wait_forever():
     await asyncio.Event().wait()
