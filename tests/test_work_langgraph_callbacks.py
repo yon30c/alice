@@ -1,131 +1,158 @@
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Mapping
+import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from uuid import uuid4
 
-from pydantic_ai import ToolOutput
+import pytest
+from langchain_core.tools import StructuredTool
 
-from alice.main import _is_structured_output_type
-
+from alice.tool_trace import track_tool
 from alice.work.langgraph_callbacks import build_langgraph_callbacks
-from alice.work.langgraph_runtime import GraphPlanOutput, GraphTask, TaskExecution
 
 
-def test_langgraph_callbacks_use_structured_outputs_and_isolated_agents() -> None:
-    async def scenario() -> None:
-        calls: list[tuple[type, str, bool]] = []
-        agents: list[bool] = []
+class FakeInferenceGate:
+    def __init__(self) -> None:
+        self.phases: list[str] = []
 
-        def agent_factory(needs_tools: bool):
-            agents.append(needs_tools)
-            return {"tools": needs_tools}
+    @asynccontextmanager
+    async def acquire(self, priority, *, request_id, phase_label):
+        assert priority == "BACKGROUND"
+        assert request_id is not None
+        self.phases.append(phase_label)
+        yield 0.0
 
-        async def generate(
-            prompt: str,
-            _claim,
-            *,
-            output_type,
-            request_id,
-            max_tokens,
-            phase_label,
-            agent_mode,
-            agent_override,
-        ):
-            assert request_id == request_id_expected
-            assert max_tokens == 700
-            assert agent_mode == ("full" if agent_override["tools"] else "light")
-            normalized_type = TaskExecution if isinstance(output_type, ToolOutput) else output_type
-            calls.append((normalized_type, phase_label, agent_override["tools"]))
-            if output_type is GraphPlanOutput:
-                return GraphPlanOutput(
-                    tasks=[
-                        GraphTask(
-                            id="research",
-                            title="Research",
-                            objective="Research the topic",
-                            acceptance_criteria="Sources are summarized",
-                            needs_tools=True,
+
+class ScriptedOllama:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+
+    async def chat(self, **kwargs):
+        self.calls.append(kwargs)
+        if not self.responses:
+            raise AssertionError("Unexpected Ollama call.")
+        response = self.responses.pop(0)
+        if response == "CALL_SAMPLE_LOOKUP":
+            message = SimpleNamespace(
+                content="",
+                tool_calls=[
+                    SimpleNamespace(
+                        function=SimpleNamespace(
+                            name="sample_lookup",
+                            arguments={"query": "Alice"},
                         )
-                    ]
-                )
-            if output_type is TaskExecution or isinstance(output_type, ToolOutput):
-                return TaskExecution(
-                    status="completed",
-                    summary="Research completed",
-                    verification=["Reviewed two sources"],
-                )
-            return "Trabajo completado con evidencia."
-
-        request_id_expected = uuid4()
-        planner, worker, finalizer = build_langgraph_callbacks(
-            generate=generate,
-            claim=object(),
-            request_id=request_id_expected,
-            agent_factory=agent_factory,
-            max_tokens=700,
-        )
-
-        tasks = await planner("Research a topic")
-        assert len(tasks) == 1
-        task = tasks[0]
-        assert task.needs_tools is True
-
-        dependencies: Mapping[str, Mapping[str, object]] = {}
-        result = await worker(task, dependencies)
-        assert result.status == "completed"
-        assert result.verification == ["Reviewed two sources"]
-
-        final = await finalizer(
-            "Research a topic",
-            [{"task_id": task.id, "summary": result.summary}],
-        )
-        assert final == "Trabajo completado con evidencia."
-        assert agents == [False, True, False]
-        assert calls == [
-            (GraphPlanOutput, "langgraph:plan", False),
-            (TaskExecution, "langgraph:worker:research", True),
-            (str, "langgraph:finalize", False),
-        ]
-
-    asyncio.run(scenario())
-
-
-
-def test_explicit_no_tools_objective_overrides_planner_tool_flag() -> None:
-    async def scenario() -> None:
-        async def generate(prompt, _claim, **kwargs):
-            assert "no solicites herramientas" in prompt
-            return GraphPlanOutput(
-                tasks=[
-                    GraphTask(
-                        id="design",
-                        title="Conceptual design",
-                        objective="Design the data model",
-                        acceptance_criteria="The model is specified",
-                        needs_tools=True,
                     )
-                ]
+                ],
             )
-
-        planner, _, _ = build_langgraph_callbacks(
-            generate=generate,
-            claim=object(),
-            request_id=uuid4(),
-            agent_factory=lambda _needs_tools: object(),
-            max_tokens=700,
-        )
-        tasks = await planner(
-            "Diseña conceptualmente el modelo. No crees archivos y no solicites herramientas."
-        )
-        assert len(tasks) == 1
-        assert tasks[0].needs_tools is False
-
-    asyncio.run(scenario())
+        else:
+            message = SimpleNamespace(content=response, tool_calls=[])
+        return SimpleNamespace(message=message)
 
 
-def test_tool_output_is_recognized_as_structured_generation() -> None:
-    wrapped = ToolOutput(TaskExecution)
-    assert _is_structured_output_type(wrapped)
-    assert _is_structured_output_type(TaskExecution)
-    assert not _is_structured_output_type(str)
+@pytest.mark.asyncio
+async def test_callbacks_use_langgraph_tool_cycle_and_isolated_phase_calls():
+    tool_calls: list[str] = []
+
+    async def sample_lookup(query: str):
+        tool_calls.append(query)
+        return {"status": "success", "matches": ["Alice"]}
+
+    tool = StructuredTool.from_function(
+        coroutine=track_tool(sample_lookup),
+        name="sample_lookup",
+        description="Look up a sample record.",
+    )
+    client = ScriptedOllama([
+        json.dumps({
+            "tasks": [{
+                "id": "research",
+                "title": "Research",
+                "objective": "Look up the Alice record.",
+                "acceptance_criteria": "The returned record is inspected.",
+                "depends_on": [],
+                "depth": 0,
+                "needs_tools": True,
+                "instructions": "",
+                "context": "",
+            }]
+        }),
+        "CALL_SAMPLE_LOOKUP",
+        json.dumps({
+            "status": "completed",
+            "summary": "Research completed.",
+            "artifacts": [],
+            "verification": ["The returned lookup result was inspected."],
+            "children": [],
+        }),
+        "Trabajo completado con evidencia.",
+    ])
+    gate = FakeInferenceGate()
+    request_id = uuid4()
+    planner, worker, finalizer = build_langgraph_callbacks(
+        client=client,
+        model="fake-model",
+        tools=[tool],
+        inference_gate=gate,
+        request_id=request_id,
+        generation_timeout=5,
+        max_tokens=512,
+    )
+
+    tasks = await planner("Research the Alice record using tools.")
+    assert len(tasks) == 1
+    assert tasks[0].needs_tools is True
+
+    result = await worker(tasks[0], {})
+    assert result.status == "completed"
+    assert tool_calls == ["Alice"]
+    assert any("ToolNode ejecutó sample_lookup" in item for item in result.verification)
+
+    final = await finalizer(
+        "Research the Alice record using tools.",
+        [{"task_id": tasks[0].id, "summary": result.summary}],
+    )
+    assert final == "Trabajo completado con evidencia."
+    assert len(client.calls) == 4
+    assert gate.phases == [
+        "langgraph:plan",
+        "langgraph:worker:research",
+        "langgraph:finalize",
+    ]
+    assert not client.responses
+
+
+@pytest.mark.asyncio
+async def test_explicit_no_tools_objective_overrides_planner_tool_flag():
+    client = ScriptedOllama([
+        json.dumps({
+            "tasks": [{
+                "id": "design",
+                "title": "Conceptual design",
+                "objective": "Design the data model.",
+                "acceptance_criteria": "The model is specified.",
+                "depends_on": [],
+                "depth": 0,
+                "needs_tools": True,
+                "instructions": "",
+                "context": "",
+            }]
+        })
+    ])
+    planner, _, _ = build_langgraph_callbacks(
+        client=client,
+        model="fake-model",
+        tools=[],
+        inference_gate=FakeInferenceGate(),
+        request_id=uuid4(),
+        generation_timeout=5,
+        max_tokens=512,
+    )
+
+    tasks = await planner(
+        "Diseña conceptualmente el modelo. No crees archivos y no solicites herramientas."
+    )
+    assert len(tasks) == 1
+    assert tasks[0].needs_tools is False
+    assert not client.responses
