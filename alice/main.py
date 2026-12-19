@@ -1799,7 +1799,7 @@ async def _run_langgraph_work_manager(
             *_langgraph_memory_tools,
             *_langgraph_nextcloud_tools,
             *_langgraph_nextcloud_file_tools,
-            *_langgraph_utility_tools,
+            *_build_langgraph_utility_tools(claim=claim),
         )
         if tool.name not in _SIDE_EFFECT_TOOL_NAMES
     ]
