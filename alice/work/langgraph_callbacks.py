@@ -372,6 +372,45 @@ def build_langgraph_callbacks(
                     "ejecución exitosa tras un intento de corrección. " + output.summary[:800]
                 ),
             )
+        if task.needs_tools and output.status == "completed":
+            # A dependency result is passed to downstream workers as durable
+            # evidence. Never publish model-authored artifact paths: only paths
+            # returned by successful workspace writes may cross that boundary.
+            claimed_artifacts = {
+                str(path).strip()
+                for path in output.artifacts
+                if str(path).strip()
+            }
+            observed_artifacts = written_paths
+            unverified_artifacts = claimed_artifacts - observed_artifacts
+            if unverified_artifacts:
+                return TaskExecution(
+                    status="blocked",
+                    summary=(
+                        "La tarea declaró artefactos que no aparecen en el registro "
+                        "de escrituras exitosas del workspace: "
+                        + ", ".join(sorted(unverified_artifacts)[:12])
+                    ),
+                )
+            missing_files = []
+            for item in successful_calls:
+                if item.get("name") != "write_workspace_file":
+                    continue
+                root = item.get("workspace_root")
+                relative_path = item.get("workspace_path")
+                if not isinstance(root, str) or not isinstance(relative_path, str):
+                    continue
+                if not (Path(root) / relative_path).is_file():
+                    missing_files.append(relative_path)
+            if missing_files:
+                return TaskExecution(
+                    status="blocked",
+                    summary=(
+                        "El registro contiene escrituras cuyo archivo ya no existe "
+                        "en el workspace; no se publicarán como resultados de "
+                        "dependencia: " + ", ".join(sorted(set(missing_files))[:12])
+                    ),
+                )
         if output.status == "completed" and requires_workspace_write and not written_paths:
             return TaskExecution(
                 status="blocked",
