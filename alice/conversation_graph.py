@@ -72,6 +72,7 @@ def build_conversation_graph(
     tools: list[BaseTool],
     system_prompt: str,
     options: dict[str, Any] | None = None,
+    response_format: str | dict[str, Any] | None = None,
 ):
     """Build a single conversational graph with a native Ollama tool cycle."""
     tool_node = ToolNode(tools) if tools else None
@@ -89,6 +90,8 @@ def build_conversation_graph(
         }
         if tool_schemas:
             kwargs["tools"] = tool_schemas
+        if response_format is not None:
+            kwargs["format"] = response_format
         response = await client.chat(**kwargs)
         return {"messages": [_as_ai_message(response)]}
 
