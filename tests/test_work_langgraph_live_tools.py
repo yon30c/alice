@@ -57,8 +57,12 @@ def test_live_gemma4_builds_and_verifies_inventory_files(
             async def save_work_checkpoint(self, _claim, *, state_updates):
                 self.checkpoints.append(state_updates)
 
-            async def complete_turn(self, _claim, content: str) -> None:
+            async def complete_turn(
+                self, _claim, content: str, *, work_state_updates=None
+            ) -> None:
                 self.completed = content
+                if work_state_updates:
+                    self.checkpoints.append({"langgraph": work_state_updates.get("langgraph", {})})
 
             async def pause_work(self, _claim, content: str) -> None:
                 self.paused = content
