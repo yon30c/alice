@@ -148,10 +148,21 @@ def build_langgraph_callbacks(
             "are met. For a tool-required task, verification must identify the actual "
             "tool operation and its returned evidence; artifacts must contain real paths "
             "returned by the tools. If the task is too broad, use status=decompose and "
-            "provide 1 to 12 smaller child briefs. Children of a tool-required task inherit "
-            "the required tool capability. If a required tool is genuinely unavailable or "
-            "fails, use status=blocked and explain the exact failure. Never invent actions, "
-            "tests, files, tool results, or verification."
+            "provide 1 to 12 smaller child briefs. CHILD OUTPUT SCHEMA IS STRICT: every "
+            "item in children must be a GraphTask with exactly these fields: id (a unique "
+            "short string), title (string), objective (string), acceptance_criteria "
+            "(ONE plain string, never an array), depends_on (array of child IDs, usually "
+            "empty), needs_tools (boolean), instructions (string), context (string). "
+            "Do not put summary inside a child; the parent TaskExecution.summary describes "
+            "why it was decomposed. Example child: "
+            '{"id":"book_entity","title":"Book entity","objective":"Define the book fields.",'
+            '"acceptance_criteria":"A complete field list and constraints are specified.",'
+            '"depends_on":[],"needs_tools":false,"instructions":"","context":""}. '
+            "Do not omit id or replace acceptance_criteria with a list. Do not add fields "
+            "to GraphTask. Children of a tool-required task inherit the required tool "
+            "capability. If a required tool is genuinely unavailable or fails, use "
+            "status=blocked and explain the exact failure. Never invent actions, tests, "
+            "files, tool results, or verification."
         )
         output = await structured_call(
             prompt,
