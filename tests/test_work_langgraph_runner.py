@@ -127,3 +127,72 @@ def test_langgraph_runner_pauses_when_a_task_is_blocked():
         assert store.checkpoints[-1]["langgraph_status"] == "blocked"
 
     asyncio.run(scenario())
+
+
+def test_langgraph_runner_resumes_blocked_task_with_user_clarification():
+    async def scenario():
+        store = FakeStore()
+        checkpoint_store = FakeCheckpointStore()
+        claim = SimpleNamespace(request_id=uuid4(), conversation_id=uuid4())
+        attempts = 0
+
+        async def planner(objective):
+            return [
+                GraphTask(
+                    id="needs-input",
+                    title="Task needing input",
+                    objective=objective,
+                    acceptance_criteria="Use the user's decision",
+                )
+            ]
+
+        async def worker(task, dependencies):
+            nonlocal attempts
+            attempts += 1
+            if "USER CLARIFICATION:" not in task.context:
+                return TaskExecution(
+                    status="blocked",
+                    summary="Necesito una decisión del usuario.",
+                )
+            return TaskExecution(
+                status="completed",
+                summary="Se aplicó la decisión del usuario.",
+                verification=["La aclaración recibida figura en el contexto de la tarea."],
+            )
+
+        async def finalizer(objective, results):
+            return "Trabajo reanudado correctamente."
+
+        async def enqueue_summary(store_arg, conversation_id):
+            return None
+
+        first = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Test resumable objective",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+        )
+        assert "Necesito una decisión" in first
+        assert store.paused
+
+        second = await run_langgraph_work(
+            store=store,
+            checkpoint_store=checkpoint_store,
+            claim=claim,
+            objective="Test resumable objective",
+            planner=planner,
+            worker=worker,
+            finalizer=finalizer,
+            enqueue_summary=enqueue_summary,
+            clarification="Usa el formato CSV.",
+        )
+
+        assert second == "Trabajo reanudado correctamente."
+        assert attempts == 2
+        assert store.completed == [second]
+
+    asyncio.run(scenario())
