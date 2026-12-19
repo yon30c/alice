@@ -72,8 +72,8 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
         async def finalizer(objective: str, results):
             assert objective == "Build a bookstore inventory system"
             assert {item["task_id"] for item in results} == {
-                "book-model",
-                "catalog-search",
+                "catalog/book-model",
+                "catalog/catalog-search",
                 "stock",
             }
             return "Inventory system verified."
@@ -99,8 +99,8 @@ def test_work_graph_runs_dependency_order_and_recursive_decomposition() -> None:
         assert statuses == {
             "catalog": "decomposed",
             "stock": "completed",
-            "book-model": "completed",
-            "catalog-search": "completed",
+            "catalog/book-model": "completed",
+            "catalog/catalog-search": "completed",
         }
 
     asyncio.run(scenario())
