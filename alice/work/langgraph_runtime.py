@@ -14,7 +14,7 @@ from typing import Annotated, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class GraphTask(BaseModel):
@@ -51,6 +51,12 @@ class TaskExecution(BaseModel):
     artifacts: list[str] = Field(default_factory=list, max_length=80)
     verification: list[str] = Field(default_factory=list, max_length=80)
     children: list[GraphTask] = Field(default_factory=list, max_length=12)
+
+    @model_validator(mode="after")
+    def completed_tasks_require_verification(self) -> "TaskExecution":
+        if self.status == "completed" and not self.verification:
+            raise ValueError("Completed tasks require verification evidence.")
+        return self
 
 
 class WorkGraphState(TypedDict, total=False):
